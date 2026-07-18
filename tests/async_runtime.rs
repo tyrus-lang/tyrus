@@ -66,6 +66,92 @@ impl Drop for AsyncProject {
 }
 
 #[test]
+fn switch_cases_suspend_resume_fall_through_and_bypass_unselected_awaits() {
+    let project = AsyncProject::new(
+        r#"async function choose(mode: string): Promise<void> {
+    let trace: i32 = 0;
+    switch (mode) {
+        case "stop": {
+            trace = 7;
+            break;
+        }
+        default: {
+            trace = 4;
+        }
+        case "await": {
+            trace = trace * 10 + 1;
+            const value: i32 = await Promise.resolve<i32>(2);
+            trace = trace * 10 + value;
+        }
+        case "tail": {
+            trace = trace * 10 + 3;
+            break;
+        }
+    }
+    console.log(trace);
+}
+
+async function rejectSelectedCase(): Promise<void> {
+    switch ("reject") {
+        case "reject": {
+            await Promise.reject<void>({ message: "switch rejected" });
+            break;
+        }
+        default: {
+            break;
+        }
+    }
+}
+
+async function ownSelectedPayload(): Promise<void> {
+    switch ("owned") {
+        case "owned": {
+            const label: string = await Promise.resolve<string>("owned switch payload");
+            console.log(label);
+            break;
+        }
+        default: {
+            break;
+        }
+    }
+}
+
+async function main(): Promise<void> {
+    await choose("stop");
+    await choose("await");
+    await choose("tail");
+    await choose("missing");
+    await ownSelectedPayload();
+    try {
+        await rejectSelectedCase();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "7\n123\n3\n4123\nowned switch payload\nswitch rejected\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn rejected_try_can_suspend_repeatedly_inside_catch_and_run_finally_once() {
     let project = AsyncProject::new(
         r#"async function flow(): Promise<void> {

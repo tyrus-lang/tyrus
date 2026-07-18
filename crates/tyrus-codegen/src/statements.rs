@@ -2776,7 +2776,7 @@ impl<'ctx> Codegen<'ctx> {
             .expect("internal: missing loop break target");
     }
 
-    fn push_break_target(&mut self, block: BasicBlock<'ctx>) {
+    pub(super) fn push_break_target(&mut self, block: BasicBlock<'ctx>) {
         self.break_targets.push(BreakTarget {
             block,
             finally_depth: self.finally_scopes.len(),
@@ -2784,7 +2784,7 @@ impl<'ctx> Codegen<'ctx> {
         });
     }
 
-    fn pop_break_target(&mut self) {
+    pub(super) fn pop_break_target(&mut self) {
         self.break_targets
             .pop()
             .expect("internal: missing break target");

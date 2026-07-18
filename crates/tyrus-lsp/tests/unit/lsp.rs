@@ -869,9 +869,9 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 
 #[test]
 fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    // Catch continuations lower now. A suspension nested inside a switch case still
-    // requires the general control-flow continuation representation.
-    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); break; } default: { break; } } }\n";
+    // A switch with one direct suspension lowers now. Multiple suspensions in the
+    // same switch still require the general control-flow continuation representation.
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); await step(); break; } default: { break; } } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -880,7 +880,7 @@ fn unsupported_await_position_is_published_with_precise_range_and_related_functi
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let await_start = source.rfind("await").unwrap();
+    let await_start = source.find("await step(); await step()").unwrap();
     let annotation_start = source.rfind("Promise<void>").unwrap();
     assert_eq!(
         lsp.range,
@@ -897,6 +897,20 @@ fn unsupported_await_position_is_published_with_precise_range_and_related_functi
         )
     );
     assert!(related[0].message.contains("resumable state machine"));
+}
+
+#[test]
+fn a_direct_await_inside_switch_is_accepted_by_lsp_analysis() {
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); break; } default: { break; } } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]

@@ -2849,6 +2849,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.prescan_async_local_types(std::slice::from_ref(init));
                     self.prescan_async_local_types(body);
                 }
+                StmtKind::Switch { cases, default, .. } => {
+                    for case in cases {
+                        self.prescan_async_local_types(&case.body);
+                    }
+                    if let Some(default) = default {
+                        self.prescan_async_local_types(default);
+                    }
+                }
                 StmtKind::TryCatch {
                     try_body,
                     catch_body,
@@ -3268,6 +3276,31 @@ impl<'ctx> Codegen<'ctx> {
                         })
                         .unwrap_or_default()
                 }
+                StmtKind::Switch {
+                    expr,
+                    cases,
+                    default,
+                    default_index,
+                } => single_direct_await_in_switch(cases, default, *default_index)
+                    .map(
+                        |(await_clause, await_index, dependency, action, clause_body)| {
+                            vec![AsyncAwaitSite {
+                                outer_index,
+                                dependency,
+                                kind: AsyncAwaitKind::Switch {
+                                    expr: expr.clone(),
+                                    cases: cases.clone(),
+                                    default: default.clone(),
+                                    default_index: *default_index,
+                                    await_clause,
+                                    before: clause_body[..await_index].to_vec(),
+                                    after: clause_body[await_index + 1..].to_vec(),
+                                    action,
+                                },
+                            }]
+                        },
+                    )
+                    .unwrap_or_default(),
                 StmtKind::TryCatch {
                     try_body,
                     catch_binding,
@@ -3790,6 +3823,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::ForOfBody { .. }
             | AsyncAwaitKind::IfBranch { .. }
             | AsyncAwaitKind::IfBothBranches { .. }
+            | AsyncAwaitKind::Switch { .. }
             | AsyncAwaitKind::Expression { .. } => {
                 let propagate = self.declare_libc_fn(
                     "tyrus_promise_propagate_failure",
@@ -3923,6 +3957,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::ForBody { action, .. }
             | AsyncAwaitKind::ForOfBody { action, .. }
             | AsyncAwaitKind::IfBranch { action, .. }
+            | AsyncAwaitKind::Switch { action, .. }
             | AsyncAwaitKind::Try { action, .. } => match action {
                 AsyncNestedAwaitAction::Discard => None,
                 AsyncNestedAwaitAction::Binding { ty, .. } if !matches!(ty, Type::Infer) => {
@@ -4038,6 +4073,7 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::ForBody { action, .. }
                 | AsyncAwaitKind::ForOfBody { action, .. }
                 | AsyncAwaitKind::IfBranch { action, .. }
+                | AsyncAwaitKind::Switch { action, .. }
                 | AsyncAwaitKind::Try { action, .. } => Some(action.clone()),
                 _ => None,
             };
@@ -4327,6 +4363,7 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::ForOfBody { .. }
                 | AsyncAwaitKind::IfBranch { .. }
                 | AsyncAwaitKind::IfBothBranches { .. }
+                | AsyncAwaitKind::Switch { .. }
                 | AsyncAwaitKind::Try { .. } => {}
                 kind => {
                     return Err(format!(
@@ -4619,6 +4656,29 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+        if let AsyncAwaitKind::Switch { after, .. } = &await_site.kind {
+            let switch = blocks
+                .switch_blocks
+                .get(&await_site.outer_index)
+                .cloned()
+                .ok_or_else(|| {
+                    "internal: async switch continuation was not initialized".to_string()
+                })?;
+            for statement in after {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+            self.pop_scope();
+            self.pop_break_target();
+            if !self.current_block_terminated() {
+                self.builder
+                    .build_unconditional_branch(switch.resume_fallthrough)
+                    .unwrap();
+            }
+            self.builder.position_at_end(switch.end);
         }
         if let AsyncAwaitKind::WhileBody {
             after,
@@ -4950,6 +5010,154 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn emit_async_switch_suspend(
+        &mut self,
+        outer_index: usize,
+        segment_index: usize,
+        expr: &Expr,
+        cases: &[SwitchCase],
+        default: &Option<Vec<Stmt>>,
+        default_index: Option<usize>,
+        await_clause: usize,
+        before: &[Stmt],
+        dependency: &Expr,
+        blocks: &mut AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let subject_type = self
+            .expr_type_hint(expr)
+            .ok_or_else(|| "error: cannot infer type for async switch expression".to_string())?;
+        let subject = self.emit_expr(expr)?;
+        let end = self.context.append_basic_block(poll, "async.switch.end");
+        let case_blocks = (0..cases.len())
+            .map(|index| {
+                self.context
+                    .append_basic_block(poll, &format!("async.switch.case.{index}"))
+            })
+            .collect::<Vec<_>>();
+        let default_block = default.as_ref().map(|_| {
+            self.context
+                .append_basic_block(poll, "async.switch.default")
+        });
+
+        for (index, case) in cases.iter().enumerate() {
+            let next_comparison = if index + 1 < cases.len() {
+                self.context
+                    .append_basic_block(poll, &format!("async.switch.next.{index}"))
+            } else {
+                default_block.unwrap_or(end)
+            };
+            let equals = if subject_type == Type::Str {
+                let case_value = self.emit_expr(&case.value)?;
+                self.emit_string_equality(
+                    subject.into_pointer_value(),
+                    case_value.into_pointer_value(),
+                    true,
+                )?
+                .into_int_value()
+            } else {
+                let case_value = if is_integer_type(&subject_type) {
+                    self.emit_expr_as(&case.value, &subject_type)?
+                } else {
+                    self.emit_expr(&case.value)?
+                };
+                self.builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        subject.into_int_value(),
+                        case_value.into_int_value(),
+                        &format!("async.switch.cmp.{index}"),
+                    )
+                    .unwrap()
+            };
+            self.builder
+                .build_conditional_branch(equals, case_blocks[index], next_comparison)
+                .unwrap();
+            if index + 1 < cases.len() {
+                self.builder.position_at_end(next_comparison);
+            }
+        }
+        if cases.is_empty() {
+            self.builder
+                .build_unconditional_branch(default_block.unwrap_or(end))
+                .unwrap();
+        }
+
+        let mut clauses = cases
+            .iter()
+            .enumerate()
+            .map(|(index, case)| (case_blocks[index], case.body.as_slice()))
+            .collect::<Vec<_>>();
+        if let (Some(default_body), Some(default_block), Some(default_index)) =
+            (default.as_ref(), default_block, default_index)
+        {
+            clauses.insert(default_index, (default_block, default_body));
+        }
+        let resume_fallthrough = clauses
+            .get(await_clause + 1)
+            .map(|(block, _)| *block)
+            .unwrap_or(end);
+        blocks.switch_blocks.insert(
+            outer_index,
+            AsyncSwitchBlocks {
+                end,
+                resume_fallthrough,
+            },
+        );
+
+        self.push_break_target(end);
+        for (clause_index, (block, body)) in clauses.iter().enumerate() {
+            if clause_index == await_clause {
+                continue;
+            }
+            self.builder.position_at_end(*block);
+            self.push_scope();
+            for statement in *body {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+            self.pop_scope();
+            if !self.current_block_terminated() {
+                let fallthrough = clauses
+                    .get(clause_index + 1)
+                    .map(|(block, _)| *block)
+                    .unwrap_or(end);
+                self.builder
+                    .build_unconditional_branch(fallthrough)
+                    .unwrap();
+            }
+        }
+
+        let (await_block, _) = clauses
+            .get(await_clause)
+            .ok_or_else(|| "internal: async switch await clause is missing".to_string())?;
+        self.builder.position_at_end(*await_block);
+        self.push_scope();
+        for statement in before {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(statement, poll)?;
+        }
+        if !self.current_block_terminated() {
+            self.emit_async_suspend_dependency(
+                poll,
+                frame_type,
+                frame,
+                state_pointer,
+                (segment_index + 1) as u64,
+                dependency,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn emit_async_segment_body(
         &mut self,
         segment_index: usize,
@@ -5024,6 +5232,33 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         let await_site = &await_sites[segment_index];
+        if let AsyncAwaitKind::Switch {
+            expr,
+            cases,
+            default,
+            default_index,
+            await_clause,
+            before,
+            ..
+        } = &await_site.kind
+        {
+            return self.emit_async_switch_suspend(
+                await_site.outer_index,
+                segment_index,
+                expr,
+                cases,
+                default,
+                *default_index,
+                *await_clause,
+                before,
+                &await_site.dependency,
+                blocks,
+                poll,
+                frame_type,
+                frame,
+                state_pointer,
+            );
+        }
         if let AsyncAwaitKind::Try {
             before,
             finally_body,
@@ -9802,6 +10037,38 @@ fn direct_awaits_in_block(body: &[Stmt]) -> Option<Vec<(usize, Expr, AsyncNested
     }
 }
 
+fn single_direct_await_in_switch<'a>(
+    cases: &'a [SwitchCase],
+    default: &'a Option<Vec<Stmt>>,
+    default_index: Option<usize>,
+) -> Option<(usize, usize, Expr, AsyncNestedAwaitAction, &'a [Stmt])> {
+    let mut clauses = cases
+        .iter()
+        .map(|case| case.body.as_slice())
+        .collect::<Vec<_>>();
+    if let Some(default_body) = default {
+        clauses.insert(default_index?, default_body);
+    }
+    let mut found = None;
+    for (clause_index, body) in clauses.into_iter().enumerate() {
+        let awaits = direct_awaits_in_block(body)?;
+        match &awaits[..] {
+            [] => {}
+            [(await_index, dependency, action)] if found.is_none() => {
+                found = Some((
+                    clause_index,
+                    *await_index,
+                    dependency.clone(),
+                    action.clone(),
+                    body,
+                ));
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
 fn block_contains_simple_async_await(body: &[Stmt]) -> bool {
     body.iter()
         .any(|statement| first_await_in_simple_async_statement(statement).is_some())
@@ -9841,6 +10108,7 @@ fn async_await_kind_name(kind: &AsyncAwaitKind) -> &'static str {
         AsyncAwaitKind::ForOfBody { .. } => "for-of body",
         AsyncAwaitKind::IfBranch { .. } => "if branch",
         AsyncAwaitKind::IfBothBranches { .. } => "if branches",
+        AsyncAwaitKind::Switch { .. } => "switch body",
         AsyncAwaitKind::Expression { .. } => "await expression",
         AsyncAwaitKind::Try { .. } => "try body",
     }
@@ -10020,6 +10288,16 @@ enum AsyncAwaitKind {
         branch_storage: String,
         try_context: Option<AsyncTryContext>,
     },
+    Switch {
+        expr: Expr,
+        cases: Vec<SwitchCase>,
+        default: Option<Vec<Stmt>>,
+        default_index: Option<usize>,
+        await_clause: usize,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+        action: AsyncNestedAwaitAction,
+    },
     Expression {
         statement: Stmt,
         span: Span,
@@ -10108,6 +10386,13 @@ struct AsyncBlockRegistry<'ctx> {
     expression_guard_blocks: HashMap<usize, BasicBlock<'ctx>>,
     for_of_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     try_blocks: HashMap<usize, BasicBlock<'ctx>>,
+    switch_blocks: HashMap<usize, AsyncSwitchBlocks<'ctx>>,
+}
+
+#[derive(Clone)]
+struct AsyncSwitchBlocks<'ctx> {
+    end: BasicBlock<'ctx>,
+    resume_fallthrough: BasicBlock<'ctx>,
 }
 
 #[derive(Clone)]

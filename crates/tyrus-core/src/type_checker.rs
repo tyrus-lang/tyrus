@@ -9577,8 +9577,49 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                         || try_has_await && async_direct_void_await_block_is_lowerable(body)
                 })
         }
+        StmtKind::Switch { .. } => {
+            async_switch_await_is_lowerable(statement)
+                || first_await_in_statement(statement).is_none()
+        }
         _ => first_await_in_statement(statement).is_none(),
     }
+}
+
+/// The first switch continuation slice supports exactly one direct suspension
+/// across all clauses. This keeps dispatch, fallthrough, break, and ownership
+/// explicit without pretending that arbitrary nested CFG is lowerable.
+fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
+    let StmtKind::Switch {
+        expr,
+        cases,
+        default,
+        ..
+    } = statement.kind()
+    else {
+        return false;
+    };
+    if first_await_in_expr(expr).is_some()
+        || cases
+            .iter()
+            .any(|case| first_await_in_expr(&case.value).is_some())
+    {
+        return false;
+    }
+    let mut direct_awaits = 0usize;
+    for body in cases
+        .iter()
+        .map(|case| case.body.as_slice())
+        .chain(default.as_deref())
+    {
+        let Some(_) = async_single_direct_branch_await(body) else {
+            if first_await_in_block(body).is_some() {
+                return false;
+            }
+            continue;
+        };
+        direct_awaits += 1;
+    }
+    direct_awaits == 1
 }
 
 fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {

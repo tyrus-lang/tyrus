@@ -5633,6 +5633,33 @@ fn switch_coerces_case_literals_to_the_subject_width() {
 }
 
 #[test]
+fn lowers_a_direct_await_inside_switch_to_a_resumable_case() {
+    let source = r#"
+        async function main(): Promise<void> {
+            switch ("selected") {
+                case "selected": {
+                    await Promise.resolve<void>();
+                    break;
+                }
+                default: {
+                    break;
+                }
+            }
+            console.log("done");
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-async-switch-{}", std::process::id()));
+    compile(&program, "async_switch", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.switch.case.0"));
+    assert!(ir.contains("async.switch.end"));
+    assert!(ir.contains("async.await.ready"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn produces_empty_optionals_as_null_pointers() {
     // A bare `return;` in an optional function and an uninitialized optional
     // binding both lower to a null pointer (the runtime shape of absence),

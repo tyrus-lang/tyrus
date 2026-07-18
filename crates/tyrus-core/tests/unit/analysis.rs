@@ -1442,6 +1442,32 @@ fn await_inside_an_if_within_a_try_body_lowers() {
 }
 
 #[test]
+fn direct_await_inside_switch_lowers_but_multiple_awaits_remain_explicit() {
+    let supported = analyze(
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); break; } default: { break; } } }\n",
+    );
+    assert!(
+        !supported
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        supported.diagnostics
+    );
+
+    let unsupported = analyze(
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); await step(); break; } default: { break; } } }\n",
+    );
+    assert!(
+        unsupported
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "multiple switch awaits must remain explicit"
+    );
+}
+
+#[test]
 fn await_in_finally_after_a_suspending_if_try_body_lowers() {
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { try { if (flag) { await step(); } } catch (error: Error) { console.log(error.message); } finally { await step(); await step(); } }\n";
     let analysis = analyze(source);
