@@ -15,25 +15,7 @@ O lexer transforma texto fonte em tokens. O parser constrói a AST. O type check
 
 ## Workspace
 
-```text
-tyrus/
-├── crates/
-│   ├── tyrus-core
-│   ├── tyrus-codegen
-│   ├── tyrus-fmt
-│   ├── tyrus-lsp
-│   └── tyrus-runtime
-├── editors/
-│   ├── vscode
-│   ├── neovim
-│   ├── zed
-│   └── tree-sitter-tyrus
-├── scripts/
-│   ├── tyrus
-│   ├── code
-│   └── editors
-└── src/main.rs
-```
+<!-- @include: ../../.fragments/docs/architecture/workspace.md -->
 
 `tyrus-core` contém lexer, parser, AST, análise semântica, módulos e borrow checker. `tyrus-codegen` contém geração de LLVM IR. `tyrus-runtime` expõe a ABI nativa linkada aos binários gerados. `tyrus-fmt` formata arquivos `.tyr`. `tyrus-lsp` compartilha inteligência do compilador com editores. Integrações de editor devem iniciar `tyrus lsp` e evitar duplicar regras da linguagem.
 

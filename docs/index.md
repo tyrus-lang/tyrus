@@ -36,7 +36,7 @@ features:
 </div>
 <div>
 
-<!-- @include: ./.fragments/index.md -->
+<!-- @include: ./.fragments/home/http-controller.md -->
 
 </div>
 </section>
@@ -59,16 +59,7 @@ features:
 </div>
 <div>
 
-```tyrus
-const maxUsers: u32 = "100"; // [!code error]
-let retries: u32 = 3; // [!code warning]
-console.log(retries);
-```
-
-```bash
-error[E0308]: expected `u32`, found `string`
-warning[prefer-const]: `retries` is never reassigned
-```
+<!-- @include: ./.fragments/home/type-error.md -->
 
 </div>
 </section>
@@ -76,8 +67,6 @@ warning[prefer-const]: `retries` is never reassigned
 <section class="tyrus-home-section">
 <p class="tyrus-home-eyebrow">Start with one command</p>
 
-```bash
-tyrus new
-```
+<!-- @include: ./.fragments/home/new-command.md -->
 
 </section>
