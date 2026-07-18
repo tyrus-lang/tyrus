@@ -6278,10 +6278,10 @@ fn lowers_multiple_awaits_inside_async_finally_with_pending_completion_state() {
 }
 
 #[test]
-fn lowers_await_inside_an_if_within_a_try_body() {
-    // The try body is a single `if` whose suspending branch reuses the if-branch
-    // state machine, but a rejection routes to the local `catch` instead of
-    // propagating, and the `finally` runs once where the branches converge.
+fn lowers_await_inside_both_if_branches_within_a_try_body() {
+    // The try body is a single `if` whose two suspending branches share one resume
+    // state, but a rejection routes to the local `catch` instead of propagating,
+    // and the `finally` runs once where success and recovery converge.
     let source = r#"
         function step(shouldFail: boolean): Promise<void> {
             return shouldFail ? Promise.reject<void>({ message: "boom" }) : Promise.resolve();
@@ -6291,6 +6291,8 @@ fn lowers_await_inside_an_if_within_a_try_body() {
             try {
                 if (shouldFail) {
                     await step(true);
+                } else {
+                    await step(false);
                 }
             } catch (error: Error) {
                 console.log(error.message);

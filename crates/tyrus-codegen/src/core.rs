@@ -2639,6 +2639,7 @@ impl<'ctx> Codegen<'ctx> {
         cond: &Expr,
         then_block: &[Stmt],
         else_block: &[Stmt],
+        try_context: Option<AsyncTryContext>,
     ) -> Option<AsyncAwaitSite> {
         let then_awaits = direct_awaits_in_block(then_block)?;
         let else_awaits = direct_awaits_in_block(else_block)?;
@@ -2651,11 +2652,18 @@ impl<'ctx> Codegen<'ctx> {
         if then_index + 1 != then_block.len() || else_index + 1 != else_block.len() {
             return None;
         }
-        if !matches!(then_action, AsyncNestedAwaitAction::Discard)
-            || !matches!(else_action, AsyncNestedAwaitAction::Discard)
-        {
-            return None;
-        }
+        let action = match (then_action, else_action) {
+            (AsyncNestedAwaitAction::Discard, AsyncNestedAwaitAction::Discard) => {
+                AsyncNestedAwaitAction::Discard
+            }
+            (
+                AsyncNestedAwaitAction::Assignment { name: then_name },
+                AsyncNestedAwaitAction::Assignment { name: else_name },
+            ) if then_name == else_name => AsyncNestedAwaitAction::Assignment {
+                name: then_name.clone(),
+            },
+            _ => return None,
+        };
         Some(AsyncAwaitSite {
             outer_index,
             dependency: then_dependency.clone(),
@@ -2665,6 +2673,8 @@ impl<'ctx> Codegen<'ctx> {
                 then_dependency: then_dependency.clone(),
                 else_before: else_block[..*else_index].to_vec(),
                 else_dependency: else_dependency.clone(),
+                action,
+                try_context,
             },
         })
     }
@@ -2867,6 +2877,7 @@ impl<'ctx> Codegen<'ctx> {
                                 cond,
                                 then_block,
                                 else_block,
+                                None,
                             ) {
                                 return vec![site];
                             }
@@ -3242,13 +3253,25 @@ impl<'ctx> Codegen<'ctx> {
                                             catch_body: catch_body.clone(),
                                             finally_body: finally,
                                         };
+                                        let context = Some(context);
+                                        if let Some(else_block) = else_block.as_deref() {
+                                            if let Some(site) = self.async_if_both_branches_site(
+                                                outer_index,
+                                                cond,
+                                                then_block,
+                                                else_block,
+                                                context.clone(),
+                                            ) {
+                                                return vec![site];
+                                            }
+                                        }
                                         return self.async_if_branch_await_site(
                                             only,
                                             outer_index,
                                             cond,
                                             then_block,
                                             else_block.as_deref(),
-                                            Some(context),
+                                            context,
                                         );
                                     }
                                 }
@@ -3570,6 +3593,10 @@ impl<'ctx> Codegen<'ctx> {
             AsyncAwaitKind::IfBranch {
                 try_context: Some(context),
                 ..
+            }
+            | AsyncAwaitKind::IfBothBranches {
+                try_context: Some(context),
+                ..
             } => {
                 // The suspending `if` sits inside a `try`: recover into the local
                 // catch, then converge at the if's join block, where the finally
@@ -3762,6 +3789,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::ForBody { action, .. }
             | AsyncAwaitKind::ForOfBody { action, .. }
             | AsyncAwaitKind::IfBranch { action, .. }
+            | AsyncAwaitKind::IfBothBranches { action, .. }
             | AsyncAwaitKind::Try { action, .. } => match action {
                 AsyncNestedAwaitAction::Discard => None,
                 AsyncNestedAwaitAction::Binding { ty, .. } if !matches!(ty, Type::Infer) => {
@@ -3862,6 +3890,7 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::ForBody { action, .. }
                 | AsyncAwaitKind::ForOfBody { action, .. }
                 | AsyncAwaitKind::IfBranch { action, .. }
+                | AsyncAwaitKind::IfBothBranches { action, .. }
                 | AsyncAwaitKind::Try { action, .. } => Some(action.clone()),
                 _ => None,
             };
@@ -4043,6 +4072,7 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::ForBody { .. }
                 | AsyncAwaitKind::ForOfBody { .. }
                 | AsyncAwaitKind::IfBranch { .. }
+                | AsyncAwaitKind::IfBothBranches { .. }
                 | AsyncAwaitKind::Try { .. } => {}
                 kind => {
                     return Err(format!(
@@ -4195,7 +4225,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        if let AsyncAwaitKind::IfBothBranches { .. } = &await_site.kind {
+        if let AsyncAwaitKind::IfBothBranches { try_context, .. } = &await_site.kind {
             // Both branches resume here after their (discarded) await; converge at
             // the shared join so any statements after the `if` run once.
             let join = blocks
@@ -4207,6 +4237,13 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(join).unwrap();
             }
             self.builder.position_at_end(join);
+            if let Some(context) = try_context {
+                if !context.finally_body.is_empty() && !self.current_block_terminated() {
+                    for statement in &context.finally_body {
+                        self.emit_stmt(statement, poll)?;
+                    }
+                }
+            }
         }
         if let AsyncAwaitKind::WhileBody {
             after,
@@ -4775,6 +4812,7 @@ impl<'ctx> Codegen<'ctx> {
             then_dependency,
             else_before,
             else_dependency,
+            ..
         } = &await_site.kind
         {
             let then_entry = self.context.append_basic_block(poll, "async.if.selected");
@@ -9273,6 +9311,8 @@ enum AsyncAwaitKind {
         then_dependency: Expr,
         else_before: Vec<Stmt>,
         else_dependency: Expr,
+        action: AsyncNestedAwaitAction,
+        try_context: Option<AsyncTryContext>,
     },
     Expression {
         statement: Stmt,

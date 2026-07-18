@@ -9637,38 +9637,53 @@ fn async_loop_guard_before_await(statement: &Stmt) -> Option<Span> {
     first_await_in_expr(right)
 }
 
-/// Whether both branches of an `if` end in a trailing, discarded `await`. Such an
-/// `if` lowers by suspending both branches into the same resume state, with the
-/// condition selecting which branch's prefix runs before the suspension.
+/// Whether both branches of an `if` end in compatible trailing awaits. Bare awaits
+/// may both discard their payload; assignments may both target the same binding.
+/// The branches share one resume state because their post-resume action is equal.
 fn async_if_both_branches_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
     let Some(else_block) = else_block else {
         return false;
     };
-    async_branch_ends_with_trailing_discard_await(then_block)
-        && async_branch_ends_with_trailing_discard_await(else_block)
-}
-
-/// Whether a branch body is a run of non-suspending statements followed by a
-/// single bare `await expr;` whose dependency has no nested suspension.
-fn async_branch_ends_with_trailing_discard_await(body: &[Stmt]) -> bool {
-    let Some((last, rest)) = body.split_last() else {
+    let Some((then_last, then_prefix)) = then_block.split_last() else {
         return false;
     };
-    let StmtKind::Expr(expression) = last.kind() else {
+    let Some((else_last, else_prefix)) = else_block.split_last() else {
         return false;
     };
-    let ExprKind::Await(dependency) = expression.kind() else {
+    if !then_prefix
+        .iter()
+        .chain(else_prefix)
+        .all(|statement| first_await_in_statement(statement).is_none())
+    {
         return false;
-    };
-    first_await_in_expr(dependency).is_none()
-        && rest
-            .iter()
-            .all(|statement| first_await_in_statement(statement).is_none())
+    }
+    match (then_last.kind(), else_last.kind()) {
+        (StmtKind::Expr(then), StmtKind::Expr(other)) => {
+            matches!(then.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+                && matches!(other.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+        }
+        (
+            StmtKind::Assign {
+                name: then_name,
+                op: AssignOp::Assign,
+                value: then_value,
+            },
+            StmtKind::Assign {
+                name: else_name,
+                op: AssignOp::Assign,
+                value: else_value,
+            },
+        ) => {
+            then_name == else_name
+                && matches!(then_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+                && matches!(else_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+        }
+        _ => false,
+    }
 }
 
 /// Whether a `try` body is exactly a single `if` whose branches suspend in the
-/// XOR shape the if-branch lowering accepts. Such a body reuses the if-branch
-/// state machine while routing a rejection to the local `catch`.
+/// XOR or compatible shared-action shape the if lowering accepts.
 fn async_try_body_single_if_await_is_lowerable(try_body: &[Stmt]) -> bool {
     let [only] = try_body else {
         return false;
@@ -9685,7 +9700,8 @@ fn async_try_body_single_if_await_is_lowerable(try_body: &[Stmt]) -> bool {
         return false;
     };
     first_await_in_expr(cond).is_none()
-        && async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
+        && (async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
+            || async_if_both_branches_is_lowerable(then_block, else_block.as_deref()))
 }
 
 fn async_direct_void_await_block_is_lowerable(body: &[Stmt]) -> bool {

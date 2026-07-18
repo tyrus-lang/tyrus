@@ -179,6 +179,8 @@ async function run(shouldFail: boolean): Promise<void> {
     try {
         if (shouldFail) {
             await step(true);
+        } else {
+            await step(false);
         }
     } catch (error: Error) {
         console.log(error.message);
@@ -358,5 +360,42 @@ async function main(): Promise<void> {
         String::from_utf8(output.stdout).unwrap(),
         "then-side\nafter\nelse-side\nboom\n"
     );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn await_in_both_if_branches_can_assign_the_shared_continuation_value() {
+    let project = AsyncProject::new(
+        r#"async function select(flag: boolean): Promise<i32> {
+    let value: i32 = 0;
+    if (flag) {
+        value = await Promise.resolve<i32>(7);
+    } else {
+        value = await Promise.resolve<i32>(9);
+    }
+    return value;
+}
+
+async function main(): Promise<void> {
+    console.log(await select(true));
+    console.log(await select(false));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "7\n9\n");
     assert!(output.stderr.is_empty());
 }

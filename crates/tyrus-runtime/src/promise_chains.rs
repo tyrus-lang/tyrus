@@ -251,17 +251,24 @@ mod tests {
     };
     use std::ffi::CStr;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
+
+    struct GatedCallback {
+        calls: AtomicUsize,
+        gate: Barrier,
+    }
 
     unsafe extern "C" fn drop_i32(value: *mut c_void) {
         drop(Box::from_raw(value.cast::<i32>()));
     }
 
-    unsafe extern "C" fn double_value(
+    unsafe extern "C" fn gated_double_value(
         value: *mut c_void,
         context: *mut c_void,
     ) -> *mut TyrusPromise {
-        let calls = &*context.cast::<AtomicUsize>();
-        calls.fetch_add(1, Ordering::SeqCst);
+        let context = &*context.cast::<GatedCallback>();
+        context.gate.wait();
+        context.calls.fetch_add(1, Ordering::SeqCst);
         let value = *value.cast::<i32>();
         tyrus_promise_resolve(Box::into_raw(Box::new(value * 2)).cast(), Some(drop_i32))
     }
@@ -284,19 +291,24 @@ mod tests {
 
     #[test]
     fn then_runs_on_the_executor_and_flattens_the_returned_promise() {
-        let calls = AtomicUsize::new(0);
+        let context = GatedCallback {
+            calls: AtomicUsize::new(0),
+            gate: Barrier::new(2),
+        };
         unsafe {
             let source =
                 tyrus_promise_resolve(Box::into_raw(Box::new(21_i32)).cast(), Some(drop_i32));
             let output = tyrus_promise_then(
                 source,
-                Some(double_value),
-                (&calls as *const AtomicUsize).cast_mut().cast(),
+                Some(gated_double_value),
+                (&context as *const GatedCallback).cast_mut().cast(),
                 None,
             );
-            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            // If the callback ran inline, `tyrus_promise_then` would still be
+            // blocked at this barrier and the call above could not have returned.
+            context.gate.wait();
             assert_eq!(tyrus_async_block_on(output), 0);
-            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            assert_eq!(context.calls.load(Ordering::SeqCst), 1);
             let value = tyrus_promise_take_value(output);
             assert_eq!(*value.cast::<i32>(), 42);
             drop(Box::from_raw(value.cast::<i32>()));
