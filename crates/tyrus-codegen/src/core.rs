@@ -3278,7 +3278,7 @@ impl<'ctx> Codegen<'ctx> {
                                     catch_body: catch_body.clone(),
                                     finally_body: finally_body
                                         .as_ref()
-                                        .filter(|body| first_await_in_block(body).is_none())
+                                        .filter(|body| !block_contains_simple_async_await(body))
                                         .cloned()
                                         .unwrap_or_default(),
                                     action: action.clone(),
@@ -3348,7 +3348,7 @@ impl<'ctx> Codegen<'ctx> {
                     storage_name: format!("__tyrus_async_catch_error_{outer_index}"),
                     finally_body: finally_body
                         .as_ref()
-                        .filter(|body| first_await_in_block(body).is_none())
+                        .filter(|body| !block_contains_simple_async_await(body))
                         .cloned()
                         .unwrap_or_default(),
                     sites,
@@ -3723,10 +3723,10 @@ impl<'ctx> Codegen<'ctx> {
         let promise_free = self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
         let recovered = self.emit_async_failure_recovery(
             await_site,
-            &await_sites,
-            &catch_await_groups,
-            &finally_await_groups,
-            &catch_resume_blocks,
+            await_sites,
+            catch_await_groups,
+            finally_await_groups,
+            catch_resume_blocks,
             &blocks.try_blocks,
             &blocks.if_blocks,
             poll,
@@ -4064,7 +4064,7 @@ impl<'ctx> Codegen<'ctx> {
                 let value = self
                     .builder
                     .build_load(
-                        self.llvm_type(&payload_type),
+                        self.llvm_type(payload_type),
                         awaited_payload,
                         "async.await.payload",
                     )
@@ -4079,7 +4079,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_call(free, &[awaited_payload.into()], "")
                     .unwrap();
-                self.emit_async_transferred_value_ready(async_result, value, &payload_type);
+                self.emit_async_transferred_value_ready(async_result, value, payload_type);
             }
             return Ok(AsyncSegmentFlow::SkipRest);
         } else {
@@ -6076,8 +6076,8 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             let mut blocks = AsyncBlockRegistry::default();
-            for segment_index in 0..segments.len() {
-                self.builder.position_at_end(segments[segment_index]);
+            for (segment_index, segment) in segments.iter().enumerate() {
+                self.builder.position_at_end(*segment);
                 if segment_index == 0 {
                     let collects_parameter_issues =
                         params.iter().any(|param| !param.decorators.is_empty());
@@ -9068,6 +9068,11 @@ fn direct_awaits_in_block(body: &[Stmt]) -> Option<Vec<(usize, Expr, AsyncNested
     } else {
         Some(direct)
     }
+}
+
+fn block_contains_simple_async_await(body: &[Stmt]) -> bool {
+    body.iter()
+        .any(|statement| first_await_in_simple_async_statement(statement).is_some())
 }
 
 /// A loop condition that contains a suspension, together with the span of the

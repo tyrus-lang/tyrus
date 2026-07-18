@@ -110,6 +110,65 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn async_finally_preserves_pending_rejection_and_overrides_it_when_finally_rejects() {
+    let project = AsyncProject::new(
+        r#"async function preserve(): Promise<void> {
+    try {
+        await Promise.reject<void>({ message: "try-failed" });
+    } catch (error: Error) {
+        await Promise.reject<void>({ message: "catch-failed" });
+    } finally {
+        await Promise.resolve();
+        console.log("preserve-cleanup");
+    }
+}
+
+async function overrideFailure(): Promise<void> {
+    try {
+        await Promise.reject<void>({ message: "try-failed" });
+    } catch (error: Error) {
+        await Promise.reject<void>({ message: "catch-failed" });
+    } finally {
+        await Promise.reject<void>({ message: "finally-failed" });
+    }
+}
+
+async function main(): Promise<void> {
+    try {
+        await preserve();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    try {
+        await overrideFailure();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "preserve-cleanup\ncatch-failed\nfinally-failed\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn await_inside_an_if_within_a_try_routes_rejection_to_catch_and_runs_finally() {
     let project = AsyncProject::new(
         r#"function step(shouldFail: boolean): Promise<void> {
