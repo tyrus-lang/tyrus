@@ -159,6 +159,40 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn awaited_payload_still_widens_into_an_optional_binding() {
+    // Gating owned *optional payloads* must not gate the documented case where the
+    // payload itself is owned and only the binding is optional. This one runs, so a
+    // regression here would be a crash rather than a compile error.
+    let project = AsyncProject::new(
+        r#"async function load(): Promise<string> {
+    return "hi";
+}
+
+async function main(): Promise<void> {
+    const value: string? = await load();
+    console.log(value ?? "none");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "hi\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn await_in_both_branches_of_an_if_selects_the_branch_and_converges() {
     let project = AsyncProject::new(
         r#"function step(shouldFail: boolean): Promise<void> {

@@ -1079,7 +1079,12 @@ fn clones_and_drops_arrays_of_owned_objects_in_async_payloads_and_parameters() {
 }
 
 #[test]
-fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
+fn rejects_owned_optional_async_payloads_instead_of_miscompiling_them() {
+    // An owned value inside an optional payload is cloned into the promise box but
+    // read back through the wrong indirection, so a settled optional that carries a
+    // value segfaults on resume. This used to compile and crash at run time; it must
+    // be refused up front until the glue is correct. A Copy payload inside an
+    // optional stays supported.
     let source = r#"
         interface User {
             name: string;
@@ -1093,17 +1098,17 @@ fn clones_and_drops_owned_optional_async_payloads_and_parameters() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let output =
         std::env::temp_dir().join(format!("tyrus-async-owned-optional-{}", std::process::id()));
-    compile(
+    let error = compile(
         &program,
         "async_owned_optional",
         output.to_str().unwrap(),
         false,
     )
-    .unwrap();
-    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("async.optional.clone"));
-    assert!(ir.contains("async.payload.drop.optional"));
-    assert!(ir.contains("async.frame.param.store"));
+    .expect_err("owned optional payloads must be refused");
+    assert!(
+        error.contains("ownership-safe cleanup"),
+        "unexpected error: {error}"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
