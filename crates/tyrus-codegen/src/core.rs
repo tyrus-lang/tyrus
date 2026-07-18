@@ -674,7 +674,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn async_frame_string_array_ownership(
-        &self,
+        &mut self,
         name: &str,
     ) -> Option<PointerValue<'ctx>> {
         self.async_frame_string_array_ownership
@@ -2635,12 +2635,11 @@ impl<'ctx> Codegen<'ctx> {
             .collect()
     }
 
-    /// Builds a single site for an `if` whose both branches end in a trailing,
-    /// discarded `await`. Returns `None` unless each branch has exactly one direct
-    /// `await` as its last statement, in which case the two branches share one
-    /// resume state and the condition picks which prefix runs before suspending.
+    /// Builds a single suspension site for an `if` whose branches each contain
+    /// exactly one direct `await`. A frame discriminator remembers the selected
+    /// branch so its binding and remaining statements can resume independently.
     fn async_if_both_branches_site(
-        &self,
+        &mut self,
         outer_index: usize,
         cond: &Expr,
         then_block: &[Stmt],
@@ -2655,31 +2654,33 @@ impl<'ctx> Codegen<'ctx> {
         let [(else_index, else_dependency, else_action)] = &else_awaits[..] else {
             return None;
         };
-        if then_index + 1 != then_block.len() || else_index + 1 != else_block.len() {
+        let then_payload = self
+            .expr_type_hint(then_dependency)
+            .and_then(|promise| promise_payload_type(transparent_codegen_type(&promise)).cloned())
+            .map(|payload| self.resolve_type(&payload))?;
+        let else_payload = self
+            .expr_type_hint(else_dependency)
+            .and_then(|promise| promise_payload_type(transparent_codegen_type(&promise)).cloned())
+            .map(|payload| self.resolve_type(&payload))?;
+        let both_discard = matches!(then_action, AsyncNestedAwaitAction::Discard)
+            && matches!(else_action, AsyncNestedAwaitAction::Discard);
+        if !both_discard && then_payload != else_payload {
             return None;
         }
-        let action = match (then_action, else_action) {
-            (AsyncNestedAwaitAction::Discard, AsyncNestedAwaitAction::Discard) => {
-                AsyncNestedAwaitAction::Discard
-            }
-            (
-                AsyncNestedAwaitAction::Assignment { name: then_name },
-                AsyncNestedAwaitAction::Assignment { name: else_name },
-            ) if then_name == else_name => AsyncNestedAwaitAction::Assignment {
-                name: then_name.clone(),
-            },
-            _ => return None,
-        };
         Some(AsyncAwaitSite {
             outer_index,
             dependency: then_dependency.clone(),
             kind: AsyncAwaitKind::IfBothBranches {
                 cond: cond.clone(),
                 then_before: then_block[..*then_index].to_vec(),
+                then_after: then_block[then_index + 1..].to_vec(),
                 then_dependency: then_dependency.clone(),
+                then_action: then_action.clone(),
                 else_before: else_block[..*else_index].to_vec(),
+                else_after: else_block[else_index + 1..].to_vec(),
                 else_dependency: else_dependency.clone(),
-                action,
+                else_action: else_action.clone(),
+                branch_storage: format!("__tyrus_async_if_branch_{outer_index}"),
                 try_context,
             },
         })
@@ -3795,8 +3796,22 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::ForBody { action, .. }
             | AsyncAwaitKind::ForOfBody { action, .. }
             | AsyncAwaitKind::IfBranch { action, .. }
-            | AsyncAwaitKind::IfBothBranches { action, .. }
             | AsyncAwaitKind::Try { action, .. } => match action {
+                AsyncNestedAwaitAction::Discard => None,
+                AsyncNestedAwaitAction::Binding { ty, .. } if !matches!(ty, Type::Infer) => {
+                    Some(self.resolve_type(ty))
+                }
+                AsyncNestedAwaitAction::Binding { .. } => self
+                    .expr_type_hint(&await_site.dependency)
+                    .and_then(|promise| {
+                        promise_payload_type(transparent_codegen_type(&promise)).cloned()
+                    })
+                    .map(|ty| self.resolve_type(&ty)),
+                AsyncNestedAwaitAction::Assignment { name } => self
+                    .async_frame_slot(name)
+                    .map(|(_, ty)| self.resolve_type(&ty)),
+            },
+            AsyncAwaitKind::IfBothBranches { then_action, .. } => match then_action {
                 AsyncNestedAwaitAction::Discard => None,
                 AsyncNestedAwaitAction::Binding { ty, .. } if !matches!(ty, Type::Infer) => {
                     Some(self.resolve_type(ty))
@@ -3896,12 +3911,64 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::ForBody { action, .. }
                 | AsyncAwaitKind::ForOfBody { action, .. }
                 | AsyncAwaitKind::IfBranch { action, .. }
-                | AsyncAwaitKind::IfBothBranches { action, .. }
                 | AsyncAwaitKind::Try { action, .. } => Some(action.clone()),
                 _ => None,
             };
             if let Some(action) = nested_action.as_ref() {
                 self.store_async_nested_await_action(poll, action, value, &binding_type)?;
+            }
+            if let AsyncAwaitKind::IfBothBranches {
+                then_action,
+                then_after,
+                else_action,
+                else_after,
+                branch_storage,
+                ..
+            } = &await_site.kind
+            {
+                let (branch_slot, _) = self.async_frame_slot(branch_storage).ok_or_else(|| {
+                    "internal: async branch discriminator has no frame slot".to_string()
+                })?;
+                let selected = self
+                    .builder
+                    .build_load(
+                        self.context.bool_type(),
+                        branch_slot,
+                        "async.if.branch.selected",
+                    )
+                    .unwrap()
+                    .into_int_value();
+                let then_resume = self
+                    .context
+                    .append_basic_block(poll, "async.if.then.resume");
+                let else_resume = self
+                    .context
+                    .append_basic_block(poll, "async.if.else.resume");
+                let resumed = self
+                    .context
+                    .append_basic_block(poll, "async.if.branch.resumed");
+                self.builder
+                    .build_conditional_branch(selected, then_resume, else_resume)
+                    .unwrap();
+                for (block, action, statements) in [
+                    (then_resume, then_action, then_after),
+                    (else_resume, else_action, else_after),
+                ] {
+                    self.builder.position_at_end(block);
+                    self.push_scope();
+                    self.store_async_nested_await_action(poll, action, value, &binding_type)?;
+                    for statement in statements {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(resumed).unwrap();
+                    }
+                }
+                self.builder.position_at_end(resumed);
             }
             match &await_site.kind {
                 AsyncAwaitKind::Binding { name, .. } => {
@@ -4149,6 +4216,63 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_store(dependency_pointer, pointer.const_null())
                 .unwrap();
+            if let AsyncAwaitKind::IfBothBranches {
+                then_action,
+                then_after,
+                else_action,
+                else_after,
+                branch_storage,
+                ..
+            } = &await_site.kind
+            {
+                if !matches!(then_action, AsyncNestedAwaitAction::Discard)
+                    || !matches!(else_action, AsyncNestedAwaitAction::Discard)
+                {
+                    return Err(
+                        "internal: value-producing async branches resumed without a payload"
+                            .to_string(),
+                    );
+                }
+                let (branch_slot, _) = self.async_frame_slot(branch_storage).ok_or_else(|| {
+                    "internal: async branch discriminator has no frame slot".to_string()
+                })?;
+                let selected = self
+                    .builder
+                    .build_load(
+                        self.context.bool_type(),
+                        branch_slot,
+                        "async.if.branch.selected",
+                    )
+                    .unwrap()
+                    .into_int_value();
+                let then_resume = self
+                    .context
+                    .append_basic_block(poll, "async.if.then.resume");
+                let else_resume = self
+                    .context
+                    .append_basic_block(poll, "async.if.else.resume");
+                let resumed = self
+                    .context
+                    .append_basic_block(poll, "async.if.branch.resumed");
+                self.builder
+                    .build_conditional_branch(selected, then_resume, else_resume)
+                    .unwrap();
+                for (block, statements) in [(then_resume, then_after), (else_resume, else_after)] {
+                    self.builder.position_at_end(block);
+                    self.push_scope();
+                    for statement in statements {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(resumed).unwrap();
+                    }
+                }
+                self.builder.position_at_end(resumed);
+            }
         }
         if let AsyncAwaitKind::Try {
             after,
@@ -4256,8 +4380,8 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if let AsyncAwaitKind::IfBothBranches { try_context, .. } = &await_site.kind {
-            // Both branches resume here after their (discarded) await; converge at
-            // the shared join so any statements after the `if` run once.
+            // Each selected branch has completed its own continuation; converge
+            // at the shared join so statements after the `if` run once.
             let join = blocks
                 .if_blocks
                 .get(&await_site.outer_index)
@@ -4842,6 +4966,7 @@ impl<'ctx> Codegen<'ctx> {
             then_dependency,
             else_before,
             else_dependency,
+            branch_storage,
             ..
         } = &await_site.kind
         {
@@ -4857,11 +4982,22 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             // Both branches suspend into the same resume state; the condition only
             // decides which prefix runs before the shared suspension.
-            for (entry, before, dependency) in [
-                (then_entry, then_before, then_dependency),
-                (else_entry, else_before, else_dependency),
+            let (branch_slot, _) = self.async_frame_slot(branch_storage).ok_or_else(|| {
+                "internal: async branch discriminator has no frame slot".to_string()
+            })?;
+            for (entry, before, dependency, selected_then) in [
+                (then_entry, then_before, then_dependency, true),
+                (else_entry, else_before, else_dependency, false),
             ] {
                 self.builder.position_at_end(entry);
+                self.builder
+                    .build_store(
+                        branch_slot,
+                        self.context
+                            .bool_type()
+                            .const_int(u64::from(selected_then), false),
+                    )
+                    .unwrap();
                 self.push_scope();
                 for statement in before {
                     if self.current_block_terminated() {
@@ -5881,6 +6017,11 @@ impl<'ctx> Codegen<'ctx> {
                         frame_locals.push((name.clone(), element_type, AsyncLocalStorage::None));
                     }
                 }
+            }
+        }
+        for site in &await_sites {
+            if let AsyncAwaitKind::IfBothBranches { branch_storage, .. } = &site.kind {
+                frame_locals.push((branch_storage.clone(), Type::Bool, AsyncLocalStorage::None));
             }
         }
         for group in &catch_await_groups {
@@ -9401,17 +9542,20 @@ enum AsyncAwaitKind {
         /// `None` for a plain top-level `if`.
         try_context: Option<AsyncTryContext>,
     },
-    /// An `if` whose *both* branches end in a suspending `await`. The two branches
-    /// are mutually exclusive, so they suspend into the same resume state and the
-    /// condition selects which one runs before the suspension; there is no
-    /// per-branch continuation to disambiguate on resume, only the shared join.
+    /// An `if` whose branches each contain one suspending `await`. Both suspend
+    /// into the same state; a frame discriminator restores the selected branch's
+    /// binding and statements before the shared join.
     IfBothBranches {
         cond: Expr,
         then_before: Vec<Stmt>,
+        then_after: Vec<Stmt>,
         then_dependency: Expr,
+        then_action: AsyncNestedAwaitAction,
         else_before: Vec<Stmt>,
+        else_after: Vec<Stmt>,
         else_dependency: Expr,
-        action: AsyncNestedAwaitAction,
+        else_action: AsyncNestedAwaitAction,
+        branch_storage: String,
         try_context: Option<AsyncTryContext>,
     },
     Expression {

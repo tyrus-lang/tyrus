@@ -6323,21 +6323,22 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
 
 #[test]
 fn lowers_await_in_both_branches_of_an_if() {
-    // Both branches end in a suspending await, so they are mutually exclusive and
-    // suspend into the same resume state; the condition selects which branch's
-    // prefix runs before the shared suspension, and both converge at the join.
+    // Both branches suspend into the same state. The frame discriminator restores
+    // the selected branch's distinct binding and following statements on resume.
     let source = r#"
-        async function step(shouldFail: boolean): Promise<void> {
-            return;
+        async function step(value: i32): Promise<i32> {
+            return value;
         }
 
         async function run(flag: boolean): Promise<void> {
             if (flag) {
                 console.log("then");
-                await step(true);
+                const left: i32 = await step(7);
+                console.log(left);
             } else {
                 console.log("else");
-                await step(false);
+                const right: i32 = await step(9);
+                console.log(right);
             }
             console.log("after");
         }
@@ -6352,10 +6353,13 @@ fn lowers_await_in_both_branches_of_an_if() {
     let output = std::env::temp_dir().join(format!("tyrus-async-if-both-{}", std::process::id()));
     compile(&program, "async_if_both", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The condition branches to the two prefixes, and both suspend (register a
-    // wake) before converging at the shared join.
+    // The condition branches to the two prefixes, both suspend, then the stored
+    // discriminator dispatches to the selected continuation before the join.
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
+    assert!(ir.contains("async.if.branch.selected"));
+    assert!(ir.contains("async.if.then.resume"));
+    assert!(ir.contains("async.if.else.resume"));
     assert!(ir.contains("async.if.after"));
     assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 2);
     let _ = std::fs::remove_file(output.with_extension("ll"));

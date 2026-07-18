@@ -9641,30 +9641,41 @@ fn async_loop_guard_before_await(statement: &Stmt) -> Option<Span> {
     first_await_in_expr(right)
 }
 
-/// Whether both branches of an `if` end in compatible trailing awaits. Bare awaits
-/// may both discard their payload; assignments may both target the same binding.
-/// The branches share one resume state because their post-resume action is equal.
+/// Whether both branches of an `if` contain one compatible direct await. Bare
+/// awaits may discard their payload, typed declarations may use branch-local
+/// names, and assignments must target the same binding. Statements before and
+/// after the await remain part of the selected branch's continuation.
 fn async_if_both_branches_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
     let Some(else_block) = else_block else {
         return false;
     };
-    let Some((then_last, then_prefix)) = then_block.split_last() else {
+    let Some(then_await) = async_single_direct_branch_await(then_block) else {
         return false;
     };
-    let Some((else_last, else_prefix)) = else_block.split_last() else {
+    let Some(else_await) = async_single_direct_branch_await(else_block) else {
         return false;
     };
-    if !then_prefix
-        .iter()
-        .chain(else_prefix)
-        .all(|statement| first_await_in_statement(statement).is_none())
-    {
-        return false;
-    }
-    match (then_last.kind(), else_last.kind()) {
+    match (then_await.kind(), else_await.kind()) {
         (StmtKind::Expr(then), StmtKind::Expr(other)) => {
             matches!(then.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
                 && matches!(other.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+        }
+        (
+            StmtKind::VarDecl {
+                ty: then_type,
+                value: Some(then_value),
+                ..
+            },
+            StmtKind::VarDecl {
+                ty: else_type,
+                value: Some(else_value),
+                ..
+            },
+        ) => {
+            !matches!(then_type, Type::Infer)
+                && then_type == else_type
+                && matches!(then_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
+                && matches!(else_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
         }
         (
             StmtKind::Assign {
@@ -9684,6 +9695,24 @@ fn async_if_both_branches_is_lowerable(then_block: &[Stmt], else_block: Option<&
         }
         _ => false,
     }
+}
+
+fn async_single_direct_branch_await(body: &[Stmt]) -> Option<&Stmt> {
+    let mut direct = None;
+    for statement in body {
+        let is_direct = matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
+            || matches!(statement.kind(), StmtKind::VarDecl { value: Some(value), .. } if matches!(value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
+            || matches!(statement.kind(), StmtKind::Assign { op: AssignOp::Assign, value, .. } if matches!(value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()));
+        if is_direct {
+            if direct.is_some() {
+                return None;
+            }
+            direct = Some(statement);
+        } else if first_await_in_statement(statement).is_some() {
+            return None;
+        }
+    }
+    direct
 }
 
 /// Whether a `try` body is exactly a single `if` whose branches suspend in the

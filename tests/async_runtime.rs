@@ -401,6 +401,91 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn await_in_both_if_branches_preserves_branch_local_continuations() {
+    let project = AsyncProject::new(
+        r#"async function value(input: i32): Promise<i32> {
+    return input;
+}
+
+async function select(flag: boolean): Promise<void> {
+    if (flag) {
+        const left: i32 = await value(7);
+        console.log("left", left);
+    } else {
+        const right: i32 = await value(9);
+        console.log("right", right);
+    }
+    console.log("after");
+}
+
+async function main(): Promise<void> {
+    await select(true);
+    await select(false);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "left 7\nafter\nright 9\nafter\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn discarded_awaits_in_both_if_branches_may_have_different_payload_types() {
+    let project = AsyncProject::new(
+        r#"async function select(flag: boolean): Promise<void> {
+    if (flag) {
+        await Promise.resolve<i32>(7);
+        console.log("number discarded");
+    } else {
+        await Promise.resolve<string>("unused");
+        console.log("string discarded");
+    }
+}
+
+async function main(): Promise<void> {
+    await select(true);
+    await select(false);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "number discarded\nstring discarded\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn short_circuit_loop_guards_skip_the_awaited_dependency() {
     let project = AsyncProject::new(
         r#"async function observed(value: i32): Promise<i32> {
