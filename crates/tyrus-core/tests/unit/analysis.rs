@@ -1139,7 +1139,7 @@ fn async_closure_capture_points_at_the_captured_reference() {
 
 #[test]
 fn owned_async_local_points_at_the_declaration_and_related_await() {
-    let source = "function message(): string { return \"static\"; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst value: string = message();\nawait load();\nconsole.log(value);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet value: string = \"before\";\nawait load();\nvalue += \"after\";\nconsole.log(value);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1159,7 +1159,7 @@ fn owned_async_local_points_at_the_declaration_and_related_await() {
 
 #[test]
 fn dynamic_array_async_local_explains_the_supported_literal_form() {
-    let source = "function labels(): string[] { return [\"dynamic\"]; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst values: string[] = labels();\nawait load();\nconsole.log(values[0]);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"dynamic\"];\nawait load();\nvalues.push(\"changed\");\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1479,15 +1479,28 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         nested_case_expression.diagnostics
     );
 
-    let unsupported_nested_clause = analyze(
+    let nested_clause = analyze(
         "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n",
     );
     assert!(
-        unsupported_nested_clause
+        !nested_clause
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
-        "awaits nested inside switch clauses still require general CFG lowering"
+        "diagnostics: {:#?}",
+        nested_clause.diagnostics
+    );
+
+    let nested_for_of = analyze(
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { const values: i32[] = [1, 2]; switch (flag) { case true: { for (const value of values) { await step(); if (value === 1) { continue; } console.log(value); } break; } default: { break; } } }\n",
+    );
+    assert!(
+        !nested_for_of
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        nested_for_of.diagnostics
     );
 }
 

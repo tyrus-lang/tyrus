@@ -106,13 +106,20 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
+                    let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
                         self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                    } else if nested_owned {
+                        self.emit_async_clone_value_into(alloca, val, &ty)?;
+                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        self.mark_owned_synchronous_value(name);
                     } else {
                         self.builder.build_store(alloca, val).unwrap();
                     }
-                    self.transfer_owned_native_result(name, val);
+                    if !nested_owned {
+                        self.transfer_owned_native_result(name, val);
+                    }
                     if matches!(value.kind(), ExprKind::ArrayLit(_))
                         && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
                     {
@@ -535,8 +542,9 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder.build_return(None).unwrap();
                             return Ok(());
                         }
-                        let val = if let Some(expected) = self.return_types.last().cloned() {
-                            self.emit_expr_as(e, &expected)?
+                        let expected = self.return_types.last().cloned();
+                        let val = if let Some(expected) = expected.as_ref() {
+                            self.emit_expr_as(e, expected)?
                         } else {
                             self.emit_expr(e)?
                         };
@@ -545,9 +553,27 @@ impl<'ctx> Codegen<'ctx> {
                             return Ok(());
                         }
                         self.emit_pending_validation_cleanups(None);
-                        self.transfer_owned_native_return(val);
-                        self.emit_owned_closure_cleanups(transferred_local)?;
-                        self.builder.build_return(Some(&val)).unwrap();
+                        if let Some(expected) = expected
+                            .as_ref()
+                            .filter(|expected| self.async_owned_value_supported(expected))
+                        {
+                            let slot = self
+                                .builder
+                                .build_alloca(self.llvm_type(expected), "owned.return")
+                                .unwrap();
+                            self.emit_async_clone_value_into(slot, val, expected)?;
+                            let owned = self
+                                .builder
+                                .build_load(self.llvm_type(expected), slot, "owned.return.value")
+                                .unwrap();
+                            self.emit_async_cleanup_source_expression(val, expected, e)?;
+                            self.emit_owned_closure_cleanups(None)?;
+                            self.builder.build_return(Some(&owned)).unwrap();
+                        } else {
+                            self.transfer_owned_native_return(val);
+                            self.emit_owned_closure_cleanups(transferred_local)?;
+                            self.builder.build_return(Some(&val)).unwrap();
+                        }
                     }
                     None => {
                         self.emit_pending_finally(fn_val, false, None)?;

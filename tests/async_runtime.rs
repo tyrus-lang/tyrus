@@ -237,6 +237,145 @@ async function selectGuardedCase(subject: boolean): Promise<void> {
     }
 }
 
+async function nestedIfInSwitch(selected: boolean, branch: boolean): Promise<void> {
+    switch (selected) {
+        case true: {
+            console.log("nested clause entered");
+            if (branch) {
+                const value: i32 = await Promise.resolve<i32>(7);
+                await Promise.resolve<void>();
+                console.log(value);
+            } else {
+                console.log("nested clause bypassed");
+            }
+            console.log("nested clause continued");
+            break;
+        }
+        default: {
+            console.log("nested clause default");
+        }
+    }
+}
+
+async function bothNestedBranchesInSwitch(branch: boolean): Promise<void> {
+    switch (true) {
+        case true: {
+            if (branch) {
+                await Promise.resolve<void>();
+            } else {
+                await Promise.resolve<void>();
+            }
+            console.log(branch ? "nested then resumed" : "nested else resumed");
+            break;
+        }
+    }
+}
+
+interface OwnedProfile {
+    name: string;
+    aliases: string[];
+}
+
+function returnedString(): string {
+    return "returned";
+}
+
+function returnedLabels(): string[] {
+    return ["owned", "labels"];
+}
+
+function returnedProfile(): OwnedProfile {
+    return { name: "profile", aliases: ["first", "second"] };
+}
+
+async function preserveFunctionReturns(): Promise<void> {
+    let label: string = returnedString();
+    let labels: string[] = returnedLabels();
+    const profile: OwnedProfile = returnedProfile();
+    await Promise.resolve<void>();
+    label = returnedString();
+    labels = returnedLabels();
+    console.log(label);
+    console.log(labels[1]);
+    console.log(profile.aliases[0]);
+}
+
+async function nestedWhileInSwitch(): Promise<void> {
+    let index: i32 = 0;
+    switch (true) {
+        case true: {
+            while (index < 4) {
+                await Promise.resolve<void>();
+                index = index + 1;
+                if (index === 2) {
+                    continue;
+                }
+                console.log(index);
+                if (index === 3) {
+                    break;
+                }
+            }
+            console.log("nested while continued");
+            break;
+        }
+    }
+}
+
+async function nestedDoWhileInSwitch(): Promise<void> {
+    let index: i32 = 0;
+    switch (true) {
+        case true: {
+            do {
+                await Promise.resolve<void>();
+                index = index + 1;
+                if (index < 2) {
+                    continue;
+                }
+                console.log(index);
+            } while (index < 2);
+            console.log("nested do continued");
+            break;
+        }
+    }
+}
+
+async function nestedForInSwitch(): Promise<void> {
+    switch (true) {
+        case true: {
+            for (let index: i32 = 0; index < 4; index = index + 1) {
+                await Promise.resolve<void>();
+                if (index < 2) {
+                    continue;
+                }
+                console.log(index);
+                break;
+            }
+            console.log("nested for continued");
+            break;
+        }
+    }
+}
+
+async function nestedForOfInSwitch(): Promise<void> {
+    const values: i32[] = [1, 2, 3, 4];
+    switch (true) {
+        case true: {
+            for (const value of values) {
+                await Promise.resolve<void>();
+                if (value === 1) {
+                    continue;
+                }
+                console.log(value);
+                if (value === 3) {
+                    break;
+                }
+            }
+            console.log("nested for-of continued");
+            break;
+        }
+    }
+}
+
 async function nestedSwitches(): Promise<void> {
     if (true) {
         switch ("if") {
@@ -327,6 +466,16 @@ async function main(): Promise<void> {
     await selectOwnedExpressionCase("OWNED");
     await selectGuardedCase(false);
     await selectGuardedCase(true);
+    await nestedIfInSwitch(true, true);
+    await nestedIfInSwitch(true, false);
+    await nestedIfInSwitch(false, true);
+    await bothNestedBranchesInSwitch(true);
+    await bothNestedBranchesInSwitch(false);
+    await preserveFunctionReturns();
+    await nestedWhileInSwitch();
+    await nestedDoWhileInSwitch();
+    await nestedForInSwitch();
+    await nestedForOfInSwitch();
     await nestedSwitches();
     try {
         await rejectSelectedCase();
@@ -357,7 +506,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nsync selected\nfirst\nsecond\nsecond selected\nfirst\nsecond\ncase default\nexpression selected\nexpression five\nexpression default\nsingle multi-await selected\nsingle multi-await default\nowned expression selected\nand bypass selected\nor bypass selected\nnested if\nwhile done\ndo done\n7\nnested loops\nnested switch rejected\nnested finally\nswitch rejected\nsubject rejected\n"
+        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nsync selected\nfirst\nsecond\nsecond selected\nfirst\nsecond\ncase default\nexpression selected\nexpression five\nexpression default\nsingle multi-await selected\nsingle multi-await default\nowned expression selected\nand bypass selected\nor bypass selected\nnested clause entered\n7\nnested clause continued\nnested clause entered\nnested clause bypassed\nnested clause continued\nnested clause default\nnested then resumed\nnested else resumed\nreturned\nlabels\nfirst\n1\n3\nnested while continued\n2\nnested do continued\n2\nnested for continued\n2\n3\nnested for-of continued\nnested if\nwhile done\ndo done\n7\nnested loops\nnested switch rejected\nnested finally\nswitch rejected\nsubject rejected\n"
     );
     assert!(output.stderr.is_empty());
 }

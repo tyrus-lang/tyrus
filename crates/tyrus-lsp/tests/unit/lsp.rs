@@ -868,33 +868,17 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 }
 
 #[test]
-fn unsupported_nested_switch_clause_await_is_published_with_precise_range_and_related_function() {
-    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n";
+fn nested_switch_for_of_await_is_accepted_by_lsp_analysis() {
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { const values: i32[] = [1]; switch (flag) { case true: { for (const value of values) { await step(); console.log(value); } break; } default: { break; } } }\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-await-position-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let uri = Url::parse("file:///test.tyr").unwrap();
-    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let await_start = source.find("await step()").unwrap();
-    let annotation_start = source.rfind("Promise<void>").unwrap();
-    assert_eq!(
-        lsp.range,
-        byte_range_to_lsp(source, await_start..await_start + "await".len())
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
     );
-    let related = lsp.related_information.unwrap();
-    assert_eq!(related.len(), 1);
-    assert_eq!(related[0].location.uri, uri);
-    assert_eq!(
-        related[0].location.range,
-        byte_range_to_lsp(
-            source,
-            annotation_start..annotation_start + "Promise<void>".len()
-        )
-    );
-    assert!(related[0].message.contains("resumable state machine"));
 }
 
 #[test]
@@ -1065,7 +1049,7 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
 
 #[test]
 fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
-    let source = "function message(): string { return \"static\"; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nconst value: string = message();\nawait load();\nconsole.log(value);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet value: string = \"before\";\nawait load();\nvalue += \"after\";\nconsole.log(value);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

@@ -1125,7 +1125,7 @@ fn accepts_mutable_owned_async_string_locals() {
 }
 
 #[test]
-fn rejects_mutable_async_string_assignment_without_proven_ownership() {
+fn accepts_mutable_async_string_assignment_from_owned_function_return() {
     let source = r#"
         function message(): string { return "static"; }
         async function load(): Promise<void> {}
@@ -1136,7 +1136,7 @@ fn rejects_mutable_async_string_assignment_without_proven_ownership() {
             console.log(value);
         }
     "#;
-    assert_error(source, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
@@ -1153,7 +1153,7 @@ fn accepts_owned_const_string_async_locals() {
 }
 
 #[test]
-fn rejects_const_string_async_locals_without_proven_owned_storage() {
+fn accepts_const_string_async_locals_from_owned_function_return() {
     let source = r#"
         function message(): string { return "static"; }
         async function load(): Promise<void> {}
@@ -1163,7 +1163,7 @@ fn rejects_const_string_async_locals_without_proven_owned_storage() {
             console.log(value);
         }
     "#;
-    assert_error(source, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
@@ -1213,7 +1213,7 @@ fn accepts_mutable_owned_copy_array_async_locals() {
 }
 
 #[test]
-fn rejects_mutable_copy_array_assignment_without_proven_ownership() {
+fn accepts_mutable_copy_array_assignment_from_owned_function_return() {
     let source = r#"
         function values(): i32[] { return [20, 22]; }
         async function load(): Promise<void> {}
@@ -1224,7 +1224,7 @@ fn rejects_mutable_copy_array_assignment_without_proven_ownership() {
             console.log(current[0]);
         }
     "#;
-    assert_error(source, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]
@@ -1244,7 +1244,7 @@ fn accepts_mutable_string_array_async_locals_with_tracked_ownership() {
 }
 
 #[test]
-fn rejects_mutable_string_array_assignment_without_element_ownership() {
+fn accepts_mutable_string_array_assignment_from_owned_function_return() {
     let source = r#"
         function labels(): string[] { return ["dynamic"]; }
         async function load(): Promise<void> {}
@@ -1255,7 +1255,7 @@ fn rejects_mutable_string_array_assignment_without_element_ownership() {
             console.log(current[0]);
         }
     "#;
-    assert_error(source, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]

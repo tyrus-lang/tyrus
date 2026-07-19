@@ -112,7 +112,7 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     assert!(ir.contains("crypto.argon2.hash.options.memoryCost"));
     assert!(ir.contains("crypto.argon2.hash.options.secret"));
     assert!(ir.contains("crypto.argon2.verify.options.secret"));
-    assert!(ir.contains("native.cleanup.data"));
+    assert!(ir.contains("async.payload.drop.copy.array.data"));
     assert!(ir.contains("call void @free"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -210,7 +210,7 @@ fn releases_top_level_crypto_results_before_synthetic_main_returns() {
     let output = std::env::temp_dir().join(format!("tyrus-crypto-global-{}", std::process::id()));
     compile(&program, "crypto_global", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("native.cleanup.data"));
+    assert!(ir.contains("async.payload.drop.copy.array.data"));
     assert!(ir.contains("call void @free"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1912,9 +1912,8 @@ fn tracks_and_releases_mutable_string_locals_across_awaits_and_reassignments() {
 }
 
 #[test]
-fn rejects_mutable_async_string_reassignment_without_proven_ownership() {
-    let error = compile_error(
-        r#"
+fn accepts_mutable_async_string_reassignment_from_owned_function_return() {
+    let source = r#"
             function message(): string { return "static"; }
             async function load(): Promise<void> {}
             async function main(): Promise<void> {
@@ -1923,15 +1922,29 @@ fn rejects_mutable_async_string_reassignment_without_proven_ownership() {
                 value = message();
                 console.log(value);
             }
-        "#,
-    );
-    assert!(error.contains("requires a value with known ownership"));
+        "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-owned-string-assignment-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_owned_string_assignment",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("owned.return"));
+    assert!(ir.contains("release.reassigned.async.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
 #[test]
-fn rejects_const_string_locals_without_proven_owned_storage() {
-    let error = compile_error(
-        r#"
+fn accepts_const_string_local_from_owned_function_return() {
+    let source = r#"
             function message(): string { return "static"; }
             async function load(): Promise<void> {}
             async function main(): Promise<void> {
@@ -1939,9 +1952,24 @@ fn rejects_const_string_locals_without_proven_owned_storage() {
                 await load();
                 console.log(value);
             }
-        "#,
-    );
-    assert!(error.contains("async frame storage for non-Copy local `value`"));
+        "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-owned-string-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_owned_string_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("owned.return"));
+    assert!(ir.contains("release.local.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
 #[test]

@@ -2261,10 +2261,20 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
                 }
 
-                Ok(call
+                let result = call
                     .try_as_basic_value()
                     .basic()
-                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
+                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into());
+                if is_user_defined && !async_callee {
+                    if let Some(ty) = self
+                        .expr_type_hint(expr)
+                        .map(|ty| self.resolve_type(&ty))
+                        .filter(|ty| self.async_owned_value_supported(ty))
+                    {
+                        self.record_owned_native_result(result, ty);
+                    }
+                }
+                Ok(result)
             }
 
             Expr {
@@ -5064,6 +5074,8 @@ impl<'ctx> Codegen<'ctx> {
         else {
             return Err("error: left operand of `??` must be optional".to_string());
         };
+        let inner = self.resolve_type(&inner);
+        let owned_result = !inner.is_copy() && self.async_owned_value_supported(&inner);
         let left_pointer = self.emit_expr(left)?.into_pointer_value();
         let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
         let function = self
@@ -5083,15 +5095,40 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(fallback);
-        let fallback_value = self.emit_expr_as(right, &inner)?;
+        let fallback_source = self.emit_expr_as(right, &inner)?;
+        let fallback_value = if owned_result {
+            let slot = self
+                .builder
+                .build_alloca(self.llvm_type(&inner), "coalesce.fallback.owned")
+                .unwrap();
+            self.emit_async_clone_value_into(slot, fallback_source, &inner)?;
+            self.emit_async_cleanup_source_expression(fallback_source, &inner, right)?;
+            self.builder
+                .build_load(self.llvm_type(&inner), slot, "coalesce.fallback.value")
+                .unwrap()
+        } else {
+            fallback_source
+        };
         self.builder.build_unconditional_branch(merge).unwrap();
         let fallback_block = self.builder.get_insert_block().unwrap();
 
         self.builder.position_at_end(present);
-        let present_value = self
+        let present_source = self
             .builder
             .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
             .unwrap();
+        let present_value = if owned_result {
+            let slot = self
+                .builder
+                .build_alloca(self.llvm_type(&inner), "coalesce.present.owned")
+                .unwrap();
+            self.emit_async_clone_value_into(slot, present_source, &inner)?;
+            self.builder
+                .build_load(self.llvm_type(&inner), slot, "coalesce.present.value")
+                .unwrap()
+        } else {
+            present_source
+        };
         self.builder.build_unconditional_branch(merge).unwrap();
         let present_block = self.builder.get_insert_block().unwrap();
 
@@ -5104,7 +5141,11 @@ impl<'ctx> Codegen<'ctx> {
             (&fallback_value, fallback_block),
             (&present_value, present_block),
         ]);
-        Ok(phi.as_basic_value())
+        let value = phi.as_basic_value();
+        if owned_result {
+            self.record_owned_native_result(value, inner);
+        }
+        Ok(value)
     }
 
     pub(super) fn emit_comparison(

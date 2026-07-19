@@ -1609,6 +1609,15 @@ impl TypeChecker {
     }
 
     fn async_owned_string_initializer(&self, expression: &Expr) -> bool {
+        if let ExprKind::FnCall { callee, .. } = expression.kind() {
+            return self.lookup(callee).is_some_and(|symbol| {
+                matches!(
+                    &symbol.ty,
+                    ValueType::Known(Type::Function { ret, .. })
+                        if matches!(ret.as_ref(), Type::Str)
+                )
+            });
+        }
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
         };
@@ -1661,6 +1670,13 @@ impl TypeChecker {
             return false;
         }
         match (ty, expression.kind()) {
+            (_, ExprKind::FnCall { callee, .. }) => self
+                .lookup(callee)
+                .and_then(|symbol| match &symbol.ty {
+                    ValueType::Known(Type::Function { ret, .. }) => Some(ret.as_ref().clone()),
+                    _ => None,
+                })
+                .is_some_and(|ret| self.async_owned_value_supported(&ret)),
             (Type::Array(element), ExprKind::ArrayLit(values)) if !element.is_copy() => values
                 .iter()
                 .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
@@ -1672,6 +1688,13 @@ impl TypeChecker {
 
     fn async_owned_copy_array_initializer(&self, expression: &Expr) -> bool {
         match expression.kind() {
+            ExprKind::FnCall { callee, .. } => self.lookup(callee).is_some_and(|symbol| {
+                matches!(
+                    &symbol.ty,
+                    ValueType::Known(Type::Function { ret, .. })
+                        if matches!(ret.as_ref(), Type::Array(element) if element.is_copy())
+                )
+            }),
             ExprKind::ArrayLit(values) => values
                 .iter()
                 .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
@@ -1682,6 +1705,13 @@ impl TypeChecker {
 
     fn async_owned_string_array_initializer(&self, expression: &Expr) -> bool {
         match expression.kind() {
+            ExprKind::FnCall { callee, .. } => self.lookup(callee).is_some_and(|symbol| {
+                matches!(
+                    &symbol.ty,
+                    ValueType::Known(Type::Function { ret, .. })
+                        if matches!(ret.as_ref(), Type::Array(element) if matches!(element.as_ref(), Type::Str))
+                )
+            }),
             ExprKind::ArrayLit(values) => values
                 .iter()
                 .all(|value| matches!(value.kind(), ExprKind::StrLit(_))),
@@ -9656,13 +9686,171 @@ fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     let mut has_direct_await = subject_await || case_await;
     for body in bodies {
         if first_await_in_block(body).is_some() {
-            if !async_direct_void_await_block_is_lowerable(body) {
+            if !async_direct_void_await_block_is_lowerable(body)
+                && !async_nested_if_in_switch_clause_is_lowerable(body)
+                && !async_nested_while_in_switch_clause_is_lowerable(body)
+                && !async_nested_do_while_in_switch_clause_is_lowerable(body)
+                && !async_nested_for_in_switch_clause_is_lowerable(body)
+                && !async_nested_for_of_in_switch_clause_is_lowerable(body)
+            {
                 return false;
             }
             has_direct_await = true;
         }
     }
     has_direct_await
+}
+
+fn async_nested_for_of_in_switch_clause_is_lowerable(body: &[Stmt]) -> bool {
+    let mut nested_loop = false;
+    for statement in body {
+        if let StmtKind::ForOf {
+            iterable,
+            body: loop_body,
+            ..
+        } = statement.kind()
+        {
+            if first_await_in_block(loop_body).is_some() {
+                if nested_loop
+                    || !matches!(iterable.kind(), ExprKind::Ident(_))
+                    || first_await_in_expr(iterable).is_some()
+                    || !async_direct_void_await_block_is_lowerable(loop_body)
+                {
+                    return false;
+                }
+                nested_loop = true;
+            }
+        } else if first_await_in_statement(statement).is_some() {
+            return false;
+        }
+    }
+    nested_loop
+}
+
+fn async_nested_for_in_switch_clause_is_lowerable(body: &[Stmt]) -> bool {
+    let mut nested_loop = false;
+    for statement in body {
+        if let StmtKind::For {
+            init,
+            cond,
+            update,
+            body: loop_body,
+        } = statement.kind()
+        {
+            if first_await_in_block(loop_body).is_some() {
+                if nested_loop
+                    || first_await_in_statement(init).is_some()
+                    || first_await_in_expr(cond).is_some()
+                    || first_await_in_statement(update).is_some()
+                    || !async_direct_void_await_block_is_lowerable(loop_body)
+                {
+                    return false;
+                }
+                nested_loop = true;
+            }
+        } else if first_await_in_statement(statement).is_some() {
+            return false;
+        }
+    }
+    nested_loop
+}
+
+fn async_nested_do_while_in_switch_clause_is_lowerable(body: &[Stmt]) -> bool {
+    let mut nested_loop = false;
+    for statement in body {
+        if let StmtKind::DoWhile {
+            body: loop_body,
+            cond,
+        } = statement.kind()
+        {
+            if first_await_in_block(loop_body).is_some() {
+                if nested_loop
+                    || first_await_in_expr(cond).is_some()
+                    || !async_direct_void_await_block_is_lowerable(loop_body)
+                {
+                    return false;
+                }
+                nested_loop = true;
+            }
+        } else if first_await_in_statement(statement).is_some() {
+            return false;
+        }
+    }
+    nested_loop
+}
+
+fn async_nested_while_in_switch_clause_is_lowerable(body: &[Stmt]) -> bool {
+    let mut nested_loop = false;
+    for statement in body {
+        if let StmtKind::While {
+            cond,
+            body: loop_body,
+        } = statement.kind()
+        {
+            if first_await_in_block(loop_body).is_some() {
+                if nested_loop
+                    || first_await_in_expr(cond).is_some()
+                    || !async_direct_void_await_block_is_lowerable(loop_body)
+                {
+                    return false;
+                }
+                nested_loop = true;
+            }
+        } else if first_await_in_statement(statement).is_some() {
+            return false;
+        }
+    }
+    nested_loop
+}
+
+fn async_nested_if_in_switch_clause_is_lowerable(body: &[Stmt]) -> bool {
+    let mut nested_if = None;
+    for statement in body {
+        if let StmtKind::Expr(Expr {
+            kind:
+                ExprKind::If {
+                    then_block,
+                    else_block,
+                    ..
+                },
+            ..
+        }) = statement.kind()
+        {
+            if first_await_in_statement(statement).is_some() {
+                if nested_if.is_some() {
+                    return false;
+                }
+                nested_if = Some((then_block.as_slice(), else_block.as_deref()));
+            }
+        } else if first_await_in_statement(statement).is_some() {
+            return false;
+        }
+    }
+    nested_if.is_some_and(|(then_block, else_block)| {
+        async_if_branch_await_is_lowerable(then_block, else_block)
+            || async_switch_clause_both_branches_are_direct_void_awaits(
+                then_block,
+                else_block.unwrap_or_default(),
+            )
+    })
+}
+
+fn async_switch_clause_both_branches_are_direct_void_awaits(
+    then_block: &[Stmt],
+    else_block: &[Stmt],
+) -> bool {
+    [then_block, else_block].into_iter().all(|branch| {
+        matches!(
+            branch,
+            [Stmt {
+                kind: StmtKind::Expr(Expr {
+                    kind: ExprKind::Await(dependency),
+                    ..
+                }),
+                ..
+            }] if first_await_in_expr(dependency).is_none()
+        )
+    })
 }
 
 fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
