@@ -68,9 +68,14 @@ impl Drop for AsyncProject {
 #[test]
 fn switch_cases_suspend_resume_fall_through_and_bypass_unselected_awaits() {
     let project = AsyncProject::new(
-        r#"async function choose(mode: string): Promise<void> {
+        r#"async function selectedMode(mode: string): Promise<string> {
+    console.log("subject");
+    return mode;
+}
+
+async function choose(mode: string): Promise<void> {
     let trace: i32 = 0;
-    switch (mode) {
+    switch (await selectedMode(mode)) {
         case "stop": {
             trace = 7;
             break;
@@ -110,6 +115,28 @@ async function rejectSelectedCase(): Promise<void> {
     }
 }
 
+async function rejectSubject(): Promise<void> {
+    switch (await Promise.reject<string>({ message: "subject rejected" })) {
+        default: {
+            break;
+        }
+    }
+}
+
+async function subjectOnly(): Promise<void> {
+    let trace: i32 = 0;
+    switch (await Promise.resolve<i32>(2)) {
+        case 2: {
+            trace = 22;
+            break;
+        }
+        default: {
+            trace = -1;
+        }
+    }
+    console.log(trace);
+}
+
 async function ownSelectedPayload(): Promise<void> {
     switch ("owned") {
         case "owned": {
@@ -129,9 +156,15 @@ async function main(): Promise<void> {
     await choose("await");
     await choose("tail");
     await choose("missing");
+    await subjectOnly();
     await ownSelectedPayload();
     try {
         await rejectSelectedCase();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    try {
+        await rejectSubject();
     } catch (error: Error) {
         console.log(error.message);
     }
@@ -154,7 +187,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "7\n123\n3\n4123\nowned switch payload\nswitch rejected\n"
+        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nswitch rejected\nsubject rejected\n"
     );
     assert!(output.stderr.is_empty());
 }

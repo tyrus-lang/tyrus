@@ -1444,7 +1444,7 @@ fn await_inside_an_if_within_a_try_body_lowers() {
 #[test]
 fn multiple_direct_awaits_inside_switch_lower_but_nested_awaits_remain_explicit() {
     let supported = analyze(
-        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n",
+        "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (await select(flag)) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n",
     );
     assert!(
         !supported

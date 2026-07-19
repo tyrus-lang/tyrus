@@ -9585,9 +9585,9 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
     }
 }
 
-/// Switch continuations support any number of direct suspensions in their
-/// clauses. The subject and case expressions stay synchronous so dispatch is
-/// evaluated exactly once before the resumable clause graph is entered.
+/// Switch continuations support a direct awaited subject and any number of
+/// direct suspensions in their clauses. Case expressions stay synchronous so
+/// their ordered comparison chain remains part of one dispatch.
 fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     let StmtKind::Switch {
         expr,
@@ -9598,7 +9598,11 @@ fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     else {
         return false;
     };
-    if first_await_in_expr(expr).is_some()
+    let subject_await = matches!(
+        expr.kind(),
+        ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()
+    );
+    if (!subject_await && first_await_in_expr(expr).is_some())
         || cases
             .iter()
             .any(|case| first_await_in_expr(&case.value).is_some())
@@ -9609,7 +9613,7 @@ fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
         .iter()
         .map(|case| case.body.as_slice())
         .chain(default.as_deref());
-    let mut has_direct_await = false;
+    let mut has_direct_await = subject_await;
     for body in bodies {
         if first_await_in_block(body).is_some() {
             if !async_direct_void_await_block_is_lowerable(body) {

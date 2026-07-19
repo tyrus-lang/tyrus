@@ -869,9 +869,9 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 
 #[test]
 fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    // Direct switch suspensions lower now, but a suspension nested in another
-    // control-flow statement still requires the general continuation representation.
-    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n";
+    // The switch subject and body may suspend, but case expressions still need
+    // ordered expression-continuation lowering.
+    let source = "async function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case await select(flag): { break; } default: { break; } } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -880,7 +880,7 @@ fn unsupported_await_position_is_published_with_precise_range_and_related_functi
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let await_start = source.find("await step()").unwrap();
+    let await_start = source.find("await select(flag)").unwrap();
     let annotation_start = source.rfind("Promise<void>").unwrap();
     assert_eq!(
         lsp.range,
@@ -901,7 +901,7 @@ fn unsupported_await_position_is_published_with_precise_range_and_related_functi
 
 #[test]
 fn a_direct_await_inside_switch_is_accepted_by_lsp_analysis() {
-    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n";
+    let source = "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (await select(flag)) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
