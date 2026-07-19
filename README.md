@@ -2336,6 +2336,27 @@ const truncated = parseFloat("2.9") as i32?;    // 2
 const unbounded = parseFloat("1e30") as i32?;   // empty
 ```
 
+### Command-line arguments
+
+`process.argv` is the process arguments as a `string[]`. A tyrus program *is* the executable, so index `0` is the program's own path and the user's arguments start at index `1` — the C and Rust convention.
+
+```typescript
+const main = (): void => {
+    const args: string[] = process.argv.slice(1);
+    const target: string = args.at(0) ?? "world";
+    console.log(`hello ${target}`);
+};
+```
+
+```bash
+$ tyrus run -- tyrus
+hello tyrus
+```
+
+Arguments after `--` are passed to the compiled program instead of to `tyrus` itself, matching `cargo run`. Reading an argument that may not be there stays explicit: `at()` returns `string?`, so the absent case has to be handled with `??`, `?.` or narrowing.
+
+> **Divergence from Node.js.** In Node, `argv[0]` is the interpreter and `argv[1]` is the script, so ported code says `slice(2)`. A compiled tyrus binary has no interpreter, so the equivalent is `slice(1)`.
+
 ### Process exit and uncaught errors
 
 `process.exit(code)` ends the program immediately with an explicit exit code (an `i32`); its type is `never`, so statements after it are unreachable. A program that returns normally exits with `0`. An uncaught `throw` prints `uncaught exception: …` to stderr and exits with a non-zero code, so failures never pass silently.
@@ -2369,6 +2390,22 @@ const testDouble = (): void => {
     assertEqual((255).toString(), "255");
 };
 ```
+
+`assertThrows(fn)` asserts the error path: it calls `fn` and fails the test if the call returns without throwing. `assertThrows(fn, expectedMessage)` additionally compares the thrown `string`.
+
+```typescript
+const alwaysRejects = (): void throws string => {
+    throw "insufficient funds";
+};
+
+@test
+const testThrows = (): void => {
+    assertThrows(alwaysRejects);
+    assertThrows(alwaysRejects, "insufficient funds");
+};
+```
+
+`fn` must declare what it throws and take no arguments. A function without a `throws` clause is rejected at compile time (`E0277`): there would be no type to catch, and the assertion would pass for a function that can never throw. A message can only be compared when the value thrown is a `string`, since no other type has a defined textual form. Internally the assertion lowers to an ordinary `try`/`catch`, so it uses the same error path as the rest of the language rather than a second mechanism.
 
 ```
 $ tyrus test
@@ -2446,6 +2483,19 @@ console.log(transform(10)); // 32
 ```
 
 The compiler analyzes referenced names, allocates a typed native environment, emits an environment-aware LLVM function, and passes the environment through indirect calls. Synchronous functional-array callbacks may capture lexical values without transferring ownership of the captured resource. Capture ownership for escaping non-Copy closures and escaping-borrow lifetime validation remain prerequisites for unrestricted closures.
+
+A function returned by a call can be called directly, without a binding in between:
+
+```typescript
+const makeAdder = (base: i32): (i32) => i32 => {
+    return (value: i32): i32 => base + value;
+};
+
+console.log(makeAdder(5)(3)); // 8
+console.log(makeUserFactory()().id);
+```
+
+The callee is then an expression rather than a name, so it carries no signature to look up: its type is the whole contract, and calling something that is not a function value is `E0618` with the range on the callee. A known limitation: a closure that captures a binding from two levels out (`a` in `(a) => (b) => (c) => a + b + c`) is not yet supported by closure conversion and fails to compile.
 
 ### Generics
 

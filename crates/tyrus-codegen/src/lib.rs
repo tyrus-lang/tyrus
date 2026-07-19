@@ -35,6 +35,7 @@ mod helpers;
 mod http;
 mod maps;
 mod methods;
+mod process;
 mod statements;
 use statements::ThrownValue;
 mod strings;
@@ -70,6 +71,12 @@ pub struct Codegen<'ctx> {
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    /// Types each function declares with `throws`. Only `assertThrows` needs
+    /// it, to know which type its generated `catch` must bind.
+    fn_throws: HashMap<String, Vec<Type>>,
+    /// Counter making each `assertThrows` call site's generated bindings
+    /// unique within a function.
+    next_assert_throws_id: usize,
     async_functions: HashSet<String>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     generic_fns: HashMap<String, GenericFunctionDefinition>,

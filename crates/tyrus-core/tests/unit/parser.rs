@@ -1576,3 +1576,61 @@ fn rejects_duplicate_switch_defaults() {
     .unwrap_err();
     assert!(error.message.contains("Only one default clause"));
 }
+
+#[test]
+fn parses_a_call_on_the_result_of_a_call() {
+    // `FnCall` keeps a name callee for builtin dispatch, so a call whose
+    // callee is an expression is a distinct node.
+    let program = parse("const main = (): void => { makeAdder(5)(3); };");
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::Expr(expr) = body[0].kind() else {
+        panic!("expected an expression statement");
+    };
+    let ExprKind::CallValue { callee, args, .. } = expr.kind() else {
+        panic!("expected a call on a value, got {:?}", expr.kind());
+    };
+    assert_eq!(args.len(), 1);
+    assert!(matches!(
+        callee.kind(),
+        ExprKind::FnCall { callee, .. } if callee == "makeAdder"
+    ));
+}
+
+#[test]
+fn parses_a_braceless_switch_clause_with_several_statements() {
+    // Regression: a braceless clause parsed exactly one statement, so the
+    // `break` after an assignment was left stranded and the switch failed with
+    // "Expected RBrace, found Break". `tyrus fmt` emits this very form, so the
+    // formatter turned a compiling program into one that no longer parsed.
+    let program = parse(
+        "const main = (): void => {\n\
+             let n: i32 = 0;\n\
+             switch (n) {\n\
+                 case 0:\n\
+                     n = 1;\n\
+                     break;\n\
+                 case 1:\n\
+                 case 2:\n\
+                     n = 2;\n\
+                     break;\n\
+                 default:\n\
+                     n = 3;\n\
+             }\n\
+         };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::Switch { cases, default, .. } = body[1].kind() else {
+        panic!("expected a switch statement");
+    };
+    assert_eq!(cases.len(), 3);
+    // Assignment plus `break`, not just the assignment.
+    assert_eq!(cases[0].body.len(), 2);
+    // An empty clause falls through to the next one.
+    assert!(cases[1].body.is_empty());
+    assert_eq!(cases[2].body.len(), 2);
+    assert_eq!(default.as_ref().map(|body| body.len()), Some(1));
+}

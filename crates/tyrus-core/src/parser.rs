@@ -2625,6 +2625,19 @@ impl Parser {
                     }
                     .spanned(self.finish_span(__start));
                 }
+                // expr(args)  — calling the result of an expression, as in
+                // `makeAdder(5)(3)`. A call on a bare name never reaches here:
+                // `parse_primary` already produced a `FnCall` for it.
+                Some(Token::LParen) => {
+                    self.advance();
+                    let args = self.parse_args()?;
+                    expr = ExprKind::CallValue {
+                        callee: Box::new(expr),
+                        type_args: Vec::new(),
+                        args,
+                    }
+                    .spanned(self.finish_span(__start));
+                }
                 // expr!  (unwrap nullable)
                 Some(Token::Bang) => {
                     self.advance();
@@ -3476,6 +3489,28 @@ impl Parser {
         Ok(params)
     }
 
+    /// The statements of one `case`/`default` clause.
+    ///
+    /// A braced body is an ordinary block. A braceless body runs until the next
+    /// `case`, `default` or the closing `}` — the ECMAScript rule — so
+    /// `case 0: total += 1; break;` is a clause with two statements. Parsing
+    /// only one left the following `break` stranded, which made valid switches
+    /// fail and let `tyrus fmt` rewrite a braced clause into a form that no
+    /// longer parsed.
+    fn parse_switch_clause_body(&mut self) -> Result<Vec<Stmt>, String> {
+        if matches!(self.peek(), Some(Token::LBrace)) {
+            return self.parse_block();
+        }
+        let mut body = Vec::new();
+        while !matches!(
+            self.peek(),
+            Some(Token::Case) | Some(Token::Default) | Some(Token::RBrace) | None
+        ) {
+            body.push(self.parse_stmt()?);
+        }
+        Ok(body)
+    }
+
     fn parse_switch_stmt(&mut self) -> Result<Stmt, String> {
         let __stmt_start = self.start_span();
         self.advance();
@@ -3494,11 +3529,7 @@ impl Parser {
                     self.advance();
                     let value = self.parse_expr()?;
                     self.expect(&Token::Colon)?;
-                    let body = if matches!(self.peek(), Some(Token::LBrace)) {
-                        self.parse_block()?
-                    } else {
-                        vec![self.parse_stmt()?]
-                    };
+                    let body = self.parse_switch_clause_body()?;
                     cases.push(SwitchCase { value, body });
                 }
                 Some(Token::Default) => {
@@ -3507,11 +3538,7 @@ impl Parser {
                     }
                     self.advance();
                     self.expect(&Token::Colon)?;
-                    let body = if matches!(self.peek(), Some(Token::LBrace)) {
-                        self.parse_block()?
-                    } else {
-                        vec![self.parse_stmt()?]
-                    };
+                    let body = self.parse_switch_clause_body()?;
                     default = Some(body);
                     default_index = Some(cases.len());
                 }

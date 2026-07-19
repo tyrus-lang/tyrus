@@ -46,6 +46,18 @@ console.log(`[${environment}] listening on ${port}`);
 
 Member access y destructuring se tipan desde la declaración del `.env`. El acceso indexado como `process.env["PORT"]` se rechaza para que el compilador conserve garantías estáticas.
 
+## Argumentos de Línea de Comandos
+
+`process.argv` son los argumentos del proceso como un `string[]`. Un programa tyrus es el propio ejecutable, así que el índice `0` es la ruta del propio programa y los argumentos del usuario empiezan en el índice `1`.
+
+<!-- @include: ../../.fragments/docs/environment/argv.md -->
+
+Ejecútalo con `tyrus run -- tyrus`; los argumentos después de `--` van al programa, no al compilador. Leer un argumento que puede no existir sigue siendo explícito, porque `at()` devuelve `string?`.
+
+::: warning El índice 0 es el programa, no un intérprete
+Un binario compilado no tiene un intérprete delante, así que el primer argumento del usuario está en el índice `1`. El código portado desde un runtime donde el índice `0` es el intérprete y el índice `1` es el script necesita `slice(1)` aquí, no `slice(2)`.
+:::
+
 ## Diagnósticos
 
 Diagnósticos comunes incluyen `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use` y `env-file-missing`.

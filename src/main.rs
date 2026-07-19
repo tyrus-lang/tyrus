@@ -24,8 +24,9 @@ Usage:
                            Compile the project in the current directory
    tyrus check               Type-check and borrow-check the project without generating code
    tyrus test [--release]    Run every `@test` function and report pass/fail
-   tyrus run [--release] [--rotate-seal-key]
+   tyrus run [--release] [--rotate-seal-key] [-- <args>...]
                            Compile and run the project
+                           arguments after `--` are passed to the program
    tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
                            --init adds any missing options to tyrus-fmt.json (keeps existing)
@@ -70,7 +71,7 @@ fn main() {
         Some("test") => {
             let dir = env::current_dir().unwrap();
             let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"), false, true);
-            cmd_run(&binary);
+            cmd_run(&binary, &[]);
         }
         Some("info") => {
             let dir = env::current_dir().unwrap();
@@ -82,13 +83,20 @@ fn main() {
         }
         Some("run") => {
             let dir = env::current_dir().unwrap();
+            // Everything after `--` belongs to the program, not to `tyrus`, so
+            // the compiler's own flags are only read before that separator.
+            let separator = args.iter().position(|arg| arg == "--");
+            let tyrus_args = &args[..separator.unwrap_or(args.len())];
+            let forwarded = separator
+                .map(|index| args[index + 1..].to_vec())
+                .unwrap_or_default();
             let binary = cmd_build(
                 &dir,
-                args.iter().any(|arg| arg == "--release"),
-                args.iter().any(|arg| arg == "--rotate-seal-key"),
+                tyrus_args.iter().any(|arg| arg == "--release"),
+                tyrus_args.iter().any(|arg| arg == "--rotate-seal-key"),
                 false,
             );
-            cmd_run(&binary);
+            cmd_run(&binary, &forwarded);
         }
         Some("fmt") => {
             let dir = env::current_dir().unwrap();
@@ -1224,11 +1232,14 @@ fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
 
 // ── tyrus run ──────────────────────────────────────────────────────────────────
 
-fn cmd_run(binary: &Path) {
-    let status = process::Command::new(binary).status().unwrap_or_else(|e| {
-        eprintln!("error: could not run `{}`: {e}", binary.display());
-        process::exit(1);
-    });
+fn cmd_run(binary: &Path, forwarded: &[String]) {
+    let status = process::Command::new(binary)
+        .args(forwarded)
+        .status()
+        .unwrap_or_else(|e| {
+            eprintln!("error: could not run `{}`: {e}", binary.display());
+            process::exit(1);
+        });
 
     if !status.success() {
         process::exit(status.code().unwrap_or(1));

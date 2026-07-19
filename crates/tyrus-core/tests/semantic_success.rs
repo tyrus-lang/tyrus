@@ -2048,3 +2048,49 @@ fn accepts_the_numeric_and_enum_type_assertions() {
         "#,
     );
 }
+
+#[test]
+fn accepts_assert_throws_on_a_function_that_declares_throws() {
+    assert_well_typed(
+        r#"
+            function boom(): void throws string {
+                throw "kaboom";
+            }
+
+            @test
+            const detectsAThrow = (): void => {
+                assertThrows(boom);
+                assertThrows(boom, "kaboom");
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_process_argv_as_a_string_array() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const args: string[] = process.argv;
+                const rest: string[] = args.slice(1);
+                console.log(args.length);
+                console.log(rest.at(0) ?? "(none)");
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_calling_the_result_of_a_call() {
+    assert_well_typed(
+        r#"
+            const makeAdder = (base: i32): (i32) => i32 => {
+                return (value: i32): i32 => base + value;
+            };
+
+            const main = (): void => {
+                console.log(makeAdder(5)(3));
+            };
+        "#,
+    );
+}

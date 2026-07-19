@@ -1560,6 +1560,17 @@ impl<'a> NodeSpanCollector<'a> {
                     range: start..self.last_end(),
                 });
             }
+            // A call on an expression has no callee identifier to seek: the
+            // callee is walked as an ordinary child so its own span is
+            // recorded, and no `CallSite` is registered because signature help
+            // resolves those by name.
+            ExprKind::CallValue { callee, args, .. } => {
+                self.expression(callee);
+                for arg in args {
+                    self.expression(arg);
+                }
+                self.seek(|token| matches!(token, Token::RParen));
+            }
             ExprKind::MethodCall {
                 object,
                 method,
@@ -1707,6 +1718,12 @@ impl<'a> NodeSpanCollector<'a> {
                 }
             }
             ExprKind::FnCall { args, .. } => {
+                for arg in args {
+                    self.synthetic_expression(arg, range);
+                }
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                self.synthetic_expression(callee, range);
                 for arg in args {
                     self.synthetic_expression(arg, range);
                 }
@@ -4139,6 +4156,12 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         ExprKind::MethodCall { object, args, .. }
         | ExprKind::OptionalMethodCall { object, args, .. } => {
             collect_expr(object, prototypes);
+            for arg in args {
+                collect_expr(arg, prototypes);
+            }
+        }
+        ExprKind::CallValue { callee, args, .. } => {
+            collect_expr(callee, prototypes);
             for arg in args {
                 collect_expr(arg, prototypes);
             }

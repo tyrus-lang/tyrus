@@ -127,7 +127,7 @@ features:
 <GlowCard size="md">
 <template #icon>&#10002;</template>
 <template #title>Tests integrados</template>
-<template #description>Atributos <code>@test</code>, <code>assert</code>, <code>assertEqual</code> — testea tu código sin instalar un framework.</template>
+<template #description>Atributos <code>@test</code>, <code>assert</code>, <code>assertEqual</code>, <code>assertThrows</code> — testea tu código sin instalar un framework.</template>
 </GlowCard>
 </div>
 </section>

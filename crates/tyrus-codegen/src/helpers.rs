@@ -16,6 +16,12 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                     expression(arg, names);
                 }
             }
+            ExprKind::CallValue { callee, args, .. } => {
+                expression(callee, names);
+                for arg in args {
+                    expression(arg, names);
+                }
+            }
             ExprKind::ObjectLit(fields) => {
                 for (_, value) in fields {
                     expression(value, names);

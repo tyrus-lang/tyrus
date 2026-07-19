@@ -1021,3 +1021,67 @@ fn an_object_literal_cannot_be_built_with_an_assertion() {
         vec!["E0605"]
     );
 }
+
+#[test]
+fn rejects_assert_throws_on_a_function_that_cannot_throw() {
+    // Without a `throws` clause there is no type to catch, and the assertion
+    // would pass for a function that never throws.
+    let codes = error_codes(
+        "function quiet(): void { console.log(\"x\"); }\n\
+         @test\nconst t = (): void => { assertThrows(quiet); };",
+    );
+    assert!(codes.contains(&"E0277"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_assert_throws_on_a_function_that_requires_arguments() {
+    // `assertThrows` calls it with no arguments, so a required parameter can
+    // never be satisfied.
+    let codes = error_codes(
+        "function boom(value: i32): void throws string { throw \"x\"; }\n\
+         @test\nconst t = (): void => { assertThrows(boom); };",
+    );
+    assert!(codes.contains(&"E0061"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_an_assert_throws_message_when_the_thrown_value_is_not_a_string() {
+    let codes = error_codes(
+        "interface Failure { code: i32 }\n\
+         function boom(): void throws Failure { throw { code: 1 }; }\n\
+         @test\nconst t = (): void => { assertThrows(boom, \"x\"); };",
+    );
+    assert!(codes.contains(&"E0308"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_an_unknown_process_member() {
+    let codes = error_codes("const main = (): void => { console.log(process.nope); };");
+    assert!(codes.contains(&"env-invalid-process-use"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_process_argv_used_as_a_non_string_array() {
+    // `process.argv` is always `string[]`; a wrong annotation must not be
+    // silently coerced.
+    let codes = error_codes("const main = (): void => { const args: i32[] = process.argv; };");
+    assert!(codes.contains(&"E0308"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_calling_the_result_of_a_call_that_is_not_a_function() {
+    let codes = error_codes(
+        "const makeNumber = (): i32 => 5;\n\
+         const main = (): void => { console.log(makeNumber()(1)); };",
+    );
+    assert!(codes.contains(&"E0618"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_a_value_call_with_the_wrong_arity() {
+    let codes = error_codes(
+        "const makeAdder = (b: i32): (i32) => i32 => { return (v: i32): i32 => b + v; };\n\
+         const main = (): void => { console.log(makeAdder(1)(2, 3)); };",
+    );
+    assert!(codes.contains(&"E0061"), "got: {codes:?}");
+}

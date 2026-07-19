@@ -50,7 +50,7 @@ tyrus lsp
 | `tyrus info` | Imprime metadados do projeto. |
 | `tyrus check` | Faz parse, type-check e borrow-check sem gerar binário nativo. |
 | `tyrus build [--release] [--rotate-seal-key]` | Compila o projeto. |
-| `tyrus run [--release] [--rotate-seal-key]` | Compila e executa o projeto. |
+| `tyrus run [--release] [--rotate-seal-key] [-- <args>...]` | Compila e executa o projeto; argumentos depois de `--` são repassados ao programa. |
 | `tyrus test [--release]` | Executa funções marcadas para o test harness. |
 
 ## Comandos de tooling
@@ -60,6 +60,16 @@ tyrus lsp
 | `tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]` | Formata arquivos fonte. |
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reporta diagnósticos de lint. |
 | `tyrus lsp` | Inicia o Language Server por stdio. |
+
+## Asserções
+
+Testes são funções marcadas com `@test`. Três asserções são nativas: `assert(condition, message?)`, `assertEqual(a, b)` para valores escalares e `assertThrows(fn)` — que falha o teste quando `fn` retorna sem lançar —, com `assertThrows(fn, expectedMessage)` comparando também a `string` lançada.
+
+<!-- @include: ../../.fragments/tooling/cli/assertions.md -->
+
+::: warning `assertThrows` exige um efeito declarado
+A função precisa declarar o que lança e não receber argumentos. Uma função sem cláusula `throws` é rejeitada em tempo de compilação: não haveria tipo para capturar, e a asserção passaria para uma função que nunca pode lançar.
+:::
 
 ## Convenções de saída
 

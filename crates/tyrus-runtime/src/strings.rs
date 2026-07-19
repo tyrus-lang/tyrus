@@ -15,7 +15,7 @@ fn text(value: *const c_char) -> Result<String, ()> {
         .map_err(|_| ())
 }
 
-fn alloc_string(value: &str) -> *mut c_char {
+pub(crate) fn alloc_string(value: &str) -> *mut c_char {
     CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 

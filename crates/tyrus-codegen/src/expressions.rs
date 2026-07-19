@@ -1430,6 +1430,47 @@ impl<'ctx> Codegen<'ctx> {
             return rendered;
         }
         match expr {
+            // Calling the result of an expression. There is no symbol to look
+            // up, so the callee is always a closure value and the call is
+            // always indirect through its function pointer.
+            Expr {
+                kind: ExprKind::CallValue { callee, args, .. },
+                ..
+            } => {
+                let callee_ty = self.expr_type_hint(callee).ok_or_else(|| {
+                    "error: cannot determine the type of the called expression".to_string()
+                })?;
+                let Type::Function { params, ret } = self.resolve_type(&callee_ty) else {
+                    return Err(format!("error: `{callee_ty}` is not callable"));
+                };
+                let closure = self.emit_expr(callee)?.into_struct_value();
+                let pointer = self
+                    .builder
+                    .build_extract_value(closure, 0, "call_value_function")
+                    .unwrap()
+                    .into_pointer_value();
+                let environment = self
+                    .builder
+                    .build_extract_value(closure, 1, "call_value_environment")
+                    .unwrap();
+                let mut call_args = vec![environment.into()];
+                for (arg, param) in args.iter().zip(params.iter()) {
+                    call_args.push(self.emit_expr_as(arg, param)?.into());
+                }
+                let call = self
+                    .builder
+                    .build_indirect_call(
+                        self.llvm_closure_fn_type(&params, &ret),
+                        pointer,
+                        &call_args,
+                        "call_value",
+                    )
+                    .unwrap();
+                Ok(call
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
+            }
             // Without an expected type an integer literal takes the narrowest
             // type that holds it. Always emitting `i32` truncated any literal
             // outside its range (`console.log(9999999999)` printed 1410065407).
@@ -1523,6 +1564,9 @@ impl<'ctx> Codegen<'ctx> {
                         format!("internal: env variable `{field}` missing from the env schema")
                     })?;
                     return self.emit_env_get(field, &ty);
+                }
+                if field == "argv" && self.is_process_namespace(object) {
+                    return self.emit_process_argv();
                 }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
@@ -3592,6 +3636,9 @@ impl<'ctx> Codegen<'ctx> {
         callee: &str,
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        if callee == "assertThrows" {
+            return self.emit_assert_throws(args).map(Some);
+        }
         let (condition, default_message): (Expr, &str) = match callee {
             "assert" => (args[0].clone(), "assertion failed"),
             "assertEqual" => (
@@ -3624,6 +3671,104 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_throw(&message, function)?;
         self.builder.position_at_end(cont);
         Ok(Some(self.context.i32_type().const_zero().into()))
+    }
+
+    /// `assertThrows(fn)` and `assertThrows(fn, expectedMessage)`.
+    ///
+    /// Lowered as a real `try`/`catch` over a call to `fn`, so it reuses the
+    /// ordinary error path instead of a second mechanism: a flag is set in the
+    /// `catch`, and after the block an `assert` requires it. When a message is
+    /// given, the caught `string` is compared inside the `catch`, which is the
+    /// only place the value is in scope.
+    fn emit_assert_throws(&mut self, args: &[Expr]) -> Result<BasicValueEnum<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: assertThrows outside a function".to_string())?;
+        let ExprKind::Ident(name) = args[0].kind() else {
+            return Err("internal: assertThrows argument is not a function name".to_string());
+        };
+        let thrown = self
+            .fn_throws
+            .get(name)
+            .and_then(|types| types.first())
+            .cloned()
+            .ok_or_else(|| format!("internal: `{name}` declares no thrown type"))?;
+
+        // Unique per call site: two assertions in one function must not share
+        // a slot.
+        let id = self.next_assert_throws_id;
+        self.next_assert_throws_id += 1;
+        let flag = format!("__tyrus_threw_{id}");
+        let caught = format!("__tyrus_caught_{id}");
+
+        let mut catch_body = vec![Stmt::synthetic(StmtKind::Assign {
+            name: flag.clone(),
+            op: tyrus_core::ast::AssignOp::Assign,
+            value: Expr::synthetic(ExprKind::BoolLit(true)),
+        })];
+        if let Some(expected) = args.get(1) {
+            // The message check runs inside the `catch`, where the thrown
+            // value is bound, and fails with the same assertion machinery.
+            catch_body.push(Stmt::synthetic(StmtKind::Expr(Expr::synthetic(
+                ExprKind::FnCall {
+                    callee: "assert".to_string(),
+                    type_args: Vec::new(),
+                    args: vec![
+                        Expr::synthetic(ExprKind::BinOp {
+                            op: tyrus_core::ast::BinOp::Eq,
+                            left: Box::new(Expr::synthetic(ExprKind::Ident(caught.clone()))),
+                            right: Box::new(expected.clone()),
+                        }),
+                        Expr::synthetic(ExprKind::StrLit(format!(
+                            "assertThrows failed: `{name}` threw a different message"
+                        ))),
+                    ],
+                },
+            ))));
+        }
+
+        let statements = vec![
+            Stmt::synthetic(StmtKind::VarDecl {
+                mutable: true,
+                name: flag.clone(),
+                ty: Type::Bool,
+                value: Some(Expr::synthetic(ExprKind::BoolLit(false))),
+            }),
+            Stmt::synthetic(StmtKind::TryCatch {
+                try_body: vec![Stmt::synthetic(StmtKind::Expr(Expr::synthetic(
+                    ExprKind::FnCall {
+                        callee: name.clone(),
+                        type_args: Vec::new(),
+                        args: Vec::new(),
+                    },
+                )))],
+                catch_binding: caught,
+                catch_type: thrown,
+                catch_body,
+                finally_body: None,
+            }),
+            Stmt::synthetic(StmtKind::Expr(Expr::synthetic(ExprKind::FnCall {
+                callee: "assert".to_string(),
+                type_args: Vec::new(),
+                args: vec![
+                    Expr::synthetic(ExprKind::Ident(flag)),
+                    Expr::synthetic(ExprKind::StrLit(format!(
+                        "assertThrows failed: `{name}` did not throw"
+                    ))),
+                ],
+            }))),
+        ];
+
+        // The generated bindings live in their own scope so repeated calls and
+        // user names cannot collide.
+        self.push_scope();
+        for statement in &statements {
+            self.emit_stmt(statement, function)?;
+        }
+        self.pop_scope();
+        Ok(self.context.i32_type().const_zero().into())
     }
 
     fn emit_conversion_builtin(
@@ -5403,6 +5548,11 @@ impl<'ctx> Codegen<'ctx> {
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,
+            // The result of calling a function value is its return type.
+            ExprKind::CallValue { callee, .. } => match self.expr_type_hint(callee) {
+                Some(Type::Function { ret, .. }) => Some(*ret),
+                _ => None,
+            },
             ExprKind::ObjectUpdate { base, .. } => self.expr_type_hint(base),
             ExprKind::ArrayLit(values) => self
                 .infer_array_literal_type(values)

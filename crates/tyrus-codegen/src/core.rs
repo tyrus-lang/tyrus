@@ -297,6 +297,8 @@ impl<'ctx> Codegen<'ctx> {
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
+            fn_throws: HashMap::new(),
+            next_assert_throws_id: 0,
             async_functions: HashSet::new(),
             fn_param_metadata: HashMap::new(),
             generic_fns: HashMap::new(),
@@ -1663,6 +1665,16 @@ impl<'ctx> Codegen<'ctx> {
             &std::collections::HashMap::new(),
         );
         let program = &program;
+        // `assertThrows` generates a `catch` for the type its argument
+        // declares, so the declared effects have to be known before any body
+        // is emitted.
+        for item in &program.items {
+            if let Item::FnDecl { name, throws, .. } = item {
+                if !throws.is_empty() {
+                    self.fn_throws.insert(name.clone(), throws.clone());
+                }
+            }
+        }
         validate_async_codegen_support(program)?;
         // Generic definitions used to merge interface inheritance consistently
         // with the type checker.
@@ -12028,6 +12040,19 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 }
             }
         }
+        ExprKind::CallValue {
+            callee,
+            args,
+            type_args,
+        } => {
+            validate_codegen_expr(callee)?;
+            for ty in type_args {
+                validate_codegen_type(ty)?;
+            }
+            for arg in args {
+                validate_codegen_expr(arg)?;
+            }
+        }
         ExprKind::FnCall {
             args, type_args, ..
         } => {
@@ -12322,6 +12347,12 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
             }
         }
         ExprKind::FnCall { args, .. } => {
+            for argument in args {
+                assign_async_expression_ids(argument, outer_index, next);
+            }
+        }
+        ExprKind::CallValue { callee, args, .. } => {
+            assign_async_expression_ids(callee, outer_index, next);
             for argument in args {
                 assign_async_expression_ids(argument, outer_index, next);
             }

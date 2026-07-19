@@ -410,6 +410,19 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_expr_names(initial, used);
             }
         }
+        ExprKind::CallValue {
+            callee,
+            type_args,
+            args,
+        } => {
+            collect_expr_names(callee, used);
+            for type_arg in type_args {
+                collect_type_names(type_arg, used);
+            }
+            for arg in args {
+                collect_expr_names(arg, used);
+            }
+        }
         ExprKind::FnCall {
             callee,
             type_args,

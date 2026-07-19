@@ -1603,6 +1603,13 @@ impl Printer {
                 self.push("(");
                 self.print_args_or_list(args);
             }
+            // `makeAdder(5)(3)` — the callee prints as an ordinary expression
+            // and the argument list follows it.
+            ExprKind::CallValue { callee, args, .. } => {
+                self.print_expr(callee);
+                self.push("(");
+                self.print_args_or_list(args);
+            }
             ExprKind::ArrowFn {
                 is_async,
                 type_params,
@@ -2373,6 +2380,9 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 1 + inner + commas + 1
             };
             callee.len() + type_args_len + 1 + inline_expr_list_len(args) + 1
+        }
+        ExprKind::CallValue { callee, args, .. } => {
+            expr_inline_len(callee) + 1 + inline_expr_list_len(args) + 1
         }
         ExprKind::Spread(inner) => 3 + expr_inline_len(inner),
         ExprKind::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),

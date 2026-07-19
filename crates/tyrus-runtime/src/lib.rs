@@ -37,6 +37,7 @@ mod http;
 mod json;
 mod map;
 mod panic;
+mod process;
 mod promise;
 mod promise_capability;
 mod promise_chains;

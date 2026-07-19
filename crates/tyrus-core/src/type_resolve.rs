@@ -1035,6 +1035,19 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             resolve_in_place(ty, defs, diags);
             normalize_expr(value, defs, diags);
         }
+        ExprKind::CallValue {
+            callee,
+            type_args,
+            args,
+        } => {
+            normalize_expr(callee, defs, diags);
+            for ty in type_args {
+                resolve_in_place(ty, defs, diags);
+            }
+            for arg in args {
+                normalize_expr(arg, defs, diags);
+            }
+        }
         ExprKind::FnCall {
             type_args, args, ..
         } => {

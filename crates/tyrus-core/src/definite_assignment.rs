@@ -469,6 +469,10 @@ impl Analyzer {
             ExprKind::FnCall { args, .. } => {
                 args.iter().for_each(|arg| self.reads(arg, assigned, out))
             }
+            ExprKind::CallValue { callee, args, .. } => {
+                self.reads(callee, assigned, out);
+                args.iter().for_each(|arg| self.reads(arg, assigned, out));
+            }
             ExprKind::MethodCall { object, args, .. }
             | ExprKind::OptionalMethodCall { object, args, .. } => {
                 self.reads(object, assigned, out);

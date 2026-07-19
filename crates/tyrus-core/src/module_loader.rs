@@ -1185,6 +1185,19 @@ impl Renamer {
             }
             ExprKind::Ident(name) => *name = self.rename_reference(name),
             ExprKind::Borrow { name, .. } => *name = self.rename_reference(name),
+            ExprKind::CallValue {
+                callee,
+                type_args,
+                args,
+            } => {
+                self.rename_expr(callee);
+                for ty in type_args {
+                    self.rename_type(ty);
+                }
+                for arg in args {
+                    self.rename_expr(arg);
+                }
+            }
             ExprKind::FnCall {
                 callee,
                 type_args,

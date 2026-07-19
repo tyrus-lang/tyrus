@@ -311,6 +311,9 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
             contains_outer_topic(object) || args.iter().any(contains_outer_topic)
         }
         ExprKind::FnCall { args, .. } => args.iter().any(contains_outer_topic),
+        ExprKind::CallValue { callee, args, .. } => {
+            contains_outer_topic(callee) || args.iter().any(contains_outer_topic)
+        }
         ExprKind::ArrowFn { .. } => false,
         ExprKind::If {
             cond,
@@ -830,6 +833,19 @@ pub enum ExprKind {
     // fn(args)
     FnCall {
         callee: String,
+        type_args: Vec<Type>,
+        args: Vec<Expr>,
+    },
+
+    /// A call whose callee is an expression rather than a name, as in
+    /// `makeAdder(5)(3)` or `pair()[0]()`.
+    ///
+    /// `FnCall` keeps a `String` callee because every builtin is dispatched by
+    /// name; this variant carries the cases that cannot be a name, so the
+    /// common path stays untouched. The callee must evaluate to a function
+    /// value, which is always called indirectly through its closure.
+    CallValue {
+        callee: Box<Expr>,
         type_args: Vec<Type>,
         args: Vec<Expr>,
     },

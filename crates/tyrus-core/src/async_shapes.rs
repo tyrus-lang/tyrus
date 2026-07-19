@@ -97,6 +97,12 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
                 collect_await_expressions(argument, awaits);
             }
         }
+        ExprKind::CallValue { callee, args, .. } => {
+            collect_await_expressions(callee, awaits);
+            for argument in args {
+                collect_await_expressions(argument, awaits);
+            }
+        }
         ExprKind::If { cond, .. } => collect_await_expressions(cond, awaits),
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
@@ -167,6 +173,11 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
             .chain(args.iter())
             .collect(),
         ExprKind::FnCall { args, .. } => args.iter().collect(),
+        ExprKind::CallValue { callee, args, .. } => {
+            let mut children = vec![callee.as_ref()];
+            children.extend(args.iter());
+            children
+        }
         ExprKind::If { cond, .. } => vec![cond],
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
@@ -295,6 +306,9 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
             first_await_expression(object).or_else(|| args.iter().find_map(first_await_expression))
         }
         ExprKind::FnCall { args, .. } => args.iter().find_map(first_await_expression),
+        ExprKind::CallValue { callee, args, .. } => {
+            first_await_expression(callee).or_else(|| args.iter().find_map(first_await_expression))
+        }
         ExprKind::If { cond, .. } => first_await_expression(cond),
         ExprKind::ArrowFn { .. } => None,
         ExprKind::StrLit(_)

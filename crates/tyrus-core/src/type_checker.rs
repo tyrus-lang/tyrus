@@ -3703,6 +3703,65 @@ impl TypeChecker {
             return rendered;
         }
         match expr.kind() {
+            // Calling the result of an expression. The callee has to be a
+            // function value; there is no name to look a signature up by, so
+            // its type is the whole contract.
+            ExprKind::CallValue {
+                callee,
+                type_args,
+                args,
+            } => {
+                if !type_args.is_empty() {
+                    self.error(
+                        "E0308",
+                        "explicit type arguments are only supported when calling a named function"
+                            .to_string(),
+                        None,
+                    );
+                }
+                let callee_ty = self.check_expr(callee);
+                let (params, ret) = match value_type_to_type(&callee_ty) {
+                    Some(Type::Function { params, ret }) => (params, *ret),
+                    Some(other) => {
+                        for arg in args {
+                            self.check_expr(arg);
+                        }
+                        if !matches!(other, Type::Unknown) {
+                            self.error_at(
+                                "E0618",
+                                format!("this expression is not callable: it has type `{other}`"),
+                                callee.span,
+                            );
+                        }
+                        return ValueType::Error;
+                    }
+                    None => {
+                        for arg in args {
+                            self.check_expr(arg);
+                        }
+                        return ValueType::Error;
+                    }
+                };
+                if args.len() != params.len() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "this call expects {} argument(s), but {} were provided",
+                            params.len(),
+                            args.len()
+                        ),
+                        None,
+                    );
+                }
+                for (arg, param) in args.iter().zip(params.iter()) {
+                    let actual = self.check_expr_as(arg, param);
+                    self.require_assignable(param, &actual, "call", "E0308");
+                }
+                for arg in args.iter().skip(params.len()) {
+                    self.check_expr(arg);
+                }
+                ValueType::Known(ret)
+            }
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
                 if let ExprKind::TemplateLit(parts) = expr.kind() {
                     for part in parts {
@@ -3851,10 +3910,15 @@ impl TypeChecker {
                 if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                     && !self.has_symbol("process")
                 {
+                    // The process arguments, as `string[]`. Index 0 is the
+                    // program's own path, so the user's arguments start at 1.
+                    if field == "argv" {
+                        return ValueType::Known(Type::Array(Box::new(Type::Str)));
+                    }
                     if field != "env" {
                         self.error(
                             "env-invalid-process-use",
-                            format!("`process` has no member `{field}`; only `process.env` is available"),
+                            format!("`process` has no member `{field}`; only `process.env` and `process.argv` are available"),
                             Some(field),
                         );
                         return ValueType::Error;
@@ -6329,7 +6393,98 @@ impl TypeChecker {
                 }
                 Some(ValueType::Known(Type::Void))
             }
+            // `assertThrows(fn)` / `assertThrows(fn, expectedMessage)`. The
+            // callee must declare what it throws: without a `throws` clause
+            // there is no type to catch, and silently accepting it would make
+            // the assertion pass for a function that never throws at all.
+            "assertThrows" => {
+                if args.is_empty() || args.len() > 2 {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`assertThrows` expects 1 or 2 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(callee),
+                    );
+                    return Some(ValueType::Known(Type::Void));
+                }
+                let thrown = self.assert_throws_thrown_type(&args[0]);
+                if let (Some(expected), Some(thrown)) = (args.get(1), thrown.as_ref()) {
+                    let actual = self.check_expr(expected);
+                    // Only a thrown `string` can be compared to a literal
+                    // message; anything else has no defined textual form.
+                    if matches!(thrown, Type::Str) {
+                        self.require_assignable(&Type::Str, &actual, callee, "E0308");
+                    } else {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "`assertThrows` can only compare a message when the value thrown is a `string`, but `{}` is thrown",
+                                thrown
+                            ),
+                            expression_subject(&args[0]),
+                        );
+                    }
+                }
+                Some(ValueType::Known(Type::Void))
+            }
             _ => None,
+        }
+    }
+
+    /// The single type `expr` throws, for `assertThrows`. Reports the reason
+    /// and returns `None` when the argument cannot be used.
+    fn assert_throws_thrown_type(&mut self, expr: &Expr) -> Option<Type> {
+        let ExprKind::Ident(name) = expr.kind() else {
+            self.error(
+                "E0277",
+                "`assertThrows` expects the name of a function that declares `throws`".to_string(),
+                expression_subject(expr),
+            );
+            return None;
+        };
+        // Calling it is what the assertion does, so the arity must be zero.
+        if let Some(Type::Function { params, .. }) = self
+            .lookup(name)
+            .and_then(|symbol| value_type_to_type(&symbol.ty))
+        {
+            if !params.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`assertThrows` calls `{name}` with no arguments, but it requires {}",
+                        params.len()
+                    ),
+                    Some(name.as_str()),
+                );
+                return None;
+            }
+        }
+        let effects = self.fn_throws.get(name).cloned().unwrap_or_default();
+        match effects.len() {
+            0 => {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`{name}` does not declare `throws`, so it cannot be asserted to throw"
+                    ),
+                    Some(name.as_str()),
+                );
+                None
+            }
+            1 => Some(effects[0].clone()),
+            _ => {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`assertThrows` needs a single thrown type, but `{name}` declares {}",
+                        effects.len()
+                    ),
+                    Some(name.as_str()),
+                );
+                None
+            }
         }
     }
 
@@ -7165,7 +7320,8 @@ impl TypeChecker {
         if name == "process" {
             self.error(
                 "env-invalid-process-use",
-                "`process` cannot be used as a value; only `process.env` is available".to_string(),
+                "`process` cannot be used as a value; only `process.env`, `process.argv` and `process.exit` are available"
+                    .to_string(),
                 None,
             );
             return ValueType::Error;
@@ -10174,6 +10330,9 @@ fn first_await_in_block(body: &[Stmt]) -> Option<Span> {
 fn first_await_in_expr(expression: &Expr) -> Option<Span> {
     match expression.kind() {
         ExprKind::Await(_) => Some(expression.span),
+        ExprKind::CallValue { callee, args, .. } => {
+            first_await_in_expr(callee).or_else(|| args.iter().find_map(first_await_in_expr))
+        }
         ExprKind::NewRegex { pattern, flags } => {
             first_await_in_expr(pattern).or_else(|| flags.as_deref().and_then(first_await_in_expr))
         }
@@ -10253,6 +10412,8 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
 fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
     match expression.kind() {
         ExprKind::Await(dependency) => Some(dependency),
+        ExprKind::CallValue { callee, args, .. } => first_await_dependency_in_expr(callee)
+            .or_else(|| args.iter().find_map(first_await_dependency_in_expr)),
         ExprKind::NewRegex { pattern, flags } => first_await_dependency_in_expr(pattern)
             .or_else(|| flags.as_deref().and_then(first_await_dependency_in_expr)),
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
@@ -12653,6 +12814,12 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
 
 fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
     match expr.kind() {
+        ExprKind::CallValue { callee, args, .. } => {
+            walk_expr_mutations(callee, names);
+            for arg in args {
+                walk_expr_mutations(arg, names);
+            }
+        }
         ExprKind::MethodCall {
             object,
             method,

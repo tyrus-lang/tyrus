@@ -441,6 +441,12 @@ impl BorrowChecker {
                     self.collect_reference_origins(arg, origins);
                 }
             }
+            ExprKind::CallValue { callee, args, .. } => {
+                self.collect_reference_origins(callee, origins);
+                for arg in args {
+                    self.collect_reference_origins(arg, origins);
+                }
+            }
             ExprKind::NewRegex { pattern, flags } => {
                 self.collect_reference_origins(pattern, origins);
                 if let Some(flags) = flags {
@@ -1264,6 +1270,14 @@ impl BorrowChecker {
                     self.check_expr_read(arg);
                 }
             }
+            // The callee is an expression, so callability is the type
+            // checker's job here; this pass only records the reads.
+            ExprKind::CallValue { callee, args, .. } => {
+                self.check_expr_read(callee);
+                for arg in args {
+                    self.check_expr_read(arg);
+                }
+            }
 
             ExprKind::NewRegex { pattern, flags } => {
                 self.check_expr_read(pattern);
@@ -1658,6 +1672,12 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
         match expr.kind() {
             ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
                 names.insert(name.clone());
+            }
+            ExprKind::CallValue { callee, args, .. } => {
+                expr_refs(callee, names);
+                for arg in args {
+                    expr_refs(arg, names);
+                }
             }
             ExprKind::FnCall { callee, args, .. } => {
                 names.insert(callee.clone());
