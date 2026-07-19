@@ -9,31 +9,19 @@ tyrus mantiene sintaxis familiar de TypeScript cuando eso no debilita las garant
 
 ## Variables
 
-```tyrus
-const name: string = "tyrus";
-let count: i32 = 1;
-```
+<!-- @include: ../../.fragments/docs/syntax-variables.md -->
 
 Los bindings `const` son inmutables después de la inicialización. Los bindings `let` pueden reasignarse cuando el nuevo valor es compatible con el tipo declarado.
 
 ## Funciones
 
-```tyrus
-function add(left: i32, right: i32): i32 {
-    return left + right;
-}
-```
+<!-- @include: ../../.fragments/docs/syntax-functions.md -->
 
 Las funciones usan tipos explícitos para parámetros y retorno. Una función que no retorna `void` debe retornar un valor en todo camino alcanzable.
 
 ## Objetos
 
-```tyrus
-interface User {
-    id: i32;
-    name: string;
-}
-```
+<!-- @include: ../../.fragments/docs/syntax-objects.md -->
 
 Las interfaces describen formas de objetos. Los literales de objeto se comprueban estructuralmente contra los campos declarados.
 

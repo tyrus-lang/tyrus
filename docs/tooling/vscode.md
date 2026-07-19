@@ -11,11 +11,7 @@ The VS Code extension is a client for the shared `tyrus lsp` server. It should f
 
 Build or install the extension from `editors/vscode`, then open a project that contains `.tyr` files.
 
-```bash
-cd editors/vscode
-npm run package
-code --install-extension tyrus-language-support-*.vsix
-```
+<!-- @include: ../.fragments/tooling/install.md -->
 
 The extension automatically selects itself as the default formatter for `.tyr` files and enables format on save. These defaults do not add entries to `settings.json`, and explicit user or workspace settings take precedence. Open Settings with `Ctrl+,` and search for `tyrus`, or search for `@ext:tyrus.tyr-language-support` to show only the extension settings.
 
@@ -31,11 +27,7 @@ Compiler and linter diagnostics appear as squiggles in the editor and in the Pro
 
 Set `tyrus.diagnostics.highlightWholeLine` to `false` in `settings.json` to disable the full-line background without changing diagnostics. Alternatively, press `Ctrl+,`, search for `tyrus`, find **Tyrus › Diagnostics: Highlight Whole Line**, and clear the checkbox.
 
-```tyrus
-const maxUsers: u32 = "100"; // [!code error]
-let retries: i32 = 3; // [!code warning]
-console.log(retries); // 3
-```
+<!-- @include: ../.fragments/tooling/diagnostics.md -->
 
 Expected editor feedback:
 
@@ -49,52 +41,33 @@ Expected editor feedback:
 
 Completion includes local symbols, imported symbols, native module exports, keywords, primitive types, validator decorators, object fields, and members for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`.
 
-```tyrus
-import { HttpStatus } from "tyrus:http";
-
-reply.status(HttpStatus.); // [!code focus]
-```
+<!-- @include: ../.fragments/tooling/completion.md -->
 
 ## Hover and Signature Help
 
 Hover shows inferred types, native import signatures, interface fields, validator documentation, and diagnostics. Signature help shows parameter names and the active argument while filling a call.
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-
-const contents = readFileSync("README.md", "utf8");
-```
+<!-- @include: ../.fragments/tooling/hover.md -->
 
 ::: details Example hover
-```text
-readFileSync: (path: string, encoding: string) => string
-```
+<!-- @include: ../.fragments/tooling/hover-example.md -->
 :::
 
 ## Inlay Hints
 
 The Language Server provides parameter-name inlay hints and inferred-type hints.
 
-```tyrus
-const names = ["Ada", "Grace"];
-sendEmail("ada@example.com", "Welcome");
-```
+<!-- @include: ../.fragments/tooling/inlay-hints-source.md -->
 
 Expected hints:
 
-```text
-const names: string[] = ["Ada", "Grace"];
-sendEmail(to: "ada@example.com", subject: "Welcome");
-```
+<!-- @include: ../.fragments/tooling/inlay-hints-expected.md -->
 
 ## Quick Fixes
 
 Quick Fixes are available when the edit is deterministic.
 
-```diff
-- let retries: i32 = 3;
-+ const retries: i32 = 3;
-```
+<!-- @include: ../.fragments/tooling/quick-fix.md -->
 
 Examples include importing a missing symbol, removing unused imports, and applying `prefer-const`.
 

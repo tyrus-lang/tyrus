@@ -9,33 +9,17 @@ tyrus suporta comentários em estilo TypeScript. Comentários são descartados p
 
 ## Comentários de linha
 
-```tyrus
-// A line comment continues to the end of the current line.
-const enabled: boolean = true;
-```
+<!-- @include: ../../.fragments/language/comments/line-comments.md -->
 
 ## Comentários de bloco
 
-```tyrus
-/* A block comment may span
-   more than one physical line. */
-const retries: u32 = 3;
-```
+<!-- @include: ../../.fragments/language/comments/block-comments.md -->
 
 ## Documentation comments
 
 Documentation comments anexam texto estruturado a declarações. O Language Server usa esse conteúdo em hover e completion.
 
-```tyrus
-/**
- * Sends a welcome message.
- * @param email Destination e-mail address.
- * @returns true when the message was accepted.
- */
-function sendWelcome(email: string): boolean {
-    return email.includes("@");
-}
-```
+<!-- @include: ../../.fragments/language/comments/doc-comments.md -->
 
 Tags suportadas incluem `@param`, `@returns`, `@deprecated` e `@example`.
 
@@ -43,7 +27,4 @@ Tags suportadas incluem `@param`, `@returns`, `@deprecated` e `@example`.
 Delimitadores de comentário dentro de strings com aspas e template literals são conteúdo de string, não comentários.
 :::
 
-```tyrus
-const marker: string = "/* not a comment */";
-const line: string = "// also not a comment";
-```
+<!-- @include: ../../.fragments/language/comments/string-comments.md -->

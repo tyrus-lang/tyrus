@@ -45,52 +45,23 @@ Interfaces são nominais, então um literal declara a interface que constrói em
 
 Use inteiros assinados (`i*`) quando valores podem ser negativos. Use inteiros unsigned (`u*`) para bytes, tamanhos, campos de protocolo e valores que nunca podem ser negativos. Use `f32`/`f64` para valores fracionários, não para dinheiro ou contadores exatos.
 
-```tyrus
-const inferredInteger = 42;
-const inferredFloat = 3.14;
-const explicitId: i64 = 42;
-const byte: u8 = 255;
-const price: f64 = 19.99;
-```
+<!-- @include: ../../.fragments/language/types/numeric-types.md -->
 
 ::: warning Largura numérica faz parte do tipo
 Passar um `i64` onde um `i32` é esperado exige conversão explícita de narrowing. O compilador rejeita narrowing implícito porque pode perder dados.
 :::
 
-```tyrus
-function takesI32(value: i32): void {
-    console.log(value); // value
-}
+<!-- @include: ../../.fragments/language/types/narrowing-example.md -->
 
-const large: i64 = 9000;
-takesI32(large); // [!code error]
-takesI32(large as i32);
-```
-
-```text
-error[E0308]: mismatched types
-  --> src/main.tyr:6:12
-   |
- 4 | const large: i64 = 9000;
-   |            --- expected because of this
- 5 |
- 6 | takesI32(large);
-   |            ^^^^^ expected `i32`, found `i64`
-   |
-help: try converting the value: `large as i32`
-```
+<!-- @include: ../../.fragments/language/types/narrowing-error.md -->
 
 ## Constantes numéricas
 
 Tipos numéricos expõem constantes `MIN` e `MAX` por sintaxe de propriedade no nome do tipo.
 
-```tyrus
-const lower: i64 = i64.MIN;
-const upper: u128 = u128.MAX;
-const largestFloat: f128 = f128.MAX;
-```
+<!-- @include: ../../.fragments/language/types/numeric-constants.md -->
 
-`MIN` de inteiro unsigned é sempre zero. `isize` e `usize` têm a largura de um ponteiro na máquina para a qual o programa é compilado, então seus limites não são fixados pela linguagem: eles não expõem `MIN` nem `MAX`, e um tipo de largura fixa deve ser usado quando o limite em si importa.
+`MIN` de inteiro unsigned é sempre zero. `isize` e `usize` têm a largura de um ponteiro na máquina para a qual o programa é compilado, então seus limites não são fixados pela linguagem: eles não expõem `MIN` nem `MAX`, e um tipo de largura fixa deve ser usado quando o limite emsi importa.
 
 
 ::: warning Um literal inteiro precisa caber no seu tipo
@@ -100,16 +71,7 @@ const largestFloat: f128 = f128.MAX;
 
 Um `char` guarda exatamente um caractere Unicode e nunca é inferido: ele chega por anotação, e o valor é escrito como um literal de um caractere. Texto de qualquer outro tamanho é `string`.
 
-```tyrus
-const letter: char = 'A';
-const emoji: char = '😀';
-const upper: char = letter.toUpperCase();
-const isLetter: boolean = letter.isAlphabetic();
-const code: u32 = letter as u32;
-const back: char = code as char;
-const maybe: char? = 55296 as char?;
-const letters: char[] = "héllo".chars();
-```
+<!-- @include: ../../.fragments/language/types/char.md -->
 
 As aspas não têm significado — quem faz o valor ser um `char` é a anotação —, mas o `tyrus fmt` escreve um `char` com aspas simples e uma `string` com o estilo de aspas configurado, então os dois se distinguem à primeira vista.
 
@@ -119,33 +81,15 @@ O `char` oferece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlp
 
 `T?` representa um valor que pode estar ausente. tyrus não tem `undefined` nem valor `null`: ausência não é um valor, e sim o estado de um `T?` que não tem valor.
 
-```tyrus
-const name: string? = getName();
-const label: string = name ?? "anonymous";
-```
+<!-- @include: ../../.fragments/language/types/optional-basic.md -->
 
 Como ausência não é um valor, você a produz de quatro formas: omitir um campo ou parâmetro opcional, escrever um `return;` vazio numa função cujo retorno é `T?`, declarar um binding opcional sem inicializador (`let x: T?;` começa vazio) ou chamar um método nativo que não encontra nada (`array.find`). Não há literal `null` para escrever.
 
-```tyrus
-const findAccount = (found: boolean): Account? => {
-    if (found) {
-        return { id: 1 };
-    }
-    return; // absence, with no `null` value
-};
-
-let pending: i32?;          // starts empty
-const size: usize? = pending?.length;
-console.log(size ?? 0); // 0
-```
+<!-- @include: ../../.fragments/language/types/optional-absence.md -->
 
 Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o receiver está ausente, e o resultado continua opcional: `name?.length` é `usize?`, não `usize`.
 
-```tyrus
-const size: usize? = name?.length;
-const shouted: string? = name?.toUpperCase();
-console.log(size ?? 0); // 0
-```
+<!-- @include: ../../.fragments/language/types/optional-chaining.md -->
 
 ::: danger Trate valores opcionais antes do uso
 Unwrap forçado com `value!` é rejeitado pelo compilador (`E0716`) porque pode transformar ausência em falha de runtime. Faça narrowing do valor com `if (value)` ou forneça um fallback com `??`.
@@ -153,97 +97,30 @@ Unwrap forçado com `value!` é rejeitado pelo compilador (`E0716`) porque pode 
 
 Tipos opcionais se compõem com coleções e retornos de função:
 
-```tyrus
-const findFirst = <T>(items: T[], predicate: (item: T) => boolean): T? => {
-    for (const item of items) {
-        if (predicate(item)) {
-            return item;
-        }
-    }
-    return;
-};
-
-const numbers: i32[] = [1, 2, 3, 4, 5];
-const first: i32? = findFirst(numbers, n => n > 3);
-console.log(first ?? -1); // 4
-
-// Optional chaining through nested access
-interface Company {
-    ceo?: User;
-}
-
-const company: Company = {};
-const ceoName: string? = company.ceo?.name;
-console.log(ceoName ?? "no CEO"); // "no CEO"
-```
+<!-- @include: ../../.fragments/language/types/optional-composition.md -->
 
 ## Tipos de objeto
 
-```tyrus
-interface Account {
-    id: i64;
-    email: string;
-    displayName?: string;
-}
-
-const account: Account = {
-    id: 1,
-    email: "ada@example.com",
-};
-```
+<!-- @include: ../../.fragments/language/types/object-types.md -->
 
 Literais de objeto são checados estruturalmente contra declarações de interface. Campos opcionais são acessados como valores opcionais.
 
 ## Arrays e tuplas
 
-```tyrus
-const scores: i32[] = [10, 20, 30];
-const point: [i32, i32] = [10, 20];
-```
+<!-- @include: ../../.fragments/language/types/arrays-tuples.md -->
 
 Arrays guardam um tipo de elemento repetido. Tuplas guardam uma forma fixa com um tipo conhecido por posição.
 
 ## Tipos de função
 
-```tyrus
-function double(value: i32): i32 {
-    return value * 2;
-}
-
-const predicate: (value: i32) => boolean = (value: i32): boolean => value > 10;
-```
+<!-- @include: ../../.fragments/language/types/function-types.md -->
 
 Assinaturas de função incluem tipos de parâmetros e retorno. O compilador usa essas assinaturas para checagem de chamadas, completion, hover e signature help.
 
 Tipos de função se compõem com outros construtos de tipo:
 
-```tyrus
-type Callback = (result: string) => void;
-type AsyncOp = (url: string) => Promise<string>;
-type Predicate<T> = (value: T) => boolean;
-
-const process = (items: i32[], predicate: Predicate<i32>): i32[] => {
-    return items.filter(predicate);
-};
-
-const isEven = (n: i32): boolean => n % 2 === 0;
-const evens: i32[] = process([1, 2, 3, 4, 5, 6], isEven);
-```
+<!-- @include: ../../.fragments/language/types/function-composition.md -->
 
 Funções podem ser armazenadas em arrays e maps, habilitando registries de callbacks e sistemas de eventos:
 
-```tyrus
-type Handler = (message: string) => void;
-
-const handlers: Record<string, Handler[]> = {};
-
-const on = (event: string, handler: Handler): void => {
-    if (handlers[event] === undefined) {
-        handlers[event] = [];
-    }
-    handlers[event].push(handler);
-};
-
-on("error", (msg) => console.error(msg));
-on("error", (msg) => logToFile(msg));
-```
+<!-- @include: ../../.fragments/language/types/function-registries.md -->

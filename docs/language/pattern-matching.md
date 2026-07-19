@@ -9,28 +9,7 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 ## Match over Unions
 
-```tyrus
-type Result =
-    | { tag: "success"; data: string }
-    | { tag: "error"; code: i32; message: string };
-
-const res: Result = { tag: "error", code: 404, message: "Not Found" };
-
-match (res) {
-    when ({ tag: "success", data }) => {
-        console.log(`Data: ${data}`); // "Data: ..."
-    }
-    when ({ tag: "error", code, message }) if (code === 404) => {
-        console.log(`Error specific 404: ${message}`); // "Error specific 404: Not Found"
-    }
-    when ({ tag: "error", message }) => {
-        console.log(`Other error: ${message}`); // "Other error: ..."
-    }
-    _ => {
-        console.log("Unknown result");
-    }
-}
-```
+<!-- @include: ../.fragments/language/pattern-matching/match-over-unions.md -->
 
 Supported patterns include literal matches, wildcard `_`, capture bindings, guarded arms and object destructuring with literal field matching. Array patterns are parsed but currently rejected until array-pattern codegen is implemented.
 

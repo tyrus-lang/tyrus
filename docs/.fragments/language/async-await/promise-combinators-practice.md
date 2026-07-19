@@ -1,0 +1,22 @@
+```tyrus
+import { sleep } from "tyrus:tasks";
+
+async function fetchWithTimeout(url: string, timeoutMs: i64): Promise<string> {
+    const fetchOp = async (): Promise<string> => {
+        // Simulated fetch
+        return `data from ${url}`;
+    };
+
+    const timeoutOp = async (): Promise<string> => {
+        await sleep(timeoutMs);
+        throw { message: `timeout after ${timeoutMs}ms` };
+    };
+
+    return await Promise.race<string>([fetchOp(), timeoutOp()]);
+}
+
+async function main(): Promise<void> {
+    const data: string = await fetchWithTimeout("api.example.com", 5000);
+    console.log(data); // "data from api.example.com"
+}
+```

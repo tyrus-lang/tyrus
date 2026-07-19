@@ -18,9 +18,7 @@ El Language Server de tyrus ofrece inteligencia compartida de editor para integr
 
 ## Inicia el Server
 
-```bash
-tyrus lsp
-```
+<!-- @include: ../../.fragments/tooling/lsp-start-server.md -->
 
 El server se comunica por stdio. Las integraciones de editor deben iniciar `tyrus lsp` y depender de los diagnósticos compartidos del compilador en vez de duplicar reglas del lenguaje en cada cliente de editor.
 

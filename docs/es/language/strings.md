@@ -9,10 +9,7 @@ description: Literales de cadena, template literals, interpolación, texto multi
 
 ## Cadenas con comillas
 
-```tyrus
-const greeting: string = "hello";
-const alternative: string = 'hello';
-```
+<!-- @include: ../../.fragments/language/strings/quoted-strings.md -->
 
 El formateador normaliza las comillas según `quote_style`.
 
@@ -20,26 +17,13 @@ El formateador normaliza las comillas según `quote_style`.
 
 Usa template literals para interpolación y texto multilínea.
 
-```tyrus
-const name: string = "Ada";
-const greeting: string = `Hello, ${name}`;      // "Hello, Ada"
-
-const message: string = `line one
-line two`;
-```
+<!-- @include: ../../.fragments/language/strings/template-literals.md -->
 
 ## Tipos de cadena literales
 
 Los literales de cadena pueden participar en uniones literales y uniones etiquetadas.
 
-```tyrus
-type Role = "admin" | "operator" | "viewer";
-
-interface Success {
-    tag: "success";
-    data: string;
-}
-```
+<!-- @include: ../../.fragments/language/strings/literal-string-types.md -->
 
 ::: warning Los valores literales no son miembros de enum
 Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` cuando el dominio necesita miembros nombrados y semántica nativa de enum.
@@ -49,289 +33,142 @@ Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` c
 
 ### length
 
-```tyrus
-const message: string = "tyrus";
-const count: usize = message.length;          // 5
-```
+<!-- @include: ../../.fragments/language/strings/length.md -->
 
 ## Métodos de cadena
 
 ### toUpperCase
 
-```tyrus
-const language: string = "tyrus";
-const loud: string = language.toUpperCase();  // "TYRUS"
-```
+<!-- @include: ../../.fragments/language/strings/toUpperCase.md -->
 
 ### toLowerCase
 
-```tyrus
-const shout: string = "TYRUS";
-const quiet: string = shout.toLowerCase();    // "tyrus"
-```
+<!-- @include: ../../.fragments/language/strings/toLowerCase.md -->
 
 ### trim
 
-```tyrus
-const padded: string = "  hello  ";
-const clean: string = padded.trim();          // "hello"
-```
+<!-- @include: ../../.fragments/language/strings/trim.md -->
 
 ### trimStart
 
-```tyrus
-const padded: string = "  hello  ";
-const left: string = padded.trimStart();      // "hello  "
-```
+<!-- @include: ../../.fragments/language/strings/trimStart.md -->
 
 ### trimEnd
 
-```tyrus
-const padded: string = "  hello  ";
-const right: string = padded.trimEnd();       // "  hello"
-```
+<!-- @include: ../../.fragments/language/strings/trimEnd.md -->
 
 ### includes
 
-```tyrus
-const sentence: string = "tyrus is native";
-const found: boolean = sentence.includes("native");  // true
-```
+<!-- @include: ../../.fragments/language/strings/includes.md -->
 
 ### startsWith
 
-```tyrus
-const filename: string = "main.tyr";
-const isSource: boolean = filename.startsWith("main."); // true
-```
+<!-- @include: ../../.fragments/language/strings/startsWith.md -->
 
 ### endsWith
 
-```tyrus
-const filename: string = "main.tyr";
-const isTyrus: boolean = filename.endsWith(".tyr");    // true
-```
+<!-- @include: ../../.fragments/language/strings/endsWith.md -->
 
 ### indexOf
 
-```tyrus
-const text: string = "hello world";
-const position: i64 = text.indexOf("world");   // 6
-const missing: i64 = text.indexOf("rust");     // -1
-```
+<!-- @include: ../../.fragments/language/strings/indexOf.md -->
 
 ### lastIndexOf
 
-```tyrus
-const path: string = "src/main.tyr";
-const lastSlash: i64 = path.lastIndexOf("/");  // 3
-```
+<!-- @include: ../../.fragments/language/strings/lastIndexOf.md -->
 
 ### slice
 
-```tyrus
-const code: string = "tyrus-lang";
-const lang: string = code.slice(6);            // "lang"
-const sub: string = code.slice(0, 5);          // "tyrus"
-```
+<!-- @include: ../../.fragments/language/strings/slice.md -->
 
 ### substring
 
-```tyrus
-const version: string = "v0.1.0";
-const numeric: string = version.substring(1);  // "0.1.0"
-```
+<!-- @include: ../../.fragments/language/strings/substring.md -->
 
 ### replace
 
-```tyrus
-const path: string = "src/main.tyr";
-const updated: string = path.replace(".tyr", ".ts"); // "src/main.ts"
-```
+<!-- @include: ../../.fragments/language/strings/replace.md -->
 
 ### repeat
 
-```tyrus
-const divider: string = "-".repeat(20);        // "--------------------"
-const pattern: string = "ab".repeat(3);        // "ababab"
-```
+<!-- @include: ../../.fragments/language/strings/repeat.md -->
 
 ### padStart
 
-```tyrus
-const id: string = "42";
-const padded: string = id.padStart(5, "0");    // "00042"
-```
+<!-- @include: ../../.fragments/language/strings/padStart.md -->
 
 ### padEnd
 
-```tyrus
-const label: string = "Name";
-const padded: string = label.padEnd(20, ".");  // "Name................"
-```
+<!-- @include: ../../.fragments/language/strings/padEnd.md -->
 
 ### concat
 
-```tyrus
-const first: string = "Hello";
-const second: string = " World";
-const combined: string = first.concat(second); // "Hello World"
-```
+<!-- @include: ../../.fragments/language/strings/concat.md -->
 
 ### charAt
 
-```tyrus
-const word: string = "tyrus";
-const letter: string = word.charAt(0);         // "t"
-```
+<!-- @include: ../../.fragments/language/strings/charAt.md -->
 
 ### charCodeAt
 
-```tyrus
-const letter: string = "A";
-const code: u32 = letter.charCodeAt(0);        // 65
-```
+<!-- @include: ../../.fragments/language/strings/charCodeAt.md -->
 
 ### split
 
-```tyrus
-const csv: string = "rust,go,tyrus";
-const languages: string[] = csv.split(",");
-// ["rust", "go", "tyrus"]
-
-const sentence: string = "hello world";
-const words: string[] = sentence.split(" ");
-// ["hello", "world"]
-```
+<!-- @include: ../../.fragments/language/strings/split.md -->
 
 ### match
 
-```tyrus
-const text: string = "order-123";
-const result: string[]? = text.match(/^order-(\d+)$/);
-if (result) {
-    const orderId: string = result[0];         // "order-123"
-    const digits: string = result[1];          // "123"
-}
-```
+<!-- @include: ../../.fragments/language/strings/match.md -->
 
 ### matchAll
 
-```tyrus
-const text: string = "a1 b2 c3";
-const matches: string[][]? = text.matchAll(/[a-z]\d/g);
-if (matches) {
-    for (const match of matches) {
-        console.log(match[0]); // "a1", "b2", "c3"
-    }
-}
-```
+<!-- @include: ../../.fragments/language/strings/matchAll.md -->
 
 ### search
 
-```tyrus
-const email: string = "user@example.com";
-const atSign: i64 = email.search(/@/);         // 4
-```
+<!-- @include: ../../.fragments/language/strings/search.md -->
 
 ### chars
 
-```tyrus
-const emoji: string = "hello";
-for (const letter of emoji.chars()) {
-    console.log(letter); // "h", "e", "l", "l", "o"
-}
-```
+<!-- @include: ../../.fragments/language/strings/chars.md -->
 
 ## Trabajando con números
 
 ### parseInt
 
-```tyrus
-const count: i64? = parseInt("42 items");     // 42
-const port: i32? = parseInt("8080");          // 8080
-const overflow: i64? = parseInt("9999999999"); // value
-const negative: u32? = parseInt("-5");        // empty — negative does not fit u32
-```
+<!-- @include: ../../.fragments/language/strings/parseInt.md -->
 
 ### parseFloat
 
-```tyrus
-const ratio: f64? = parseFloat("3.14");       // 3.14
-const scientific: f64? = parseFloat("1.5e3"); // 1500.0
-const invalid: f64? = parseFloat("abc");      // empty
-```
+<!-- @include: ../../.fragments/language/strings/parseFloat.md -->
 
 ### toString
 
-```tyrus
-const number: i32 = 42;
-const text: string = number.toString();       // "42"
-
-const flag: boolean = true;
-const label: string = flag.toString();        // "true"
-```
+<!-- @include: ../../.fragments/language/strings/toString.md -->
 
 ## Integración con RegExp
 
 Las cadenas funcionan de forma nativa con el tipo `RegExp`:
 
-```tyrus
-const text: string = "error: file not found";
-
-const hasError: boolean = text.includes("error");        // true
-const firstSpace: i64 = text.indexOf(" ");               // 5
-const afterColon: string = text.substring(firstSpace + 1); // "file not found"
-
-const matched: string[]? = text.match(/error: (.+)/);
-if (matched) {
-    const message: string = matched[1];                   // "file not found"
-}
-
-const replaced: string = text.replace("error", "warning");
-// "warning: file not found"
-
-const parts: string[] = text.split(" ");
-// ["error:", "file", "not", "found"]
-```
+<!-- @include: ../../.fragments/language/strings/regexp-integration.md -->
 
 ## Ejemplos de Error
 
 ::: danger Tipo incompatible
 Pasar un valor que no es string a métodos de cadena es un error de compilación:
 
-```tyrus
-const value: i32 = 42;
-const upper: string = value.toUpperCase(); // [!code error]
-```
+<!-- @include: ../../.fragments/language/strings/error-toUpperCase.md -->
 
-```text
-error[E0308]: mismatched types
-  --> src/main.tyr:2:35
-   |
- 2 | const upper: string = value.toUpperCase();
-   |                                   ^^^^^^^^^ expected `string`, found `i32`
-   |
-help: call `.toString()` first to convert `i32` to `string`
-```
+<!-- @include: ../../.fragments/language/strings/error-toUpperCase-output.md -->
 
 :::
 
 ::: warning Los literales de cadena no son `char`
 Un literal de cadena de múltiples caracteres no puede asignarse a `char`:
 
-```tyrus
-const letter: char = "ab"; // [!code error]
-```
+<!-- @include: ../../.fragments/language/strings/error-char.md -->
 
-```text
-error[E0308]: mismatched types
-  --> src/main.tyr:1:23
-   |
- 1 | const letter: char = "ab";
-   |                       ^^^ expected `char`, found `string`
-   |
-help: use a single character: 'a'
-```
+<!-- @include: ../../.fragments/language/strings/error-char-output.md -->
 
 :::

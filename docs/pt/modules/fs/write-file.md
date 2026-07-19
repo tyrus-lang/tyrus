@@ -7,17 +7,11 @@ description: Escreva arquivos UTF-8 pelo módulo nativo tyrus:fs.
 
 `writeFileSync` escreve dados string em um arquivo pelo módulo nativo de filesystem.
 
-```tyrus
-import { writeFileSync } from "tyrus:fs";
-
-writeFileSync("message.txt", "hello from tyrus", "utf8");
-```
+<!-- @include: ../../../.fragments/modules/fs/write-file-basic.md -->
 
 ## Assinatura
 
-```tyrus
-writeFileSync(path: string, data: string, encoding: string): void
-```
+<!-- @include: ../../../.fragments/modules/fs/write-file-signature.md -->
 
 O argumento `encoding` é obrigatório e aceita `"utf8"` e `"utf-8"`.
 
@@ -27,9 +21,4 @@ Use escrita de arquivos para artefatos e `console.log` para saída normal do pro
 
 ## Copiar um arquivo
 
-```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
-
-const source: string = readFileSync("README.md", "utf8");
-writeFileSync("target/readme-copy.md", source, "utf8");
-```
+<!-- @include: ../../../.fragments/modules/fs/write-file-copy.md -->

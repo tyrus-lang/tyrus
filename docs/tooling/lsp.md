@@ -18,9 +18,7 @@ The tyrus Language Server provides shared editor intelligence for VS Code, Neovi
 
 ## Start the Server
 
-```bash
-tyrus lsp
-```
+<!-- @include: ../.fragments/tooling/lsp-start-server.md -->
 
 The server communicates over stdio. Editor integrations should launch `tyrus lsp` and rely on shared compiler diagnostics instead of duplicating language rules in each editor client.
 

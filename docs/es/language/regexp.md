@@ -9,10 +9,7 @@ description: Expresiones regulares nativas, literales, constructor, flags, méto
 
 ## Construcción
 
-```tyrus
-const literal: RegExp = /^[a-z0-9-]+$/i;
-const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
-```
+<!-- @include: ../../.fragments/language/regexp/construction.md -->
 
 Los patrones literales y los argumentos literales del constructor se validan durante la comprobación de tipos. Los valores dinámicos pasados al constructor los valida el runtime antes de usarlos.
 
@@ -22,15 +19,7 @@ Las flags admitidas son `i` para coincidencia sin distinción entre mayúsculas 
 
 ## Métodos
 
-```tyrus
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
-const result: string[]? = email.exec("hello@example.com");
-
-if (result) {
-    console.log(result[0]); // "hello@example.com"
-    console.log(result[1]); // "hello"
-}
-```
+<!-- @include: ../../.fragments/language/regexp/exec.md -->
 
 `test(str)` devuelve `boolean`. `exec(str)` devuelve `string[]?`. `execAll(str)` devuelve `string[][]?`. Los métodos de string como `.match(re)`, `.matchAll(re)`, `.search(re)`, `.replace(re, replacement)` y `.split(re)` aceptan `RegExp`.
 

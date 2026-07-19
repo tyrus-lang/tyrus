@@ -9,19 +9,11 @@ The `tyrus` CLI builds, runs, formats, analyzes, and scaffolds tyrus projects.
 
 ## Create a Project
 
-```bash
-tyrus new hello-tyrus
-cd hello-tyrus
-tyrus run
-```
+<!-- @include: ../.fragments/tooling/cli-create-project.md -->
 
 Use `--target` when you already know the project shape.
 
-```bash
-tyrus new service --target api
-tyrus new tool --target cli
-tyrus new script --target script
-```
+<!-- @include: ../.fragments/tooling/cli-target-flags.md -->
 
 Run `tyrus new` without enough information to use the interactive flow. The CLI asks for the project name and target, then writes the project structure.
 
@@ -31,15 +23,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 
 ## Common Commands
 
-```bash
-tyrus check
-tyrus run
-tyrus build
-tyrus test
-tyrus fmt
-tyrus lint
-tyrus lsp
-```
+<!-- @include: ../.fragments/tooling/cli-common-commands.md -->
 
 ## Project Commands
 
@@ -76,10 +60,5 @@ The function must declare what it throws and take no arguments. A function witho
 Normal program output belongs on stdout. Compiler, linter, runtime failure, prompt, and progress output belongs on stderr so generated programs remain pipe-friendly.
 
 ::: details CI example
-```bash
-tyrus check
-tyrus fmt --check
-tyrus lint --max-warnings 0
-tyrus test
-```
+<!-- @include: ../.fragments/tooling/cli-ci-example.md -->
 :::

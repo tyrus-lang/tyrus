@@ -9,15 +9,7 @@ description: Referencia completa de comandos, configuración, reglas y fixes de 
 
 ## Comandos
 
-```bash
-tyrus lint
-tyrus lint --fix
-tyrus lint --format json
-tyrus lint --max-warnings 0
-tyrus lint --explain no-unused-vars
-tyrus lint --init
-tyrus lint --default
-```
+<!-- @include: ../../.fragments/tooling/commands.md -->
 
 `--fix` aplica fixes seguros y determinísticos y luego ejecuta lint de nuevo. `--format json` emite reportes legibles por máquina. `--max-warnings 0` es útil para CI. `--explain <rule>` imprime la documentación de la regla en el terminal. `--init` crea o actualiza `tyrus-lint.json` sin cambiar severidades configuradas. `--default` redefine el archivo a los defaults internos.
 
@@ -25,20 +17,7 @@ tyrus lint --default
 
 El archivo es un objeto JSON plano que mapea nombres de reglas a severidades. No existe `extends`, `presets` ni wrapper `rules`.
 
-```json
-{
-  "no-unused-vars": "warn",
-  "no-unused-imports": "warn",
-  "prefer-const": "warn",
-  "no-unreachable-code": "error",
-  "no-empty-block": "warn",
-  "no-force-unwrap": "error",
-  "no-null-literal": "error",
-  "exhaustive-match": "error",
-  "no-duplicate-case": "error",
-  "no-shadow": "warn"
-}
-```
+<!-- @include: ../../.fragments/tooling/config.md -->
 
 | Severidad | Significado |
 |-----------|-------------|
@@ -96,60 +75,25 @@ El archivo es un objeto JSON plano que mapea nombres de reglas a severidades. No
 
 `exhaustive-match` exige que un `match` sobre un tipo cerrado — una tagged union, una union literal o un booleano — cubra todos los casos. Es aplicado por el compilador como `E0004`, así que reporta incluso con la regla de lint deshabilitada.
 
-```tyrus
-type Result = { tag: "success"; data: string } | { tag: "error"; code: i32 };
-
-const handle = (result: Result): void => {
-    match (result) {
-        when ({ tag: "success", data }) => {
-            console.log(data); // "data value"
-        }
-        when ({ tag: "error", code }) => {
-            console.log(code); // error code
-        }
-    }
-};
-```
+<!-- @include: ../../.fragments/tooling/exhaustive-match.md -->
 
 ## Código nullable
 
 tyrus no usa el literal `null` en código normal. Expresa ausencia con `T?`, campos opcionales, parámetros opcionales y `??`.
 
-```tyrus
-interface Message {
-    text?: string;
-}
-
-const message: Message = {};
-const text: string = message.text ?? "default";
-```
+<!-- @include: ../../.fragments/tooling/nullable-code.md -->
 
 ## Arquitectura de API
 
 Los proyectos creados con `tyrus new --target api` reciben defaults de lint orientados a API. Los módulos de ruta declaran rutas, los controllers traducen fronteras HTTP, los services contienen comportamiento de negocio y los repositories concentran acceso directo a la base de datos.
 
-```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
-
-interface CreatedUserResponse {
-    ok: boolean;
-}
-
-export const createUserController = (request: EmptyRequest, reply: HttpReply<CreatedUserResponse>): void => {
-    reply.status(HttpStatus.Created).send({ ok: true });
-};
-```
+<!-- @include: ../../.fragments/tooling/api-architecture.md -->
 
 ## Quick Fixes
 
 Las reglas exponen Quick Fixes cuando la edición es determinística. `prefer-const` puede reescribir `let` a `const`; `no-unused-imports` puede eliminar specifiers de import no usados. Las reglas que exigen una decisión de diseño, como renombrar una variable sombreada, reportan ayuda pero no inventan una edición.
 
-```diff
-- import { readFileSync, writeFileSync } from "tyrus:fs";
-+ import { readFileSync } from "tyrus:fs";
-
-const text: string = readFileSync("README.md", "utf8");
-```
+<!-- @include: ../../.fragments/tooling/quick-fixes.md -->
 
 ::: warning Las reglas de arquitectura intencionalmente no tienen autofix
 Reglas como `controller-no-db-access` y `service-no-reply` identifican problemas de diseño. Exigen mover código a la capa correcta, no una edición mecánica.

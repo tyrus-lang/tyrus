@@ -15,56 +15,35 @@ tyrus es un lenguaje compilado nativo con sintaxis TypeScript-like y reglas de s
 
 ## Compila el Compilador
 
-```bash
-cargo build --release
-```
+<!-- @include: ../../.fragments/docs/cargo-build.md -->
 
 Esto compila los paquetes del repositorio. Después de cambios en el runtime, prefiere un build del workspace para regenerar la biblioteca estática del runtime.
 
 ## Ejecuta el Script de Instalación Local
 
-```bash
-./scripts/tyrus
-```
+<!-- @include: ../../.fragments/docs/install-script.md -->
 
 El script de instalación compila el compilador, el runtime y el Language Server, y luego instala el punto de entrada de la CLI usado por los ejemplos locales.
 
 ## Crea un Proyecto
 
-```bash
-tyrus new hello-tyrus
-cd hello-tyrus
-tyrus run
-```
+<!-- @include: ../../.fragments/docs/create-project.md -->
 
 `tyrus new` también puede recibir un target explícitamente:
 
-```bash
-tyrus new hello-api --target api
-```
+<!-- @include: ../../.fragments/docs/target-api.md -->
 
-Los targets soportados son `script`, `cli` y `api`. El proyecto generado incluye `tyrus.json`, configuración del formatter, configuración del linter y archivos fuente para el target seleccionado.
+Los targets soportados son `script`, `cli` y `api`. El proyecto generado inclui `tyrus.json`, configuración del formatter, configuración del linter y archivos fuente para el target seleccionado.
 
 ## Primer Programa
 
 Edita el archivo obligatorio `src/main.tyr`:
 
-```tyrus
-function add(left: i32, right: i32): i32 {
-    return left + right;
-}
-
-const main = (): void => {
-    console.log(add(20, 22)); // 42
-    console.log("assert:", 42);
-};
-```
+<!-- @include: ../../.fragments/docs/first-program.md -->
 
 Ejecútalo con:
 
-```bash
-tyrus run
-```
+<!-- @include: ../../.fragments/docs/run.md -->
 
 La primera línea imprime el valor calculado y la segunda línea imprime el valor esperado para una verificación visual rápida.
 

@@ -9,9 +9,7 @@ description: APIs síncronas nativas de filesystem baseadas no runtime do tyrus.
 
 ## Imports
 
-```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
-```
+<!-- @include: ../../../.fragments/modules/fs/imports.md -->
 
 ## Funções
 
@@ -26,11 +24,4 @@ Falhas de filesystem hoje são falhas de runtime. Elas imprimem um erro em stder
 
 ## Exemplo
 
-```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
-
-writeFileSync("message.txt", "hello from tyrus", "utf8");
-const message: string = readFileSync("message.txt", "utf8");
-
-console.log(message); // "hello from tyrus"
-```
+<!-- @include: ../../../.fragments/modules/fs/example.md -->

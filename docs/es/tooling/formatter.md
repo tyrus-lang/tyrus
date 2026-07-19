@@ -9,38 +9,13 @@ description: Referencia completa de comandos y configuración de tyrus-fmt.
 
 ## Comandos
 
-```bash
-tyrus fmt
-tyrus fmt --check
-tyrus fmt --stdout src/main.tyr
-tyrus fmt --init
-tyrus fmt --default
-```
+<!-- @include: ../../.fragments/tooling/formatter-commands.md -->
 
 `tyrus fmt` reescribe archivos del proyecto en el lugar. `--check` verifica formato sin escribir archivos y es el modo adecuado para CI. `--stdout` imprime la salida formateada para rutas explícitas. `--init` crea o actualiza `tyrus-fmt.json` agregando opciones ausentes y preservando valores existentes. `--default` redefine `tyrus-fmt.json` a la configuración default completa.
 
 ## Configuración de ejemplo
 
-```json
-{
-  "array_expand": "simple",
-  "blank_lines": "collapse",
-  "blank_lines_around_blocks": true,
-  "blank_lines_around_decorations": true,
-  "brace_spacing": true,
-  "brace_style": "same-line",
-  "final_newline": true,
-  "indent_style": "spaces",
-  "indent_width": 4,
-  "imports_sort": true,
-  "line_width": 80,
-  "object_expand": "simple",
-  "pipeline_chain_layout": "line-by-line",
-  "quote_style": "double",
-  "remove_unused_imports": true,
-  "trailing_comma": "es5"
-}
-```
+<!-- @include: ../../.fragments/tooling/formatter-example-config.md -->
 
 ## Opciones
 
@@ -67,34 +42,13 @@ tyrus fmt --default
 
 `blank_lines_around_decorations` mantiene interfaces con muchos validators fáciles de leer.
 
-```tyrus
-interface ProductFilter {
-    @notEmpty()
-    query: string;
-
-    @min(5)
-    pageSize: i32;
-}
-```
+<!-- @include: ../../.fragments/tooling/formatter-decorated-fields.md -->
 
 ## Antes y después
 
-```tyrus
-import { add } from "./math";
-import { readFileSync } from "tyrus:fs";
-const result = { value:add(1,2),source:readFileSync("README.md","utf8") };
-```
+<!-- @include: ../../.fragments/tooling/formatter-before.md -->
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-
-import { add } from "./math";
-
-const result = {
-    value: add(1, 2),
-    source: readFileSync("README.md", "utf8"),
-};
-```
+<!-- @include: ../../.fragments/tooling/formatter-after.md -->
 
 ::: tip Usa `--check` en CI
 `tyrus fmt --check` verifica formato sin escribir archivos, así que es el comando correcto para pull requests y pipelines de release.
@@ -104,15 +58,8 @@ const result = {
 
 `pipeline_chain_layout` es útil para transformaciones funcionales porque cada paso sigue siendo fácil de revisar.
 
-```tyrus
-const result = value
-    |> normalize
-    |> validate(%)
-    |> save(%);
-```
+<!-- @include: ../../.fragments/tooling/formatter-pipeline-layout.md -->
 
 Defínelo como `"inline"` cuando el proyecto prefiera chains cortas y compactas.
 
-```tyrus
-const result = value |> normalize |> validate(%) |> save(%);
-```
+<!-- @include: ../../.fragments/tooling/formatter-pipeline-inline.md -->

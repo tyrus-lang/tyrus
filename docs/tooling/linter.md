@@ -9,15 +9,7 @@ description: Complete tyrus-lint command, configuration, rule, and fix reference
 
 ## Commands
 
-```bash
-tyrus lint
-tyrus lint --fix
-tyrus lint --format json
-tyrus lint --max-warnings 0
-tyrus lint --explain no-unused-vars
-tyrus lint --init
-tyrus lint --default
-```
+<!-- @include: ../.fragments/tooling/commands.md -->
 
 `--fix` applies deterministic safe fixes and then runs lint again. `--format json` emits machine-readable reports. `--max-warnings 0` is useful for CI. `--explain <rule>` prints the rule documentation in the terminal. `--init` creates or updates `tyrus-lint.json` without changing configured severities. `--default` resets the file to built-in defaults.
 
@@ -25,20 +17,7 @@ tyrus lint --default
 
 The file is a flat JSON object that maps rule names to severities. There is no `extends`, no `presets`, and no `rules` wrapper.
 
-```json
-{
-  "no-unused-vars": "warn",
-  "no-unused-imports": "warn",
-  "prefer-const": "warn",
-  "no-unreachable-code": "error",
-  "no-empty-block": "warn",
-  "no-force-unwrap": "error",
-  "no-null-literal": "error",
-  "exhaustive-match": "error",
-  "no-duplicate-case": "error",
-  "no-shadow": "warn"
-}
-```
+<!-- @include: ../.fragments/tooling/config.md -->
 
 | Severity | Meaning |
 |----------|---------|
@@ -96,60 +75,25 @@ The file is a flat JSON object that maps rule names to severities. There is no `
 
 `exhaustive-match` requires a `match` over a closed type — a tagged union, a literal union, or a boolean — to cover every case. It is enforced by the compiler as `E0004`, so it reports even with the lint rule disabled.
 
-```tyrus
-type Result = { tag: "success"; data: string } | { tag: "error"; code: i32 };
-
-const handle = (result: Result): void => {
-    match (result) {
-        when ({ tag: "success", data }) => {
-            console.log(data); // "data value"
-        }
-        when ({ tag: "error", code }) => {
-            console.log(code); // error code
-        }
-    }
-};
-```
+<!-- @include: ../.fragments/tooling/exhaustive-match.md -->
 
 ## Nullable Code
 
 tyrus does not use the `null` literal in normal code. Express absence with `T?`, optional fields, optional parameters, and `??`.
 
-```tyrus
-interface Message {
-    text?: string;
-}
-
-const message: Message = {};
-const text: string = message.text ?? "default";
-```
+<!-- @include: ../.fragments/tooling/nullable-code.md -->
 
 ## API Architecture
 
 Projects created with `tyrus new --target api` receive API-oriented lint defaults. Route modules declare routes, controllers translate HTTP boundaries, services contain business behavior, and repositories own direct database access.
 
-```tyrus
-import { HttpReply, HttpStatus } from "tyrus:http";
-
-interface CreatedUserResponse {
-    ok: boolean;
-}
-
-export const createUserController = (request: EmptyRequest, reply: HttpReply<CreatedUserResponse>): void => {
-    reply.status(HttpStatus.Created).send({ ok: true });
-};
-```
+<!-- @include: ../.fragments/tooling/api-architecture.md -->
 
 ## Quick Fixes
 
 Rules expose Quick Fixes when the edit is deterministic. `prefer-const` can rewrite `let` to `const`; `no-unused-imports` can remove unused import specifiers. Rules that require a design choice, such as renaming a shadowed variable, report help but do not invent an edit.
 
-```diff
-- import { readFileSync, writeFileSync } from "tyrus:fs";
-+ import { readFileSync } from "tyrus:fs";
-
-const text: string = readFileSync("README.md", "utf8");
-```
+<!-- @include: ../.fragments/tooling/quick-fixes.md -->
 
 ::: warning Architecture rules are intentionally not auto-fixed
 Rules such as `controller-no-db-access` and `service-no-reply` identify design problems. They require moving code to the correct layer, not a mechanical edit.

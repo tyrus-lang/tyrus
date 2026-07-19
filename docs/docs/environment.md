@@ -9,40 +9,17 @@ When `tyrus.json` sets `security.envFile`, the compiler reads that `.env` file a
 
 ## Configuration
 
-```json
-{
-  "security": {
-    "envFile": ".env",
-    "envSealed": false
-  }
-}
-```
+<!-- @include: ../.fragments/docs/config.md -->
 
 ## Typed .env
 
-```dotenv
-@type(string)
-@in(["development", "production", "test", "staging"])
-TYRUS_ENV=development
-
-@type(u32)
-@port("PORT must be a registered port between 1024 and 49151")
-PORT=3000
-
-@type(string)
-SECRET=key=with=multiple=equals
-```
+<!-- @include: ../.fragments/docs/typed-env.md -->
 
 The parser splits at the first `=`, requires a value, strips optional quotes, supports `${VAR}` interpolation, ignores comments and blank lines, accepts `export KEY=value`, and treats inline `#` as part of the value. Every variable must have `@type`, either raw or commented as `# @type(...)` for compatibility with other `.env` loaders.
 
 ## Access
 
-```tyrus
-const environment = process.env.TYRUS_ENV;
-const port = process.env.PORT;
-const { TYRUS_ENV, PORT } = process.env;
-console.log(`[${environment}] listening on ${port}`); // "[development] listening on 3000"
-```
+<!-- @include: ../.fragments/docs/access.md -->
 
 Member access and destructuring are typed from the `.env` declaration. Indexed access such as `process.env["PORT"]` is rejected so the compiler can keep static guarantees.
 

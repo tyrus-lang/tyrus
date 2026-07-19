@@ -20,14 +20,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 
 ## Estilo de import
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-import { HttpStatus } from "tyrus:http";
-import { input } from "tyrus:cli";
-import { styleText } from "tyrus:utils";
-import { digest, hmac, cipher, jwt } from "tyrus:crypto";
-import { cancel, sleep } from "tyrus:tasks";
-```
+<!-- @include: ../../.fragments/modules/import-style.md -->
 
 Imports `tyrus:*` son resueltos por el compilador. No son paquetes npm y no dependen de Node.js.
 
@@ -35,19 +28,7 @@ Imports `tyrus:*` son resueltos por el compilador. No son paquetes npm y no depe
 
 Los módulos nativos componen de forma natural. Un proyecto CLI típico podría leer configuración del sistema de archivos, solicitar entrada y aplicar estilos:
 
-```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
-import { input, confirm } from "tyrus:cli";
-import { styleText } from "tyrus:utils";
-
-const name: string = input({ message: "Project name?" });
-const proceed: boolean = confirm({ message: `Create "${name}"?` });
-
-if (proceed) {
-    writeFileSync(`${name}/main.tyr`, `console.log("hello from ${name}");`, "utf8");
-    console.log(styleText("green", `Created ${name}`)); // "\x1b[32mCreated project\x1b[0m"
-}
-```
+<!-- @include: ../../.fragments/modules/using-modules-together.md -->
 
 ## Frontera de runtime
 

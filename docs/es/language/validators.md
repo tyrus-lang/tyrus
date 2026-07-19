@@ -9,20 +9,7 @@ Validator Decorations son anotaciones nativas de validación de tyrus. Pueden ad
 
 ## Ejemplo
 
-```tyrus
-interface UserInput {
-    @minLength(3)
-    name: string;
-
-    @email("invalid e-mail")
-    primaryEmail: string;
-
-    @min(18)
-    age: i32;
-}
-
-const divide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
-```
+<!-- @include: ../../.fragments/language/validators/example.md -->
 
 La validación en tiempo de compilación corre cuando el compilador ve un valor literal. La validación en runtime se emite para valores dinámicos en parámetros decorados, literales de objeto y updates de objeto.
 
@@ -30,26 +17,11 @@ La validación en tiempo de compilación corre cuando el compilador ve un valor 
 
 Todo validator tiene un mensaje de error default. Puedes sobrescribirlo pasando tu propio mensaje string literal como el último argumento aceptado por ese validator.
 
-```tyrus
-interface SignupInput {
-    @minLength(3)
-    username: string;
-
-    @minLength(8, "password must have at least 8 characters")
-    password: string;
-
-    @email("use a valid company e-mail")
-    email: string;
-}
-```
+<!-- @include: ../../.fragments/language/validators/error-messages.md -->
 
 La misma regla funciona en parámetros de función decorados.
 
-```tyrus
-const divide = (value: f64, @notEqual(0, "division by zero is not allowed") divisor: f64): f64 => {
-    return value / divisor;
-};
-```
+<!-- @include: ../../.fragments/language/validators/error-messages-parameter.md -->
 
 ::: tip Prefiere mensajes customizados en fronteras con usuario
 Los mensajes default son útiles durante el desarrollo. Los mensajes customizados son mejores para fronteras de API, prompts de CLI y fallas de validación que pueden aparecer para usuarios.
@@ -74,16 +46,7 @@ Un validator numérico se comprueba en la aritmética del tipo que decora: un ca
 
 ## Operación del Validator
 
-```tyrus
-interface ProductFilter {
-    @min(5)
-    pageSize: i32;
-}
-
-const buildFilter = (pageSize: i32): ProductFilter => {
-    return { pageSize: pageSize };
-};
-```
+<!-- @include: ../../.fragments/language/validators/operation.md -->
 
 La validación se aplica automáticamente cuando se crean o actualizan objetos tipados y cuando se llaman funciones decoradas. El comportamiento de schemas de ruta pertenece al roadmap HTTP y no forma parte de este mecanismo a nivel de lenguaje.
 
@@ -91,26 +54,7 @@ La validación se aplica automáticamente cuando se crean o actualizan objetos t
 
 Un validator colocado en un objetivo opcional se aplica al valor que el opcional lleva, así que solo se ejecuta cuando hay un valor presente. Un opcional ausente pasa todos los validators, excepto `@notNull` y `@required`, que comprueban la presencia misma y por eso se aplican al opcional y no al valor que lleva.
 
-```tyrus
-interface Contact {
-    @email()
-    email?: string;
-}
-
-const acceptAge = (@min(18) age?: i32): void => {
-    console.log(age ?? -1); // -1
-};
-
-const main = (): void => {
-    const empty: Contact = {};
-    console.log(empty.email ?? "no e-mail"); // "no e-mail"
-    try {
-        acceptAge();
-    } catch (error: ValidationError) {
-        console.log(error.issues[0].validator); // "min"
-    }
-};
-```
+<!-- @include: ../../.fragments/language/validators/optional-targets.md -->
 
 Ni el campo `email` omitido ni el argumento `age` omitido fallan la validación: no hay valor que comprobar. Suministrar un valor inválido hace que los mismos validators fallen exactamente como lo harían en un objetivo obligatorio.
 
@@ -124,88 +68,22 @@ La ruta tiene como raíz el valor que la operación valida, y no un tipo más ex
 
 Una operación de validación recopila todas las reglas que fallaron antes de lanzar: la creación o actualización de un objeto recopila issues de todos los campos decorados, y una llamada de función decorada recopila issues de todos los parámetros decorados. Las issues preservan el orden de declaración y evaluación. Operaciones separadas lanzan valores `ValidationError` separados y nunca se combinan.
 
-```tyrus
-interface SignupInput {
-    @minLength(3)
-    username: string;
-
-    @email()
-    email: string;
-}
-
-const readUsername = (): string => "a";
-const readEmail = (): string => "invalid";
-
-const buildSignup = (): SignupInput throws ValidationError => {
-    return {
-        username: readUsername(),
-        email: readEmail(),
-    };
-};
-
-const main = (): void => {
-    try {
-        const input: SignupInput = buildSignup();
-        console.log(input.username); // "a"
-    } catch (error: ValidationError) {
-        match (error.issues.length === (1 as usize)) {
-            when (true) => {
-                const issue = error.issues[0];
-                console.log(issue.target); // "username"
-                console.log(issue.message); // "must be at least 3 characters"
-            }
-            _ => {
-                for (const issue of error.issues) {
-                    console.log(issue.target); // field name
-                    console.log(issue.message); // validation message
-                }
-            }
-        }
-    }
-};
-```
+<!-- @include: ../../.fragments/language/validators/recoverable-runtime.md -->
 
 `ValidationIssue` normalmente se infiere cuando se lee un elemento de `error.issues`; el desarrollador no lo construye ni lo lanza. Pasar un issue a un helper de solo lectura no requiere escribir `&`.
 
 Leer e iterar `error.issues` dentro del `catch` es el patrón habitual. Un move o retorno directo de `error.issues` también es seguro: la propiedad acompaña al array retornado en lugar de liberarse con el error capturado.
 
-```tyrus
-const printIssue = (issue: ValidationIssue): void => {
-    console.log(issue.validator); // "email"
-    console.log(issue.message); // "invalid e-mail"
-};
-
-const printValidation = (error: ValidationError): void => {
-    for (const issue of error.issues) {
-        printIssue(issue);
-    }
-};
-```
+<!-- @include: ../../.fragments/language/validators/print-issue.md -->
 
 La validación de `.env` tipado es la excepción: una configuración inicial inválida es fatal porque la aplicación no puede iniciar con un entorno inválido.
 
 `@in` y `@notIn` aceptan un array homogéneo inline o un array `const` de nivel de módulo que pueda resolverse completamente en tiempo de compilación. El array puede contener miembros de enum. Variables runtime, bindings `let`, llamadas de función y valores de API son rechazados porque los argumentos de decorations son metadatos de compilación. Los schemas `.env` tipados continúan usando arrays inline porque los archivos `.env` no tienen scope de símbolos ni imports de tyrus.
 
-```tyrus
-enum Role: string {
-    Admin = "admin",
-    User = "user",
-}
-
-const allowedRoles: Role[] = [Role.Admin, Role.User];
-
-const authorize = (@in(allowedRoles) role: Role): void => {
-    console.log(role); // Role.Admin or Role.User
-};
-```
+<!-- @include: ../../.fragments/language/validators/in-not-in.md -->
 
 ## Validators con RegExp
 
-```tyrus
-interface SlugInput {
-    @regex(/^[a-z0-9-]+$/)
-    slug: string;
-}
-```
+<!-- @include: ../../.fragments/language/validators/regex.md -->
 
 `@regex` usa el tipo nativo `RegExp`. Las flags soportadas son `i`, `m`, `s` y `x`; look-around y backreferences no son soportados intencionalmente porque el runtime usa Rust `regex`.

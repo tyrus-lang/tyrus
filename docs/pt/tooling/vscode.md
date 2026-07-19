@@ -11,11 +11,7 @@ A extensão do VS Code é um cliente para o servidor compartilhado `tyrus lsp`. 
 
 Faça build ou instale a extensão a partir de `editors/vscode`, depois abra um projeto que contém arquivos `.tyr`.
 
-```bash
-cd editors/vscode
-npm run package
-code --install-extension tyrus-language-support-*.vsix
-```
+<!-- @include: ../../.fragments/tooling/install.md -->
 
 A extensão se seleciona automaticamente como formatter padrão para arquivos `.tyr` e habilita a formatação ao salvar. Esses defaults não adicionam entradas ao `settings.json`, e configurações explícitas do usuário ou workspace têm precedência. Abra Settings com `Ctrl+,` e pesquise `tyrus`, ou pesquise `@ext:tyrus.tyr-language-support` para mostrar apenas as configurações da extensão.
 
@@ -31,11 +27,7 @@ Diagnósticos do compilador e do linter aparecem como squiggles no editor e no p
 
 Defina `tyrus.diagnostics.highlightWholeLine` como `false` no `settings.json` para desativar o fundo da linha inteira sem alterar os diagnósticos. Como alternativa, pressione `Ctrl+,`, pesquise `tyrus`, localize **Tyrus › Diagnostics: Highlight Whole Line** e desmarque a caixa.
 
-```tyrus
-const maxUsers: u32 = "100"; // [!code error]
-let retries: i32 = 3; // [!code warning]
-console.log(retries); // 3
-```
+<!-- @include: ../../.fragments/tooling/diagnostics.md -->
 
 Feedback esperado no editor:
 
@@ -49,52 +41,33 @@ Feedback esperado no editor:
 
 Completion inclui símbolos locais, símbolos importados, exports de módulos nativos, keywords, tipos primitivos, validator decorators, campos de objeto e membros de arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus` e `HttpError`.
 
-```tyrus
-import { HttpStatus } from "tyrus:http";
-
-reply.status(HttpStatus.); // [!code focus]
-```
+<!-- @include: ../../.fragments/tooling/completion.md -->
 
 ## Hover e Signature Help
 
 Hover mostra tipos inferidos, assinaturas de imports nativos, campos de interface, documentação de validators e diagnósticos. Signature help mostra nomes de parâmetros e o argumento ativo durante o preenchimento de uma chamada.
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-
-const contents = readFileSync("README.md", "utf8");
-```
+<!-- @include: ../../.fragments/tooling/hover.md -->
 
 ::: details Exemplo de hover
-```text
-readFileSync: (path: string, encoding: string) => string
-```
+<!-- @include: ../../.fragments/tooling/hover-example.md -->
 :::
 
 ## Inlay hints
 
 O Language Server fornece inlay hints de nomes de parâmetros e tipos inferidos.
 
-```tyrus
-const names = ["Ada", "Grace"];
-sendEmail("ada@example.com", "Welcome");
-```
+<!-- @include: ../../.fragments/tooling/inlay-hints-source.md -->
 
 Hints esperados:
 
-```text
-const names: string[] = ["Ada", "Grace"];
-sendEmail(to: "ada@example.com", subject: "Welcome");
-```
+<!-- @include: ../../.fragments/tooling/inlay-hints-expected.md -->
 
 ## Quick Fixes
 
 Quick Fixes ficam disponíveis quando a edição é determinística.
 
-```diff
-- let retries: i32 = 3;
-+ const retries: i32 = 3;
-```
+<!-- @include: ../../.fragments/tooling/quick-fix.md -->
 
 Exemplos incluem importar um símbolo ausente, remover imports não usados e aplicar `prefer-const`.
 

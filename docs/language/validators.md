@@ -9,20 +9,7 @@ Validator Decorations are native validation annotations for tyrus. They can be a
 
 ## Example
 
-```tyrus
-interface UserInput {
-    @minLength(3)
-    name: string;
-
-    @email("invalid e-mail")
-    primaryEmail: string;
-
-    @min(18)
-    age: i32;
-}
-
-const divide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
-```
+<!-- @include: ../.fragments/language/validators/example.md -->
 
 Compile-time validation runs when the compiler sees a literal value. Runtime validation is emitted for dynamic values in decorated parameters, object literals and object updates.
 
@@ -30,26 +17,11 @@ Compile-time validation runs when the compiler sees a literal value. Runtime val
 
 Every validator has a default error message. You can override it by passing your own string literal message as the last argument accepted by that validator.
 
-```tyrus
-interface SignupInput {
-    @minLength(3)
-    username: string;
-
-    @minLength(8, "password must have at least 8 characters")
-    password: string;
-
-    @email("use a valid company e-mail")
-    email: string;
-}
-```
+<!-- @include: ../.fragments/language/validators/error-messages.md -->
 
 The same rule works on decorated function parameters.
 
-```tyrus
-const divide = (value: f64, @notEqual(0, "division by zero is not allowed") divisor: f64): f64 => {
-    return value / divisor;
-};
-```
+<!-- @include: ../.fragments/language/validators/error-messages-parameter.md -->
 
 ::: tip Prefer user-facing custom messages at boundaries
 Default messages are useful during development. Custom messages are better for API boundaries, CLI prompts, and validation failures that may be shown to users.
@@ -74,16 +46,7 @@ A numeric validator is checked in the arithmetic of the type it decorates: an `i
 
 ## Validator Operation
 
-```tyrus
-interface ProductFilter {
-    @min(5)
-    pageSize: i32;
-}
-
-const buildFilter = (pageSize: i32): ProductFilter => {
-    return { pageSize: pageSize };
-};
-```
+<!-- @include: ../.fragments/language/validators/operation.md -->
 
 Validation is applied automatically when typed objects are created or updated and when decorated functions are called. Route-schema behavior belongs to the HTTP roadmap and is not part of this language-level mechanism.
 
@@ -91,26 +54,7 @@ Validation is applied automatically when typed objects are created or updated an
 
 A validator placed on an optional target applies to the value the optional carries, so it only runs when a value is present. An absent optional passes every validator except `@notNull` and `@required`, which test presence itself and therefore apply to the optional rather than to its payload.
 
-```tyrus
-interface Contact {
-    @email()
-    email?: string;
-}
-
-const acceptAge = (@min(18) age?: i32): void => {
-    console.log(age ?? -1); // -1
-};
-
-const main = (): void => {
-    const empty: Contact = {};
-    console.log(empty.email ?? "no e-mail"); // "no e-mail"
-    try {
-        acceptAge();
-    } catch (error: ValidationError) {
-        console.log(error.issues[0].validator); // "min"
-    }
-};
-```
+<!-- @include: ../.fragments/language/validators/optional-targets.md -->
 
 Neither the omitted `email` field nor the omitted `age` argument fails validation: there is no value to check. Supplying an invalid value makes the same validators fail exactly as they would on a required target.
 
@@ -124,88 +68,22 @@ The path is rooted at the value the operation validates, not at some outermost t
 
 One validation operation collects every failed rule before throwing: an object creation or update collects issues across all decorated fields, and a decorated function call collects issues across all decorated parameters. Issues preserve declaration and evaluation order. Separate operations throw separate `ValidationError` values and are never merged.
 
-```tyrus
-interface SignupInput {
-    @minLength(3)
-    username: string;
-
-    @email()
-    email: string;
-}
-
-const readUsername = (): string => "a";
-const readEmail = (): string => "invalid";
-
-const buildSignup = (): SignupInput throws ValidationError => {
-    return {
-        username: readUsername(),
-        email: readEmail(),
-    };
-};
-
-const main = (): void => {
-    try {
-        const input: SignupInput = buildSignup();
-        console.log(input.username); // "a"
-    } catch (error: ValidationError) {
-        match (error.issues.length === (1 as usize)) {
-            when (true) => {
-                const issue = error.issues[0];
-                console.log(issue.target); // "username"
-                console.log(issue.message); // "must be at least 3 characters"
-            }
-            _ => {
-                for (const issue of error.issues) {
-                    console.log(issue.target); // field name
-                    console.log(issue.message); // validation message
-                }
-            }
-        }
-    }
-};
-```
+<!-- @include: ../.fragments/language/validators/recoverable-runtime.md -->
 
 `ValidationIssue` is normally inferred when an item is read from `error.issues`; developers do not construct or throw it. Passing an issue to a read-only helper does not require writing `&`.
 
 Reading and iterating `error.issues` inside the `catch` is the usual pattern. A direct move or return of `error.issues` is also safe: ownership follows the returned array instead of being released with the caught error.
 
-```tyrus
-const printIssue = (issue: ValidationIssue): void => {
-    console.log(issue.validator); // "email"
-    console.log(issue.message); // "invalid e-mail"
-};
-
-const printValidation = (error: ValidationError): void => {
-    for (const issue of error.issues) {
-        printIssue(issue);
-    }
-};
-```
+<!-- @include: ../.fragments/language/validators/print-issue.md -->
 
 Typed `.env` validation is the exception: invalid startup configuration is fatal because the application cannot start with an invalid environment.
 
 `@in` and `@notIn` accept an inline homogeneous array or a module-level `const` array that can be fully resolved at compile time. The array may contain enum members. Runtime variables, `let` bindings, function calls and API values are rejected because decoration arguments are compile-time metadata. Typed `.env` schemas continue to use inline arrays because `.env` files have no tyrus symbol or import scope.
 
-```tyrus
-enum Role: string {
-    Admin = "admin",
-    User = "user",
-}
-
-const allowedRoles: Role[] = [Role.Admin, Role.User];
-
-const authorize = (@in(allowedRoles) role: Role): void => {
-    console.log(role); // Role.Admin or Role.User
-};
-```
+<!-- @include: ../.fragments/language/validators/in-not-in.md -->
 
 ## RegExp Validators
 
-```tyrus
-interface SlugInput {
-    @regex(/^[a-z0-9-]+$/)
-    slug: string;
-}
-```
+<!-- @include: ../.fragments/language/validators/regex.md -->
 
 `@regex` uses the native `RegExp` type. Supported flags are `i`, `m`, `s` and `x`; look-around and backreferences are intentionally not supported because the runtime uses Rust `regex`.

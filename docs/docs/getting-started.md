@@ -15,33 +15,23 @@ tyrus is a native compiled language with TypeScript-like syntax and Rust-inspire
 
 ## Build the Compiler
 
-```bash
-cargo build --release
-```
+<!-- @include: ../.fragments/docs/cargo-build.md -->
 
 This builds the repository packages. After runtime changes, prefer a workspace build so the static runtime library is regenerated.
 
 ## Run the Local Install Script
 
-```bash
-./scripts/tyrus
-```
+<!-- @include: ../.fragments/docs/install-script.md -->
 
 The install script builds the compiler, runtime, and Language Server, then installs the CLI entry point used by local examples.
 
 ## Create a Project
 
-```bash
-tyrus new hello-tyrus
-cd hello-tyrus
-tyrus run
-```
+<!-- @include: ../.fragments/docs/create-project.md -->
 
 `tyrus new` can also receive a target explicitly:
 
-```bash
-tyrus new hello-api --target api
-```
+<!-- @include: ../.fragments/docs/target-api.md -->
 
 Supported targets are `script`, `cli`, and `api`. The generated project includes `tyrus.json`, formatter configuration, lint configuration, and source files for the selected target.
 
@@ -49,22 +39,11 @@ Supported targets are `script`, `cli`, and `api`. The generated project includes
 
 Edit the required `src/main.tyr` file:
 
-```tyrus
-function add(left: i32, right: i32): i32 {
-    return left + right;
-}
-
-const main = (): void => {
-    console.log(add(20, 22)); // 42
-    console.log("assert:", 42);
-};
-```
+<!-- @include: ../.fragments/docs/first-program.md -->
 
 Run it with:
 
-```bash
-tyrus run
-```
+<!-- @include: ../.fragments/docs/run.md -->
 
 The first line prints the computed value and the second line prints the expected value for quick visual verification.
 

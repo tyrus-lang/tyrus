@@ -15,43 +15,17 @@ Los diagnósticos deben apuntar al token, expresión, declaración o inicializad
 
 Los errores de tipo detienen la compilación antes de la generación de código LLVM.
 
-```tyrus
-const maxUsers: u32 = "100"; // [!code error]
-```
+<!-- @include: ../../.fragments/language/errors/compiler-error-code.md -->
 
-```text
-error[E0308]: mismatched types
-  --> src/main.tyr:1:19
-   |
- 1 | const maxUsers: u32 = "100";
-   |                       ^^^^^ expected `u32`, found `string`
-   |
-help: convert the value before assigning it to `maxUsers`
-```
+<!-- @include: ../../.fragments/language/errors/compiler-error-output.md -->
 
 ## Errores de borrow y move
 
 Los valores non-Copy se mueven por default. Después de un move, el binding anterior queda inválido.
 
-```tyrus
-const name: string = "Ada";
-const moved: string = name;
-console.log(name); // [!code error]
-```
+<!-- @include: ../../.fragments/language/errors/borrow-move-code.md -->
 
-```text
-error[E0382]: use of moved value
-  --> src/main.tyr:3:15
-   |
- 2 | const name: string = "Ada";
-   |         ---- move occurs because `name` has type `string`
- 3 | const moved: string = name;
-   |                       ---- value moved here
- 4 | console.log(name);
-   |               ^^^^ value used here after move
-   |
-help: clone the value if you need to use it again
-```
+<!-- @include: ../../.fragments/language/errors/borrow-move-output.md -->
 
 ::: warning Ownership se aplica antes del runtime
 Los errores de move y borrow son fallas de compilación. El binario generado nunca necesita un garbage collector para recuperarse de estos errores.
@@ -61,20 +35,9 @@ Los errores de move y borrow son fallas de compilación. El binario generado nun
 
 Los warnings de lint reportan código válido, pero riesgoso, ruidoso o inconsistente con la arquitectura del proyecto.
 
-```tyrus
-let retries: u32 = 3; // [!code warning]
-console.log(retries); // 3
-```
+<!-- @include: ../../.fragments/language/errors/linter-warning-code.md -->
 
-```text
-warning[prefer-const]: `retries` is never reassigned
-  --> src/main.tyr:1:1
-   |
- 1 | let retries: u32 = 3;
-   | ^^^
-   |
-help: use `const` for `retries`
-```
+<!-- @include: ../../.fragments/language/errors/linter-warning-output.md -->
 
 Cuando la corrección es determinística, el Language Server expone la misma edición como Quick Fix.
 
@@ -82,14 +45,9 @@ Cuando la corrección es determinística, el Language Server expone la misma edi
 
 Los programas generados escriben fallas de runtime en stderr y terminan con status distinto de cero. La salida normal de `console.log` permanece en stdout.
 
-```tyrus
-const divisor: i32 = 0;
-const value: i32 = 10 / divisor; // [!code error]
-```
+<!-- @include: ../../.fragments/language/errors/runtime-failure-code.md -->
 
-```text
-runtime error: division by zero
-```
+<!-- @include: ../../.fragments/language/errors/runtime-failure-output.md -->
 
 Las fallas de runtime incluyen comprobaciones de seguridad insertadas por el compilador, como overflow, división por cero, narrowing inválido, unwrap forzado de optional y fallas de validación.
 
@@ -97,28 +55,9 @@ Las fallas de runtime incluyen comprobaciones de seguridad insertadas por el com
 
 Validator decorations pueden fallar en tiempo de compilación para literales y en runtime para valores dinámicos.
 
-```tyrus
-interface UserInput {
-    @minLength(3)
-    name: string;
-}
+<!-- @include: ../../.fragments/language/errors/validation-failure-code.md -->
 
-const input: UserInput = { name: "Al" }; // [!code error]
-```
-
-```text
-error[E0001]: validation failed for `name`
-  --> src/main.tyr:6:33
-   |
- 2 |     @minLength(3)
-   |               - minimum length is 3
- 3 |     name: string;
-   |           ------ field declared here
- 6 | const input: UserInput = { name: "Al" };
-   |                                 ^^^^^^ value `"Al"` has length 2, expected at least 3
-   |
-help: provide a value with at least 3 characters
-```
+<!-- @include: ../../.fragments/language/errors/validation-failure-output.md -->
 
 ::: danger Aborts de validación usan stderr
 Las fallas de validación en runtime llaman al helper de panic de validación del runtime, imprimen el diagnóstico en stderr y terminan el proceso con status distinto de cero.

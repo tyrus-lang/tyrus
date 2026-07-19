@@ -9,40 +9,17 @@ Quando `tyrus.json` define `security.envFile`, o compilador lê esse arquivo `.e
 
 ## Configuração
 
-```json
-{
-  "security": {
-    "envFile": ".env",
-    "envSealed": false
-  }
-}
-```
+<!-- @include: ../../.fragments/docs/config.md -->
 
 ## .env Tipado
 
-```dotenv
-@type(string)
-@in(["development", "production", "test", "staging"])
-TYRUS_ENV=development
-
-@type(u32)
-@port("PORT must be a registered port between 1024 and 49151")
-PORT=3000
-
-@type(string)
-SECRET=key=with=multiple=equals
-```
+<!-- @include: ../../.fragments/docs/typed-env.md -->
 
 O parser separa no primeiro `=`, exige valor, remove aspas opcionais, suporta interpolação `${VAR}`, ignora comentários e linhas em branco, aceita `export KEY=value` e trata `#` inline como parte do valor. Toda variável deve ter `@type`, raw ou comentado como `# @type(...)` para compatibilidade com outros loaders de `.env`.
 
 ## Acesso
 
-```tyrus
-const environment = process.env.TYRUS_ENV;
-const port = process.env.PORT;
-const { TYRUS_ENV, PORT } = process.env;
-console.log(`[${environment}] listening on ${port}`); // "[development] listening on 3000"
-```
+<!-- @include: ../../.fragments/docs/access.md -->
 
 Member access e destructuring são tipados a partir da declaração do `.env`. Acesso indexado como `process.env["PORT"]` é rejeitado para que o compilador preserve garantias estáticas.
 

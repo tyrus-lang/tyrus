@@ -7,18 +7,11 @@ description: Lee archivos UTF-8 mediante el módulo nativo tyrus:fs.
 
 `readFileSync` lee un archivo mediante el módulo nativo de filesystem y devuelve su contenido como string.
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-
-const readme: string = readFileSync("README.md", "utf8");
-console.log(readme); // "# project"
-```
+<!-- @include: ../../../.fragments/modules/fs/basic-usage.md -->
 
 ## Firma
 
-```tyrus
-readFileSync(path: string, encoding: string): string
-```
+<!-- @include: ../../../.fragments/modules/fs/signature.md -->
 
 `encoding` acepta `"utf8"` y `"utf-8"`.
 
@@ -28,11 +21,4 @@ Si el archivo no puede leerse, el programa generado escribe el error de filesyst
 
 ## Con tipos explícitos
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-
-const path: string = "config.json";
-const contents: string = readFileSync(path, "utf8");
-
-console.log(contents); // "{ ... }"
-```
+<!-- @include: ../../../.fragments/modules/fs/with-explicit-types.md -->

@@ -9,395 +9,161 @@ Coleções em tyrus mantêm sintaxe familiar do TypeScript enquanto usam layouts
 
 ## Arrays
 
-```tyrus
-const names: string[] = ["Ada", "Linus"];
-const first: string = names[0];              // "Ada"
-const count: usize = names.length;           // 2
+<!-- @include: ../../.fragments/language/collections/arrays-overview.md -->
 
-let statuses: Array<i32> = [200, 201];
-statuses[1] = 204;                           // [200, 204]
-statuses.push(202);                          // [200, 204, 202]
+Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime bounds checks. Mutating methods require a `let` receiver. `length` follows the TypeScript API, while `capacity` is a read-only tyrus extension exposing reserved native storage.
 
-const successful: boolean = statuses.includes(200);  // true
-const page: i32[] = statuses.slice(0, 2);            // [200, 204]
-const immutableReverse: i32[] = statuses.toReversed(); // [202, 204, 200]
-```
-
-Tanto `T[]` quanto `Array<T>` são aceitos. Leituras e escritas indexadas fazem bounds checks em runtime. Métodos mutáveis exigem receiver `let`. `length` segue a API do TypeScript, enquanto `capacity` é uma extensão read-only do tyrus que expõe armazenamento nativo reservado.
-
-::: warning Métodos mutáveis exigem `let`
-Um array `const` é profundamente imutável. Chamar `push`, `sort`, `reverse` ou outros métodos mutantes em um array `const` é erro de compilação.
+::: warning Mutating methods require `let`
+A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
 :::
 
-```tyrus
-const fixed: i32[] = [1, 2, 3];
-fixed.push(4); // [!code error]
-```
+<!-- @include: ../../.fragments/language/collections/const-mutate-error.md -->
+<!-- @include: ../../.fragments/language/collections/error-code-frame.md -->
 
-```text
-error[E0596]: cannot borrow `fixed` as mutable, as it is not declared as mutable
-  --> src/main.tyr:2:1
-   |
- 1 | const fixed: i32[] = [1, 2, 3];
-   |         ----- help: change this to `let`
- 2 | fixed.push(4);
-   | ^^^^^ cannot borrow as mutable
-   |
-help: calling a mutating method on a `const` value is not allowed
-```
-
-## Métodos Funcionais
+## Functional Methods
 
 ### map
 
-```tyrus
-const prices: f64[] = [9.99, 19.99, 29.99];
-const withTax: f64[] = prices.map(price => price * 1.08);
-// [10.7892, 21.5892, 32.3892]
-```
+<!-- @include: ../../.fragments/language/collections/functional-map.md -->
 
 ### filter
 
-```tyrus
-const scores: i32[] = [85, 42, 91, 38, 76, 55];
-const passing: i32[] = scores.filter(score => score >= 60);
-// [85, 91, 76]
-```
+<!-- @include: ../../.fragments/language/collections/functional-filter.md -->
 
 ### reduce
 
-```tyrus
-const values: i32[] = [10, 20, 30, 40];
-const total: i32 = values.reduce((sum, value) => sum + value, 0);
-// 100
-```
+<!-- @include: ../../.fragments/language/collections/functional-reduce.md -->
 
 ### reduceRight
 
-```tyrus
-const letters: string[] = ["a", "b", "c", "d"];
-const reversed: string = letters.reduceRight((acc, letter) => acc + letter, "");
-// "dcba"
-```
+<!-- @include: ../../.fragments/language/collections/functional-reduceRight.md -->
 
 ### find
 
-```tyrus
-const users: string[] = ["Ada", "Grace", "Linus", "Margaret"];
-const match: string? = users.find(name => name.startsWith("G"));
-// "Grace"
-```
+<!-- @include: ../../.fragments/language/collections/functional-find.md -->
 
 ### findLast
 
-```tyrus
-const numbers: i32[] = [1, 3, 5, 3, 7];
-const last: i32? = numbers.findLast(n => n === 3);
-// 5... no — 3
-```
+<!-- @include: ../../.fragments/language/collections/functional-findLast.md -->
 
 ### findIndex
 
-```tyrus
-const items: string[] = ["apple", "banana", "cherry"];
-const index: i64 = items.findIndex(item => item === "banana");
-// 1
-```
+<!-- @include: ../../.fragments/language/collections/functional-findIndex.md -->
 
 ### findLastIndex
 
-```tyrus
-const duplicates: i32[] = [1, 2, 3, 2, 1];
-const lastIdx: i64 = duplicates.findLastIndex(n => n === 2);
-// 3
-```
+<!-- @include: ../../.fragments/language/collections/functional-findLastIndex.md -->
 
 ### some
 
-```tyrus
-const ages: i32[] = [15, 22, 17, 30];
-const hasMinor: boolean = ages.some(age => age < 18);
-// true
-```
+<!-- @include: ../../.fragments/language/collections/functional-some.md -->
 
 ### every
 
-```tyrus
-const temperatures: f64[] = [36.5, 37.0, 36.8];
-const allNormal: boolean = temperatures.every(t => t >= 36.0 && t <= 37.5);
-// true
-```
+<!-- @include: ../../.fragments/language/collections/functional-every.md -->
 
 ### forEach
 
-```tyrus
-const colors: string[] = ["red", "green", "blue"];
-colors.forEach(color => console.log(color));
-// red
-// green
-// blue
-```
+<!-- @include: ../../.fragments/language/collections/functional-forEach.md -->
 
 ### flat
 
-```tyrus
-const matrix: i32[][] = [[1, 2], [3, 4], [5]];
-const flat: i32[] = matrix.flat();
-// [1, 2, 3, 4, 5]
-```
+<!-- @include: ../../.fragments/language/collections/functional-flat.md -->
 
 ### flatMap
 
-```tyrus
-const sentences: string[] = ["hello world", "goodbye moon"];
-const words: string[] = sentences.flatMap(sentence => sentence.split(" "));
-// ["hello", "world", "goodbye", "moon"]
-```
+<!-- @include: ../../.fragments/language/collections/functional-flatMap.md -->
 
 ### sort
 
-```tyrus
-let numbers: i32[] = [42, 8, 15, 23, 4];
-numbers.sort((left, right) => left - right);
-// [4, 8, 15, 23, 42]
-```
+<!-- @include: ../../.fragments/language/collections/functional-sort.md -->
 
 ### toSorted
 
-```tyrus
-const original: i32[] = [42, 8, 15, 23, 4];
-const sorted: i32[] = original.toSorted((left, right) => left - right);
-// [4, 8, 15, 23, 42]
-// original is unchanged
-```
+<!-- @include: ../../.fragments/language/collections/functional-toSorted.md -->
 
 ### toReversed
 
-```tyrus
-const days: string[] = ["Mon", "Tue", "Wed"];
-const reversed: string[] = days.toReversed();
-// ["Wed", "Tue", "Mon"]
-// days is unchanged
-```
+<!-- @include: ../../.fragments/language/collections/functional-toReversed.md -->
 
 ### reverse
 
-```tyrus
-let stack: i32[] = [1, 2, 3];
-stack.reverse();
-// [3, 2, 1]
-```
+<!-- @include: ../../.fragments/language/collections/functional-reverse.md -->
 
 ### slice
 
-```tyrus
-const letters: string[] = ["a", "b", "c", "d", "e"];
-const middle: string[] = letters.slice(1, 4);
-// ["b", "c", "d"]
-```
+<!-- @include: ../../.fragments/language/collections/functional-slice.md -->
 
 ### concat
 
-```tyrus
-const front: i32[] = [1, 2];
-const back: i32[] = [3, 4];
-const merged: i32[] = front.concat(back);
-// [1, 2, 3, 4]
-```
+<!-- @include: ../../.fragments/language/collections/functional-concat.md -->
 
 ### join
 
-```tyrus
-const parts: string[] = ["tyrus", "is", "native"];
-const sentence: string = parts.join(" ");
-// "tyrus is native"
-```
+<!-- @include: ../../.fragments/language/collections/functional-join.md -->
 
 ### includes
 
-```tyrus
-const fruits: string[] = ["apple", "banana", "cherry"];
-const hasBanana: boolean = fruits.includes("banana");
-// true
-```
+<!-- @include: ../../.fragments/language/collections/functional-includes.md -->
 
 ### indexOf
 
-```tyrus
-const digits: i32[] = [1, 2, 3, 2, 1];
-const first: i64 = digits.indexOf(2);
-// 1
-```
+<!-- @include: ../../.fragments/language/collections/functional-indexOf.md -->
 
 ### lastIndexOf
 
-```tyrus
-const digits: i32[] = [1, 2, 3, 2, 1];
-const last: i64 = digits.lastIndexOf(2);
-// 3
-```
+<!-- @include: ../../.fragments/language/collections/functional-lastIndexOf.md -->
 
 ### fill
 
-```tyrus
-let buffer: i32[] = [0, 0, 0, 0, 0];
-buffer.fill(7);
-// [7, 7, 7, 7, 7]
-```
+<!-- @include: ../../.fragments/language/collections/functional-fill.md -->
 
 ### copyWithin
 
-```tyrus
-let data: i32[] = [1, 2, 3, 4, 5];
-data.copyWithin(0, 3);
-// [4, 5, 3, 4, 5]
-```
+<!-- @include: ../../.fragments/language/collections/functional-copyWithin.md -->
 
 ### at
 
-```tyrus
-const colors: string[] = ["red", "green", "blue"];
-const last: string = colors.at(-1);
-// "blue"
-```
+<!-- @include: ../../.fragments/language/collections/functional-at.md -->
 
 ### keys
 
-```tyrus
-const items: string[] = ["x", "y", "z"];
-for (const index of items.keys()) {
-    console.log(index); // 0, 1, 2
-}
-```
+<!-- @include: ../../.fragments/language/collections/functional-keys.md -->
 
 ### values
 
-```tyrus
-const items: i32[] = [10, 20, 30];
-for (const value of items.values()) {
-    console.log(value); // 10, 20, 30
-}
-```
+<!-- @include: ../../.fragments/language/collections/functional-values.md -->
 
 ### entries
 
-```tyrus
-const fruits: string[] = ["apple", "banana", "cherry"];
-for (const [index, fruit] of fruits.entries()) {
-    console.log(`${index}: ${fruit}`);
-    // 0: apple
-    // 1: banana
-    // 2: cherry
-}
-```
+<!-- @include: ../../.fragments/language/collections/functional-entries.md -->
 
 ### with
 
-```tyrus
-const colors: string[] = ["red", "green", "blue"];
-const updated: string[] = colors.with(1, "yellow");
-// ["red", "yellow", "blue"]
-// colors is unchanged
-```
+<!-- @include: ../../.fragments/language/collections/functional-with.md -->
 
-### Encadeamento
+### Chaining
 
-Métodos funcionais encadeiam-se em pipelines de dados legíveis:
+Functional methods chain into readable data pipelines:
 
-```tyrus
-interface Product {
-    name: string;
-    price: f64;
-    inStock: boolean;
-}
+<!-- @include: ../../.fragments/language/collections/functional-chaining.md -->
 
-const products: Product[] = [
-    { name: "Keyboard", price: 79.99, inStock: true },
-    { name: "Mouse", price: 29.99, inStock: false },
-    { name: "Monitor", price: 349.99, inStock: true },
-    { name: "Headset", price: 59.99, inStock: true },
-];
+## Tuples
 
-const availableNames: string[] = products
-    .filter(product => product.inStock)
-    .map(product => product.name);
-// ["Keyboard", "Monitor", "Headset"]
+<!-- @include: ../../.fragments/language/collections/tuples.md -->
 
-const totalRevenue: f64 = products
-    .filter(product => product.inStock)
-    .reduce((sum, product) => sum + product.price, 0.0);
-// 489.97
-```
+Tuples lower to native structs, not JavaScript arrays. Tuple indexes must be integer literals, so out-of-range access is a compile error.
 
-## Tuplas
-
-```tyrus
-const point: [f64, f64] = [3.0, 4.0];
-const [x, y] = point;
-const pair: [i32, string] = [1, "one"];
-```
-
-Tuplas fazem lowering para structs nativas, não arrays JavaScript. Índices de tupla devem ser literais inteiros, então acesso fora do range é erro de compilação.
-
-## Record, Set e Map
+## Record, Set, and Map
 
 ### Record
 
-```tyrus
-let inventory: Record<string, i32> = { apples: 3, pears: 5 };
-inventory["bananas"] = 12;                   // { apples: 3, pears: 5, bananas: 12 }
-const missing: i32 = inventory["oranges"] ?? 0; // 0
-
-interface Config {
-    host: string;
-    port: i32;
-    debug: boolean;
-}
-
-const defaults: Config = { host: "localhost", port: 8080, debug: false };
-const overrides: Partial<Config> = { port: 3000 };
-const config: Config = { ...defaults, ...overrides };
-// { host: "localhost", port: 3000, debug: false }
-
-const keys: string[] = Object.keys(config);
-// ["host", "port", "debug"]
-```
+<!-- @include: ../../.fragments/language/collections/record.md -->
 
 ### Set
 
-```tyrus
-const uniqueTags: Set<string> = new Set(["rust", "native", "rust"]);
-uniqueTags.add("fast");                      // Set { "rust", "native", "fast" }
-const hasNative: boolean = uniqueTags.has("native"); // true
-uniqueTags.delete("fast");                   // Set { "rust", "native" }
-const count: usize = uniqueTags.size;        // 2
-
-for (const tag of uniqueTags) {
-    console.log(tag); // "rust", "native"
-}
-```
+<!-- @include: ../../.fragments/language/collections/set.md -->
 
 ### Map
 
-```tyrus
-interface User {
-    name: string;
-    email: string;
-}
-
-const users: Map<i32, User> = new Map<i32, User>();
-users.set(1, { name: "Ada", email: "ada@example.com" });
-users.set(2, { name: "Grace", email: "grace@example.com" });
-
-const first: User? = users.get(1);
-console.log(first?.name ?? "unknown");       // "Ada"
-
-const exists: boolean = users.has(2);        // true
-const size: usize = users.size;              // 2
-
-for (const [id, user] of users.entries()) {
-    console.log(`${id}: ${user.name}`);
-    // 1: Ada
-    // 2: Grace
-}
-```
+<!-- @include: ../../.fragments/language/collections/map.md -->
