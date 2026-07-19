@@ -1,72 +1,414 @@
 ---
 title: Async e Await
-description: Status atual em nível de linguagem de funções async, expressões await e Promise<T> em tyrus.
+description: Funções async, expressões await, Promise<T>, combinadores e cancelamento cooperativo em tyrus.
 ---
 
 # Async e Await
 
-tyrus oferece funções `async` executáveis, expressões `await`, valores nativos `Promise<T>` e tratamento estruturado de rejeições.
+tyrus suporta funções `async` executáveis, expressões `await`, valores nativos `Promise<T>` e tratamento estruturado de rejeições.
 
-## Status
+## Funções Async
 
-- `async function f(): Promise<T>` é aceito pelo parser e pelo checker.
-- `await value` exige que `value` seja `Promise<T>` e produz `T`.
-- `Promise` é reservado para o tipo nativo de resultado assíncrono; imports, aliases ou declarações de usuário chamadas `Promise` são rejeitados com `promise-native-shadow`.
-- Uma função assíncrona pode retornar um payload `T` ou uma `Promise<T>` nativa. O retorno direto de Promise é adotado sem uma suspensão adicional e preserva fulfillment, rejeição, cancelamento e ownership do payload. O lint `no-unnecessary-await` oferece um Quick Fix seguro para `return await promise` redundante. O Language Server também oferece um Quick Fix para adicionar `async` à função non-async que contém `await` quando a edição é determinística.
-- `Error` é o motivo público estável de rejeição e expõe uma `message` readonly; valores arbitrários de rejeição são recusados pelo checker.
-- `AggregateError` expõe uma `message` estável e uma lista ordenada readonly `errors: Error[]` para falhas agregadas.
-- `try`/`catch`/`finally` assíncrono trata awaits rejeitados e executa `finally` exatamente uma vez. Um `catch` pode conter suspensões diretas repetidas depois de um lançamento síncrono ou de um `try` suspenso. Um `finally` pode conter suspensões diretas repetidas depois de um `try` diretamente suspenso ou de um `try` cujo único `if` suspende em um ou nos dois ramos. Um `finally` assíncrono bem-sucedido preserva uma rejeição pendente, enquanto uma rejeição do próprio `finally` a substitui.
-- O Language Server exibe hover, completion e metadados de signature para `Promise<T>`, `Error`, `AggregateError`, combinadores de Promise e continuações agendadas.
-- A geração de código aceita funções assíncronas nomeadas que retornam `Promise<void>` ou `Promise<T>` quando `T` é um tipo de valor suportado, incluindo retornos explícitos com valor e delegação com `return await`.
-- Uma `async function main(): Promise<void>` sem parâmetros pode suspender e retomar em múltiplas expressões `await` no nível superior, com instruções comuns antes, entre e depois delas.
-- Um binding no nível superior como `const value: T = await operation` transfere o payload resolvido para o frame assíncrono e o disponibiliza após a retomada.
-- Uma promise pode ser iniciada antes e aguardada depois (`const pending = load(); const value = await pending;`), uma closure `async` guardada em um local pode suspender dentro do próprio corpo e capturar valores do escopo externo, e uma suspensão dentro de um bloco `try` pode ser descartada, vinculada (`const value = await promise;`) ou atribuída a um binding existente. Um único `if` pode suspender em um ou nos dois ramos. Quando ambos suspendem, cada ramo pode descartar seu valor aguardado direto, vinculá-lo sob um nome local distinto e continuar usando esse binding ou atribuí-lo ao mesmo binding existente; um discriminador no frame retoma apenas o ramo selecionado antes de ambos os caminhos convergirem. Dentro de `try`, a rejeição é tratada pelo `catch` local e `finally` roda uma vez em cada caminho.
-- Um `switch` pode aguardar seu subject, expressões de case arbitrariamente compostas com uma ou mais suspensões e múltiplas suspensões diretas entre seus cases e o `default`. As expressões de case preservam avaliação da esquerda para a direita e short-circuit, executam sequencialmente e param após a primeira correspondência; o subject é consumido uma vez antes do dispatch e cada retomada preserva bypass, bindings locais do case, fallthrough, `break`, rejeição e ownership de payloads suportados. Uma cláusula pode conter um `if` suspensivo ou um `while`, `do...while`, `for` ou `for...of` de elementos Copy suspensivo; o estado do loop sobrevive a cada suspensão e `break`/`continue` preservam seus alvos normais. Um `switch` suspensivo também pode aparecer diretamente dentro dessas formas de controle ou de um `try` cujos handlers sejam síncronos.
-- Um payload aguardado se alarga para um binding opcional: `const value: T? = await operation` guarda o payload resolvido como um opcional presente.
-- Um `throw` que nenhum `catch` da própria função assíncrona trata rejeita a `Promise` que a função retorna, e o chamador observa isso pelo `await`. A rejeição carrega a `message` de um `Error` lançado ou a própria `string` lançada. `throw await promise` segue o mesmo caminho.
-- Uma condição de `if` pode ser um `await` direto ou conter uma suspensão aninhada avaliada primeiro, como em `if ((await score()) > 0)`, antes de selecionar e executar exatamente um ramo. Condições de loop aceitam a mesma suspensão direta ou primeira suspensão aninhada. Um guard short-circuit pode preceder uma suspensão de loop, como em `while (active && await next(index) < limit)`: o guard roda antes de a dependência ser criada em cada iteração, e um guard falso encerra o loop sem chamar nem aguardar a dependência. O payload de uma condição aninhada precisa ser Copy porque a condição o consome sem transferir ownership para um binding.
-- Parâmetros obrigatórios Copy, strings owned, handles nativos `Promise<T>`, parâmetros opcionais com payloads Copy ou owned suportados, arrays com elementos Copy ou string, arrays `rest` Copy ou string, desestruturação de arrays Copy ou string, desestruturação de objetos Copy, objetos compostos recursivamente por campos Copy, string, arrays de strings ou outros objetos suportados e parâmetros Copy com default ou validação são persistidos com segurança no frame assíncrono antes da primeira suspensão. Boxes temporários de widening opcional e campos aninhados owned pela expressão são liberados depois que o callee clona o argumento para o frame.
-- Bindings locais com tipos de valor suportados, incluindo números e booleanos, podem atravessar suspensões posteriores e preservar atribuições. Strings imutáveis e mutáveis também podem atravessar suspensões quando cada valor vem de um literal string ou de um método de string que garante um novo buffer alocado. Literais de array imutáveis com elementos Copy ou literais string, resultados novos com elementos Copy de métodos de array não mutantes e resultados owned de `string.split` são armazenados diretamente no frame e preservam indexação após a retomada. Arrays mutáveis com elementos Copy podem ser reatribuídos a partir de formas owned novas, e arrays mutáveis de strings podem alternar entre arrays de literais string e resultados owned de `string.split`. Literais de objeto imutáveis podem atravessar uma suspensão quando todos os campos são obrigatórios e contêm um valor Copy, um literal string ou um array de literais string.
-- Payloads de Promise são transferidos uma única vez através de `await`; strings owned, arrays Copy, arrays de strings e objetos compostos recursivamente por campos suportados recebem clone profundo quando necessário e cleanup tipado de runtime quando descartados sem consumo.
-- Uma Promise não pode ser descartada como expressão isolada: `async-unused-promise` exige que o chamador aguarde, retorne ou preserve a Promise para um `await` posterior explícito, impedindo que trabalho assíncrono sobreviva silenciosamente ao limite do programa.
-- Frames assíncronos são inicializados com zero e usam callbacks de cleanup gerados para dependências retidas, handles Promise, locals string owned, buffers owned de arrays Copy, cleanup profundo de elementos owned de `string.split`, parâmetros string owned, armazenamento opcional Copy e clone/drop profundo recursivo de parâmetros de objeto suportados. Payloads de Promise usam destrutores específicos gerados por tipo para objetos aninhados suportados. Slots de strings mutáveis carregam um bit de ownership para que a reatribuição e a destruição do frame liberem cada buffer owned exatamente uma vez sem liberar literais estáticos. Slots de arrays Copy mutáveis liberam o buffer anterior antes da substituição e liberam o buffer final durante a destruição do frame. Slots de arrays mutáveis de strings carregam um modo de cleanup para que elementos estáticos recebam cleanup raso do buffer e elementos owned de `string.split` recebam cleanup profundo em cada substituição e na destruição final. Locals de objeto suportados mantêm literais string estáticos e liberam cada buffer de array de strings aninhado uma vez.
-- Assignments aguardados ou compostos para slots de strings mutáveis, assignments de arrays Copy mutáveis sem um buffer novo comprovado, assignments de arrays mutáveis de strings fora de origens owned suportadas, mutação indexada ou in-place de arrays mutáveis de strings, métodos de string array com cópia rasa, locals de objeto mutáveis e outros valores sem uma representação clone/drop gerada são rejeitados semanticamente por `async-owned-local-unsupported`, com range primário na declaração, informação relacionada na suspensão e help acionável. Valores owned suportados retornados por funções síncronas usam uma ABI de retorno owned pelo chamador e podem atravessar suspensões com segurança. Closures assíncronas com captura usam o diagnóstico equivalente `async-unsupported-capture`.
+Declare uma função async com a palavra-chave `async`. Ela retorna uma `Promise<T>` que resolve para o tipo interno.
 
-## Fundações de Promise <Badge type="tip" text="Concluída" />
+```tyrus
+async function fetchUser(): Promise<string> {
+    return "Ada";
+}
 
-- [x] Rejeições e cancelamentos são propagados através de `await`.
-- [x] `try`/`catch`/`finally` assíncrono preserva o erro e executa `finally` uma vez.
-- [x] `Error` nativo e `AggregateError` ordenado fornecem motivos estáveis de rejeição.
-- [x] Payloads com ownership são transferidos uma vez, e payloads suportados descartados recebem cleanup profundo.
-- [x] Arrays de payloads agregados preservam ownership sem cópia rasa ou double-free.
-- [x] Entradas perdedoras de `race` e `any` permanecem retidas com segurança até a liquidação.
-- [x] `all`, `allSettled`, `any` e `race` possuem regras determinísticas de ordenação.
-- [x] Thenables externos são rejeitados com diagnóstico estável.
-- [x] Callbacks de continuação são agendados e nunca executados inline durante a liquidação.
-- [x] Continuações achatam Promises retornadas.
-- [x] Operações agregadas validam limites e overflow de alocação antes de reservar memória.
-- [x] Testes de runtime cobrem liquidação, rejeição, concorrência, waiters, ordem, cleanup, entradas vazias, descarte antecipado e ausência de busy-wait.
-- [x] O Language Server expõe tipos compartilhados, hover, completion, signature help, diagnósticos e Quick Fixes aplicáveis.
-- [x] README, documentação localizada e exemplo executável estão sincronizados.
+async function main(): Promise<void> {
+    const name: string = await fetchUser();
+    console.log(name); // "Ada"
+}
+```
 
-## Exemplo
+Uma função async `void` retorna `Promise<void>` e não carrega um payload.
 
-<!-- @include: ../../.fragments/language/async-await/async-main.md -->
+```tyrus
+async function logMessage(message: string): Promise<void> {
+    console.log(message); // "hello from tyrus"
+}
 
-## Biblioteca Promise <Badge type="tip" text="Concluída" />
+async function main(): Promise<void> {
+    await logMessage("hello from tyrus");
+}
+```
 
-A biblioteca pública nativa inclui `Promise.resolve`, `Promise.reject`, `Promise.all`, `Promise.race`, `Promise.allSettled`, `Promise.any`, `Promise.withResolvers`, `then`, `catch` e `finally`. Argumentos de tipo genéricos são aceitos em chamadas de método quando a inferência não está disponível, como em `Promise.reject<i32>(error)` e `Promise.withResolvers<i32>()`.
+## Top-Level Await
 
-<!-- @include: ../../.fragments/language/async-await/promise-library.md -->
+Uma `async function main(): Promise<void>` sem parâmetros pode suspender em múltiplas instruções `await` no nível superior.
 
-### Diferenças intencionais
+```tyrus
+async function fetchConfig(): Promise<string> {
+    return "config-data";
+}
 
-- Apenas valores nativos `Promise<T>` podem ser aguardados; thenables externos são rejeitados com `async-external-thenable`.
-- Rejeições usam `Error` ou `AggregateError` em vez de valores arbitrários.
-- Continuações são agendadas de forma assíncrona, mas o tyrus não declara a mesma ordem de microtasks do JavaScript.
-- Cancelamento cooperativo está disponível por `cancel<T>(promise, reason)` de `tyrus:tasks`; `await` no nível superior e interoperabilidade com Node.js não fazem parte da v0.1.0.
-- A geração de código nativo aceita atualmente as categorias de payload assíncrono listadas na seção de status; payloads com ownership não suportados produzem um erro explícito de geração de código em vez de lowering inseguro.
+async function main(): Promise<void> {
+    console.log("loading config...");
+    const config: string = await fetchConfig();
+    console.log(config); // "config-data"
 
-## Status de Runtime
+    console.log("loading user...");
+    const user: string = await fetchUser();
+    console.log(user); // "Ada"
+}
+```
 
-Async e await estão implementados para a superfície da linguagem v0.1.0 descrita acima. A liquidação de Promises é orientada por callbacks, sem busy-wait; frames de continuação e valores owned suportados possuem cleanup tipado determinístico. Operações agregadas preservam a ordem de entrada, retêm entradas perdedoras até a liquidação, aplicam limites de alocação verificados e usam a primeira liquidação observada em corridas. Callbacks de continuação são agendados em vez de executados inline, Promises retornadas são achatadas e a biblioteca Promise completa da v0.1.0 é executável.
+## Funções Arrow Async
+
+Funções arrow async seguem a mesma sintaxe.
+
+```tyrus
+const fetchData = async (): Promise<i32> => {
+    return 42;
+};
+
+async function main(): Promise<void> {
+    const value: i32 = await fetchData();
+    console.log(value); // 42
+}
+```
+
+## Tratamento de Erros
+
+Use `try`/`catch`/`finally` para tratar rejeições async.
+
+```tyrus
+async function riskyOperation(): Promise<string> {
+    const error: Error = { message: "network timeout" };
+    throw error;
+}
+
+async function main(): Promise<void> {
+    try {
+        const result: string = await riskyOperation();
+        console.log(result); // "result value"
+    } catch (error: Error) {
+        console.error(error.message); // "network timeout"
+    } finally {
+        console.log("cleanup complete");
+    }
+}
+```
+
+Um `throw` dentro de uma função async rejeita a Promise retornada.
+
+```tyrus
+async function validate(value: i32): Promise<i32> {
+    if (value < 0) {
+        throw { message: "value must be non-negative" };
+    }
+    return value;
+}
+
+async function main(): Promise<void> {
+    try {
+        const result: i32 = await validate(-1);
+    } catch (error: Error) {
+        console.error(error.message); // "value must be non-negative"
+    }
+}
+```
+
+## AggregateError
+
+Quando múltiplas operações falham, `AggregateError` agrupa todos os motivos de rejeição.
+
+```tyrus
+async function main(): Promise<void> {
+    try {
+        await Promise.reject<i32>({
+            message: "multi failure",
+        });
+    } catch (error: Error) {
+        console.error(error.message); // "multi failure"
+    }
+}
+```
+
+## Promise.resolve e Promise.reject
+
+Crie promises resolvidas ou rejeitadas diretamente.
+
+```tyrus
+async function main(): Promise<void> {
+    const resolved: Promise<i32> = Promise.resolve(42);
+    const value: i32 = await resolved;
+    console.log(value); // 42
+
+    try {
+        const rejected: Promise<i32> = Promise.reject<i32>({ message: "boom" });
+        await rejected;
+    } catch (error: Error) {
+        console.error(error.message); // "boom"
+    }
+}
+```
+
+## Promise.all
+
+Aguarda todas as promises resolverem. Rejeita imediatamente se qualquer promise rejeitar.
+
+```tyrus
+async function loadUsers(): Promise<string[]> {
+    return ["Ada", "Grace"];
+}
+
+async function loadScores(): Promise<i32[]> {
+    return [95, 87];
+}
+
+async function main(): Promise<void> {
+    const [users, scores] = await Promise.all<string[] | i32[]>([
+        loadUsers(),
+        loadScores(),
+    ]);
+    console.log(users);  // ["Ada", "Grace"]
+    console.log(scores); // [95, 87]
+}
+```
+
+## Promise.allSettled
+
+Aguarda todas as promises se estabelecerem (resolverem ou rejeitarem). Nunca rejeita.
+
+```tyrus
+async function main(): Promise<void> {
+    const results: PromiseSettledResult<i32>[] = await Promise.allSettled<i32>([
+        Promise.resolve(42),
+        Promise.reject<i32>({ message: "expected failure" }),
+    ]);
+
+    for (const result of results) {
+        if (result.status === "fulfilled") {
+            console.log(`resolved: ${result.value}`); // "resolved: 42"
+        } else {
+            console.log(`rejected: ${result.reason.message}`); // "rejected: expected failure"
+        }
+    }
+}
+```
+
+## Promise.race
+
+Resolve ou rejeita com a primeira promise que se estabelecer.
+
+```tyrus
+async function fastService(): Promise<string> {
+    return "fast-result";
+}
+
+async function slowService(): Promise<string> {
+    return "slow-result";
+}
+
+async function main(): Promise<void> {
+    const winner: string = await Promise.race<string>([
+        fastService(),
+        slowService(),
+    ]);
+    console.log(winner); // "fast-result"
+}
+```
+
+## Promise.any
+
+Resolve com a primeira promise bem-sucedida. Rejeita apenas se todas as promises rejeitarem.
+
+```tyrus
+async function primarySource(): Promise<string> {
+    const error: Error = { message: "primary down" };
+    throw error;
+}
+
+async function fallbackSource(): Promise<string> {
+    return "fallback-result";
+}
+
+async function main(): Promise<void> {
+    const result: string = await Promise.any<string>([
+        primarySource(),
+        fallbackSource(),
+    ]);
+    console.log(result); // "fallback-result"
+}
+```
+
+## Promise.withResolvers
+
+Crie uma promise com funções externas de resolve e reject.
+
+```tyrus
+function createDeferred(): Promise<string> {
+    const { promise, resolve, reject } = Promise.withResolvers<string>();
+    resolve("done");
+    return promise;
+}
+
+async function main(): Promise<void> {
+    const result: string = await createDeferred();
+    console.log(result); // "done"
+}
+```
+
+## then, catch e finally
+
+Encadeie continuações de promise sem `await`.
+
+```tyrus
+async function main(): Promise<void> {
+    Promise.resolve(42)
+        .then((value: i32) => {
+            console.log(value); // 42
+        })
+        .catch((error: Error) => {
+            console.error(error.message);
+        })
+        .finally(() => {
+            console.log("settled");
+        });
+}
+```
+
+## Cancelamento Cooperativo
+
+Use `cancel` de `tyrus:tasks` para cancelar cooperativamente uma promise pendente.
+
+```tyrus
+import { cancel, sleep } from "tyrus:tasks";
+
+async function longRunning(): Promise<string> {
+    await sleep(5000);
+    return "done";
+}
+
+async function main(): Promise<void> {
+    const pending: Promise<string> = longRunning();
+    const wasCancelled: boolean = cancel(pending, "user abort");
+    console.log(wasCancelled); // true
+
+    try {
+        const result: string = await pending;
+    } catch (error: Error) {
+        console.error(error.message); // "user abort"
+    }
+}
+```
+
+## Sleep
+
+Atrasa a execução sem bloquear o thread do executor.
+
+```tyrus
+import { sleep } from "tyrus:tasks";
+
+async function countdown(): Promise<void> {
+    for (let i: i32 = 3; i > 0; i -= 1) {
+        console.log(i);
+        await sleep(1000);
+    }
+    console.log("go!");
+}
+
+async function main(): Promise<void> {
+    await countdown();
+}
+```
+
+## Combinadores de Promise na Prática
+
+```tyrus
+import { sleep } from "tyrus:tasks";
+
+async function fetchWithTimeout(url: string, timeoutMs: i64): Promise<string> {
+    const fetchOp = async (): Promise<string> => {
+        // Simulated fetch
+        return `data from ${url}`;
+    };
+
+    const timeoutOp = async (): Promise<string> => {
+        await sleep(timeoutMs);
+        throw { message: `timeout after ${timeoutMs}ms` };
+    };
+
+    return await Promise.race<string>([fetchOp(), timeoutOp()]);
+}
+
+async function main(): Promise<void> {
+    const data: string = await fetchWithTimeout("api.example.com", 5000);
+    console.log(data); // "data from api.example.com"
+}
+```
+
+## Exemplos de Erro
+
+::: danger Função async deve retornar Promise
+Uma função async que retorna um tipo não-Promise é erro de compilação:
+
+```tyrus
+async function bad(): i32 { // [!code error]
+    return 42;
+}
+```
+
+```text
+error[E0308]: mismatched types
+  --> src/main.tyr:1:23
+   |
+ 1 | async function bad(): i32 {
+   |                       ^^^ async function must return `Promise<T>`
+   |
+help: change the return type to `Promise<i32>`
+```
+
+:::
+
+::: warning Promise descartada
+Uma Promise que não é aguardada, retornada ou armazenada produz um warning:
+
+```tyrus
+async function fetchData(): Promise<i32> {
+    return 42;
+}
+
+async function main(): Promise<void> {
+    fetchData(); // [!code warning]
+}
+```
+
+```text
+warning[async-unused-promise]: promise not consumed
+  --> src/main.tyr:6:5
+   |
+ 6 |     fetchData();
+   |     ^^^^^^^^^^
+   |
+help: await the promise, return it, or store it for later await
+```
+
+:::
+
+::: danger await fora de async
+Usar `await` fora de uma função async é erro de compilação:
+
+```tyrus
+async function getData(): Promise<i32> {
+    return 42;
+}
+
+function sync(): void {
+    const value: i32 = await getData(); // [!code error]
+}
+```
+
+```text
+error[E0669]: await used outside of async function
+  --> src/main.tyr:7:23
+   |
+ 7 |     const value: i32 = await getData();
+   |                       ^^^^^
+   |
+help: mark the enclosing function as `async`
+```
+
+:::

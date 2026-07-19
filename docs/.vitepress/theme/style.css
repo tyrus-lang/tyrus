@@ -334,6 +334,13 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   margin: 0;
 }
 
+.tyrus-home-section div[class*="language-"],
+.tyrus-home-split .language-tyrus,
+.tyrus-home-split .language-text,
+.tyrus-home-section .language-bash {
+  position: relative;
+}
+
 .tyrus-home-split .tyrus-code-wrap,
 .tyrus-home-split .vp-doc > div > pre {
   border-radius: 12px !important;
@@ -513,27 +520,19 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   border: 1px solid var(--vp-c-divider) !important;
   background: var(--vp-c-bg-soft) !important;
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
-  overflow: hidden;
-}
-
-.tyrus-home-section .language-bash::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--vp-c-brand-1), transparent);
 }
 
 /* ── Terminal bar for all code blocks ─────────────────────────────────────── */
 
-.vp-doc div[class*="language-"] {
+.vp-doc div[class*="language-"],
+.tyrus-home-section div[class*="language-"] {
+  position: relative;
   border-radius: 12px;
   border: 1px solid rgba(49, 120, 198, 0.15);
 }
 
-.vp-doc div[class*="language-"]::before {
+.vp-doc div[class*="language-"]::before,
+.tyrus-home-section div[class*="language-"]::before {
   content: "";
   display: block;
   height: 28px;
@@ -542,7 +541,8 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   border-radius: 12px 12px 0 0;
 }
 
-.vp-doc div[class*="language-"]::after {
+.vp-doc div[class*="language-"]::after,
+.tyrus-home-section div[class*="language-"]::after {
   content: "";
   position: absolute;
   top: 9px;
@@ -555,25 +555,64 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
   z-index: 2;
 }
 
-.vp-doc div[class*="language-"] > span.lang {
+.vp-doc div[class*="language-"] > span.lang,
+.tyrus-home-section div[class*="language-"] > span.lang {
   top: 5px;
   right: 12px;
   z-index: 3;
 }
 
-.vp-doc div[class*="language-"] > button.copy {
+.vp-doc div[class*="language-"] > button.copy,
+.tyrus-home-section div[class*="language-"] > button.copy {
   top: 5px;
   right: 12px;
   z-index: 4;
 }
 
-.vp-doc div[class*="language-"] pre {
+.vp-doc div[class*="language-"] pre,
+.tyrus-home-section div[class*="language-"] pre {
   padding-top: 8px !important;
 }
 
 .terminal-block div[class*="language-"]::before,
 .terminal-block div[class*="language-"]::after {
   display: none;
+}
+
+/* ── Sidebar scrollbar ────────────────────────────────────────────────────── */
+
+.dark .VPSidebar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.dark .VPSidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dark .VPSidebar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+}
+
+.dark .VPSidebar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.VPSidebar::-webkit-scrollbar {
+  width: 4px;
+}
+
+.VPSidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.VPSidebar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.15);
+  border-radius: 4px;
+}
+
+.VPSidebar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.25);
 }
 
 /* ── Responsive: tablet ───────────────────────────────────────────────────── */

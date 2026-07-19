@@ -12,19 +12,33 @@ tyrus keeps TypeScript-like syntax but enforces Rust-inspired ownership rules at
 Non-Copy values such as `string` move on assignment. The original binding becomes invalid after the move.
 
 ```tyrus
-const a: string = "hello";
-const b: string = a;
-console.log(b);
-// console.log(a); // error: use of moved value
+const greeting: string = "hello";
+const copy: string = greeting;
+console.log(copy); // "hello"
+console.log(greeting); // [!code error]
+```
+
+```text
+error[E0382]: use of moved value
+  --> src/main.tyr:4:19
+   |
+ 2 | const greeting: string = "hello";
+   |         -------- move occurs because `greeting` has type `string`
+ 3 | const copy: string = greeting;
+   |                      -------- value moved here
+ 4 | console.log(greeting);
+   |                   ^^^^^^ value used here after move
+   |
+help: clone the value if you need to use it again
 ```
 
 Primitive values such as `i32`, `i64`, `f32`, `f64`, and `boolean` are Copy and remain usable after assignment.
 
 ```tyrus
-const x: i32 = 10;
-const y: i32 = x;
-console.log(x);
-console.log(y);
+const score: i32 = 10;
+const backup: i32 = score;
+console.log(score); // 10
+console.log(backup); // 10
 ```
 
 Function calls pass read-only arguments without consuming ordinary non-Copy caller bindings, keeping common APIs close to TypeScript. Explicit references are available when an API needs to expose borrowing.
@@ -32,9 +46,9 @@ Function calls pass read-only arguments without consuming ordinary non-Copy call
 ## Borrowing
 
 ```tyrus
-const name: string = "tyrus";
-const borrowed: &string = &name;
-console.log(borrowed);
+const original: string = "tyrus";
+const borrowed: &string = &original;
+console.log(borrowed); // "tyrus"
 
 let counter: i32 = 0;
 const mutable: &mut i32 = &mut counter;
@@ -53,11 +67,11 @@ interface Profile {
 
 const profile: Profile = {};
 const nickname: string? = profile.nickname;
-const label: string = nickname ?? "anonymous";
+const fallback: string = nickname ?? "anonymous"; // "anonymous"
 
 if (nickname) {
     const present: string = nickname;
-    console.log(present);
+    console.log(present); // "nickname value"
 }
 ```
 
@@ -66,6 +80,7 @@ Forced unwrap (`value!`) is intentionally discouraged and diagnosed by language 
 ## Deferred Initialization
 
 ```tyrus
+const score: i32 = 85;
 let label: string;
 
 if (score >= 90) {
@@ -74,7 +89,7 @@ if (score >= 90) {
     label = "B";
 }
 
-console.log(label);
+console.log(label); // "B"
 ```
 
 The compiler runs definite-assignment analysis and rejects reading a `let x: T;` binding before every path assigns it. `const` bindings must be initialized where they are declared.

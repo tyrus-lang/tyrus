@@ -36,6 +36,29 @@ const value: i64 = 5
 
 Sem `%`, o valor à esquerda é inserido como primeiro argumento da chamada à direita. Com `%`, o valor à esquerda é inserido exatamente na posição do topic. O operador é açúcar em tempo de compilação e não cria objeto de pipeline em runtime.
 
+Cadeias de pipeline se compõem com closures e métodos funcionais, fazendo transformações de dados serem lidas de cima para baixo:
+
+```tyrus
+const sanitize = (input: string): string => input.trim().toLowerCase();
+const slugify = (text: string): string => text.replace(" ", "-");
+const validate = (slug: string): string => (slug.length > 0 ? slug : "untitled");
+
+const title: string = "  Hello World  ";
+const slug: string = title |> sanitize |> slugify |> validate;
+
+console.log(slug); // "hello-world"
+```
+
+O token de topic `%` é útil quando uma função precisa do valor pipeado em uma posição diferente do primeiro argumento:
+
+```tyrus
+const log = (label: string, value: i64): void => {
+    console.log(`${label}: ${value}`);
+};
+
+const result: void = 42 |> log("answer", %);
+```
+
 ## Ternário
 
 ```tyrus
@@ -49,10 +72,11 @@ A condição ternária deve ser `boolean` e os dois branches devem ter o mesmo t
 O operador `typeof` retorna uma `string` descrevendo o tipo nativo tyrus de um valor em runtime. Tipos numéricos preservam seus nomes nativos em vez de colapsarem para `"number"` como em JavaScript.
 
 ```tyrus
-const t1: string = typeof 42;
-const t2: string = typeof "hello";
-const t3: string = typeof true;
-const t4: string = typeof [1, 2];
+const t1: string = typeof 42;        // "i64"
+const t2: string = typeof "hello";   // "string"
+const t3: string = typeof true;      // "boolean"
+const t4: string = typeof [1, 2];    // "i64[]"
+const t5: string = typeof 3.14;      // "f64"
 ```
 
 `typeof` também pode ser usado como type query.
@@ -68,11 +92,23 @@ Comparações com `typeof` fazem narrowing de valores union no fluxo de controle
 ```tyrus
 function print(value: string | i32): void {
     if (typeof value === "string") {
-        console.log(value.length);
+        console.log(value.length); // string length
     } else if (typeof value === "i32") {
-        console.log(value + 1);
+        console.log(value + 1); // value + 1
     }
 }
+```
+
+Isto também funciona com enums — `typeof` retorna a representação subjacente:
+
+```tyrus
+enum Status: string {
+    Active = "active",
+    Inactive = "inactive",
+}
+
+const current: Status = Status.Active;
+const kind: string = typeof current; // "string" — the enum's backing type
 ```
 
 ## Type Assertions
@@ -134,4 +170,49 @@ const loose: Loose = { age: 1 };
 const user: User = loose as User;   // [!code error]
 ```
 
+```text
+error[E0001]: validation failed for `age`
+  --> src/main.tyr:10:32
+   |
+ 6 |     @min(18)
+   |           - minimum value is 18
+ 7 |     age: i32;
+   |           --- field declared here
+10 | const user: User = loose as User;
+   |                                ^^^^ cannot assert `Loose` as `User`: field `age` value `1` fails `@min(18)`
+   |
+help: build the `User` through a validated constructor
+```
+
 Isto importa sobretudo onde o tipo carrega validators. Um `User` tem a garantia de satisfazer `@min(18)`, e é essa garantia que permite ao resto do programa dispensar a checagem. Uma conversão que produzisse um `User` sem rodar os validators dele tornaria a garantia uma mentira, então ela é rejeitada: construa o `User` — e trate o `ValidationError` que ele pode lançar.
+
+## Spread e Rest
+
+O operador spread expande arrays e objetos em elementos ou campos individuais:
+
+```tyrus
+const first: i32[] = [1, 2, 3];
+const second: i32[] = [4, 5, 6];
+const merged: i32[] = [...first, ...second];
+
+interface Config {
+    host: string;
+    port: i32;
+}
+
+const base: Config = { host: "localhost", port: 8080 };
+const overrides: Partial<Config> = { port: 3000 };
+const merged_config: Config = { ...base, ...overrides };
+```
+
+Parâmetros rest coletam argumentos finais em um array:
+
+```tyrus
+const log = (level: string, ...messages: string[]): void => {
+    for (const msg of messages) {
+        console.log(`[${level}] ${msg}`); // "[info] server started", "[info] listening on port 3000"
+    }
+};
+
+log("info", "server started", "listening on port 3000");
+```

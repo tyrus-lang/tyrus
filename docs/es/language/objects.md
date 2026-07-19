@@ -138,6 +138,29 @@ type Handler = (i32) => string;
 type HandlerResult = ReturnType<Handler>;
 ```
 
+Los type utilities componen para crear tipos precisos a partir de definiciones existentes:
+
+```tyrus
+interface User {
+    id: i32;
+    name: string;
+    email: string;
+    role: "admin" | "user" | "guest";
+}
+
+// Pick only the fields you need for an API response
+type UserSummary = Pick<User, "id" | "name">;
+
+// Make all fields optional for updates
+type UserUpdate = Partial<User>;
+
+// Extract only the string fields
+type StringFields = Extract<User[keyof User], string>;
+
+// Create a record of handlers for each role
+type RoleHandlers = Record<User["role"], () => void>;
+```
+
 ## Union Types
 
 ```tyrus
@@ -148,14 +171,43 @@ type Shape =
 
 const printShape = (shape: Shape): void => {
     if (shape.kind === "circle") {
-        console.log(shape.radius);
+        console.log(shape.radius); // radius value
     } else if (shape.kind === "square") {
-        console.log(shape.size);
+        console.log(shape.size); // size value
     } else {
-        console.log(shape.width);
-        console.log(shape.height);
+        console.log(shape.width); // width value
+        console.log(shape.height); // height value
     }
 };
 ```
 
 Tagged unions hacen narrowing mediante comprobaciones de discriminante literal. El compilador rastrea branches positivos y negativos para que cada branch exponga los campos disponibles del conjunto de variantes narrowed.
+
+Las unions también funcionan con enums para payloads de eventos tipados:
+
+```tyrus
+enum EventKind {
+    Click,
+    KeyPress,
+    Submit,
+}
+
+type Event =
+    | { kind: EventKind.Click; x: i32; y: i32 }
+    | { kind: EventKind.KeyPress; key: string }
+    | { kind: EventKind.Submit; formId: string };
+
+const handleEvent = (event: Event): void => {
+    match (event) {
+        when ({ kind: EventKind.Click, x, y }) => {
+            console.log(`Click at (${x}, ${y})`); // "Click at (10, 20)"
+        }
+        when ({ kind: EventKind.KeyPress, key }) => {
+            console.log(`Key: ${key}`); // "Key: enter"
+        }
+        when ({ kind: EventKind.Submit, formId }) => {
+            console.log(`Submit: ${formId}`); // "Submit: login"
+        }
+    }
+};
+```

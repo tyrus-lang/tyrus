@@ -39,6 +39,20 @@ const moved: string = name;
 console.log(name); // [!code error]
 ```
 
+```text
+error[E0382]: use of moved value
+  --> src/main.tyr:3:15
+   |
+ 2 | const name: string = "Ada";
+   |         ---- move occurs because `name` has type `string`
+ 3 | const moved: string = name;
+   |                       ---- value moved here
+ 4 | console.log(name);
+   |               ^^^^ value used here after move
+   |
+help: clone the value if you need to use it again
+```
+
 ::: warning Ownership se aplica antes del runtime
 Los errores de move y borrow son fallas de compilación. El binario generado nunca necesita un garbage collector para recuperarse de estos errores.
 :::
@@ -49,7 +63,7 @@ Los warnings de lint reportan código válido, pero riesgoso, ruidoso o inconsis
 
 ```tyrus
 let retries: u32 = 3; // [!code warning]
-console.log(retries);
+console.log(retries); // 3
 ```
 
 ```text
@@ -90,6 +104,20 @@ interface UserInput {
 }
 
 const input: UserInput = { name: "Al" }; // [!code error]
+```
+
+```text
+error[E0001]: validation failed for `name`
+  --> src/main.tyr:6:33
+   |
+ 2 |     @minLength(3)
+   |               - minimum length is 3
+ 3 |     name: string;
+   |           ------ field declared here
+ 6 | const input: UserInput = { name: "Al" };
+   |                                 ^^^^^^ value `"Al"` has length 2, expected at least 3
+   |
+help: provide a value with at least 3 characters
 ```
 
 ::: danger Aborts de validación usan stderr

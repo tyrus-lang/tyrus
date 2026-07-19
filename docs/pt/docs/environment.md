@@ -41,7 +41,7 @@ O parser separa no primeiro `=`, exige valor, remove aspas opcionais, suporta in
 const environment = process.env.TYRUS_ENV;
 const port = process.env.PORT;
 const { TYRUS_ENV, PORT } = process.env;
-console.log(`[${environment}] listening on ${port}`);
+console.log(`[${environment}] listening on ${port}`); // "[development] listening on 3000"
 ```
 
 Member access e destructuring são tipados a partir da declaração do `.env`. Acesso indexado como `process.env["PORT"]` é rejeitado para que o compilador preserve garantias estáticas.

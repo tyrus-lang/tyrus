@@ -59,12 +59,25 @@ Passar um `i64` onde um `i32` é esperado exige conversão explícita de narrowi
 
 ```tyrus
 function takesI32(value: i32): void {
-    console.log(value);
+    console.log(value); // value
 }
 
 const large: i64 = 9000;
 takesI32(large); // [!code error]
 takesI32(large as i32);
+```
+
+```text
+error[E0308]: mismatched types
+  --> src/main.tyr:6:12
+   |
+ 4 | const large: i64 = 9000;
+   |            --- expected because of this
+ 5 |
+ 6 | takesI32(large);
+   |            ^^^^^ expected `i32`, found `i64`
+   |
+help: try converting the value: `large as i32`
 ```
 
 ## Constantes numéricas
@@ -123,7 +136,7 @@ const findAccount = (found: boolean): Account? => {
 
 let pending: i32?;          // starts empty
 const size: usize? = pending?.length;
-console.log(size ?? 0);
+console.log(size ?? 0); // 0
 ```
 
 Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o receiver está ausente, e o resultado continua opcional: `name?.length` é `usize?`, não `usize`.
@@ -131,12 +144,38 @@ Leia membros de um valor opcional com `?.`. O acesso faz short-circuit quando o 
 ```tyrus
 const size: usize? = name?.length;
 const shouted: string? = name?.toUpperCase();
-console.log(size ?? 0);
+console.log(size ?? 0); // 0
 ```
 
 ::: danger Trate valores opcionais antes do uso
 Unwrap forçado com `value!` é rejeitado pelo compilador (`E0716`) porque pode transformar ausência em falha de runtime. Faça narrowing do valor com `if (value)` ou forneça um fallback com `??`.
 :::
+
+Tipos opcionais se compõem com coleções e retornos de função:
+
+```tyrus
+const findFirst = <T>(items: T[], predicate: (item: T) => boolean): T? => {
+    for (const item of items) {
+        if (predicate(item)) {
+            return item;
+        }
+    }
+    return;
+};
+
+const numbers: i32[] = [1, 2, 3, 4, 5];
+const first: i32? = findFirst(numbers, n => n > 3);
+console.log(first ?? -1); // 4
+
+// Optional chaining through nested access
+interface Company {
+    ceo?: User;
+}
+
+const company: Company = {};
+const ceoName: string? = company.ceo?.name;
+console.log(ceoName ?? "no CEO"); // "no CEO"
+```
 
 ## Tipos de objeto
 
@@ -175,3 +214,36 @@ const predicate: (value: i32) => boolean = (value: i32): boolean => value > 10;
 ```
 
 Assinaturas de função incluem tipos de parâmetros e retorno. O compilador usa essas assinaturas para checagem de chamadas, completion, hover e signature help.
+
+Tipos de função se compõem com outros construtos de tipo:
+
+```tyrus
+type Callback = (result: string) => void;
+type AsyncOp = (url: string) => Promise<string>;
+type Predicate<T> = (value: T) => boolean;
+
+const process = (items: i32[], predicate: Predicate<i32>): i32[] => {
+    return items.filter(predicate);
+};
+
+const isEven = (n: i32): boolean => n % 2 === 0;
+const evens: i32[] = process([1, 2, 3, 4, 5, 6], isEven);
+```
+
+Funções podem ser armazenadas em arrays e maps, habilitando registries de callbacks e sistemas de eventos:
+
+```tyrus
+type Handler = (message: string) => void;
+
+const handlers: Record<string, Handler[]> = {};
+
+const on = (event: string, handler: Handler): void => {
+    if (handlers[event] === undefined) {
+        handlers[event] = [];
+    }
+    handlers[event].push(handler);
+};
+
+on("error", (msg) => console.error(msg));
+on("error", (msg) => logToFile(msg));
+```

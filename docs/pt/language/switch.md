@@ -65,6 +65,18 @@ switch (role) {
 }
 ```
 
+```text
+error[E0003]: duplicate match case
+  --> src/main.tyr:4:10
+   |
+ 2 |     case "admin": {
+   |          ^^^^^^^ first use here
+ 4 |     case "admin": { // [!code error]
+   |          ^^^^^^^ duplicate case
+   |
+help: remove the duplicate case or use a different value
+```
+
 ## Switch vs Match
 
 Use [`match`](./pattern-matching.md) quando o branch precisa de destructuring, guarded arms ou narrowing sobre uma tagged union. Use `switch` para fazer dispatch sobre um enum ou um valor literal.

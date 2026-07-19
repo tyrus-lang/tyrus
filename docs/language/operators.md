@@ -36,6 +36,29 @@ const value: i64 = 5
 
 Without `%`, the left value is inserted as the first argument of the right call. With `%`, the left value is inserted exactly at the topic position. The operator is compile-time sugar and has no runtime pipeline object.
 
+Pipeline chains compose with closures and functional methods, making data transformations read top-to-bottom:
+
+```tyrus
+const sanitize = (input: string): string => input.trim().toLowerCase();
+const slugify = (text: string): string => text.replace(" ", "-");
+const validate = (slug: string): string => (slug.length > 0 ? slug : "untitled");
+
+const title: string = "  Hello World  ";
+const slug: string = title |> sanitize |> slugify |> validate;
+
+console.log(slug); // "hello-world"
+```
+
+The topic token `%` is useful when a function needs the piped value in a position other than the first argument:
+
+```tyrus
+const log = (label: string, value: i64): void => {
+    console.log(`${label}: ${value}`);
+};
+
+const result: void = 42 |> log("answer", %);
+```
+
 ## Ternary
 
 ```tyrus
@@ -49,10 +72,11 @@ The ternary condition must be `boolean` and both branches must have the same typ
 The `typeof` operator returns a `string` describing the native tyrus type of a value at runtime. Numeric types keep their native names instead of collapsing to JavaScript's `"number"`.
 
 ```tyrus
-const t1: string = typeof 42;
-const t2: string = typeof "hello";
-const t3: string = typeof true;
-const t4: string = typeof [1, 2];
+const t1: string = typeof 42;        // "i64"
+const t2: string = typeof "hello";   // "string"
+const t3: string = typeof true;      // "boolean"
+const t4: string = typeof [1, 2];    // "i64[]"
+const t5: string = typeof 3.14;      // "f64"
 ```
 
 `typeof` can also be used as a type query.
@@ -68,11 +92,23 @@ const other: CountType = 7;
 ```tyrus
 function print(value: string | i32): void {
     if (typeof value === "string") {
-        console.log(value.length);
+        console.log(value.length); // string length
     } else if (typeof value === "i32") {
-        console.log(value + 1);
+        console.log(value + 1); // value + 1
     }
 }
+```
+
+This works with enums as well — `typeof` returns the underlying representation:
+
+```tyrus
+enum Status: string {
+    Active = "active",
+    Inactive = "inactive",
+}
+
+const current: Status = Status.Active;
+const kind: string = typeof current; // "string" — the enum's backing type
 ```
 
 ## Type Assertions
@@ -134,4 +170,49 @@ const loose: Loose = { age: 1 };
 const user: User = loose as User;   // [!code error]
 ```
 
+```text
+error[E0001]: validation failed for `age`
+  --> src/main.tyr:10:32
+   |
+ 6 |     @min(18)
+   |           - minimum value is 18
+ 7 |     age: i32;
+   |           --- field declared here
+10 | const user: User = loose as User;
+   |                                ^^^^ cannot assert `Loose` as `User`: field `age` value `1` fails `@min(18)`
+   |
+help: build the `User` through a validated constructor
+```
+
 This matters most where a type carries validators. A `User` is guaranteed to satisfy `@min(18)`, and that guarantee is what lets the rest of the program skip the check. A conversion that produced a `User` without running its validators would make the guarantee a lie, so it is rejected: build the `User` — and handle the `ValidationError` it may throw.
+
+## Spread and Rest
+
+The spread operator expands arrays and objects into individual elements or fields:
+
+```tyrus
+const first: i32[] = [1, 2, 3];
+const second: i32[] = [4, 5, 6];
+const merged: i32[] = [...first, ...second];
+
+interface Config {
+    host: string;
+    port: i32;
+}
+
+const base: Config = { host: "localhost", port: 8080 };
+const overrides: Partial<Config> = { port: 3000 };
+const merged_config: Config = { ...base, ...overrides };
+```
+
+Rest parameters collect trailing arguments into an array:
+
+```tyrus
+const log = (level: string, ...messages: string[]): void => {
+    for (const msg of messages) {
+        console.log(`[${level}] ${msg}`); // "[info] server started", "[info] listening on port 3000"
+    }
+};
+
+log("info", "server started", "listening on port 3000");
+```

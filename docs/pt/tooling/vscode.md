@@ -34,7 +34,7 @@ Defina `tyrus.diagnostics.highlightWholeLine` como `false` no `settings.json` pa
 ```tyrus
 const maxUsers: u32 = "100"; // [!code error]
 let retries: i32 = 3; // [!code warning]
-console.log(retries);
+console.log(retries); // 3
 ```
 
 Feedback esperado no editor:

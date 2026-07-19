@@ -10,15 +10,15 @@ tyrus usa arrow functions no estilo TypeScript e valores de função nativos.
 ## Funções
 
 ```tyrus
-const add = (a: i32, b: i32): i32 => {
-    return a + b;
+const add = (left: i32, right: i32): i32 => {
+    return left + right;
 };
 
 const double = (n: i32): i32 => n * 2;
 
 const greet = (name: string): void => {
     console.log("hello");
-    console.log(name);
+    console.log(name); // "name value"
 };
 ```
 
@@ -103,7 +103,7 @@ Um parâmetro rest (`...nome: T[]`) precisa ser o último parâmetro e coleta os
 const factor: i32 = 3;
 const offset: i32 = 2;
 const transform: (i32) => i32 = (value: i32): i32 => value * factor + offset;
-console.log(transform(10));
+console.log(transform(10)); // 32
 ```
 
 Valores de função usam uma representação nativa de closure com ponteiro de função e ponteiro de ambiente. Callbacks síncronos de arrays funcionais podem capturar valores lexicais sem transferir ownership do recurso capturado.

@@ -11,7 +11,7 @@ description: Read UTF-8 files through the native tyrus:fs module.
 import { readFileSync } from "tyrus:fs";
 
 const readme: string = readFileSync("README.md", "utf8");
-console.log(readme);
+console.log(readme); // "# project"
 ```
 
 ## Signature
@@ -34,5 +34,5 @@ import { readFileSync } from "tyrus:fs";
 const path: string = "config.json";
 const contents: string = readFileSync(path, "utf8");
 
-console.log(contents);
+console.log(contents); // "{ ... }"
 ```

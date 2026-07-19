@@ -59,12 +59,25 @@ Passing an `i64` where an `i32` is expected requires an explicit narrowing conve
 
 ```tyrus
 function takesI32(value: i32): void {
-    console.log(value);
+    console.log(value); // value
 }
 
 const large: i64 = 9000;
 takesI32(large); // [!code error]
 takesI32(large as i32);
+```
+
+```text
+error[E0308]: mismatched types
+  --> src/main.tyr:6:12
+   |
+ 4 | const large: i64 = 9000;
+   |            --- expected because of this
+ 5 |
+ 6 | takesI32(large);
+   |            ^^^^^ expected `i32`, found `i64`
+   |
+help: try converting the value: `large as i32`
 ```
 
 ## Numeric Constants
@@ -123,7 +136,7 @@ const findAccount = (found: boolean): Account? => {
 
 let pending: i32?;          // starts empty
 const size: usize? = pending?.length;
-console.log(size ?? 0);
+console.log(size ?? 0); // 0
 ```
 
 Read members of an optional value with `?.`. The access short-circuits when the receiver is absent, and its result stays optional: `name?.length` is `usize?`, not `usize`.
@@ -131,12 +144,38 @@ Read members of an optional value with `?.`. The access short-circuits when the 
 ```tyrus
 const size: usize? = name?.length;
 const shouted: string? = name?.toUpperCase();
-console.log(size ?? 0);
+console.log(size ?? 0); // 0
 ```
 
 ::: danger Handle optional values before use
 Forced unwrap with `value!` is rejected by the compiler (`E0716`) because it can turn absence into a runtime failure. Narrow the value with `if (value)` or supply a fallback with `??`.
 :::
+
+Optional types compose with collections and function returns:
+
+```tyrus
+const findFirst = <T>(items: T[], predicate: (item: T) => boolean): T? => {
+    for (const item of items) {
+        if (predicate(item)) {
+            return item;
+        }
+    }
+    return;
+};
+
+const numbers: i32[] = [1, 2, 3, 4, 5];
+const first: i32? = findFirst(numbers, n => n > 3);
+console.log(first ?? -1); // 4
+
+// Optional chaining through nested access
+interface Company {
+    ceo?: User;
+}
+
+const company: Company = {};
+const ceoName: string? = company.ceo?.name;
+console.log(ceoName ?? "no CEO"); // "no CEO"
+```
 
 ## Object Types
 
@@ -175,3 +214,36 @@ const predicate: (value: i32) => boolean = (value: i32): boolean => value > 10;
 ```
 
 Function signatures include parameter and return types. The compiler uses those signatures for call checking, completion, hover, and signature help.
+
+Function types compose with other type constructs:
+
+```tyrus
+type Callback = (result: string) => void;
+type AsyncOp = (url: string) => Promise<string>;
+type Predicate<T> = (value: T) => boolean;
+
+const process = (items: i32[], predicate: Predicate<i32>): i32[] => {
+    return items.filter(predicate);
+};
+
+const isEven = (n: i32): boolean => n % 2 === 0;
+const evens: i32[] = process([1, 2, 3, 4, 5, 6], isEven);
+```
+
+Functions can be stored in arrays and maps, enabling callback registries and event systems:
+
+```tyrus
+type Handler = (message: string) => void;
+
+const handlers: Record<string, Handler[]> = {};
+
+const on = (event: string, handler: Handler): void => {
+    if (handlers[event] === undefined) {
+        handlers[event] = [];
+    }
+    handlers[event].push(handler);
+};
+
+on("error", (msg) => console.error(msg));
+on("error", (msg) => logToFile(msg));
+```

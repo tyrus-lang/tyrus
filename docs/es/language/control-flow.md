@@ -44,7 +44,7 @@ invalid() || abort();
 let index: u32 = 0;
 
 while (index < 3) {
-    console.log(index);
+    console.log(index); // 0, 1, 2
     index += 1;
 }
 ```
@@ -56,7 +56,7 @@ let attempts: u32 = 0;
 
 do {
     attempts += 1;
-    console.log(attempts);
+    console.log(attempts); // 1, 2, 3
 } while (attempts < 3);
 ```
 
@@ -66,7 +66,7 @@ do {
 
 ```tyrus
 for (let index: u32 = 0; index < 3; index += 1) {
-    console.log(index);
+    console.log(index); // 0, 1, 2
 }
 ```
 
@@ -76,22 +76,22 @@ for (let index: u32 = 0; index < 3; index += 1) {
 const names: string[] = ["Ada", "Grace", "Linus"];
 
 for (const name of names) {
-    console.log(name);
+    console.log(name); // "Ada", "Grace", "Linus"
 }
 ```
 
-Usa `for...of` para arrays y valores iterables de runtime. El binding puede desestructurar cada elemento con un patrón de array/tupla `[a, b]` o de objeto `{ x, y }`, lo que combina bien con las entries `[clave, valor]` de un `Map`.
+Usa `for...of` para arrays y valores iterables de runtime. El binding puede desestructurar cada elemento con un patrón de array/tupla `[left, right]` o de objeto `{ x, y }`, lo que combina bien con las entries `[clave, valor]` de un `Map`.
 
 ```tyrus
 const pairs: [i32, i32][] = [[1, 2], [3, 4]];
-for (const [a, b] of pairs) {
-    console.log(a + b);
+for (const [left, right] of pairs) {
+    console.log(left + right); // 3, 7
 }
 
 const scores = new Map<string, i32>();
 scores.set("ada", 1);
 for (const [name, score] of scores.entries()) {
-    console.log(name, score);
+    console.log(name, score); // "ada" 1
 }
 ```
 
@@ -107,7 +107,7 @@ interface Config {
 const config: Config = { host: "localhost", port: 8080 };
 
 for (const key in config) {
-    console.log(key);
+    console.log(key); // "host", "port"
 }
 ```
 
@@ -117,7 +117,7 @@ for (const key in config) {
 const labels: string[] = ["zero", "one"];
 
 for (const index of labels.keys()) {
-    console.log(index);
+    console.log(index); // 0, 1
 }
 ```
 
@@ -133,7 +133,7 @@ for (let index: u32 = 0; index < 10; index += 1) {
         break;
     }
 
-    console.log(index);
+    console.log(index); // 0, 1, 3, 4
 }
 ```
 

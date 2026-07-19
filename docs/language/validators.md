@@ -98,16 +98,16 @@ interface Contact {
 }
 
 const acceptAge = (@min(18) age?: i32): void => {
-    console.log(age ?? -1);
+    console.log(age ?? -1); // -1
 };
 
 const main = (): void => {
     const empty: Contact = {};
-    console.log(empty.email ?? "no e-mail");
+    console.log(empty.email ?? "no e-mail"); // "no e-mail"
     try {
         acceptAge();
     } catch (error: ValidationError) {
-        console.log(error.issues[0].validator);
+        console.log(error.issues[0].validator); // "min"
     }
 };
 ```
@@ -146,18 +146,18 @@ const buildSignup = (): SignupInput throws ValidationError => {
 const main = (): void => {
     try {
         const input: SignupInput = buildSignup();
-        console.log(input.username);
+        console.log(input.username); // "a"
     } catch (error: ValidationError) {
         match (error.issues.length === (1 as usize)) {
             when (true) => {
                 const issue = error.issues[0];
-                console.log(issue.target);
-                console.log(issue.message);
+                console.log(issue.target); // "username"
+                console.log(issue.message); // "must be at least 3 characters"
             }
             _ => {
                 for (const issue of error.issues) {
-                    console.log(issue.target);
-                    console.log(issue.message);
+                    console.log(issue.target); // field name
+                    console.log(issue.message); // validation message
                 }
             }
         }
@@ -171,8 +171,8 @@ Reading and iterating `error.issues` inside the `catch` is the usual pattern. A 
 
 ```tyrus
 const printIssue = (issue: ValidationIssue): void => {
-    console.log(issue.validator);
-    console.log(issue.message);
+    console.log(issue.validator); // "email"
+    console.log(issue.message); // "invalid e-mail"
 };
 
 const printValidation = (error: ValidationError): void => {
@@ -195,7 +195,7 @@ enum Role: string {
 const allowedRoles: Role[] = [Role.Admin, Role.User];
 
 const authorize = (@in(allowedRoles) role: Role): void => {
-    console.log(role);
+    console.log(role); // Role.Admin or Role.User
 };
 ```
 
