@@ -2894,16 +2894,64 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => None,
         };
-        let case_awaits = cases
-            .iter()
-            .enumerate()
-            .filter_map(|(case_index, case)| match case.value.kind() {
-                ExprKind::Await(dependency) if first_await_expression(dependency).is_none() => {
-                    Some((case_index, dependency.as_ref().clone()))
+        let mut continuation_cases = cases.to_vec();
+        let mut case_awaits = Vec::new();
+        for (case_index, case) in continuation_cases.iter_mut().enumerate() {
+            let mut expression_id = 0usize;
+            assign_async_expression_ids(
+                &mut case.value,
+                outer_index.wrapping_mul(1024).wrapping_add(case_index),
+                &mut expression_id,
+            );
+            let expression = case.value.clone();
+            let mut awaited = Vec::new();
+            collect_await_expressions(&expression, &mut awaited);
+            let awaited_count = awaited.len();
+            for (await_index, awaited) in awaited.into_iter().enumerate() {
+                let ExprKind::Await(dependency) = awaited.kind() else {
+                    continue;
+                };
+                let Some(promise_type) = self.expr_type_hint(dependency) else {
+                    continue;
+                };
+                let Some(payload) =
+                    promise_payload_type(transparent_codegen_type(&promise_type)).cloned()
+                else {
+                    continue;
+                };
+                let payload = self.resolve_type(&payload);
+                if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                    continue;
                 }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+                let mut prefix_expressions = Vec::new();
+                collect_prefixes_before_await(&expression, awaited.span, &mut prefix_expressions);
+                let Some(prefixes) = prefix_expressions
+                    .into_iter()
+                    .filter(|prefix| async_prefix_requires_storage(prefix))
+                    .map(|prefix| {
+                        let ty = self
+                            .expr_type_hint(prefix)
+                            .map(|ty| self.resolve_type(&ty))?;
+                        ty.is_copy().then(|| (prefix.clone(), ty))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    continue;
+                };
+                let guard = (awaited_count == 1)
+                    .then(|| conditional_guard_for_await(&expression, awaited.span))
+                    .flatten();
+                case_awaits.push((
+                    case_index,
+                    dependency.as_ref().clone(),
+                    awaited.span,
+                    payload,
+                    prefixes,
+                    guard,
+                    await_index + 1 == awaited_count,
+                ));
+            }
+        }
         let subject_storage = (!case_awaits.is_empty())
             .then(|| format!("__tyrus_async_switch_subject_{outer_index}"));
         let clause_sites =
@@ -2917,7 +2965,7 @@ impl<'ctx> Codegen<'ctx> {
                 outer_index,
                 dependency,
                 kind: AsyncAwaitKind::SwitchSubject {
-                    cases: cases.to_vec(),
+                    cases: continuation_cases.clone(),
                     default: default.clone(),
                     default_index,
                     subject_type,
@@ -2931,17 +2979,33 @@ impl<'ctx> Codegen<'ctx> {
             (subject_type.clone(), subject_storage.clone())
         {
             sites.extend(case_awaits.into_iter().enumerate().map(
-                |(await_index, (case_index, dependency))| AsyncAwaitSite {
+                |(
+                    await_index,
+                    (
+                        case_index,
+                        dependency,
+                        span,
+                        payload_type,
+                        prefixes,
+                        guard,
+                        final_in_case_expression,
+                    ),
+                )| AsyncAwaitSite {
                     outer_index,
                     dependency,
                     kind: AsyncAwaitKind::SwitchCaseExpression {
                         expr: expr.clone(),
-                        cases: cases.to_vec(),
+                        cases: continuation_cases.clone(),
                         default: default.clone(),
                         default_index,
                         subject_type: subject_type.clone(),
                         subject_storage: subject_storage.clone(),
                         case_index,
+                        span,
+                        payload_type,
+                        prefixes,
+                        guard,
+                        final_in_case_expression,
                         first_in_switch: !subject_suspends && await_index == 0,
                         context: context.clone(),
                     },
@@ -2958,7 +3022,7 @@ impl<'ctx> Codegen<'ctx> {
                     dependency: site.dependency,
                     kind: AsyncAwaitKind::Switch {
                         expr: expr.clone(),
-                        cases: cases.to_vec(),
+                        cases: continuation_cases.clone(),
                         default: default.clone(),
                         default_index,
                         await_clause: site.await_clause,
@@ -4292,8 +4356,8 @@ impl<'ctx> Codegen<'ctx> {
             AsyncAwaitKind::SwitchSubject { subject_type, .. } => {
                 Some(self.resolve_type(subject_type))
             }
-            AsyncAwaitKind::SwitchCaseExpression { subject_type, .. } => {
-                Some(self.resolve_type(subject_type))
+            AsyncAwaitKind::SwitchCaseExpression { payload_type, .. } => {
+                Some(self.resolve_type(payload_type))
             }
             // A condition that *is* the `await` resumes with the boolean it
             // tests; one that awaits inside a larger expression resumes with
@@ -4545,6 +4609,7 @@ impl<'ctx> Codegen<'ctx> {
                             frame_type,
                             frame,
                             state_pointer,
+                            async_expression_slots,
                         )?;
                         return Ok(AsyncSegmentFlow::SkipRest);
                     }
@@ -4584,6 +4649,11 @@ impl<'ctx> Codegen<'ctx> {
                     subject_type,
                     subject_storage,
                     case_index,
+                    span,
+                    payload_type,
+                    prefixes,
+                    guard,
+                    final_in_case_expression,
                     context,
                     ..
                 } => {
@@ -4595,6 +4665,11 @@ impl<'ctx> Codegen<'ctx> {
                         default,
                         *default_index,
                         *case_index,
+                        *span,
+                        payload_type,
+                        prefixes,
+                        guard.as_ref(),
+                        *final_in_case_expression,
                         value,
                         await_sites,
                         blocks,
@@ -4602,18 +4677,20 @@ impl<'ctx> Codegen<'ctx> {
                         frame_type,
                         frame,
                         state_pointer,
+                        async_expression_slots,
                     )?;
-                    let future_suspension = await_sites.iter().any(|site| {
-                        site.outer_index == await_site.outer_index
-                            && match site.kind {
-                                AsyncAwaitKind::SwitchCaseExpression {
-                                    case_index: candidate,
-                                    ..
-                                } => candidate > *case_index,
-                                AsyncAwaitKind::Switch { .. } => true,
-                                _ => false,
-                            }
-                    });
+                    let future_suspension = !final_in_case_expression
+                        || await_sites.iter().any(|site| {
+                            site.outer_index == await_site.outer_index
+                                && match site.kind {
+                                    AsyncAwaitKind::SwitchCaseExpression {
+                                        case_index: candidate,
+                                        ..
+                                    } => candidate > *case_index,
+                                    AsyncAwaitKind::Switch { .. } => true,
+                                    _ => false,
+                                }
+                        });
                     if future_suspension {
                         return Ok(AsyncSegmentFlow::SkipRest);
                     }
@@ -6147,29 +6224,12 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 unmatched_cleanup.unwrap_or(unmatched)
             };
-            let equals = if *subject_type == Type::Str {
-                let case_value = self.emit_expr(&case.value)?;
-                self.emit_string_equality(
-                    subject.into_pointer_value(),
-                    case_value.into_pointer_value(),
-                    true,
-                )?
-                .into_int_value()
-            } else {
-                let case_value = if is_integer_type(subject_type) {
-                    self.emit_expr_as(&case.value, subject_type)?
-                } else {
-                    self.emit_expr(&case.value)?
-                };
-                self.builder
-                    .build_int_compare(
-                        IntPredicate::EQ,
-                        subject.into_int_value(),
-                        case_value.into_int_value(),
-                        &format!("async.switch.cmp.{index}"),
-                    )
-                    .unwrap()
-            };
+            let equals = self.emit_async_switch_case_equality(
+                subject_type,
+                subject,
+                &case.value,
+                &format!("async.switch.cmp.{index}"),
+            )?;
             let selected = match_cleanup_blocks
                 .get(index)
                 .copied()
@@ -6470,6 +6530,7 @@ impl<'ctx> Codegen<'ctx> {
         frame_type: inkwell::types::StructType<'ctx>,
         frame: PointerValue<'ctx>,
         state_pointer: PointerValue<'ctx>,
+        async_expression_slots: &HashMap<Span, PointerValue<'ctx>>,
     ) -> Result<(), String> {
         self.initialize_async_switch_case_blocks(
             outer_index,
@@ -6500,23 +6561,124 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
             .ok_or_else(|| "internal: async switch blocks were not initialized".to_string())?;
         for (case_index, case) in cases.iter().enumerate().skip(start_case) {
-            if matches!(case.value.kind(), ExprKind::Await(_)) {
-                let (site_index, site) = await_sites
-                    .iter()
-                    .enumerate()
-                    .find(|(_, site)| {
-                        site.outer_index == outer_index
-                            && matches!(
-                                site.kind,
-                                AsyncAwaitKind::SwitchCaseExpression {
-                                    case_index: candidate,
-                                    ..
-                                } if candidate == case_index
-                            )
-                    })
-                    .ok_or_else(|| {
-                        "internal: suspending switch case has no await state".to_string()
-                    })?;
+            if let Some((site_index, site)) = await_sites.iter().enumerate().find(|(_, site)| {
+                site.outer_index == outer_index
+                    && matches!(
+                        site.kind,
+                        AsyncAwaitKind::SwitchCaseExpression {
+                            case_index: candidate,
+                            ..
+                        } if candidate == case_index
+                    )
+            }) {
+                if let AsyncAwaitKind::SwitchCaseExpression {
+                    span,
+                    payload_type,
+                    prefixes,
+                    guard,
+                    ..
+                } = &site.kind
+                {
+                    self.store_async_expression_prefixes(prefixes, async_expression_slots)?;
+                    if let Some(guard) = guard {
+                        let schedule = self
+                            .context
+                            .append_basic_block(poll, "async.switch.case.guard.schedule");
+                        let bypass = self
+                            .context
+                            .append_basic_block(poll, "async.switch.case.guard.bypass");
+                        let condition = match &guard.kind {
+                            AsyncExpressionGuardKind::Boolean { .. } => {
+                                self.emit_condition_value(&guard.condition)?
+                            }
+                            AsyncExpressionGuardKind::Optional { .. } => {
+                                let value = self.emit_expr(&guard.condition)?.into_pointer_value();
+                                self.builder
+                                    .build_is_null(value, "async.switch.case.guard.is_null")
+                                    .unwrap()
+                            }
+                        };
+                        let schedule_when_true = match &guard.kind {
+                            AsyncExpressionGuardKind::Boolean { schedule_when_true } => {
+                                *schedule_when_true
+                            }
+                            AsyncExpressionGuardKind::Optional { schedule_when_null } => {
+                                *schedule_when_null
+                            }
+                        };
+                        let (then_block, else_block) = if schedule_when_true {
+                            (schedule, bypass)
+                        } else {
+                            (bypass, schedule)
+                        };
+                        self.builder
+                            .build_conditional_branch(condition, then_block, else_block)
+                            .unwrap();
+                        self.builder.position_at_end(schedule);
+                        self.emit_async_suspend_dependency(
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            (site_index + 1) as u64,
+                            &site.dependency,
+                        )?;
+                        self.builder.position_at_end(bypass);
+                        let await_slot = *async_expression_slots.get(span).ok_or_else(|| {
+                            "internal: guarded async switch case has no payload slot".to_string()
+                        })?;
+                        self.async_await_values
+                            .last_mut()
+                            .unwrap()
+                            .insert(*span, (await_slot, payload_type.clone()));
+                        let next = self.context.append_basic_block(
+                            poll,
+                            &format!("async.switch.guarded.next.{case_index}"),
+                        );
+                        let selected = self.context.append_basic_block(
+                            poll,
+                            &format!("async.switch.guarded.selected.{case_index}"),
+                        );
+                        let equals = self.emit_async_switch_case_equality(
+                            subject_type,
+                            subject,
+                            &case.value,
+                            &format!("async.switch.guarded.cmp.{case_index}"),
+                        )?;
+                        self.async_await_values.last_mut().unwrap().remove(span);
+                        self.drop_async_switch_case_expression_temporaries(
+                            poll,
+                            case_index,
+                            await_sites,
+                            async_expression_slots,
+                        )?;
+                        self.builder
+                            .build_conditional_branch(equals, selected, next)
+                            .unwrap();
+                        self.builder.position_at_end(selected);
+                        self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
+                        self.builder
+                            .build_unconditional_branch(switch.case_blocks[case_index])
+                            .unwrap();
+                        self.builder.position_at_end(next);
+                        return self.emit_async_switch_case_dispatch(
+                            outer_index,
+                            subject_type,
+                            subject_storage,
+                            cases,
+                            default,
+                            default_index,
+                            case_index + 1,
+                            await_sites,
+                            blocks,
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            async_expression_slots,
+                        );
+                    }
+                }
                 return self.emit_async_suspend_dependency(
                     poll,
                     frame_type,
@@ -6564,14 +6726,16 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
     ) -> Result<IntValue<'ctx>, String> {
         if *subject_type == Type::Str {
-            let case_value = self.emit_expr(case_value)?;
-            Ok(self
+            let value = self.emit_expr(case_value)?;
+            let equals = self
                 .emit_string_equality(
                     subject.into_pointer_value(),
-                    case_value.into_pointer_value(),
+                    value.into_pointer_value(),
                     true,
                 )?
-                .into_int_value())
+                .into_int_value();
+            self.emit_async_cleanup_source_expression(value, subject_type, case_value)?;
+            Ok(equals)
         } else {
             let case_value = if is_integer_type(subject_type) {
                 self.emit_expr_as(case_value, subject_type)?
@@ -6600,6 +6764,11 @@ impl<'ctx> Codegen<'ctx> {
         default: &Option<Vec<Stmt>>,
         default_index: Option<usize>,
         case_index: usize,
+        span: Span,
+        payload_type: &Type,
+        _prefixes: &[(Expr, Type)],
+        _guard: Option<&AsyncExpressionGuard>,
+        final_in_case_expression: bool,
         case_value: BasicValueEnum<'ctx>,
         await_sites: &[AsyncAwaitSite],
         blocks: &mut AsyncBlockRegistry<'ctx>,
@@ -6607,6 +6776,7 @@ impl<'ctx> Codegen<'ctx> {
         frame_type: inkwell::types::StructType<'ctx>,
         frame: PointerValue<'ctx>,
         state_pointer: PointerValue<'ctx>,
+        async_expression_slots: &HashMap<Span, PointerValue<'ctx>>,
     ) -> Result<(), String> {
         self.initialize_async_switch_case_blocks(
             outer_index,
@@ -6620,6 +6790,60 @@ impl<'ctx> Codegen<'ctx> {
             frame,
             state_pointer,
         )?;
+        let case_slot = *async_expression_slots
+            .get(&span)
+            .ok_or_else(|| "internal: async switch case payload has no frame slot".to_string())?;
+        self.builder.build_store(case_slot, case_value).unwrap();
+        self.async_await_values
+            .last_mut()
+            .unwrap()
+            .insert(span, (case_slot, payload_type.clone()));
+        if !final_in_case_expression {
+            let current_site_index = await_sites
+                .iter()
+                .position(|site| {
+                    site.outer_index == outer_index
+                        && matches!(
+                            site.kind,
+                            AsyncAwaitKind::SwitchCaseExpression {
+                                case_index: candidate,
+                                span: candidate_span,
+                                ..
+                            } if candidate == case_index && candidate_span == span
+                        )
+                })
+                .ok_or_else(|| {
+                    "internal: resumed async switch case has no await state".to_string()
+                })?;
+            let (site_index, next_site) = await_sites
+                .iter()
+                .enumerate()
+                .skip(current_site_index + 1)
+                .find(|(_, site)| {
+                    site.outer_index == outer_index
+                        && matches!(
+                            site.kind,
+                            AsyncAwaitKind::SwitchCaseExpression {
+                                case_index: candidate,
+                                ..
+                            } if candidate == case_index
+                        )
+                })
+                .ok_or_else(|| {
+                    "internal: async switch case continuation has no next await state".to_string()
+                })?;
+            if let AsyncAwaitKind::SwitchCaseExpression { prefixes, .. } = &next_site.kind {
+                self.store_async_expression_prefixes(prefixes, async_expression_slots)?;
+            }
+            return self.emit_async_suspend_dependency(
+                poll,
+                frame_type,
+                frame,
+                state_pointer,
+                (site_index + 1) as u64,
+                &next_site.dependency,
+            );
+        }
         let (subject_slot, _) = self.async_frame_slot(subject_storage).ok_or_else(|| {
             "internal: suspending switch subject has no async frame slot".to_string()
         })?;
@@ -6631,26 +6855,18 @@ impl<'ctx> Codegen<'ctx> {
                 "async.switch.subject.resume",
             )
             .unwrap();
-        let equals = if *subject_type == Type::Str {
-            self.emit_string_equality(
-                subject.into_pointer_value(),
-                case_value.into_pointer_value(),
-                true,
-            )?
-            .into_int_value()
-        } else {
-            self.builder
-                .build_int_compare(
-                    IntPredicate::EQ,
-                    subject.into_int_value(),
-                    case_value.into_int_value(),
-                    &format!("async.switch.awaited.cmp.{case_index}"),
-                )
-                .unwrap()
-        };
-        if !subject_type.is_copy() {
-            self.emit_owned_native_value_free(case_value, subject_type);
-        }
+        let equals = self.emit_async_switch_case_equality(
+            subject_type,
+            subject,
+            &cases[case_index].value,
+            &format!("async.switch.awaited.cmp.{case_index}"),
+        )?;
+        self.drop_async_switch_case_expression_temporaries(
+            poll,
+            case_index,
+            await_sites,
+            async_expression_slots,
+        )?;
         let selected = self
             .context
             .append_basic_block(poll, "async.switch.awaited.selected");
@@ -6686,7 +6902,87 @@ impl<'ctx> Codegen<'ctx> {
             frame_type,
             frame,
             state_pointer,
+            async_expression_slots,
         )
+    }
+
+    fn store_async_expression_prefixes(
+        &mut self,
+        prefixes: &[(Expr, Type)],
+        async_expression_slots: &HashMap<Span, PointerValue<'ctx>>,
+    ) -> Result<(), String> {
+        for (prefix, prefix_type) in prefixes {
+            if self
+                .async_await_values
+                .last()
+                .is_some_and(|values| values.contains_key(&prefix.span))
+            {
+                continue;
+            }
+            let value = self.emit_expr_as(prefix, prefix_type)?;
+            let slot = *async_expression_slots
+                .get(&prefix.span)
+                .ok_or_else(|| "internal: async evaluation prefix has no frame slot".to_string())?;
+            self.builder.build_store(slot, value).unwrap();
+            self.async_await_values
+                .last_mut()
+                .unwrap()
+                .insert(prefix.span, (slot, prefix_type.clone()));
+        }
+        Ok(())
+    }
+
+    fn drop_async_switch_case_expression_temporaries(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+        case_index: usize,
+        await_sites: &[AsyncAwaitSite],
+        async_expression_slots: &HashMap<Span, PointerValue<'ctx>>,
+    ) -> Result<(), String> {
+        let mut temporaries = Vec::new();
+        for site in await_sites {
+            let AsyncAwaitKind::SwitchCaseExpression {
+                case_index: candidate,
+                span,
+                payload_type,
+                prefixes,
+                ..
+            } = &site.kind
+            else {
+                continue;
+            };
+            if *candidate != case_index {
+                continue;
+            }
+            temporaries.extend(
+                prefixes
+                    .iter()
+                    .map(|(prefix, ty)| (prefix.span, ty.clone())),
+            );
+            temporaries.push((*span, payload_type.clone()));
+        }
+        temporaries.sort_by_key(|(span, _)| span.start);
+        temporaries.dedup_by_key(|(span, _)| *span);
+        for (span, ty) in temporaries.into_iter().rev() {
+            if self
+                .async_await_values
+                .last()
+                .is_none_or(|values| !values.contains_key(&span))
+            {
+                continue;
+            }
+            let slot = *async_expression_slots
+                .get(&span)
+                .ok_or_else(|| "internal: async switch temporary has no frame slot".to_string())?;
+            if !ty.is_copy() && !self.current_block_terminated() {
+                self.emit_async_drop_value_in_place(poll, slot, &ty)?;
+                self.builder
+                    .build_store(slot, self.llvm_type(&ty).const_zero())
+                    .unwrap();
+            }
+            self.async_await_values.last_mut().unwrap().remove(&span);
+        }
+        Ok(())
     }
 
     fn bind_async_switch_previous_locals(&mut self, previous: &[Stmt]) {
@@ -6837,6 +7133,7 @@ impl<'ctx> Codegen<'ctx> {
                 frame_type,
                 frame,
                 state_pointer,
+                async_expression_slots,
             );
         }
         if let AsyncAwaitKind::Switch {
@@ -8409,11 +8706,17 @@ impl<'ctx> Codegen<'ctx> {
         }
         let mut expression_temporaries = Vec::new();
         for site in &await_sites {
-            let AsyncAwaitKind::Expression {
-                span, ty, prefixes, ..
-            } = &site.kind
-            else {
-                continue;
+            let (span, ty, prefixes) = match &site.kind {
+                AsyncAwaitKind::Expression {
+                    span, ty, prefixes, ..
+                } => (span, ty, prefixes),
+                AsyncAwaitKind::SwitchCaseExpression {
+                    span,
+                    payload_type,
+                    prefixes,
+                    ..
+                } => (span, payload_type, prefixes),
+                _ => continue,
             };
             for (expression, prefix_type) in prefixes {
                 if !expression_temporaries
@@ -12048,6 +12351,11 @@ enum AsyncAwaitKind {
         subject_type: Type,
         subject_storage: String,
         case_index: usize,
+        span: Span,
+        payload_type: Type,
+        prefixes: Vec<(Expr, Type)>,
+        guard: Option<AsyncExpressionGuard>,
+        final_in_case_expression: bool,
         first_in_switch: bool,
         context: Option<AsyncSwitchContext>,
     },

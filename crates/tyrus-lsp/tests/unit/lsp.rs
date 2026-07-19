@@ -868,10 +868,8 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 }
 
 #[test]
-fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    // Direct awaited case expressions lower sequentially; an await nested inside
-    // a larger case expression still needs general expression continuation IR.
-    let source = "async function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case (await select(flag)) && flag: { break; } default: { break; } } }\n";
+fn unsupported_nested_switch_clause_await_is_published_with_precise_range_and_related_function() {
+    let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -880,7 +878,7 @@ fn unsupported_await_position_is_published_with_precise_range_and_related_functi
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let uri = Url::parse("file:///test.tyr").unwrap();
     let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let await_start = source.find("await select(flag)").unwrap();
+    let await_start = source.find("await step()").unwrap();
     let annotation_start = source.rfind("Promise<void>").unwrap();
     assert_eq!(
         lsp.range,

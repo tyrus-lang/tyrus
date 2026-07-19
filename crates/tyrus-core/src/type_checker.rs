@@ -9624,7 +9624,7 @@ fn async_if_branch_switch_is_lowerable(then_block: &[Stmt], else_block: Option<&
         || (else_switch && first_await_in_block(then_block).is_none())
 }
 
-/// Switch continuations support a direct awaited subject, direct awaited case
+/// Switch continuations support a direct awaited subject, awaited case
 /// expressions, and any number of direct suspensions in their clauses.
 fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     let StmtKind::Switch {
@@ -9645,12 +9645,8 @@ fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     }
     let mut case_await = false;
     for case in cases {
-        match case.value.kind() {
-            ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
-                case_await = true;
-            }
-            _ if first_await_in_expr(&case.value).is_some() => return false,
-            _ => {}
+        if first_await_in_expr(&case.value).is_some() {
+            case_await = true;
         }
     }
     let bodies = cases

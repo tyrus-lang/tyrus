@@ -2178,6 +2178,7 @@ impl<'ctx> Codegen<'ctx> {
 
             let case_val = self.emit_expr(&case.value)?;
             let eq = self.emit_string_equality(subject_ptr, case_val.into_pointer_value(), true)?;
+            self.emit_async_cleanup_source_expression(case_val, &Type::Str, &case.value)?;
             self.builder
                 .build_conditional_branch(eq.into_int_value(), case_blocks[i], next_comparison)
                 .unwrap();

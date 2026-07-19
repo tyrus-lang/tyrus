@@ -1467,6 +1467,18 @@ fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
         nested_switch.diagnostics
     );
 
+    let nested_case_expression = analyze(
+        "async function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case (await select(flag)) && flag: { break; } default: { break; } } }\n",
+    );
+    assert!(
+        !nested_case_expression
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        nested_case_expression.diagnostics
+    );
+
     let unsupported_nested_clause = analyze(
         "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n",
     );

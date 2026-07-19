@@ -176,6 +176,67 @@ async function selectAwaitedCase(subject: string): Promise<void> {
     }
 }
 
+async function selectExpressionCase(subject: i32): Promise<void> {
+    switch (subject) {
+        case (await Promise.resolve<i32>(1)) + (await Promise.resolve<i32>(2)): {
+            console.log("expression selected");
+            break;
+        }
+        case (await Promise.resolve<i32>(4)) + 1: {
+            console.log("expression five");
+            break;
+        }
+        default: {
+            console.log("expression default");
+        }
+    }
+}
+
+async function selectOnlyMultiAwaitCase(subject: i32): Promise<void> {
+    switch (subject) {
+        case (await Promise.resolve<i32>(6)) + (await Promise.resolve<i32>(7)): {
+            console.log("single multi-await selected");
+            break;
+        }
+        default: {
+            console.log("single multi-await default");
+        }
+    }
+}
+
+async function selectOwnedExpressionCase(subject: string): Promise<void> {
+    switch (subject) {
+        case (await Promise.resolve<string>("owned")).toUpperCase(): {
+            console.log("owned expression selected");
+            break;
+        }
+        default: {
+            console.log("owned expression default");
+        }
+    }
+}
+
+async function tracedCase(): Promise<boolean> {
+    console.log("unexpected guarded await");
+    return true;
+}
+
+async function selectGuardedCase(subject: boolean): Promise<void> {
+    switch (subject) {
+        case false && await tracedCase(): {
+            console.log("and bypass selected");
+            break;
+        }
+        case true || await tracedCase(): {
+            console.log("or bypass selected");
+            break;
+        }
+        default: {
+            console.log("guarded default");
+        }
+    }
+}
+
 async function nestedSwitches(): Promise<void> {
     if (true) {
         switch ("if") {
@@ -258,6 +319,14 @@ async function main(): Promise<void> {
     await selectAwaitedCase("sync");
     await selectAwaitedCase("second");
     await selectAwaitedCase("missing");
+    await selectExpressionCase(3);
+    await selectExpressionCase(5);
+    await selectExpressionCase(9);
+    await selectOnlyMultiAwaitCase(13);
+    await selectOnlyMultiAwaitCase(12);
+    await selectOwnedExpressionCase("OWNED");
+    await selectGuardedCase(false);
+    await selectGuardedCase(true);
     await nestedSwitches();
     try {
         await rejectSelectedCase();
@@ -288,7 +357,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nsync selected\nfirst\nsecond\nsecond selected\nfirst\nsecond\ncase default\nnested if\nwhile done\ndo done\n7\nnested loops\nnested switch rejected\nnested finally\nswitch rejected\nsubject rejected\n"
+        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nsync selected\nfirst\nsecond\nsecond selected\nfirst\nsecond\ncase default\nexpression selected\nexpression five\nexpression default\nsingle multi-await selected\nsingle multi-await default\nowned expression selected\nand bypass selected\nor bypass selected\nnested if\nwhile done\ndo done\n7\nnested loops\nnested switch rejected\nnested finally\nswitch rejected\nsubject rejected\n"
     );
     assert!(output.stderr.is_empty());
 }
