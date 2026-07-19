@@ -46,6 +46,8 @@ A numeric validator is checked in the arithmetic of the type it decorates: an `i
 
 ## Validator Operation
 
+Each validator family enforces specific constraints on the values it decorates. The compiler checks literal values at compile time and emits runtime checks for dynamic values. Below are examples for every validator family with their default error messages.
+
 <!-- @include: ../.fragments/language/validators/operation.md -->
 
 Validation is applied automatically when typed objects are created or updated and when decorated functions are called. Route-schema behavior belongs to the HTTP roadmap and is not part of this language-level mechanism.

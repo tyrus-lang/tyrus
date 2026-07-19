@@ -46,6 +46,8 @@ Um validator numérico é checado na aritmética do tipo que ele decora: um camp
 
 ## Operação do Validator
 
+Cada família de validators impõe restrições específicas nos valores que ela decora. O compilador verifica valores literais em tempo de compilação e emite checks de runtime para valores dinâmicos. Abaixo estão exemplos para cada família de validators com suas mensagens de erro padrão.
+
 <!-- @include: ../../.fragments/language/validators/operation.md -->
 
 A validação é aplicada automaticamente quando objetos tipados são criados ou atualizados e quando funções decoradas são chamadas. O comportamento de schemas de rota pertence ao roadmap HTTP e não faz parte deste mecanismo no nível da linguagem.
