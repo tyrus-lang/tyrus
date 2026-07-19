@@ -18,19 +18,7 @@ console.log(copy); // "hello"
 console.log(greeting); // [!code error]
 ```
 
-```text
-error[E0382]: use of moved value
-  --> src/main.tyr:4:19
-   |
- 2 | const greeting: string = "hello";
-   |         -------- move occurs because `greeting` has type `string`
- 3 | const copy: string = greeting;
-   |                      -------- value moved here
- 4 | console.log(greeting);
-   |                   ^^^^^^ value used here after move
-   |
-help: clone the value if you need to use it again
-```
+<!-- @include: ../../.fragments/language/ownership/moved-value-diagnostic.md -->
 
 Valores primitivos como `i32`, `i64`, `f32`, `f64` e `boolean` são Copy e continuam utilizáveis depois da atribuição.
 

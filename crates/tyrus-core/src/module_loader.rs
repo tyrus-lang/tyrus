@@ -532,6 +532,10 @@ impl ModuleLoader<'_> {
             AnalyzeContext {
                 import_types: Some(&import_types),
                 import_targets: Some(&symbols),
+                // The rule belongs to a project's entry module, not to any file
+                // that happens to be loaded first: a fragment compiled on its
+                // own has no `main` to declare.
+                entry_point: is_entry && crate::project::is_entry_module(path),
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),

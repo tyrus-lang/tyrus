@@ -219,6 +219,9 @@ pub struct AnalyzeContext<'a> {
     /// function has to key on the target, because the local name is whatever
     /// the author aliased it to.
     pub import_targets: Option<&'a HashMap<String, String>>,
+    /// Whether this is the program's entry module. Only there does the `main`
+    /// declaration rule apply.
+    pub entry_point: bool,
     pub import_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
@@ -241,6 +244,7 @@ pub fn analyze_with_imports(
         AnalyzeContext {
             import_types: Some(import_types),
             import_targets: None,
+            entry_point: false,
             import_interfaces: Some(import_interfaces),
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
@@ -459,6 +463,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     if let Some(targets) = context.import_targets {
         checker.set_import_targets(targets.clone());
     }
+    checker.set_entry_point(context.entry_point);
     let mut check_result = checker.analyze_program_with_imports(
         &program,
         import_types,

@@ -306,3 +306,116 @@ fn ordinary_programs_hold_the_invariant() {
         );
     }
 }
+
+/// Whether the front end is the one that rejects `source`.
+///
+/// `Some(true)` means the front end reported it, `Some(false)` means only the
+/// backend did, and `None` means the program compiled.
+fn rejected_by_front_end(label: &str, source: &str) -> Option<bool> {
+    let root = project_with(label, source);
+    let loaded = tyrus_core::module_loader::load_program(&root.join("src/main.tyr"), None);
+    let answer = match loaded {
+        Err(_) => Some(true),
+        Ok(program) => {
+            let output = root.join("out");
+            match tyrus_codegen::compile(&program, "invariant", output.to_str().unwrap(), false) {
+                Err(_) => Some(false),
+                Ok(()) => None,
+            }
+        }
+    };
+    let _ = std::fs::remove_dir_all(&root);
+    answer
+}
+
+#[test]
+fn invalid_programs_are_rejected_by_the_front_end_and_not_by_the_backend() {
+    // The mirror of the invariant above. That one asks "does everything the
+    // front end approves compile?"; this one asks "is the front end the one
+    // doing the rejecting?". A restriction that only the backend enforces
+    // reaches the user as `error[codegen]: ...` with no range and no `help:`,
+    // and `tyrus check` says the program is fine right up until the build.
+    //
+    // Every program here is invalid on purpose. Each one that moves from the
+    // backend to the front end should stay locked here.
+    let invalid: &[(&str, &str)] = &[
+        (
+            "tuple-index-out-of-bounds",
+            r#"const main = (): void => { const t: [i32, string] = [1, "a"]; console.log(t[5]); };"#,
+        ),
+        (
+            "tuple-index-not-a-literal",
+            r#"const main = (): void => { const t: [i32, i32] = [1, 2]; const i: i32 = 0; console.log(t[i]); };"#,
+        ),
+        (
+            "index-into-a-non-array",
+            r#"const main = (): void => { const n: i32 = 5; console.log(n[0]); };"#,
+        ),
+        (
+            "optional-chain-on-a-non-optional",
+            r#"const main = (): void => { const s: string = "a"; console.log(s?.length); };"#,
+        ),
+        (
+            "call-a-non-function",
+            r#"const main = (): void => { const n: i32 = 5; console.log(n(1)); };"#,
+        ),
+        (
+            "mixed-numeric-operands",
+            r#"const main = (): void => { const a: i32 = 5; const b: i64 = 2; console.log(a % b); };"#,
+        ),
+        (
+            "unknown-field",
+            r#"interface U { id: i32 }
+               const main = (): void => { const u: U = { id: 1 }; console.log(u.nope); };"#,
+        ),
+        (
+            "array-interpolated-into-a-string",
+            r#"const main = (): void => { const a: i32[] = [1]; console.log(`${a}`); };"#,
+        ),
+        (
+            "async-main-with-a-parameter",
+            r#"const main = async (x: i32): Promise<void> => { console.log(x); };"#,
+        ),
+        (
+            "main-returning-a-value",
+            r#"const main = (): i32 => { return 1; };"#,
+        ),
+        (
+            "entry-module-without-main",
+            r#"const helper = (): void => {};"#,
+        ),
+        (
+            "unsupported-file-encoding",
+            r#"import { readFileSync } from "tyrus:fs";
+               const main = (): void => { console.log(readFileSync("a.txt", "latin1")); };"#,
+        ),
+        (
+            "file-encoding-from-a-variable",
+            r#"import { readFileSync } from "tyrus:fs";
+               const main = (): void => { const e: string = "utf8"; console.log(readFileSync("a.txt", e)); };"#,
+        ),
+        (
+            "capture-from-two-functions-out",
+            r#"const triple = (a: i32): (i32) => (i32) => i32 => {
+                   return (b: i32): (i32) => i32 => {
+                       return (c: i32): i32 => a + b + c;
+                   };
+               };
+               const main = (): void => { console.log(triple(1)(2)(3)); };"#,
+        ),
+    ];
+    for (label, source) in invalid {
+        match rejected_by_front_end(label, source) {
+            Some(true) => {}
+            Some(false) => panic!(
+                "`{label}`: only code generation rejected this program. The restriction belongs \
+                 in the front end, with a stable code, a precise range and a `help:`, so that \
+                 `tyrus check` does not report success on a program that cannot be built."
+            ),
+            None => panic!(
+                "`{label}` is meant to be invalid but compiled. Either the program is no longer \
+                 a good example of the restriction, or a check was lost."
+            ),
+        }
+    }
+}

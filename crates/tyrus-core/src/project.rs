@@ -239,6 +239,23 @@ fn indented_json(value: &serde_json::Value, spaces: usize) -> String {
     json.replace('\n', &format!("\n{indent}"))
 }
 
+/// Whether `file` is the entry module of the project it belongs to.
+///
+/// The entry-point rule (`main` must exist with a supported signature) applies
+/// only there. The linter and the Language Server analyse one file at a time
+/// and need this to report the rule the command reports, so the editor does
+/// not stay silent about a `main` that will fail the build.
+pub fn is_entry_module(file: &Path) -> bool {
+    let mut directory = file.parent();
+    while let Some(current) = directory {
+        if current.join("tyrus.json").is_file() {
+            return file == current.join("src").join("main.tyr");
+        }
+        directory = current.parent();
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -171,11 +171,16 @@ fn analyze_file_source_inner(
     env_schema: Option<&tyrus_core::env::EnvSchema>,
     visiting: &mut HashSet<std::path::PathBuf>,
 ) -> DocumentAnalysis {
+    // The entry-point rule applies to `src/main.tyr` only, and it has to be set
+    // on every analysis this function may return — the import-aware pass below
+    // runs only when the file actually has imports.
+    let entry_point = tyrus_core::project::is_entry_module(file);
     if !visiting.insert(file.to_path_buf()) {
         return analyze_with_context(
             source,
             AnalyzeContext {
                 env_schema,
+                entry_point,
                 ..AnalyzeContext::default()
             },
         );
@@ -184,6 +189,7 @@ fn analyze_file_source_inner(
         source,
         AnalyzeContext {
             env_schema,
+            entry_point,
             ..AnalyzeContext::default()
         },
     );
@@ -278,6 +284,7 @@ fn analyze_file_source_inner(
             AnalyzeContext {
                 import_types: Some(&import_types),
                 import_targets: None,
+                entry_point,
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),

@@ -1171,3 +1171,67 @@ fn accepts_the_supported_file_encodings() {
         );
     }
 }
+
+/// The entry-point rule is checked by the shared analysis, so the command and
+/// the editor report it the same way.
+fn entry_error_codes(source: &str) -> Vec<&'static str> {
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = TypeChecker::new();
+    checker.set_entry_point(true);
+    checker
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn rejects_an_entry_module_whose_main_takes_parameters() {
+    // The rule used to live in the CLI alone, so the editor stayed silent and
+    // the author only found out at build time.
+    let codes =
+        entry_error_codes("const main = async (x: i32): Promise<void> => { console.log(x); };");
+    assert!(codes.contains(&"E0580"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_an_entry_module_whose_main_returns_a_value() {
+    let codes = entry_error_codes("const main = (): i32 => { return 1; };");
+    assert!(codes.contains(&"E0580"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_an_entry_module_without_main() {
+    let codes = entry_error_codes("const helper = (): void => { console.log(1); };");
+    assert!(codes.contains(&"E0601"), "got: {codes:?}");
+}
+
+#[test]
+fn accepts_both_supported_main_signatures() {
+    for source in [
+        "const main = (): void => { console.log(1); };",
+        "const main = async (): Promise<void> => { console.log(1); };",
+    ] {
+        let codes = entry_error_codes(source);
+        assert!(
+            !codes.contains(&"E0580") && !codes.contains(&"E0601"),
+            "`{source}` must be accepted, got: {codes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_module_that_is_not_the_entry_needs_no_main() {
+    // Only the entry module carries the rule; every other module is a library.
+    let tokens = tyrus_core::lexer::lex("export const helper = (): void => {};").unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let codes = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect::<Vec<_>>();
+    assert!(!codes.contains(&"E0601"), "got: {codes:?}");
+}

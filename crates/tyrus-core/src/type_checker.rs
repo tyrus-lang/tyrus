@@ -230,6 +230,8 @@ pub struct TypeChecker {
     /// Local import name to the symbol it resolves to, so a check on a native
     /// function keys on the target rather than on whatever alias was written.
     import_targets: HashMap<String, String>,
+    /// Whether the program being checked is the entry module.
+    entry_point: bool,
     /// Namespace prefixes (`import * as m`) whose member list is not known,
     /// because this file is being checked on its own without module
     /// resolution. A member under such a prefix cannot be proven missing, so
@@ -303,6 +305,7 @@ impl TypeChecker {
             scopes: vec![HashMap::new()],
             declaration_depths: vec![HashMap::new()],
             import_targets: HashMap::new(),
+            entry_point: false,
             unresolved_namespaces: Vec::new(),
             validator_facts: vec![HashMap::new()],
             diagnostics: Vec::new(),
@@ -335,6 +338,70 @@ impl TypeChecker {
     /// a native target instead of a local alias.
     pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {
         self.import_targets = targets;
+    }
+
+    /// Marks this program as the entry module, which is the only place the
+    /// `main` declaration rule applies.
+    pub fn set_entry_point(&mut self, entry_point: bool) {
+        self.entry_point = entry_point;
+    }
+
+    /// The entry module must declare `main` with a supported signature.
+    ///
+    /// The rule used to live in the CLI alone, so the editor showed nothing for
+    /// a wrong `main` and the author only found out at build time. Checking it
+    /// here means the same analysis serves the command and the Language Server,
+    /// and the diagnostic gets a real range instead of a bare line on stderr.
+    fn check_entry_point(&mut self, program: &Program) {
+        if !self.entry_point {
+            return;
+        }
+        let main = program.items.iter().find_map(|item| match item {
+            Item::FnDecl {
+                name,
+                is_async,
+                params,
+                ret_type,
+                span,
+                ..
+            } if name == "main" => Some((*is_async, params, ret_type, *span)),
+            _ => None,
+        });
+        let Some((is_async, params, ret_type, span)) = main else {
+            // Nothing to anchor on, so the message carries the whole answer.
+            self.error(
+                "E0601",
+                "the entry module must declare `main`".to_string(),
+                None,
+            );
+            if let Some(last) = self.diagnostics.last_mut() {
+                last.help = vec![
+                    "add `const main = (): void => { ... };`, or `const main = async (): Promise<void> => { ... };` for an async entry point"
+                        .to_string(),
+                ];
+            }
+            return;
+        };
+        let returns_void = matches!(ret_type, Type::Void) && !is_async;
+        let returns_promise_void = is_async
+            && matches!(ret_type, Type::Apply { name, args } if name == "Promise" && args.as_slice() == [Type::Void]);
+        if params.is_empty() && (returns_void || returns_promise_void) {
+            return;
+        }
+        let reason = if params.is_empty() {
+            "it must return `void`, or `Promise<void>` when declared `async`"
+        } else {
+            "it takes no parameters; read the command line with `process.argv`"
+        };
+        self.error_at_with_help(
+            "E0580",
+            format!("`main` has an unsupported signature: {reason}"),
+            span,
+            vec![
+                "write `const main = (): void => { ... };` or `const main = async (): Promise<void> => { ... };`"
+                    .to_string(),
+            ],
+        );
     }
 
     pub fn set_env_schema(&mut self, fields: Vec<Field>) {
@@ -381,6 +448,7 @@ impl TypeChecker {
         let mut program = program.clone();
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
+        self.check_entry_point(program);
         self.fn_throws.extend(import_throws.clone());
         self.interfaces.insert(
             "ValidationIssue".to_string(),
