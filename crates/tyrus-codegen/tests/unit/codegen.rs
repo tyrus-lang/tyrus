@@ -5633,15 +5633,17 @@ fn switch_coerces_case_literals_to_the_subject_width() {
 }
 
 #[test]
-fn lowers_a_direct_await_inside_switch_to_a_resumable_case() {
+fn lowers_multiple_direct_awaits_inside_switch_to_resumable_cases() {
     let source = r#"
         async function main(): Promise<void> {
             switch ("selected") {
                 case "selected": {
                     await Promise.resolve<void>();
+                    await Promise.resolve<void>();
                     break;
                 }
                 default: {
+                    await Promise.resolve<void>();
                     break;
                 }
             }

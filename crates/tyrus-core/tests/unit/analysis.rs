@@ -1442,9 +1442,9 @@ fn await_inside_an_if_within_a_try_body_lowers() {
 }
 
 #[test]
-fn direct_await_inside_switch_lowers_but_multiple_awaits_remain_explicit() {
+fn multiple_direct_awaits_inside_switch_lower_but_nested_awaits_remain_explicit() {
     let supported = analyze(
-        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); break; } default: { break; } } }\n",
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n",
     );
     assert!(
         !supported
@@ -1456,14 +1456,14 @@ fn direct_await_inside_switch_lowers_but_multiple_awaits_remain_explicit() {
     );
 
     let unsupported = analyze(
-        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { await step(); await step(); break; } default: { break; } } }\n",
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n",
     );
     assert!(
         unsupported
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
-        "multiple switch awaits must remain explicit"
+        "nested switch awaits must remain explicit"
     );
 }
 

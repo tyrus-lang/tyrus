@@ -3281,25 +3281,33 @@ impl<'ctx> Codegen<'ctx> {
                     cases,
                     default,
                     default_index,
-                } => single_direct_await_in_switch(cases, default, *default_index)
-                    .map(
-                        |(await_clause, await_index, dependency, action, clause_body)| {
-                            vec![AsyncAwaitSite {
+                } => direct_awaits_in_switch(cases, default, *default_index)
+                    .map(|sites| {
+                        let site_count = sites.len();
+                        sites
+                            .into_iter()
+                            .enumerate()
+                            .map(|(site_index, site)| AsyncAwaitSite {
                                 outer_index,
-                                dependency,
+                                dependency: site.dependency,
                                 kind: AsyncAwaitKind::Switch {
                                     expr: expr.clone(),
                                     cases: cases.clone(),
                                     default: default.clone(),
                                     default_index: *default_index,
-                                    await_clause,
-                                    before: clause_body[..await_index].to_vec(),
-                                    after: clause_body[await_index + 1..].to_vec(),
-                                    action,
+                                    await_clause: site.await_clause,
+                                    previous: site.previous,
+                                    before: site.before,
+                                    after: site.after,
+                                    action: site.action,
+                                    first_in_clause: site.first_in_clause,
+                                    final_in_clause: site.final_in_clause,
+                                    first_in_switch: site_index == 0,
+                                    final_in_switch: site_index + 1 == site_count,
                                 },
-                            }]
-                        },
-                    )
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default(),
                 StmtKind::TryCatch {
                     try_body,
@@ -3933,6 +3941,22 @@ impl<'ctx> Codegen<'ctx> {
             promise_free,
         )?;
         self.builder.position_at_end(fulfilled);
+        if let AsyncAwaitKind::Switch {
+            previous, before, ..
+        } = &await_site.kind
+        {
+            let end = blocks
+                .switch_blocks
+                .get(&await_site.outer_index)
+                .map(|switch| switch.end)
+                .ok_or_else(|| {
+                    "internal: async switch continuation was not initialized".to_string()
+                })?;
+            self.push_break_target(end);
+            self.push_scope();
+            self.bind_async_switch_previous_locals(previous);
+            self.bind_async_switch_previous_locals(before);
+        }
         let returns_awaited = matches!(await_site.kind, AsyncAwaitKind::Direct { returns: true });
         let binding_type = match &await_site.kind {
             AsyncAwaitKind::Binding { ty, .. } => Some(self.resolve_type(ty)),
@@ -4657,7 +4681,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        if let AsyncAwaitKind::Switch { after, .. } = &await_site.kind {
+        if let AsyncAwaitKind::Switch {
+            await_clause,
+            after,
+            final_in_clause,
+            final_in_switch,
+            ..
+        } = &await_site.kind
+        {
             let switch = blocks
                 .switch_blocks
                 .get(&await_site.outer_index)
@@ -4665,20 +4696,33 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or_else(|| {
                     "internal: async switch continuation was not initialized".to_string()
                 })?;
-            for statement in after {
-                if self.current_block_terminated() {
-                    break;
+            if *final_in_clause {
+                for statement in after {
+                    if self.current_block_terminated() {
+                        break;
+                    }
+                    self.emit_stmt(statement, poll)?;
                 }
-                self.emit_stmt(statement, poll)?;
+                if !self.current_block_terminated() {
+                    let fallthrough = switch
+                        .clause_fallthrough
+                        .get(*await_clause)
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: async switch clause continuation is missing".to_string()
+                        })?;
+                    self.builder
+                        .build_unconditional_branch(fallthrough)
+                        .unwrap();
+                }
             }
             self.pop_scope();
             self.pop_break_target();
-            if !self.current_block_terminated() {
-                self.builder
-                    .build_unconditional_branch(switch.resume_fallthrough)
-                    .unwrap();
+            if *final_in_switch {
+                self.builder.position_at_end(switch.end);
+            } else if *final_in_clause {
+                return Ok(AsyncSegmentFlow::SkipRest);
             }
-            self.builder.position_at_end(switch.end);
         }
         if let AsyncAwaitKind::WhileBody {
             after,
@@ -5010,17 +5054,14 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn emit_async_switch_suspend(
+    fn emit_async_switch_dispatch(
         &mut self,
         outer_index: usize,
-        segment_index: usize,
         expr: &Expr,
         cases: &[SwitchCase],
         default: &Option<Vec<Stmt>>,
         default_index: Option<usize>,
-        await_clause: usize,
-        before: &[Stmt],
-        dependency: &Expr,
+        await_sites: &[AsyncAwaitSite],
         blocks: &mut AsyncBlockRegistry<'ctx>,
         poll: FunctionValue<'ctx>,
         frame_type: inkwell::types::StructType<'ctx>,
@@ -5096,65 +5137,85 @@ impl<'ctx> Codegen<'ctx> {
         {
             clauses.insert(default_index, (default_block, default_body));
         }
-        let resume_fallthrough = clauses
-            .get(await_clause + 1)
-            .map(|(block, _)| *block)
-            .unwrap_or(end);
+        let clause_fallthrough = (0..clauses.len())
+            .map(|clause_index| {
+                clauses
+                    .get(clause_index + 1)
+                    .map(|(block, _)| *block)
+                    .unwrap_or(end)
+            })
+            .collect::<Vec<_>>();
         blocks.switch_blocks.insert(
             outer_index,
             AsyncSwitchBlocks {
                 end,
-                resume_fallthrough,
+                clause_fallthrough: clause_fallthrough.clone(),
             },
         );
 
+        let first_sites = await_sites
+            .iter()
+            .enumerate()
+            .filter_map(|(site_index, site)| match &site.kind {
+                AsyncAwaitKind::Switch {
+                    await_clause,
+                    before,
+                    first_in_clause: true,
+                    ..
+                } if site.outer_index == outer_index => {
+                    Some((*await_clause, (site_index, site, before.as_slice())))
+                }
+                _ => None,
+            })
+            .collect::<HashMap<_, _>>();
         self.push_break_target(end);
         for (clause_index, (block, body)) in clauses.iter().enumerate() {
-            if clause_index == await_clause {
-                continue;
-            }
             self.builder.position_at_end(*block);
             self.push_scope();
-            for statement in *body {
+            let (statements, suspension) =
+                if let Some((site_index, site, before)) = first_sites.get(&clause_index) {
+                    (*before, Some((*site_index, *site)))
+                } else {
+                    (*body, None)
+                };
+            for statement in statements {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
             }
+            if !self.current_block_terminated() {
+                if let Some((site_index, site)) = suspension {
+                    self.emit_async_suspend_dependency(
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        (site_index + 1) as u64,
+                        &site.dependency,
+                    )?;
+                }
+            }
             self.pop_scope();
             if !self.current_block_terminated() {
-                let fallthrough = clauses
-                    .get(clause_index + 1)
-                    .map(|(block, _)| *block)
-                    .unwrap_or(end);
                 self.builder
-                    .build_unconditional_branch(fallthrough)
+                    .build_unconditional_branch(clause_fallthrough[clause_index])
                     .unwrap();
             }
         }
-
-        let (await_block, _) = clauses
-            .get(await_clause)
-            .ok_or_else(|| "internal: async switch await clause is missing".to_string())?;
-        self.builder.position_at_end(*await_block);
-        self.push_scope();
-        for statement in before {
-            if self.current_block_terminated() {
-                break;
-            }
-            self.emit_stmt(statement, poll)?;
-        }
-        if !self.current_block_terminated() {
-            self.emit_async_suspend_dependency(
-                poll,
-                frame_type,
-                frame,
-                state_pointer,
-                (segment_index + 1) as u64,
-                dependency,
-            )?;
-        }
+        self.pop_break_target();
         Ok(())
+    }
+
+    fn bind_async_switch_previous_locals(&mut self, previous: &[Stmt]) {
+        for statement in previous {
+            let StmtKind::VarDecl { name, .. } = statement.kind() else {
+                continue;
+            };
+            if let Some((slot, ty)) = self.async_frame_slot(name) {
+                self.store_var(name, slot, ty);
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -5237,27 +5298,62 @@ impl<'ctx> Codegen<'ctx> {
             cases,
             default,
             default_index,
-            await_clause,
+            previous,
             before,
+            first_in_clause,
+            first_in_switch,
             ..
         } = &await_site.kind
         {
-            return self.emit_async_switch_suspend(
-                await_site.outer_index,
-                segment_index,
-                expr,
-                cases,
-                default,
-                *default_index,
-                *await_clause,
-                before,
-                &await_site.dependency,
-                blocks,
-                poll,
-                frame_type,
-                frame,
-                state_pointer,
-            );
+            if *first_in_switch {
+                return self.emit_async_switch_dispatch(
+                    await_site.outer_index,
+                    expr,
+                    cases,
+                    default,
+                    *default_index,
+                    await_sites,
+                    blocks,
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                );
+            }
+            if *first_in_clause {
+                return Err(
+                    "internal: async switch clause entry was emitted more than once".to_string(),
+                );
+            }
+            let end = blocks
+                .switch_blocks
+                .get(&await_site.outer_index)
+                .map(|switch| switch.end)
+                .ok_or_else(|| {
+                    "internal: async switch continuation was not initialized".to_string()
+                })?;
+            self.push_break_target(end);
+            self.push_scope();
+            self.bind_async_switch_previous_locals(previous);
+            for statement in before {
+                if self.current_block_terminated() {
+                    break;
+                }
+                self.emit_stmt(statement, poll)?;
+            }
+            if !self.current_block_terminated() {
+                self.emit_async_suspend_dependency(
+                    poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
+                    (segment_index + 1) as u64,
+                    &await_site.dependency,
+                )?;
+            }
+            self.pop_scope();
+            self.pop_break_target();
+            return Ok(());
         }
         if let AsyncAwaitKind::Try {
             before,
@@ -10037,11 +10133,22 @@ fn direct_awaits_in_block(body: &[Stmt]) -> Option<Vec<(usize, Expr, AsyncNested
     }
 }
 
-fn single_direct_await_in_switch<'a>(
-    cases: &'a [SwitchCase],
-    default: &'a Option<Vec<Stmt>>,
+struct AsyncSwitchAwaitSlice {
+    await_clause: usize,
+    dependency: Expr,
+    previous: Vec<Stmt>,
+    before: Vec<Stmt>,
+    after: Vec<Stmt>,
+    action: AsyncNestedAwaitAction,
+    first_in_clause: bool,
+    final_in_clause: bool,
+}
+
+fn direct_awaits_in_switch(
+    cases: &[SwitchCase],
+    default: &Option<Vec<Stmt>>,
     default_index: Option<usize>,
-) -> Option<(usize, usize, Expr, AsyncNestedAwaitAction, &'a [Stmt])> {
+) -> Option<Vec<AsyncSwitchAwaitSlice>> {
     let mut clauses = cases
         .iter()
         .map(|case| case.body.as_slice())
@@ -10049,24 +10156,30 @@ fn single_direct_await_in_switch<'a>(
     if let Some(default_body) = default {
         clauses.insert(default_index?, default_body);
     }
-    let mut found = None;
+    let mut result = Vec::new();
     for (clause_index, body) in clauses.into_iter().enumerate() {
         let awaits = direct_awaits_in_block(body)?;
-        match &awaits[..] {
-            [] => {}
-            [(await_index, dependency, action)] if found.is_none() => {
-                found = Some((
-                    clause_index,
-                    *await_index,
-                    dependency.clone(),
-                    action.clone(),
-                    body,
-                ));
-            }
-            _ => return None,
+        for (site_index, (await_index, dependency, action)) in awaits.iter().enumerate() {
+            let start = site_index
+                .checked_sub(1)
+                .map(|previous| awaits[previous].0 + 1)
+                .unwrap_or(0);
+            let final_in_clause = site_index + 1 == awaits.len();
+            result.push(AsyncSwitchAwaitSlice {
+                await_clause: clause_index,
+                dependency: dependency.clone(),
+                previous: body[..start].to_vec(),
+                before: body[start..*await_index].to_vec(),
+                after: final_in_clause
+                    .then(|| body[await_index + 1..].to_vec())
+                    .unwrap_or_default(),
+                action: action.clone(),
+                first_in_clause: site_index == 0,
+                final_in_clause,
+            });
         }
     }
-    found
+    (!result.is_empty()).then_some(result)
 }
 
 fn block_contains_simple_async_await(body: &[Stmt]) -> bool {
@@ -10294,9 +10407,14 @@ enum AsyncAwaitKind {
         default: Option<Vec<Stmt>>,
         default_index: Option<usize>,
         await_clause: usize,
+        previous: Vec<Stmt>,
         before: Vec<Stmt>,
         after: Vec<Stmt>,
         action: AsyncNestedAwaitAction,
+        first_in_clause: bool,
+        final_in_clause: bool,
+        first_in_switch: bool,
+        final_in_switch: bool,
     },
     Expression {
         statement: Stmt,
@@ -10392,7 +10510,7 @@ struct AsyncBlockRegistry<'ctx> {
 #[derive(Clone)]
 struct AsyncSwitchBlocks<'ctx> {
     end: BasicBlock<'ctx>,
-    resume_fallthrough: BasicBlock<'ctx>,
+    clause_fallthrough: Vec<BasicBlock<'ctx>>,
 }
 
 #[derive(Clone)]

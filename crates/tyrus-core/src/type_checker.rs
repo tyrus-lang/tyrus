@@ -9585,9 +9585,9 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
     }
 }
 
-/// The first switch continuation slice supports exactly one direct suspension
-/// across all clauses. This keeps dispatch, fallthrough, break, and ownership
-/// explicit without pretending that arbitrary nested CFG is lowerable.
+/// Switch continuations support any number of direct suspensions in their
+/// clauses. The subject and case expressions stay synchronous so dispatch is
+/// evaluated exactly once before the resumable clause graph is entered.
 fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     let StmtKind::Switch {
         expr,
@@ -9605,21 +9605,20 @@ fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     {
         return false;
     }
-    let mut direct_awaits = 0usize;
-    for body in cases
+    let bodies = cases
         .iter()
         .map(|case| case.body.as_slice())
-        .chain(default.as_deref())
-    {
-        let Some(_) = async_single_direct_branch_await(body) else {
-            if first_await_in_block(body).is_some() {
+        .chain(default.as_deref());
+    let mut has_direct_await = false;
+    for body in bodies {
+        if first_await_in_block(body).is_some() {
+            if !async_direct_void_await_block_is_lowerable(body) {
                 return false;
             }
-            continue;
-        };
-        direct_awaits += 1;
+            has_direct_await = true;
+        }
     }
-    direct_awaits == 1
+    has_direct_await
 }
 
 fn async_if_branch_await_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {

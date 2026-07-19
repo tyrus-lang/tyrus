@@ -77,14 +77,20 @@ fn switch_cases_suspend_resume_fall_through_and_bypass_unselected_awaits() {
         }
         default: {
             trace = 4;
+            await Promise.resolve<void>();
         }
         case "await": {
             trace = trace * 10 + 1;
+            const prefix: i32 = trace;
             const value: i32 = await Promise.resolve<i32>(2);
-            trace = trace * 10 + value;
+            const suffix: i32 = value;
+            await Promise.resolve<void>();
+            trace = prefix * 10 + suffix;
         }
         case "tail": {
-            trace = trace * 10 + 3;
+            const offset: i32 = trace;
+            const tail: i32 = await Promise.resolve<i32>(3);
+            trace = offset * 10 + tail;
             break;
         }
     }
@@ -94,6 +100,7 @@ fn switch_cases_suspend_resume_fall_through_and_bypass_unselected_awaits() {
 async function rejectSelectedCase(): Promise<void> {
     switch ("reject") {
         case "reject": {
+            await Promise.resolve<void>();
             await Promise.reject<void>({ message: "switch rejected" });
             break;
         }
@@ -107,6 +114,7 @@ async function ownSelectedPayload(): Promise<void> {
     switch ("owned") {
         case "owned": {
             const label: string = await Promise.resolve<string>("owned switch payload");
+            await Promise.resolve<void>();
             console.log(label);
             break;
         }
