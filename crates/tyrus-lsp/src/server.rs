@@ -850,6 +850,10 @@ impl LanguageServer for Backend {
                 push_widen_integer_annotation_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
+            if diagnostic_code_is(&diagnostic, "E0310") {
+                push_annotate_object_literal_code_actions(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if let Some(name) = diagnostic
                 .message
                 .strip_prefix("use of undeclared identifier `")
@@ -1065,6 +1069,75 @@ fn suggested_integer_type_help(help: &str) -> Option<String> {
 
 /// The range of the type annotation that precedes `literal` on its line, i.e.
 /// the `u8` in `const byte: u8 = 300;`.
+/// Quick fixes for `E0310` on an object literal: insert the interface
+/// annotation the `help:` names, right after the binding name.
+///
+/// The checker supplies one help line per interface whose shape matches, so a
+/// single candidate yields one preferred action and several candidates yield
+/// one action each, in the order the checker listed them. When no interface
+/// matches there is no help and no action, because there is nothing
+/// deterministic to insert.
+pub(super) fn push_annotate_object_literal_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let candidates = diagnostic_help_strings(diagnostic)
+        .iter()
+        .filter_map(|help| suggested_annotation_help(help))
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return;
+    }
+    let Some(position) = binding_name_end(source, diagnostic.range.start) else {
+        return;
+    };
+    let only_one = candidates.len() == 1;
+    for ty in candidates {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: format!("Annotate as `{ty}`"),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    uri.clone(),
+                    vec![TextEdit {
+                        range: Range::new(position, position),
+                        new_text: format!(": {ty}"),
+                    }],
+                )])),
+                ..WorkspaceEdit::default()
+            }),
+            // With more than one candidate the choice is the author's, so none
+            // is marked preferred.
+            is_preferred: Some(only_one),
+            ..CodeAction::default()
+        }));
+    }
+}
+
+fn suggested_annotation_help(help: &str) -> Option<String> {
+    help.strip_prefix("annotate it as `: ")?
+        .strip_suffix('`')
+        .map(ToString::to_string)
+}
+
+/// End of the binding name the diagnostic anchors on, which is where an
+/// annotation goes. The diagnostic points at the name's first character.
+fn binding_name_end(source: &str, name_start: Position) -> Option<Position> {
+    let line = source.lines().nth(name_start.line as usize)?;
+    let chars: Vec<char> = line.chars().collect();
+    let start = name_start.character as usize;
+    if start >= chars.len() {
+        return None;
+    }
+    let end = (start..chars.len())
+        .find(|index| !(chars[*index].is_alphanumeric() || chars[*index] == '_'))
+        .unwrap_or(chars.len());
+    Some(Position::new(name_start.line, end as u32))
+}
+
 fn annotation_range_before(source: &str, literal: Position) -> Option<Range> {
     let line = source.lines().nth(literal.line as usize)?;
     let chars: Vec<char> = line.chars().collect();

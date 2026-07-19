@@ -215,6 +215,10 @@ struct SymbolPrototype {
 #[derive(Default, Clone, Copy)]
 pub struct AnalyzeContext<'a> {
     pub import_types: Option<&'a HashMap<String, Type>>,
+    /// Local import name to the symbol it resolves to. A check on a native
+    /// function has to key on the target, because the local name is whatever
+    /// the author aliased it to.
+    pub import_targets: Option<&'a HashMap<String, String>>,
     pub import_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
@@ -236,6 +240,7 @@ pub fn analyze_with_imports(
         source,
         AnalyzeContext {
             import_types: Some(import_types),
+            import_targets: None,
             import_interfaces: Some(import_interfaces),
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
@@ -451,6 +456,9 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     if let Some(schema) = context.env_schema {
         checker.set_env_schema(schema.object_type());
     }
+    if let Some(targets) = context.import_targets {
+        checker.set_import_targets(targets.clone());
+    }
     let mut check_result = checker.analyze_program_with_imports(
         &program,
         import_types,
@@ -478,6 +486,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                 severity: crate::type_checker::CheckSeverity::Error,
                 message: diagnostic.message,
                 subject: diagnostic.subject,
+                help: Vec::new(),
                 prefer_declaration: false,
                 span: None,
             });
@@ -893,6 +902,11 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     "`{found}` does not convert to `{expected}` on its own; write the conversion explicitly with `as {expected}`"
                 ));
             }
+        }
+        // A help the checker computed itself wins: it names the concrete
+        // correction, which the generic per-code text cannot.
+        if help.is_empty() && !diagnostic.help.is_empty() {
+            help.extend(diagnostic.help.iter().cloned());
         }
         // A concrete `help:` for the most common errors, when a more specific
         // enrichment above has not already supplied one.

@@ -531,6 +531,7 @@ impl ModuleLoader<'_> {
             &source,
             AnalyzeContext {
                 import_types: Some(&import_types),
+                import_targets: Some(&symbols),
                 import_interfaces: Some(&import_interfaces),
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),

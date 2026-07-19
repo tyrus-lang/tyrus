@@ -80,10 +80,10 @@ function print(value: string | i32): void {
 ```tyrus
 const value: i32 = 42;
 const converted: f64 = value as f64;
-const wrapped: u32 = u64.MAX as u32;
+const narrowed: u32 = 4294967295 as u32;
 ```
 
-Las assertions numéricas primitivas siguen la semántica de conversión de LLVM. Las assertions non-primitive son casts de identidad y deben usarse con cuidado.
+Una assertion numérica preserva el valor o aborta; nunca wrappea. Las comprobaciones se ejecutan en todos los perfiles, así que una ejecución en debug predice lo que hace el binario publicado. Las assertions non-primitive son casts de identidad y deben usarse con cuidado.
 
 ## Conversión y Parsing
 

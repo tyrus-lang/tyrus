@@ -4896,10 +4896,17 @@ fn emits_narrowing_cast_range_check_in_debug() {
 }
 
 #[test]
-fn skips_overflow_check_in_release() {
+fn keeps_overflow_and_range_checks_in_release() {
+    // These checks used to be skipped when optimizing, so `i32.MAX + 1` aborted
+    // under test and silently produced `i32.MIN` in production, and
+    // `u64.MAX as u32` aborted under test and silently produced `4294967295`.
+    // A debug run then said nothing about the program that ships. Both profiles
+    // now emit the same checks; `as T?` remains the way to recover from a value
+    // that does not fit, instead of losing it.
     let source = r#"
         const main = (): void => {
             const x: i32 = 2147483647 + 1;
+            const y: u32 = u64.MAX as u32;
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -4909,8 +4916,12 @@ fn skips_overflow_check_in_release() {
     compile(&program, "overflow_release", output.to_str().unwrap(), true).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     assert!(
-        !ir.contains("overflow.error"),
-        "expected no overflow check in release mode"
+        ir.contains("overflow.error"),
+        "release must keep the signed overflow check"
+    );
+    assert!(
+        ir.contains("cast.range.error"),
+        "release must keep the narrowing cast range check"
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }

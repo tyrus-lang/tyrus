@@ -11,6 +11,10 @@ tyrus uses TypeScript-shaped type annotations with native semantics enforced by 
 `const answer = 42;` is inferred from the literal. Use `const answer: i64 = 42;` when the width is part of the contract.
 :::
 
+::: warning An object literal names its interface
+Interfaces are nominal, so a literal states the interface it builds instead of having one guessed from its shape: `const user: User = { id: 1 };`. An unannotated object literal is an error whose `help:` names every interface with a matching shape, offered in the editor as a Quick Fix. Guessing by shape would make a file's meaning depend on every interface in the program.
+:::
+
 ## Primitive Types
 
 | Type | Use it for | Example |

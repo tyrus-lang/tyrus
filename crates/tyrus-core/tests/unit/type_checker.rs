@@ -280,7 +280,10 @@ fn rejects_anonymous_object_binding_without_annotation() {
 }
 
 #[test]
-fn infers_object_binding_from_exact_interface_match() {
+fn an_object_literal_names_the_interface_it_builds() {
+    // Interfaces are nominal, so the annotation is written rather than guessed
+    // from the literal's shape. Picking the interface by shape made a file's
+    // meaning depend on every interface in the program.
     assert_eq!(
         diagnostics(
             r#"
@@ -289,11 +292,57 @@ fn infers_object_binding_from_exact_interface_match() {
                 active: boolean;
             }
 
-            const user = { name: "Ada", active: true };
+            const user: User = { name: "Ada", active: true };
             const same: User = user;
             "#
         ),
         Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn an_unannotated_object_literal_is_rejected_with_the_interface_to_use() {
+    // The help names the interface, which is what the Quick Fix inserts.
+    let diagnostics = diagnostics(
+        r#"
+            interface User {
+                name: string;
+                active: boolean;
+            }
+
+            const user = { name: "Ada", active: true };
+            "#,
+    );
+    let annotation = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .expect("expected the missing annotation to be reported");
+    assert_eq!(annotation.subject.as_deref(), Some("user"));
+    assert_eq!(annotation.help, vec!["annotate it as `: User`".to_string()]);
+}
+
+#[test]
+fn an_ambiguous_object_literal_offers_every_matching_interface() {
+    // Two interfaces of the same shape are both valid answers, so the checker
+    // lists them and leaves the choice to the author.
+    let diagnostics = diagnostics(
+        r#"
+            interface Point { x: i32; y: i32 }
+            interface Coord { x: i32; y: i32 }
+
+            const p = { x: 1, y: 2 };
+            "#,
+    );
+    let annotation = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0310")
+        .expect("expected the missing annotation to be reported");
+    assert_eq!(
+        annotation.help,
+        vec![
+            "annotate it as `: Coord`".to_string(),
+            "annotate it as `: Point`".to_string(),
+        ]
     );
 }
 
@@ -682,7 +731,7 @@ fn validates_decorated_inferred_object_literal_values() {
             limit: i32;
         }
 
-        const filter = {
+        const filter: ProductFilter = {
             limit: 3,
         };
         "#,

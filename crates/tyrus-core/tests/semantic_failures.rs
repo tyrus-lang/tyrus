@@ -14,6 +14,37 @@ fn error_codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Type-checks a body against the `tyrus:fs` surface, mapping the local import
+/// names to the native targets the way the module loader does. The encoding
+/// check keys on the target, so an alias must resolve the same way.
+fn fs_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!(
+        "import {{ readFileSync, writeFileSync }} from \"tyrus:fs\";\nconst main = (): void => {{ {body} }};"
+    );
+    let tokens = tyrus_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let imports: std::collections::HashMap<String, tyrus_core::ast::Type> =
+        std::collections::HashMap::new();
+    let mut checker = TypeChecker::new();
+    checker.set_import_targets(std::collections::HashMap::from([
+        (
+            "readFileSync".to_string(),
+            "__tyrus_fs_readFileSync".to_string(),
+        ),
+        (
+            "writeFileSync".to_string(),
+            "__tyrus_fs_writeFileSync".to_string(),
+        ),
+    ]));
+    let _ = imports;
+    checker
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
 fn cli_error_codes(body: &str) -> Vec<&'static str> {
     let source = format!(
         "import {{ input, password, confirm, select, multiselect, number }} from \"tyrus:cli\";\n{body}"
@@ -1084,4 +1115,59 @@ fn rejects_a_value_call_with_the_wrong_arity() {
          const main = (): void => { console.log(makeAdder(1)(2, 3)); };",
     );
     assert!(codes.contains(&"E0061"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_a_closure_capturing_from_two_functions_out() {
+    // Closure conversion reaches exactly one function outwards. Before this
+    // check the program passed `tyrus check` and only failed during code
+    // generation, with `internal: `a` not in codegen scope`.
+    let codes = error_codes(
+        "const triple = (a: i32): (i32) => (i32) => i32 => {\n\
+             return (b: i32): (i32) => i32 => {\n\
+                 return (c: i32): i32 => a + b + c;\n\
+             };\n\
+         };",
+    );
+    assert!(codes.contains(&"E0435"), "got: {codes:?}");
+}
+
+#[test]
+fn a_capture_from_the_enclosing_function_stays_accepted() {
+    // One level out is supported and must not be swept up by the check above.
+    let codes = error_codes(
+        "const makeAdder = (base: i32): (i32) => i32 => {\n\
+             return (value: i32): i32 => base + value;\n\
+         };",
+    );
+    assert!(!codes.contains(&"E0435"), "false positive: {codes:?}");
+}
+
+#[test]
+fn rejects_an_unsupported_file_encoding_before_code_generation() {
+    // The backend resolves the encoding at compile time and used to be the only
+    // thing validating it, so this passed `tyrus check` and failed the build.
+    let codes = fs_error_codes(r#"console.log(readFileSync("a.txt", "latin1"));"#);
+    assert!(codes.contains(&"E0790"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_a_non_literal_file_encoding_before_code_generation() {
+    let codes = fs_error_codes(
+        "const encoding: string = \"utf8\";\nconsole.log(readFileSync(\"a.txt\", encoding));",
+    );
+    assert!(codes.contains(&"E0790"), "got: {codes:?}");
+}
+
+#[test]
+fn accepts_the_supported_file_encodings() {
+    for encoding in ["utf8", "utf-8"] {
+        let codes = fs_error_codes(&format!(
+            r#"console.log(readFileSync("a.txt", "{encoding}"));"#
+        ));
+        assert!(
+            !codes.contains(&"E0790"),
+            "`{encoding}` must be accepted, got: {codes:?}"
+        );
+    }
 }

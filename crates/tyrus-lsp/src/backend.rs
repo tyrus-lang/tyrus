@@ -252,6 +252,7 @@ impl Backend {
                 source,
                 AnalyzeContext {
                     import_types: Some(&import_types),
+                    import_targets: None,
                     import_interfaces: Some(&import_interfaces),
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),

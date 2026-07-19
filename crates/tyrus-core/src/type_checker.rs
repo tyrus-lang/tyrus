@@ -43,6 +43,11 @@ pub struct CheckDiagnostic {
     /// migrated yet, and goes away with the last of them.
     pub span: Option<Span>,
     pub subject: Option<String>,
+    /// Concrete `help:` lines for this diagnostic, when the checker knows a
+    /// correction the generic per-code help cannot express — the name of the
+    /// interface to annotate with, for one. Empty means the generic help
+    /// applies. A Quick Fix reads these rather than re-deriving the answer.
+    pub help: Vec<String>,
     pub prefer_declaration: bool,
 }
 
@@ -84,7 +89,7 @@ enum ValueType {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ObjectBindingInference {
     Unique(String),
-    Ambiguous,
+    Ambiguous(Vec<String>),
     None,
 }
 
@@ -218,6 +223,13 @@ pub struct TypeChecker {
     /// still passes it explicitly through `error_at`.
     span_stack: Vec<Span>,
     scopes: Vec<HashMap<String, Symbol>>,
+    /// How many function bodies deep each binding was declared, mirroring
+    /// `scopes`. Closure conversion can only reach one function outwards, so a
+    /// capture has to know how far up its binding lives.
+    declaration_depths: Vec<HashMap<String, usize>>,
+    /// Local import name to the symbol it resolves to, so a check on a native
+    /// function keys on the target rather than on whatever alias was written.
+    import_targets: HashMap<String, String>,
     /// Namespace prefixes (`import * as m`) whose member list is not known,
     /// because this file is being checked on its own without module
     /// resolution. A member under such a prefix cannot be proven missing, so
@@ -289,6 +301,8 @@ impl TypeChecker {
             item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
+            declaration_depths: vec![HashMap::new()],
+            import_targets: HashMap::new(),
             unresolved_namespaces: Vec::new(),
             validator_facts: vec![HashMap::new()],
             diagnostics: Vec::new(),
@@ -315,6 +329,12 @@ impl TypeChecker {
             async_depth: 0,
             async_function_stack: Vec::new(),
         }
+    }
+
+    /// Records what each imported name resolves to, for checks that must key on
+    /// a native target instead of a local alias.
+    pub fn set_import_targets(&mut self, targets: HashMap<String, String>) {
+        self.import_targets = targets;
     }
 
     pub fn set_env_schema(&mut self, fields: Vec<Field>) {
@@ -3257,21 +3277,41 @@ impl TypeChecker {
         if matches!(ty, Type::Infer) {
             if let ValueType::Object(_) = actual {
                 match self.infer_named_object_binding_type(actual) {
+                    // Interfaces are nominal, so an object literal names the
+                    // interface it builds. Picking one by matching its shape
+                    // made the meaning of a file depend on every interface in
+                    // the program: declaring a second interface of the same
+                    // shape anywhere broke a file nobody had touched. It also
+                    // left the import that supplied the interface unmentioned,
+                    // which is why `tyrus fmt` removed it as unused.
                     ObjectBindingInference::Unique(interface_name) => {
-                        let inferred = Type::Named(interface_name);
-                        self.contextual_parameters.push(InferredParameter {
-                            name: name.to_string(),
-                            ty: inferred.clone(),
-                        });
-                        return inferred;
-                    }
-                    ObjectBindingInference::Ambiguous => {
-                        self.error_on_declaration(
+                        self.error_on_declaration_with_help(
                             "E0310",
                             format!(
-                                "cannot infer a unique object type for `{name}`; add an explicit interface annotation"
+                                "object literal `{name}` requires an explicit interface annotation"
                             ),
                             Some(name),
+                            vec![format!("annotate it as `: {interface_name}`")],
+                        );
+                        return Type::Unknown;
+                    }
+                    ObjectBindingInference::Ambiguous(candidates) => {
+                        let named = candidates
+                            .iter()
+                            .map(|candidate| format!("`{candidate}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        self.error_on_declaration_with_help(
+                            "E0310",
+                            format!(
+                                "object literal `{name}` requires an explicit interface annotation; {} interfaces have this shape: {named}",
+                                candidates.len()
+                            ),
+                            Some(name),
+                            candidates
+                                .iter()
+                                .map(|candidate| format!("annotate it as `: {candidate}`"))
+                                .collect(),
                         );
                         return Type::Unknown;
                     }
@@ -3336,7 +3376,7 @@ impl TypeChecker {
         match matches.len() {
             0 => ObjectBindingInference::None,
             1 => ObjectBindingInference::Unique(matches.remove(0)),
-            _ => ObjectBindingInference::Ambiguous,
+            _ => ObjectBindingInference::Ambiguous(matches),
         }
     }
 
@@ -3577,6 +3617,36 @@ impl TypeChecker {
                 );
             }
         }
+        // Closure conversion builds one environment per closure and can reach
+        // exactly one function outwards. A binding declared two or more
+        // functions up is not in that environment, and the backend used to
+        // discover it only during code generation, reporting
+        // `internal: <name> not in codegen scope` after `tyrus check` had
+        // already reported success. Rejecting it here keeps `tyrus check`
+        // honest: what it approves, the backend can emit.
+        let mut distant_captures = closure_capture_names(params, body)
+            .into_iter()
+            .filter(|name| !self.enums.contains_key(name))
+            .filter_map(|name| {
+                let declared_at = self.declaration_fn_depth(&name)?;
+                // Depth 0 is a module-level binding, reachable everywhere
+                // without being captured at all.
+                let crosses = self.fn_depth.checked_sub(declared_at)?;
+                (declared_at > 0 && crosses >= 1).then_some((name, crosses + 1))
+            })
+            .collect::<Vec<_>>();
+        distant_captures.sort();
+        for (name, levels) in distant_captures {
+            self.error_at_with_subject(
+                "E0435",
+                format!(
+                    "closure captures `{name}` from {levels} functions out; a closure can only capture from the function directly around it"
+                ),
+                closure_span,
+                name.clone(),
+            );
+        }
+
         let expected_function = match expected {
             Some(Type::Function { params, ret }) => Some((params.as_slice(), ret.as_ref())),
             _ => None,
@@ -4742,6 +4812,7 @@ impl TypeChecker {
         span: Span,
     ) -> ValueType {
         self.check_call_effects(callee, args, span);
+        self.check_file_encoding_argument(callee, args);
         // Built-in conversion and assertion functions, unless shadowed.
         if type_args.is_empty() && !self.has_symbol(callee) {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
@@ -4940,6 +5011,55 @@ impl TypeChecker {
             }
         }
         ValueType::Known(*ret)
+    }
+
+    /// The `encoding` argument of `tyrus:fs` reads and writes.
+    ///
+    /// The backend resolves it at compile time, so it has to be a literal and
+    /// one the runtime supports. That validation lived only in code generation,
+    /// which meant `readFileSync(path, "latin1")` passed `tyrus check` and then
+    /// failed the build — the front end has to answer for it instead.
+    fn check_file_encoding_argument(&mut self, callee: &str, args: &[Expr]) {
+        // The author may have aliased the import, so the target is what
+        // identifies the function.
+        let target = self
+            .import_targets
+            .get(callee)
+            .map(String::as_str)
+            .unwrap_or(callee);
+        let encoding_index = match target {
+            "__tyrus_fs_readFileSync" => 1,
+            "__tyrus_fs_writeFileSync" => 2,
+            _ => return,
+        };
+        let Some(argument) = args.get(encoding_index) else {
+            return;
+        };
+        match argument.kind() {
+            ExprKind::StrLit(encoding) if encoding == "utf8" || encoding == "utf-8" => {}
+            ExprKind::StrLit(encoding) => {
+                self.error_at_with_help(
+                    "E0790",
+                    format!("unsupported file encoding `{encoding}`"),
+                    argument.span,
+                    vec![
+                        "use `\"utf8\"` or `\"utf-8\"`; other encodings are not supported yet"
+                            .to_string(),
+                    ],
+                );
+            }
+            _ => {
+                self.error_at_with_help(
+                    "E0790",
+                    "file encoding must be a string literal".to_string(),
+                    argument.span,
+                    vec![
+                        "write the encoding inline as `\"utf8\"`; it is resolved at compile time, so a variable cannot be used"
+                            .to_string(),
+                    ],
+                );
+            }
+        }
     }
 
     fn check_call_effects(&mut self, callee: &str, args: &[Expr], span: Span) {
@@ -9120,6 +9240,9 @@ impl TypeChecker {
             );
         } else {
             scope.insert(name.to_string(), symbol);
+            if let Some(depths) = self.declaration_depths.last_mut() {
+                depths.insert(name.to_string(), self.fn_depth);
+            }
             self.validator_facts
                 .last_mut()
                 .unwrap()
@@ -9175,12 +9298,23 @@ impl TypeChecker {
 
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.declaration_depths.push(HashMap::new());
         self.validator_facts.push(HashMap::new());
     }
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.declaration_depths.pop();
         self.validator_facts.pop();
+    }
+
+    /// How many function bodies deep `name` was declared, if it is a binding.
+    fn declaration_fn_depth(&self, name: &str) -> Option<usize> {
+        self.declaration_depths
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .copied()
     }
 
     fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
@@ -9595,6 +9729,7 @@ impl TypeChecker {
             // locator still refines within the decorator when it can.
             span: (!diagnostic.span.is_dummy()).then_some(diagnostic.span),
             subject: diagnostic.subject,
+            help: Vec::new(),
             prefer_declaration: false,
         });
     }
@@ -9609,6 +9744,35 @@ impl TypeChecker {
     /// source, so the fallback still applies to it.
     ///
     /// [`error`]: Self::error
+    /// A declaration error carrying concrete `help:` lines, for the cases where
+    /// the checker knows the exact correction and a Quick Fix can apply it.
+    fn error_on_declaration_with_help(
+        &mut self,
+        code: &'static str,
+        message: String,
+        subject: Option<&str>,
+        help: Vec<String>,
+    ) {
+        self.error_on_declaration(code, message, subject);
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.help = help;
+        }
+    }
+
+    /// A span-anchored error carrying concrete `help:` lines.
+    fn error_at_with_help(
+        &mut self,
+        code: &'static str,
+        message: String,
+        span: Span,
+        help: Vec<String>,
+    ) {
+        self.error_at(code, message, span);
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.help = help;
+        }
+    }
+
     fn error_at(&mut self, code: &'static str, message: String, span: Span) {
         self.diagnostics.push(CheckDiagnostic {
             code,
@@ -9616,6 +9780,7 @@ impl TypeChecker {
             message,
             span: (!span.is_dummy()).then_some(span),
             subject: None,
+            help: Vec::new(),
             prefer_declaration: false,
         });
     }
@@ -9636,6 +9801,7 @@ impl TypeChecker {
             message,
             span: (!span.is_dummy()).then_some(span),
             subject: Some(subject),
+            help: Vec::new(),
             prefer_declaration: false,
         });
     }
@@ -9652,6 +9818,7 @@ impl TypeChecker {
             message,
             span,
             subject: subject.map(str::to_string),
+            help: Vec::new(),
             prefer_declaration: false,
         });
     }
@@ -9675,6 +9842,7 @@ impl TypeChecker {
             message,
             span,
             subject: subject.map(str::to_string),
+            help: Vec::new(),
             prefer_declaration: true,
         });
     }
@@ -9687,6 +9855,7 @@ impl TypeChecker {
             message,
             span,
             subject: subject.map(str::to_string),
+            help: Vec::new(),
             prefer_declaration: false,
         });
     }
@@ -9698,6 +9867,7 @@ impl TypeChecker {
             message,
             span: (!span.is_dummy()).then_some(span),
             subject: None,
+            help: Vec::new(),
             prefer_declaration: false,
         });
     }

@@ -174,11 +174,11 @@ impl Printer {
         let default_local = import
             .specifiers
             .iter()
-            .find_map(|spec| (spec.kind == ImportKind::Default).then(|| spec.local.as_str()));
+            .find_map(|spec| (spec.kind == ImportKind::Default).then_some(spec.local.as_str()));
         let namespace_local = import
             .specifiers
             .iter()
-            .find_map(|spec| (spec.kind == ImportKind::Namespace).then(|| spec.local.as_str()));
+            .find_map(|spec| (spec.kind == ImportKind::Namespace).then_some(spec.local.as_str()));
         let named = import
             .specifiers
             .iter()

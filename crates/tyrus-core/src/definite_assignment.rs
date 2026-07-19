@@ -111,6 +111,7 @@ impl Analyzer {
                     severity: CheckSeverity::Warning,
                     message: format!("`{name}` is declared but never assigned a value"),
                     subject: Some(name.clone()),
+                    help: Vec::new(),
                     prefer_declaration: true,
                     span: None,
                 });
@@ -403,6 +404,7 @@ impl Analyzer {
                 subject: Some(name.to_string()),
                 // The AST has no spans, so anchor on the declaration (stable)
                 // rather than an arbitrary later reference.
+                help: Vec::new(),
                 prefer_declaration: true,
                 span: None,
             });

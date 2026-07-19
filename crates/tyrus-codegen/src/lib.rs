@@ -123,9 +123,6 @@ pub struct Codegen<'ctx> {
     /// leaves the stack allocation that owns them.
     catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
     validation_cleanup_scopes: Vec<ValidationCleanupScope<'ctx>>,
-    /// Whether the binary is compiled with optimizations (release).
-    /// When false (debug), runtime checks for overflow and narrowing casts are added.
-    optimized: bool,
     /// Startup work for the env schema (init + per-variable validation).
     /// `take`n by the first `main` block, so it is emitted exactly once.
     env_startup: Option<EnvStartup>,

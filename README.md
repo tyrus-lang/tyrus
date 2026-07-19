@@ -823,7 +823,7 @@ TypeScript type names that tyrus does not have are **not** reserved and remain o
 
 ### Type inference
 
-When a `const` or `let` declaration has an initializer, the type annotation is optional for values with an unambiguous named or primitive type. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and common initializers take their natural type (`string`, `boolean`, arrays, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`. Object literals do not create anonymous structural binding types; add an explicit interface annotation, or define a single exact matching interface that the compiler can infer:
+When a `const` or `let` declaration has an initializer, the type annotation is optional for values with an unambiguous named or primitive type. Integer literals infer `i32`, widening to `i64` and then `i128` as needed, float literals infer `f64`, and common initializers take their natural type (`string`, `boolean`, arrays, call results, …). Unsigned integer types are never inferred; literals beyond `i128.MAX` require an explicit unsigned annotation such as `: u128`. Object literals are the exception: because interfaces are nominal, a literal **names the interface it builds** rather than having one guessed from its shape. An unannotated object literal is `E0310`, and the `help:` names every interface whose shape matches, which the editor offers as a Quick Fix. Guessing by shape used to make a file's meaning depend on every interface in the program — declaring a second interface with the same fields anywhere broke a file nobody had touched:
 
 ```typescript
 const count = 42;          // i32
@@ -839,10 +839,10 @@ interface User {
     id: i32;
 }
 
-const user = { id: 1 };    // User
+const user: User = { id: 1 };  // the interface is named, not guessed
 ```
 
-The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is still required when there is no initializer (`let x: i32;`) or when the type cannot be inferred (e.g. an empty array literal `[]`, an object literal without a unique exact interface match, or an ambiguous object literal that matches multiple interfaces).
+The editor renders the inferred type as an inlay hint (`: i32`) after the binding name, so the type stays visible without cluttering the source. An explicit annotation is required when there is no initializer (`let x: i32;`), when the type cannot be inferred (an empty array literal `[]`), and for every object literal.
 
 ### String literals
 
@@ -2966,22 +2966,31 @@ const truncated: u32 = 256 as u32;
 const promoted: i128 = truncated as i128;
 ```
 
-Numeric conversions between `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128` follow LLVM truncation, extension, signedness, and float/int conversion rules:
+A numeric conversion between `i32`, `i64`, `i128`, `isize`, `u32`, `u64`, `u128`, `usize`, `f32`, `f64`, and `f128` **preserves the value or aborts**. It never wraps:
 
-- **Signed to signed**: Extension preserves sign; truncation discards high bits (wrapping semantics for unsigned types)
-- **Integer to float**: Converts to nearest representable float, with truncation if the float type cannot represent the integer exactly
-- **Float to integer**: Truncates toward zero (fractional part is discarded)
-- **Unsigned wrapping**: Converting a large `u64`/`u128` to a smaller `u32` uses modular arithmetic (high bits wrap around)
+- **Widening**: always succeeds; sign is preserved.
+- **Narrowing**: succeeds when the value fits the target's bounds, aborts otherwise. What fits depends on the bounds of both types rather than on their widths, so a `u32` holds a value above `i32.MAX` while a negative number never fits a `u32`, not even one of the same width.
+- **Integer to float**: converts to the nearest representable float.
+- **Float to integer**: truncates toward zero; the fractional part is discarded, which is a conversion and not a loss of magnitude.
 
 ```typescript
-const big: i64 = i32.MAX as i64;       // extension: preserves value
-const small: i32 = big as i32;         // truncation: wraps if overflow
-const float: f64 = 42 as f64;          // conversion
-const back: i32 = float as i32;        // truncates toward zero
-const wrapped: u32 = u64.MAX as u32;   // wrapping: high bits discarded
+const big: i64 = i32.MAX as i64;       // widening: always fits
+const back: i32 = big as i32;          // fits, so it converts
+const float: f64 = 42 as f64;          // integer to float
+const whole: i32 = 3.99 as f64 as i32; // 3 — truncates toward zero
+
+const lost: u32 = u64.MAX as u32;      // aborts: the value does not fit
+const negative: u32 = (-1) as u32;     // aborts: a u32 has no negatives
 ```
 
-Debug builds may validate conversions that would overflow or lose precision; release builds use LLVM's native conversion semantics without checks.
+Use `as T?` when a value that does not fit is an expected case: it yields absence instead of aborting, so the program recovers with `??`, `?.` or narrowing.
+
+```typescript
+const maybe: u32? = u64.MAX as u32?;   // empty, no abort
+console.log(maybe ?? 0);
+```
+
+**Every profile emits these checks.** Signed arithmetic overflow and narrowing conversions are verified in release exactly as in debug, so a debug run predicts what the shipped binary does. Skipping them in release used to make `i32.MAX + 1` abort under test and silently produce `i32.MIN` in production; that difference is gone. Unsigned *arithmetic* still wraps by definition (`u8` `255 + 1` is `0`) — that is modular arithmetic on the type, not a lost conversion.
 
 Non-primitive assertions (object types, arrays) pass through as identity. This is equivalent to TypeScript's `value as Type` syntax.
 

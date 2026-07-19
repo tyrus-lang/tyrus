@@ -11,6 +11,10 @@ tyrus usa anotações de tipo com forma TypeScript e semântica nativa aplicada 
 `const answer = 42;` é inferido a partir do literal. Use `const answer: i64 = 42;` quando a largura faz parte do contrato.
 :::
 
+::: warning Um literal de objeto nomeia sua interface
+Interfaces são nominais, então um literal declara a interface que constrói em vez de ter uma adivinhada pela forma: `const user: User = { id: 1 };`. Um literal de objeto sem anotação é erro, e o `help:` nomeia toda interface de forma compatível, oferecida no editor como Quick Fix. Adivinhar pela forma faria o significado de um arquivo depender de todas as interfaces do programa.
+:::
+
 ## Tipos primitivos
 
 | Tipo | Use para | Exemplo |

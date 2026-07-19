@@ -34,7 +34,7 @@ pub(super) enum AsyncLocalStorage {
 }
 
 impl<'ctx> Codegen<'ctx> {
-    pub fn new(context: &'ctx Context, module_name: &str, optimize: bool) -> Self {
+    pub fn new(context: &'ctx Context, module_name: &str, _optimize: bool) -> Self {
         let module = context.create_module(module_name);
         module.set_triple(&TargetMachine::get_default_triple());
 
@@ -325,7 +325,6 @@ impl<'ctx> Codegen<'ctx> {
             finally_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
-            optimized: optimize,
             env_startup: None,
             env_var_types: HashMap::new(),
             env_validation_mode: false,

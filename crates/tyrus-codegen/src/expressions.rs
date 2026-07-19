@@ -171,10 +171,14 @@ impl<'ctx> Codegen<'ctx> {
         matches!(expr.kind(), ExprKind::Ident(name) if self.load_non_zero_var(name))
     }
 
-    /// Emit an overflow check after a signed integer operation in debug mode.
+    /// Emit an overflow check after a signed integer operation.
     /// `same_sign_operands`: true for Add, false for Sub.
     /// Checks if the operands have the expected sign relationship but the result
     /// has a different sign from the operands.
+    ///
+    /// Emitted in every profile. It used to be skipped in release, which made
+    /// `i32.MAX + 1` abort under test and silently produce `i32.MIN` in
+    /// production — a debug run then said nothing about the program that ships.
     pub(super) fn emit_signed_overflow_check(
         &self,
         a: IntValue<'ctx>,
@@ -183,9 +187,6 @@ impl<'ctx> Codegen<'ctx> {
         same_sign_operands: bool,
         op_name: &str,
     ) {
-        if self.optimized {
-            return;
-        }
         let function = self
             .builder
             .get_insert_block()
@@ -241,7 +242,10 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(ok_block);
     }
 
-    /// Aborts a debug build when an integer cast would not preserve the value.
+    /// Aborts when an integer cast would not preserve the value, in every
+    /// profile: `as T` is defined as value-preserving, and a check that only
+    /// runs in debug would make that promise hold under test and not in
+    /// production. Use `as T?` to recover from a value that does not fit.
     /// Whether a value survives depends on the bounds of both types, not on
     /// their widths: a negative number does not fit a `u32` of the same width,
     /// and a `u64` above `i64::MAX` does not fit an `i64`. The predicate is the
@@ -253,9 +257,6 @@ impl<'ctx> Codegen<'ctx> {
         source: Option<&Type>,
         target: &Type,
     ) {
-        if self.optimized {
-            return;
-        }
         let source = match source {
             Some(source) if is_integer_type(source) => transparent_codegen_type(source).clone(),
             // With no type hint the width of the value is all there is to go on,
@@ -297,9 +298,6 @@ impl<'ctx> Codegen<'ctx> {
     /// fallible form (`as char?`) branches on the same predicate and yields
     /// absence instead of aborting.
     pub(super) fn emit_char_range_check(&self, value: IntValue<'ctx>, source: &Type) {
-        if self.optimized {
-            return;
-        }
         let fits = self.emit_char_fits(value, source);
         let function = self
             .builder
