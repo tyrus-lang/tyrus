@@ -202,6 +202,11 @@ fn analyze_file_source_inner(
             continue;
         };
         let imported = import.imported_name.as_deref().unwrap_or(&import.name);
+        // `import * as m` names no single export; a missing member is reported
+        // where it is used, against the module's real export table.
+        if imported.is_empty() {
+            continue;
+        }
         if module.starts_with("tyrus:") {
             if let Some((ty, interface_fields, alias_ty)) =
                 tyrus_core::module_loader::native_export_info(module, imported)
@@ -307,6 +312,79 @@ fn insert_import_info(
     }
 }
 
+/// Follows a public export name to the module that declares it and the name it
+/// is declared under, walking `export { a as b }`, `export { a } from` and
+/// `export *` chains. `None` means no module in the chain publishes the name.
+///
+/// This mirrors what the module loader does when it builds a module's export
+/// table; the editor must not report an error the compiler would not.
+fn resolve_public_export(
+    module_path: &Path,
+    program: Option<&tyrus_core::ast::Program>,
+    public_name: &str,
+    visited: &mut HashSet<std::path::PathBuf>,
+) -> Option<(std::path::PathBuf, String)> {
+    use tyrus_core::ast::ExportDecl;
+
+    if !visited.insert(module_path.to_path_buf()) {
+        return None;
+    }
+    let program = program?;
+    let mut wildcards = Vec::new();
+    for export in &program.exports {
+        match export {
+            ExportDecl::Named {
+                exported, local, ..
+            } if exported == public_name => {
+                return Some((module_path.to_path_buf(), local.clone()));
+            }
+            ExportDecl::Re {
+                exported,
+                imported,
+                source,
+                ..
+            } if exported == public_name => {
+                // A reexport of a native module resolves outside this walk.
+                if source.starts_with("tyrus:") {
+                    return Some((module_path.to_path_buf(), imported.clone()));
+                }
+                let next = resolve_import_path(module_path, source)?;
+                let next_source = std::fs::read_to_string(&next).ok()?;
+                let next_program = Parser::from_source(&next_source)
+                    .ok()
+                    .and_then(|mut parser| parser.parse_program().ok());
+                return resolve_public_export(&next, next_program.as_ref(), imported, visited);
+            }
+            ExportDecl::All { source, .. } => wildcards.push(source.clone()),
+            _ => {}
+        }
+    }
+    // `export *` never forwards a default, so only named lookups continue.
+    if public_name == tyrus_core::ast::DEFAULT_EXPORT {
+        return None;
+    }
+    for source in wildcards {
+        if source.starts_with("tyrus:") {
+            continue;
+        }
+        let Some(next) = resolve_import_path(module_path, &source) else {
+            continue;
+        };
+        let Ok(next_source) = std::fs::read_to_string(&next) else {
+            continue;
+        };
+        let next_program = Parser::from_source(&next_source)
+            .ok()
+            .and_then(|mut parser| parser.parse_program().ok());
+        if let Some(found) =
+            resolve_public_export(&next, next_program.as_ref(), public_name, visited)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the arguments carry module resolution context and its parallel semantic output maps"
@@ -340,6 +418,52 @@ fn add_local_import_info(
         .ok()
         .and_then(|mut parser| parser.parse_program().ok());
     let target_analysis = analyze_file_source_inner(target, &target_source, env_schema, visiting);
+    // `import * as m` binds every export at once, so there is no single name
+    // to verify here; a missing member is reported where it is used.
+    if imported.is_empty() {
+        return;
+    }
+    // The public name may differ from the declaration behind it (`export { a
+    // as b }`), may be the reserved `default` key, or may live in another
+    // module entirely (`export { a } from`, `export *`). Follow it to the
+    // module that actually declares it before looking for the symbol.
+    let Some((declaring_module, declared_name)) = resolve_public_export(
+        target,
+        target_program.as_ref(),
+        imported,
+        &mut HashSet::new(),
+    ) else {
+        import_diagnostics.push(AnalysisDiagnostic {
+            code: "E0432".to_string(),
+            range: range.clone(),
+            severity: DiagnosticSeverity::Error,
+            message: if imported == tyrus_core::ast::DEFAULT_EXPORT {
+                format!("module `{module}` has no default export")
+            } else {
+                format!("module `{module}` does not export `{imported}`")
+            },
+            related: Vec::new(),
+            help: if imported == tyrus_core::ast::DEFAULT_EXPORT {
+                vec![format!(
+                    "add `export default <name>;` to `{module}`, or import a named export instead"
+                )]
+            } else {
+                Vec::new()
+            },
+        });
+        return;
+    };
+    // The declaration may live in a module the chain of reexports pointed at.
+    let target_analysis = if declaring_module == target {
+        target_analysis
+    } else {
+        let Ok(source) = std::fs::read_to_string(&declaring_module) else {
+            return;
+        };
+        analyze_file_source_inner(&declaring_module, &source, env_schema, visiting)
+    };
+    let imported = declared_name.as_str();
+
     let Some(target_symbol) = target_analysis
         .symbols
         .iter()

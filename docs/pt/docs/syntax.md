@@ -39,11 +39,25 @@ Interfaces descrevem formatos de objetos. Literais de objeto são checados estru
 
 ## Módulos
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-```
+Um módulo publica nomes com `export`, seja na própria declaração, seja por uma cláusula separada que pode renomeá-los. Um nome por módulo pode ser o export default.
 
-APIs nativas de runtime são importadas por nomes de módulo estáveis `tyrus:*` quando a superfície está implementada.
+<!-- @include: ../../.fragments/docs/syntax/module-exports.md -->
+
+O lado do import tem as formas correspondentes. Um import default liga o export default do módulo de origem a qualquer nome local, um import por namespace liga todos os exports de uma vez, e ambos podem ser combinados com imports nomeados em uma única declaração.
+
+<!-- @include: ../../.fragments/docs/syntax/module-imports.md -->
+
+Um namespace é resolvido em tempo de compilação: `math.add(1, 2)` vira uma chamada direta à função daquele módulo, e nenhum valor de namespace existe em runtime. Citar um membro que o módulo não exporta é erro de compilação, e a mensagem nomeia tanto o módulo quanto o membro.
+
+Um módulo também pode encaminhar os exports de outro módulo sem ligá-los localmente.
+
+<!-- @include: ../../.fragments/docs/syntax/module-reexports.md -->
+
+::: warning `export *` nunca encaminha um default
+`export *` encaminha apenas exports nomeados. O export default do módulo de origem fica para trás, como no ECMAScript. Dois exports publicando o mesmo nome público são erro de compilação, e não um último-vence silencioso.
+:::
+
+APIs nativas de runtime são importadas por nomes de módulo estáveis `tyrus:*` quando a superfície está implementada. Imports são resolvidos recursivamente em tempo de compilação; imports circulares, nomes duplicados e imports de símbolos não exportados são erros de compilação.
 
 ## Padrões de Segurança
 

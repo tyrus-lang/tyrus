@@ -122,16 +122,32 @@ impl Printer {
             }
             first = false;
             prev_block = curr_block;
-            let exported = program.exports.iter().any(|e| match item {
+            // Only an `export` written on the declaration is reprinted here;
+            // separate clauses keep their own form and are emitted below.
+            let item_name = match item {
                 Item::FnDecl { name, .. }
                 | Item::InterfaceDecl { name, .. }
                 | Item::TypeAlias { name, .. }
+                | Item::EnumDecl { name, .. }
                 | Item::Stmt(Stmt {
                     kind: StmtKind::VarDecl { name, .. },
                     ..
-                }) => e == name,
-                _ => false,
+                }) => Some(name),
+                _ => None,
+            };
+            let inline_export = item_name.and_then(|name| {
+                program.exports.iter().find_map(|export| match export {
+                    ExportDecl::Named {
+                        exported,
+                        local,
+                        inline: true,
+                        ..
+                    } if local == name => Some(exported.as_str()),
+                    _ => None,
+                })
             });
+            let exported = inline_export.is_some();
+            let default_export = inline_export == Some(DEFAULT_EXPORT);
             // `@test` is not stored on the item, so re-emit it for test functions.
             let is_test = matches!(
                 item,
@@ -142,8 +158,9 @@ impl Printer {
                 self.push("@test");
                 self.newline();
             }
-            self.print_item(item, exported);
+            self.print_item(item, exported, default_export);
         }
+        self.print_export_clauses(program);
         if !first && self.config.final_newline {
             self.newline();
         }
@@ -152,6 +169,56 @@ impl Printer {
     // ── Import ─────────────────────────────────────────────────────────────────
 
     fn print_import(&mut self, import: &ImportDecl) {
+        // The default and namespace bindings sit outside the braces, so they
+        // are emitted first and never take part in the wrapping decision.
+        let default_local = import
+            .specifiers
+            .iter()
+            .find_map(|spec| (spec.kind == ImportKind::Default).then(|| spec.local.as_str()));
+        let namespace_local = import
+            .specifiers
+            .iter()
+            .find_map(|spec| (spec.kind == ImportKind::Namespace).then(|| spec.local.as_str()));
+        let named = import
+            .specifiers
+            .iter()
+            .filter(|spec| spec.kind == ImportKind::Named)
+            .collect::<Vec<_>>();
+
+        if default_local.is_some() || namespace_local.is_some() {
+            self.push("import ");
+            let mut first = true;
+            if let Some(local) = default_local {
+                self.push(local);
+                first = false;
+            }
+            if let Some(local) = namespace_local {
+                if !first {
+                    self.push(", ");
+                }
+                self.push("* as ");
+                self.push(local);
+                first = false;
+            }
+            if !named.is_empty() {
+                if !first {
+                    self.push(", ");
+                }
+                self.push("{ ");
+                for (index, spec) in named.iter().enumerate() {
+                    if index > 0 {
+                        self.push(", ");
+                    }
+                    self.push_import_specifier(spec);
+                }
+                self.push(" }");
+            }
+            self.push(" from \"");
+            self.push(&import.source);
+            self.push("\";");
+            return;
+        }
+
         let inline_len = self.import_inline_len(import);
         if self.will_exceed_width(inline_len) {
             self.push("import {");
@@ -194,6 +261,110 @@ impl Printer {
         }
     }
 
+    fn push_import_specifier(&mut self, spec: &ImportSpecifier) {
+        if spec.imported == spec.local {
+            self.push(&spec.imported);
+        } else {
+            self.push(&spec.imported);
+            self.push(" as ");
+            self.push(&spec.local);
+        }
+    }
+
+    /// `export { a, b as c };`, `export { a } from "./m";` and
+    /// `export * from "./m";` are not attached to any item, so they are
+    /// emitted together after the declarations, in source order.
+    fn print_export_clauses(&mut self, program: &Program) {
+        // Consecutive clauses over the same source merge back into one list,
+        // which is what makes `export { a }; export { b };` round-trip as the
+        // single `export { a, b };` an author would have written.
+        enum Clause {
+            List {
+                source: Option<String>,
+                entries: Vec<String>,
+            },
+            All(String),
+            Default(String),
+        }
+        let mut clauses: Vec<Clause> = Vec::new();
+        for export in &program.exports {
+            let (source, entry) = match export {
+                ExportDecl::Named { inline: true, .. } => continue,
+                // `export { x as default }` and `export default x` mean the
+                // same thing; the dedicated syntax is the canonical form.
+                ExportDecl::Named {
+                    exported, local, ..
+                } if exported == DEFAULT_EXPORT => {
+                    clauses.push(Clause::Default(local.clone()));
+                    continue;
+                }
+                ExportDecl::Named {
+                    exported, local, ..
+                } => (
+                    None,
+                    if exported == local {
+                        local.clone()
+                    } else {
+                        format!("{local} as {exported}")
+                    },
+                ),
+                ExportDecl::Re {
+                    exported,
+                    imported,
+                    source,
+                    ..
+                } => (
+                    Some(source.clone()),
+                    if exported == imported {
+                        imported.clone()
+                    } else {
+                        format!("{imported} as {exported}")
+                    },
+                ),
+                ExportDecl::All { source, .. } => {
+                    clauses.push(Clause::All(source.clone()));
+                    continue;
+                }
+            };
+            match clauses.last_mut() {
+                Some(Clause::List {
+                    source: last,
+                    entries,
+                }) if *last == source => entries.push(entry),
+                _ => clauses.push(Clause::List {
+                    source,
+                    entries: vec![entry],
+                }),
+            }
+        }
+        for clause in clauses {
+            self.newline();
+            match clause {
+                Clause::All(source) => {
+                    self.push("export * from \"");
+                    self.push(&source);
+                    self.push("\";");
+                }
+                Clause::Default(local) => {
+                    self.push("export default ");
+                    self.push(&local);
+                    self.push(";");
+                }
+                Clause::List { source, entries } => {
+                    self.push("export { ");
+                    self.push(&entries.join(", "));
+                    self.push(" }");
+                    if let Some(source) = source {
+                        self.push(" from \"");
+                        self.push(&source);
+                        self.push("\"");
+                    }
+                    self.push(";");
+                }
+            }
+        }
+    }
+
     fn import_inline_len(&self, import: &ImportDecl) -> usize {
         let specs_len: usize = import
             .specifiers
@@ -212,9 +383,12 @@ impl Printer {
 
     // ── Items ─────────────────────────────────────────────────────────────────
 
-    fn print_item(&mut self, item: &Item, exported: bool) {
+    fn print_item(&mut self, item: &Item, exported: bool, default_export: bool) {
         if exported {
             self.push("export ");
+        }
+        if default_export {
+            self.push("default ");
         }
         match item {
             Item::InterfaceDecl {

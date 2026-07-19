@@ -831,7 +831,89 @@ fn parses_named_imports_aliases_and_exports() {
     assert_eq!(program.imports[0].specifiers[0].imported, "add");
     assert_eq!(program.imports[0].specifiers[0].local, "sum");
     assert_eq!(program.imports[0].specifiers[1].local, "factor");
-    assert_eq!(program.exports, vec!["answer"]);
+    assert_eq!(
+        program
+            .exports
+            .iter()
+            .filter_map(|export| export.exported_name())
+            .collect::<Vec<_>>(),
+        vec!["answer"]
+    );
+}
+
+#[test]
+fn parses_default_namespace_and_mixed_imports() {
+    let program = parse(
+        r#"
+            import sum from "./math";
+            import * as math from "./math";
+            import total, { minus as sub } from "./math";
+        "#,
+    );
+    // A default import is modelled as a named import of the reserved key, so
+    // nothing downstream needs a separate concept for it.
+    assert_eq!(program.imports[0].specifiers[0].kind, ImportKind::Default);
+    assert_eq!(program.imports[0].specifiers[0].imported, "default");
+    assert_eq!(program.imports[0].specifiers[0].local, "sum");
+
+    assert_eq!(program.imports[1].specifiers[0].kind, ImportKind::Namespace);
+    assert_eq!(program.imports[1].specifiers[0].local, "math");
+
+    assert_eq!(program.imports[2].specifiers[0].kind, ImportKind::Default);
+    assert_eq!(program.imports[2].specifiers[0].local, "total");
+    assert_eq!(program.imports[2].specifiers[1].kind, ImportKind::Named);
+    assert_eq!(program.imports[2].specifiers[1].imported, "minus");
+    assert_eq!(program.imports[2].specifiers[1].local, "sub");
+}
+
+#[test]
+fn parses_export_clauses_aliases_reexports_and_default() {
+    let program = parse(
+        r#"
+            const local: i32 = 1;
+            export { local };
+            export { local as alias };
+            export { add as plus } from "./math";
+            export * from "./extra";
+            export default local;
+        "#,
+    );
+    let names = program
+        .exports
+        .iter()
+        .filter_map(|export| export.exported_name())
+        .collect::<Vec<_>>();
+    assert_eq!(names, vec!["local", "alias", "plus", "default"]);
+
+    // A clause is not written on the declaration, so the formatter must not
+    // reprint it as `export const local`.
+    assert!(matches!(
+        &program.exports[0],
+        ExportDecl::Named { inline: false, .. }
+    ));
+    assert!(matches!(
+        &program.exports[2],
+        ExportDecl::Re { source, imported, .. } if source == "./math" && imported == "add"
+    ));
+    assert!(matches!(
+        &program.exports[3],
+        ExportDecl::All { source, .. } if source == "./extra"
+    ));
+}
+
+#[test]
+fn export_default_requires_a_name_when_the_value_is_not_a_function() {
+    // An unnamed binding would publish a type nothing can observe, so the
+    // parser asks for a name instead of exporting something uninferable.
+    let tokens = Token::lexer("export default 42;")
+        .filter_map(Result::ok)
+        .collect();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(error.message.contains("export default"), "got: {error}");
+    assert!(
+        error.message.contains("const name"),
+        "help must be concrete: {error}"
+    );
 }
 
 #[test]

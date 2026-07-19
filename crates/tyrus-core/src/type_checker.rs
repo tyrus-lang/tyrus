@@ -218,6 +218,11 @@ pub struct TypeChecker {
     /// still passes it explicitly through `error_at`.
     span_stack: Vec<Span>,
     scopes: Vec<HashMap<String, Symbol>>,
+    /// Namespace prefixes (`import * as m`) whose member list is not known,
+    /// because this file is being checked on its own without module
+    /// resolution. A member under such a prefix cannot be proven missing, so
+    /// it must not be reported — an editor would flag valid code.
+    unresolved_namespaces: Vec<String>,
     validator_facts: Vec<HashMap<String, ValidatorFacts>>,
     diagnostics: Vec<CheckDiagnostic>,
     expected_return: Option<Type>,
@@ -284,6 +289,7 @@ impl TypeChecker {
             item_span: None,
             span_stack: Vec::new(),
             scopes: vec![HashMap::new()],
+            unresolved_namespaces: Vec::new(),
             validator_facts: vec![HashMap::new()],
             diagnostics: Vec::new(),
             expected_return: None,
@@ -695,19 +701,32 @@ impl TypeChecker {
         }
         for import in &program.imports {
             for specifier in &import.specifiers {
-                self.declare(
-                    &specifier.local,
-                    Symbol {
-                        ty: import_types
-                            .get(&specifier.local)
-                            .map(ValueType::known)
-                            .unwrap_or(ValueType::Unknown),
-                        mutable: false,
-                        kind: SymbolKind::Import,
-                        used: false,
-                        array_len: None,
-                    },
-                );
+                // `import * as m` binds no name of its own: the desugaring
+                // replaced every `m.member` with a flat binding, so the names
+                // to declare are the ones the loader registered under the
+                // namespace prefix.
+                if specifier.kind == crate::ast::ImportKind::Namespace {
+                    let prefix =
+                        crate::module_loader::namespace_member_binding(&specifier.local, "");
+                    if !import_types.keys().any(|name| name.starts_with(&prefix)) {
+                        self.unresolved_namespaces.push(prefix);
+                    }
+                }
+                for local in crate::module_loader::specifier_bindings(specifier, import_types) {
+                    self.declare(
+                        local.as_str(),
+                        Symbol {
+                            ty: import_types
+                                .get(local.as_str())
+                                .map(ValueType::known)
+                                .unwrap_or(ValueType::Unknown),
+                            mutable: false,
+                            kind: SymbolKind::Import,
+                            used: false,
+                            array_len: None,
+                        },
+                    );
+                }
             }
         }
 
@@ -7153,6 +7172,26 @@ impl TypeChecker {
         }
         if let Some(ty) = native_function_type(name) {
             return ValueType::Known(ty);
+        }
+        // Without module resolution the namespace's exports are unknown, so
+        // nothing can be proven missing here.
+        if self
+            .unresolved_namespaces
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            return ValueType::Unknown;
+        }
+        // A namespace member was rewritten to an internal binding, so report
+        // the `m.member` the author actually wrote and point at the module.
+        if let Some(display) = crate::module_loader::namespace_member_display(name) {
+            let (namespace, member) = display.split_once('.').unwrap_or((&display, ""));
+            self.error(
+                "E0425",
+                format!("module namespace `{namespace}` has no export `{member}`"),
+                Some(name),
+            );
+            return ValueType::Error;
         }
         self.error(
             "E0425",

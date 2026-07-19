@@ -91,6 +91,14 @@ fn remove_unused_imports(program: &mut Program) {
     for item in &program.items {
         collect_item_names(item, &mut used);
     }
+    // An export clause is a use: `import sum from "./m"; export default sum;`
+    // has no other reference to `sum`, and dropping the import would leave a
+    // file that no longer compiles.
+    for export in &program.exports {
+        if let ExportDecl::Named { local, .. } = export {
+            used.insert(local.clone());
+        }
+    }
     program.imports.iter_mut().for_each(|import| {
         import
             .specifiers
@@ -1103,6 +1111,42 @@ mod utility_type_fmt_tests {
         assert!(out.contains("Partial<Pick<User, keyof User>>"));
         // Formatting is idempotent.
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn formats_every_import_and_export_form() {
+        let out = fmt(concat!(
+            "import sum, { minus as sub } from \"./math\";\n",
+            "import * as math from \"./math\";\n",
+            "const local: i32 = sub(3, 1) + math.scale(2);\n",
+            "export { local };\n",
+            "export { local as alias };\n",
+            "export { add as plus } from \"./math\";\n",
+            "export * from \"./extra\";\n",
+            "export const shown: i32 = 2;\n",
+            "export default sum;\n",
+        ));
+        assert!(out.contains("import sum, { minus as sub } from \"./math\";"));
+        assert!(out.contains("import * as math from \"./math\";"));
+        // Consecutive clauses over the same source merge into one list.
+        assert!(out.contains("export { local, local as alias };"));
+        assert!(out.contains("export { add as plus } from \"./math\";"));
+        assert!(out.contains("export * from \"./extra\";"));
+        // An `export` written on the declaration keeps that form.
+        assert!(out.contains("export const shown: i32 = 2;"));
+        assert!(out.contains("export default sum;"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn an_export_clause_keeps_the_import_it_refers_to() {
+        // Regression: an import used only by an export clause looked unused,
+        // so removing it produced a file that no longer compiles.
+        let out = fmt("import sum from \"./math\";\nexport default sum;\n");
+        assert!(
+            out.contains("import sum from \"./math\";"),
+            "the import backing the export must survive, got: {out}"
+        );
     }
 
     #[test]

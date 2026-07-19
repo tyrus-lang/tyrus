@@ -2530,7 +2530,42 @@ const result: i32 = add(40, multiplier);
 console.log(result);
 ```
 
-Imports are resolved recursively at compile time. Circular imports, duplicate names and imports of non-exported symbols are compilation errors. Native standard-library modules use the `tyrus:` prefix. Default imports, namespace imports, reexports and external packages are not supported yet.
+A module may also publish a binding after declaring it, rename it on the way out, and declare one default export:
+
+```typescript
+// math.tyr
+export const add = (left: i32, right: i32): i32 => left + right;
+
+const subtract = (left: i32, right: i32): i32 => left - right;
+export { subtract as minus };
+
+export default add;
+```
+
+The import side has the matching forms. A default import binds the source module's default export under any local name, a namespace import binds every export at once, and both may be combined with named imports in one statement:
+
+```typescript
+import sum from "./math";                    // default
+import { add, minus as sub } from "./math";  // named, with an alias
+import sum, { minus } from "./math";         // default plus named
+import * as math from "./math";              // namespace
+import { default as plus } from "./math";    // the explicit spelling of a default import
+```
+
+A namespace is resolved at compile time: `math.add(1, 2)` becomes a direct call to that module's function, and no namespace value exists at runtime. Reaching for a name the module does not export is a compile error that names both the module and the member.
+
+A module can forward another module's exports without binding them locally:
+
+```typescript
+export { minus as difference } from "./math";  // forward one name, renamed
+export * from "./extra";                       // forward every named export
+```
+
+`export *` forwards named exports only — it never forwards the source's `default`, matching ECMAScript. Two exports publishing the same public name are a compile error rather than a silent last-one-wins.
+
+`export default` accepts a named declaration (`export default function name() { ... }`), a reference to an existing binding (`export default name;`), or an anonymous function. It rejects other anonymous expressions such as `export default 42;`: an unnamed binding publishes a type importers cannot observe, so the compiler asks for a name first.
+
+Imports are resolved recursively at compile time. Circular imports, duplicate names and imports of non-exported symbols are compilation errors. Native standard-library modules use the `tyrus:` prefix. External packages are not supported yet.
 
 ### Error handling
 

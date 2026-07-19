@@ -307,12 +307,25 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
 
     // Resolve generic applications and `keyof` in every type annotation to a
     // concrete type before analysis, so the rest of the pipeline never sees them.
+    // Must run before checking so `m.member` is already the flat binding the
+    // module loader registered in `import_types`. The loader applies the same
+    // rewrite to the AST it hands to codegen.
+    crate::module_loader::desugar_namespace_imports(&mut program);
     let resolve_diagnostics = crate::type_resolve::normalize_program(&mut program);
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
     collect_program_prototypes(&program, &mut prototypes);
-    let exported = program.exports.iter().cloned().collect::<HashSet<_>>();
+    // Which local declarations are public. A reexport never binds locally and
+    // `export *` names nothing here, so both are skipped.
+    let exported = program
+        .exports
+        .iter()
+        .filter_map(|export| match export {
+            crate::ast::ExportDecl::Named { local, .. } => Some(local.clone()),
+            crate::ast::ExportDecl::Re { .. } | crate::ast::ExportDecl::All { .. } => None,
+        })
+        .collect::<HashSet<_>>();
     let doc_comments = extract_doc_comments(source);
     let mut symbols = Vec::new();
     let mut declaration_tokens = HashSet::new();
@@ -1056,10 +1069,19 @@ impl<'a> NodeSpanCollector<'a> {
             self.seek(|token| matches!(token, Token::Import));
             for specifier in &import.specifiers {
                 let specifier_start = self.current_start();
-                self.seek(
-                    |token| matches!(token, Token::Ident(name) if name == &specifier.imported),
-                );
-                if specifier.imported != specifier.local {
+                // Only a named specifier writes the imported name as an
+                // identifier token. `import x from` and `import * as x` write
+                // just the local, and `{ default as x }` writes the `default`
+                // keyword — seeking an `Ident("default")` there would run past
+                // the specifier and shift every following range.
+                let writes_imported_ident = specifier.kind == crate::ast::ImportKind::Named
+                    && specifier.imported != crate::ast::DEFAULT_EXPORT;
+                if writes_imported_ident {
+                    self.seek(
+                        |token| matches!(token, Token::Ident(name) if name == &specifier.imported),
+                    );
+                }
+                if !writes_imported_ident || specifier.imported != specifier.local {
                     self.seek(
                         |token| matches!(token, Token::Ident(name) if name == &specifier.local),
                     );
@@ -2135,6 +2157,18 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             None => "declare the binding with `let` to allow assignment".to_string(),
         }),
         "E0425" => Some(match subject {
+            // A namespace member: name the module and the member, never the
+            // internal binding the desugaring produced.
+            Some(name)
+                if crate::module_loader::namespace_member_display(name).is_some() =>
+            {
+                let display = crate::module_loader::namespace_member_display(name)
+                    .unwrap_or_default();
+                let (namespace, member) = display.split_once('.').unwrap_or((&display, ""));
+                format!(
+                    "export `{member}` from the module imported as `{namespace}`, or check for a typo"
+                )
+            }
             Some(name) => format!("declare `{name}` before use, or check for a typo"),
             None => "declare the identifier before use, or check for a typo".to_string(),
         }),

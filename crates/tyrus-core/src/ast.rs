@@ -1175,22 +1175,89 @@ impl Item {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub imports: Vec<ImportDecl>,
-    pub exports: Vec<String>,
+    pub exports: Vec<ExportDecl>,
     pub items: Vec<Item>,
     /// Names of top-level functions annotated with `@test`, in source order.
     pub tests: Vec<String>,
 }
 
+/// The public name a default export is registered under. A default export is
+/// modelled as an ordinary named export using this reserved key, so
+/// `import x from "./m"` is just a named import of `default` and
+/// `export { default as x } from "./m"` needs no special case.
+pub const DEFAULT_EXPORT: &str = "default";
+
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
     pub source: String,
     pub specifiers: Vec<ImportSpecifier>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
 pub struct ImportSpecifier {
+    /// Name as exported by the source module. `default` for a default import;
+    /// unused (empty) for a namespace import, which binds every export at once.
     pub imported: String,
+    /// Binding introduced in the importing module's scope.
     pub local: String,
+    pub kind: ImportKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportKind {
+    /// `import { a } from "./m"` and `import { a as b } from "./m"`.
+    Named,
+    /// `import a from "./m"`.
+    Default,
+    /// `import * as m from "./m"`.
+    Namespace,
+}
+
+#[derive(Debug, Clone)]
+pub enum ExportDecl {
+    /// A local declaration made public: `export const x = ...`, `export { x }`,
+    /// `export { x as y }`, `export default x` (with `exported` = `default`).
+    Named {
+        exported: String,
+        local: String,
+        /// True when written as a modifier on the declaration itself
+        /// (`export const x = ...`) rather than as a separate clause
+        /// (`export { x };`). Only the formatter cares: it must reproduce the
+        /// form the author chose instead of normalizing one into the other.
+        inline: bool,
+        span: Span,
+    },
+    /// A reexport that never binds the name locally:
+    /// `export { x } from "./m"`, `export { x as y } from "./m"`.
+    Re {
+        exported: String,
+        imported: String,
+        source: String,
+        span: Span,
+    },
+    /// `export * from "./m"` — every named export of the source, excluding its
+    /// `default`, which ECMAScript deliberately does not forward.
+    All { source: String, span: Span },
+}
+
+impl ExportDecl {
+    pub fn span(&self) -> Span {
+        match self {
+            ExportDecl::Named { span, .. }
+            | ExportDecl::Re { span, .. }
+            | ExportDecl::All { span, .. } => *span,
+        }
+    }
+
+    /// Public name this declaration publishes, when it publishes exactly one.
+    pub fn exported_name(&self) -> Option<&str> {
+        match self {
+            ExportDecl::Named { exported, .. } | ExportDecl::Re { exported, .. } => Some(exported),
+            ExportDecl::All { .. } => None,
+        }
+    }
 }
 
 // ── Enum resolution ─────────────────────────────────────────────────────────

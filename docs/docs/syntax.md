@@ -39,11 +39,25 @@ Interfaces describe object shapes. Object literals are checked structurally agai
 
 ## Modules
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-```
+A module publishes names with `export`, either on the declaration itself or through a separate clause that may rename them. One name per module may be the default export.
 
-Native runtime APIs are imported through stable `tyrus:*` module names when the surface is implemented.
+<!-- @include: ../.fragments/docs/syntax/module-exports.md -->
+
+The import side has the matching forms. A default import binds the source module's default export under any local name, a namespace import binds every export at once, and both may be combined with named imports in one statement.
+
+<!-- @include: ../.fragments/docs/syntax/module-imports.md -->
+
+A namespace is resolved at compile time: `math.add(1, 2)` becomes a direct call to that module's function, and no namespace value exists at runtime. Naming a member the module does not export is a compile error that names both the module and the member.
+
+A module can also forward another module's exports without binding them locally.
+
+<!-- @include: ../.fragments/docs/syntax/module-reexports.md -->
+
+::: warning `export *` never forwards a default
+`export *` forwards named exports only. The source module's default export stays behind, matching ECMAScript. Two exports publishing the same public name are a compile error, not a silent last-one-wins.
+:::
+
+Native runtime APIs are imported through stable `tyrus:*` module names when the surface is implemented. Imports are resolved recursively at compile time; circular imports, duplicate names and imports of non-exported symbols are compilation errors.
 
 ## Safety Defaults
 

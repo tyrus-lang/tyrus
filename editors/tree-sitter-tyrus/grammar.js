@@ -83,22 +83,61 @@ module.exports = grammar({
     import_statement: $ =>
       seq(
         'import',
-        '{',
-        commaSep($.import_specifier),
-        optional(','),
-        '}',
+        choice(
+          // import name from "./m"  /  import name, { a } from "./m"
+          seq(
+            field('default', $.identifier),
+            optional(seq(',', choice($.namespace_import, $.named_imports))),
+          ),
+          $.namespace_import,
+          $.named_imports,
+        ),
         'from',
         field('source', $.string),
         optional(';'),
       ),
 
+    namespace_import: $ => seq('*', 'as', field('alias', $.identifier)),
+
+    named_imports: $ =>
+      seq('{', commaSep($.import_specifier), optional(','), '}'),
+
     import_specifier: $ =>
       seq(
-        field('name', $.identifier),
+        field('name', choice($.identifier, 'default')),
         optional(seq('as', field('alias', $.identifier))),
       ),
 
-    export_statement: $ => seq('export', choice($.declaration, $.decorated_declaration)),
+    export_statement: $ =>
+      seq(
+        'export',
+        choice(
+          $.declaration,
+          $.decorated_declaration,
+          seq(
+            'default',
+            choice($.declaration, seq(field('name', $.identifier), optional(';'))),
+          ),
+          $.export_clause,
+          seq('*', 'from', field('source', $.string), optional(';')),
+        ),
+      ),
+
+    export_clause: $ =>
+      seq(
+        '{',
+        commaSep($.export_specifier),
+        optional(','),
+        '}',
+        optional(seq('from', field('source', $.string))),
+        optional(';'),
+      ),
+
+    export_specifier: $ =>
+      seq(
+        field('name', choice($.identifier, 'default')),
+        optional(seq('as', field('alias', choice($.identifier, 'default')))),
+      ),
 
     decorated_declaration: $ => seq(repeat1($.decorator), $.declaration),
 

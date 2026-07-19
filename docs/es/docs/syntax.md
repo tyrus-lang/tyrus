@@ -39,11 +39,25 @@ Las interfaces describen formas de objetos. Los literales de objeto se comprueba
 
 ## Módulos
 
-```tyrus
-import { readFileSync } from "tyrus:fs";
-```
+Un módulo publica nombres con `export`, ya sea en la propia declaración o mediante una cláusula separada que puede renombrarlos. Un nombre por módulo puede ser la exportación default.
 
-Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*` cuando la superficie está implementada.
+<!-- @include: ../../.fragments/docs/syntax/module-exports.md -->
+
+El lado de la importación tiene las formas correspondientes. Una importación default vincula la exportación default del módulo de origen a cualquier nombre local, una importación por namespace vincula todas las exportaciones a la vez, y ambas pueden combinarse con importaciones nombradas en una sola declaración.
+
+<!-- @include: ../../.fragments/docs/syntax/module-imports.md -->
+
+Un namespace se resuelve en tiempo de compilación: `math.add(1, 2)` se convierte en una llamada directa a la función de ese módulo, y ningún valor de namespace existe en runtime. Nombrar un miembro que el módulo no exporta es un error de compilación, y el mensaje nombra tanto el módulo como el miembro.
+
+Un módulo también puede reenviar las exportaciones de otro módulo sin vincularlas localmente.
+
+<!-- @include: ../../.fragments/docs/syntax/module-reexports.md -->
+
+::: warning `export *` nunca reenvía un default
+`export *` reenvía solo exportaciones nombradas. La exportación default del módulo de origen se queda atrás, igual que en ECMAScript. Dos exportaciones que publican el mismo nombre público son un error de compilación, no un último-gana silencioso.
+:::
+
+Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*` cuando la superficie está implementada. Las importaciones se resuelven recursivamente en tiempo de compilación; las importaciones circulares, los nombres duplicados y las importaciones de símbolos no exportados son errores de compilación.
 
 ## Valores Predeterminados de Seguridad
 

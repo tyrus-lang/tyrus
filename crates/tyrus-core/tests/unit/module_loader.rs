@@ -690,3 +690,238 @@ fn collect_nested_arrow_return_types(body: &[Stmt], out: &mut Vec<Type>) {
         }
     }
 }
+
+/// Each module test needs its own directory: they run in parallel in the same
+/// process, so a shared name would race.
+fn module_test_root(label: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-modules-{label}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[test]
+fn resolves_a_default_import_against_an_export_default() {
+    let root = module_test_root("default");
+    fs::write(
+        root.join("math.tyr"),
+        "export const add = (left: i32, right: i32): i32 => left + right;\nexport default add;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import sum from "./math";
+            const result: i32 = sum(20, 22);
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected the default import to be called");
+    };
+    assert!(matches!(
+        value.as_ref().map(|expr| expr.kind()),
+        Some(ExprKind::FnCall { callee, .. })
+            if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_namespace_import_binds_every_export_as_a_flat_member() {
+    let root = module_test_root("namespace");
+    fs::write(
+        root.join("math.tyr"),
+        "export const add = (left: i32, right: i32): i32 => left + right;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import * as math from "./math";
+            const result: i32 = math.add(20, 22);
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected the namespace member call to survive loading");
+    };
+    // The member access must have collapsed into a direct call of the renamed
+    // target: no namespace value exists at runtime.
+    assert!(matches!(
+        value.as_ref().map(|expr| expr.kind()),
+        Some(ExprKind::FnCall { callee, .. })
+            if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
+    ));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_namespace_member_that_is_not_exported_names_the_module_and_the_member() {
+    let root = module_test_root("namespace-missing");
+    fs::write(
+        root.join("math.tyr"),
+        "export const add = (a: i32): i32 => a;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import * as math from "./math";
+            const result: i32 = math.missing(1);
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("module namespace `math` has no export `missing`"),
+        "diagnostic must name the module and the member, got: {error}"
+    );
+    // The synthesized binding must never reach the user.
+    assert!(
+        !error.contains("__tyrus_ns"),
+        "internal name leaked: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn exports_a_binding_through_a_separate_clause_with_an_alias() {
+    let root = module_test_root("export-clause");
+    fs::write(
+        root.join("math.tyr"),
+        "const add = (left: i32, right: i32): i32 => left + right;\nexport { add as plus };",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { plus } from "./math";
+            const result: i32 = plus(20, 22);
+        "#,
+    )
+    .unwrap();
+
+    assert!(load_program(&root.join("main.tyr"), None).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_reexport_forwards_a_symbol_without_binding_it_locally() {
+    let root = module_test_root("reexport");
+    fs::write(
+        root.join("math.tyr"),
+        "export const add = (left: i32, right: i32): i32 => left + right;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("lib.tyr"),
+        r#"export { add as plus } from "./math";"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { plus } from "./lib";
+            const result: i32 = plus(20, 22);
+        "#,
+    )
+    .unwrap();
+
+    assert!(load_program(&root.join("main.tyr"), None).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn export_star_forwards_named_exports_but_never_the_default() {
+    let root = module_test_root("export-star");
+    fs::write(
+        root.join("math.tyr"),
+        "export const add = (left: i32, right: i32): i32 => left + right;\nexport default add;",
+    )
+    .unwrap();
+    fs::write(root.join("lib.tyr"), r#"export * from "./math";"#).unwrap();
+    fs::write(
+        root.join("named.tyr"),
+        r#"
+            import { add } from "./lib";
+            const result: i32 = add(20, 22);
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("defaulted.tyr"),
+        r#"
+            import sum from "./lib";
+            const result: i32 = sum(20, 22);
+        "#,
+    )
+    .unwrap();
+
+    assert!(load_program(&root.join("named.tyr"), None).is_ok());
+    let error = load_program(&root.join("defaulted.tyr"), None).unwrap_err();
+    assert!(
+        error.contains("does not export `default`"),
+        "`export *` must not forward the default, got: {error}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn two_exports_publishing_the_same_name_are_rejected() {
+    let root = module_test_root("duplicate-export");
+    fs::write(
+        root.join("math.tyr"),
+        "export const add = (a: i32): i32 => a;\nconst other = (a: i32): i32 => a;\nexport { other as add };",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { add } from "./math";
+            const result: i32 = add(1);
+        "#,
+    )
+    .unwrap();
+
+    let error = load_program(&root.join("main.tyr"), None).unwrap_err();
+    assert!(error.contains("duplicate export `add`"), "got: {error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn an_exported_binding_without_an_annotation_keeps_its_inferred_type() {
+    // Regression: the exported type came straight off the declaration, so an
+    // inferred `const` published `Type::Infer` and every use at the import site
+    // failed with `<inferred>`.
+    let root = module_test_root("inferred-export");
+    fs::write(root.join("config.tyr"), "export const answer = 42;").unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { answer } from "./config";
+            console.log(answer);
+        "#,
+    )
+    .unwrap();
+
+    assert!(load_program(&root.join("main.tyr"), None).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}

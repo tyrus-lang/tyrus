@@ -453,7 +453,13 @@ impl Parser {
     /// `const v = (1 + 2);` or, on backtracking, discard the diagnostics a real
     /// arrow body produced.
     fn arrow_signature_follows_eq(&self) -> bool {
-        let mut index = self.pos + 1;
+        self.arrow_signature_at(self.pos + 1)
+    }
+
+    /// Whether an arrow-function signature starts at `index`. `export default`
+    /// needs this at the current token, where there is no preceding `=`.
+    fn arrow_signature_at(&self, start: usize) -> bool {
+        let mut index = start;
         match self.tokens.get(index) {
             Some(Token::Lt) => return true,
             Some(Token::LParen) => {}
@@ -994,12 +1000,114 @@ impl Parser {
             } else {
                 false
             };
-            let exported = if matches!(self.peek(), Some(Token::Export)) {
+            let mut exported = false;
+            // `export default` names the reserved `default` key; any other
+            // `export` either introduces a declaration or is a clause.
+            let mut default_export_span = None;
+            if matches!(self.peek(), Some(Token::Export)) {
+                let export_start = self.start_span();
                 self.advance();
-                true
-            } else {
-                false
-            };
+                if is_test {
+                    return Err("`@test` functions cannot be exported".to_string());
+                }
+                if let Some(clause) = self.parse_export_clause()? {
+                    exports.extend(clause);
+                    continue;
+                }
+                if matches!(self.peek(), Some(Token::Default)) {
+                    self.advance();
+                    default_export_span = Some(self.finish_span(export_start));
+                } else {
+                    exported = true;
+                }
+            }
+
+            if let Some(span) = default_export_span {
+                // A bare identifier exports an existing binding; anything else
+                // is bound to a synthetic const first, which is what makes
+                // `export default () => {}` and `export default 42` work.
+                if matches!(self.peek(), Some(Token::Ident(_)))
+                    && matches!(self.peek2(), Some(Token::Semicolon) | None)
+                {
+                    let local = match self.advance() {
+                        Some(Token::Ident(name)) => name.clone(),
+                        other => return Err(format!("Expected exported name, found {other:?}")),
+                    };
+                    self.skip_semicolon();
+                    exports.push(ExportDecl::Named {
+                        exported: DEFAULT_EXPORT.to_string(),
+                        local,
+                        inline: false,
+                        span,
+                    });
+                    continue;
+                }
+                // `export default function name() {}` / `export default const x = ...`
+                if matches!(
+                    self.peek(),
+                    Some(Token::Function)
+                        | Some(Token::Const)
+                        | Some(Token::Let)
+                        | Some(Token::Async)
+                ) {
+                    let item = self.parse_item()?;
+                    let name = match &item {
+                        Item::FnDecl { name, .. }
+                        | Item::Stmt(Stmt {
+                            kind: StmtKind::VarDecl { name, .. },
+                            ..
+                        }) => name.clone(),
+                        _ => {
+                            return Err(
+                                "`export default` must be followed by an expression or a named declaration"
+                                    .to_string(),
+                            )
+                        }
+                    };
+                    items.push(item);
+                    exports.push(ExportDecl::Named {
+                        exported: DEFAULT_EXPORT.to_string(),
+                        local: name,
+                        inline: true,
+                        span,
+                    });
+                    continue;
+                }
+                // An anonymous arrow becomes a real function declaration under a
+                // synthetic name, so its exported type comes from its own
+                // signature rather than from inference over a nameless binding.
+                if self.arrow_signature_at(self.pos) {
+                    let local = format!("__tyrus_default_export_{}", items.len());
+                    let (type_params, params, ret_type, throws, body) =
+                        self.parse_arrow_fn_parts()?;
+                    self.skip_semicolon();
+                    items.push(Item::FnDecl {
+                        name: local.clone(),
+                        is_async: false,
+                        type_params,
+                        params,
+                        ret_type,
+                        throws,
+                        body,
+                        span,
+                    });
+                    exports.push(ExportDecl::Named {
+                        exported: DEFAULT_EXPORT.to_string(),
+                        local,
+                        inline: true,
+                        span,
+                    });
+                    continue;
+                }
+                // Any other expression would export a binding with no name in
+                // the source, which leaves importers with an uninferred type.
+                // Requiring a name keeps the exported type observable.
+                return Err(
+                    "`export default` needs a named declaration or a function; bind the value first with `const name = ...;` and write `export default name;`"
+                        .to_string(),
+                );
+            }
+
             let item = self.parse_item()?;
             if is_test {
                 match &item {
@@ -1031,7 +1139,12 @@ impl Parser {
                         )
                     }
                 };
-                exports.push(name);
+                exports.push(ExportDecl::Named {
+                    exported: name.clone(),
+                    local: name,
+                    inline: true,
+                    span: item.span(),
+                });
             }
             items.push(item);
         }
@@ -1045,39 +1158,193 @@ impl Parser {
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, String> {
+        let start = self.start_span();
         self.expect(&Token::Import)?;
-        self.expect(&Token::LBrace)?;
         let mut specifiers = Vec::new();
-        while !matches!(self.peek(), Some(Token::RBrace) | None) {
-            let imported_span = self.token_ranges.get(self.pos).cloned();
-            let imported = match self.advance() {
-                Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected imported name, found {other:?}")),
-            };
-            let local = if matches!(self.peek(), Some(Token::As)) {
-                self.advance();
-                // The alias is a fresh binding in this module's scope.
-                self.expect_binding_ident(BindingKind::Import)?
-            } else {
-                // Without an alias the imported name becomes the local binding.
-                self.reject_reserved_name(&imported, imported_span)?;
-                imported.clone()
-            };
-            specifiers.push(ImportSpecifier { imported, local });
+
+        // `import x from "./m"` and `import x, { a } from "./m"`. A default
+        // import is a named import of the reserved `default` key, so the rest
+        // of the pipeline needs no separate concept for it.
+        if matches!(self.peek(), Some(Token::Ident(_))) {
+            let local_start = self.start_span();
+            let local = self.expect_binding_ident(BindingKind::Import)?;
+            specifiers.push(ImportSpecifier {
+                imported: DEFAULT_EXPORT.to_string(),
+                local,
+                kind: ImportKind::Default,
+                span: self.finish_span(local_start),
+            });
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
             } else {
-                break;
+                let source = self.parse_import_source()?;
+                return Ok(ImportDecl {
+                    source,
+                    specifiers,
+                    span: self.finish_span(start),
+                });
             }
         }
-        self.expect(&Token::RBrace)?;
+
+        match self.peek() {
+            // `import * as m from "./m"`.
+            Some(Token::Star) => {
+                let namespace_start = self.start_span();
+                self.advance();
+                self.expect(&Token::As)?;
+                let local = self.expect_binding_ident(BindingKind::Import)?;
+                specifiers.push(ImportSpecifier {
+                    imported: String::new(),
+                    local,
+                    kind: ImportKind::Namespace,
+                    span: self.finish_span(namespace_start),
+                });
+            }
+            Some(Token::LBrace) => {
+                self.advance();
+                while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let specifier_start = self.start_span();
+                    let imported_span = self.token_ranges.get(self.pos).cloned();
+                    // `import { default as x }` is the explicit spelling of a
+                    // default import, so `default` is accepted as a name here.
+                    let imported = match self.advance() {
+                        Some(Token::Ident(name)) => name.clone(),
+                        Some(Token::Default) => DEFAULT_EXPORT.to_string(),
+                        other => return Err(format!("Expected imported name, found {other:?}")),
+                    };
+                    let local = if matches!(self.peek(), Some(Token::As)) {
+                        self.advance();
+                        // The alias is a fresh binding in this module's scope.
+                        self.expect_binding_ident(BindingKind::Import)?
+                    } else if imported == DEFAULT_EXPORT {
+                        return Err(
+                            "`default` must be aliased: write `import { default as name } from ...` or `import name from ...`"
+                                .to_string(),
+                        );
+                    } else {
+                        // Without an alias the imported name becomes the local binding.
+                        self.reject_reserved_name(&imported, imported_span)?;
+                        imported.clone()
+                    };
+                    specifiers.push(ImportSpecifier {
+                        imported,
+                        local,
+                        kind: ImportKind::Named,
+                        span: self.finish_span(specifier_start),
+                    });
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+            }
+            other => {
+                return Err(format!(
+                    "Expected `{{`, an identifier or `*` after `import`, found {other:?}"
+                ))
+            }
+        }
+
+        let source = self.parse_import_source()?;
+        Ok(ImportDecl {
+            source,
+            specifiers,
+            span: self.finish_span(start),
+        })
+    }
+
+    fn parse_import_source(&mut self) -> Result<String, String> {
         self.expect(&Token::From)?;
         let source = match self.advance() {
             Some(Token::StringLit(source)) => source.clone(),
             other => return Err(format!("Expected module string, found {other:?}")),
         };
         self.skip_semicolon();
-        Ok(ImportDecl { source, specifiers })
+        Ok(source)
+    }
+
+    /// `export { a, b as c };`, `export { a } from "./m";`, `export * from "./m";`
+    /// and `export default expr;`. Returns `None` when the `export` keyword
+    /// introduces a declaration instead, which the caller parses as an item.
+    fn parse_export_clause(&mut self) -> Result<Option<Vec<ExportDecl>>, String> {
+        let start = self.start_span();
+        match self.peek() {
+            Some(Token::Star) => {
+                self.advance();
+                self.expect(&Token::From)?;
+                let source = match self.advance() {
+                    Some(Token::StringLit(source)) => source.clone(),
+                    other => return Err(format!("Expected module string, found {other:?}")),
+                };
+                self.skip_semicolon();
+                Ok(Some(vec![ExportDecl::All {
+                    source,
+                    span: self.finish_span(start),
+                }]))
+            }
+            Some(Token::LBrace) => {
+                self.advance();
+                let mut entries = Vec::new();
+                while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let entry_start = self.start_span();
+                    let local = match self.advance() {
+                        Some(Token::Ident(name)) => name.clone(),
+                        // Only meaningful as `export { default as x } from "./m"`.
+                        Some(Token::Default) => DEFAULT_EXPORT.to_string(),
+                        other => return Err(format!("Expected exported name, found {other:?}")),
+                    };
+                    let exported = if matches!(self.peek(), Some(Token::As)) {
+                        self.advance();
+                        match self.advance() {
+                            Some(Token::Ident(name)) => name.clone(),
+                            Some(Token::Default) => DEFAULT_EXPORT.to_string(),
+                            other => return Err(format!("Expected export alias, found {other:?}")),
+                        }
+                    } else {
+                        local.clone()
+                    };
+                    entries.push((local, exported, self.finish_span(entry_start)));
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+                self.expect(&Token::RBrace)?;
+                // `export { a } from "./m"` forwards without binding `a` locally.
+                let source = if matches!(self.peek(), Some(Token::From)) {
+                    self.advance();
+                    match self.advance() {
+                        Some(Token::StringLit(source)) => Some(source.clone()),
+                        other => return Err(format!("Expected module string, found {other:?}")),
+                    }
+                } else {
+                    None
+                };
+                self.skip_semicolon();
+                let declarations = entries
+                    .into_iter()
+                    .map(|(local, exported, span)| match &source {
+                        Some(source) => ExportDecl::Re {
+                            exported,
+                            imported: local,
+                            source: source.clone(),
+                            span,
+                        },
+                        None => ExportDecl::Named {
+                            exported,
+                            local,
+                            inline: false,
+                            span,
+                        },
+                    })
+                    .collect();
+                Ok(Some(declarations))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn parse_item(&mut self) -> Result<Item, String> {

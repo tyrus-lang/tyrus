@@ -54,6 +54,8 @@ pub struct BorrowChecker {
     errors: Vec<String>,
     warnings: Vec<String>,
     external_names: HashSet<String>,
+    /// Prefixes whose names are all externally provided (namespace imports).
+    external_prefixes: Vec<String>,
     /// Nesting of the current async function context. Nested non-async
     /// functions reset this to zero while their body is checked.
     async_depth: usize,
@@ -76,6 +78,7 @@ impl BorrowChecker {
             errors: vec![],
             warnings: vec![],
             external_names: HashSet::new(),
+            external_prefixes: Vec::new(),
             async_depth: 0,
             in_non_escaping_callback: false,
         }
@@ -565,6 +568,15 @@ impl BorrowChecker {
         }
     }
 
+    /// Whether a name is provided by another module rather than declared here.
+    fn is_external(&self, name: &str) -> bool {
+        self.external_names.contains(name)
+            || self
+                .external_prefixes
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+    }
+
     // ── Public API ────────────────────────────────────────────────────────────
 
     pub fn check_program(&mut self, program: &Program) -> Vec<String> {
@@ -574,6 +586,20 @@ impl BorrowChecker {
                 .iter()
                 .flat_map(|import| import.specifiers.iter())
                 .map(|specifier| specifier.local.clone()),
+        );
+        // `import * as m` binds one flat name per export of the source, and
+        // only the module loader knows which. Every name under the namespace
+        // prefix is external here; a member that does not exist is already
+        // rejected by the type checker.
+        self.external_prefixes.extend(
+            program
+                .imports
+                .iter()
+                .flat_map(|import| import.specifiers.iter())
+                .filter(|specifier| specifier.kind == ImportKind::Namespace)
+                .map(|specifier| {
+                    crate::module_loader::namespace_member_binding(&specifier.local, "")
+                }),
         );
         // Module-level bindings are visible to every function in the module,
         // including functions declared before the binding's initializer.
@@ -1102,7 +1128,7 @@ impl BorrowChecker {
                 self.check_expr_read(index);
             }
             ExprKind::Ident(name) => match self.lookup(name) {
-                None if !self.external_names.contains(name) => {
+                None if !self.is_external(name) => {
                     self.error(format!("error: use of undeclared variable `{name}`"))
                 }
                 Some(v) if !v.owns => self.error(format!("error: use of moved value: `{name}`")),
@@ -1119,7 +1145,7 @@ impl BorrowChecker {
                     .map(|v| (v.owns, v.mutable, v.borrow.clone()));
 
                 match state {
-                    None if !self.external_names.contains(name) => {
+                    None if !self.is_external(name) => {
                         self.error(format!("error: cannot borrow undeclared variable `{name}`"))
                     }
                     None => {}

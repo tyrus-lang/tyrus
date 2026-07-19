@@ -322,7 +322,89 @@ pub(crate) struct ExportInfo {
     pub(crate) throws: Vec<Type>,
 }
 
+/// Internal binding a namespace member resolves to. Never written by a user
+/// and never lexed: it only ever exists in symbol tables and the AST. `$` is
+/// the separator because an identifier cannot contain one, which keeps the
+/// namespace and member unambiguous however many `_` either of them has.
+pub fn namespace_member_binding(namespace: &str, member: &str) -> String {
+    format!("__tyrus_ns${namespace}${member}")
+}
+
+/// Renders an internal namespace binding back as the `m.member` the author
+/// wrote, so diagnostics never show the synthesized name.
+pub fn namespace_member_display(binding: &str) -> Option<String> {
+    let rest = binding.strip_prefix("__tyrus_ns$")?;
+    let (namespace, member) = rest.split_once('$')?;
+    Some(format!("{namespace}.{member}"))
+}
+
+/// Local bindings an import specifier introduces. A named or default import
+/// binds exactly its local name; `import * as m` binds one flat name per
+/// export of the source module, which is what member accesses were rewritten
+/// to. `import_types` is the loader's record of those, so it is the authority
+/// on which members exist.
+pub fn specifier_bindings(
+    specifier: &ImportSpecifier,
+    import_types: &HashMap<String, Type>,
+) -> Vec<String> {
+    if specifier.kind != ImportKind::Namespace {
+        return vec![specifier.local.clone()];
+    }
+    let prefix = namespace_member_binding(&specifier.local, "");
+    let mut bindings = import_types
+        .keys()
+        .filter(|name| name.starts_with(&prefix))
+        .cloned()
+        .collect::<Vec<_>>();
+    bindings.sort();
+    bindings
+}
+
+/// Namespace locals declared by `import * as m` in this program.
+pub(crate) fn namespace_locals(program: &Program) -> HashSet<String> {
+    program
+        .imports
+        .iter()
+        .flat_map(|import| &import.specifiers)
+        .filter(|specifier| specifier.kind == ImportKind::Namespace)
+        .map(|specifier| specifier.local.clone())
+        .collect()
+}
+
+/// Rewrites `m.member` into the flat binding introduced for it, so a namespace
+/// needs no type of its own: after this pass every use looks like an ordinary
+/// named import. Runs on both paths that parse a module — the analyzer (for
+/// checking) and the loader (for codegen) — which parse the same source
+/// independently and must agree on the rewritten shape.
+pub(crate) fn desugar_namespace_imports(program: &mut Program) {
+    let namespaces = namespace_locals(program);
+    if namespaces.is_empty() {
+        return;
+    }
+    let mut renamer = Renamer::new(HashMap::new());
+    renamer.namespaces = namespaces;
+    let items = std::mem::take(&mut program.items);
+    program.items = items
+        .into_iter()
+        .map(|item| renamer.rename_item(item))
+        .collect();
+}
+
 impl ModuleLoader<'_> {
+    /// Exports of the module a reexport clause points at, native or local.
+    fn resolve_export_source(
+        &mut self,
+        importer: &Path,
+        source: &str,
+    ) -> Result<HashMap<String, ExportInfo>, String> {
+        if source.starts_with("tyrus:") {
+            return native_builtins(source)
+                .ok_or_else(|| format!("error: unsupported native module `{source}`"));
+        }
+        let dependency = resolve_local_path(importer, source)?;
+        self.resolve_module(&dependency, false)
+    }
+
     fn resolve_module(
         &mut self,
         path: &Path,
@@ -389,6 +471,33 @@ impl ModuleLoader<'_> {
                         specifier.local,
                         path.display()
                     ));
+                }
+                // `import * as m` binds every export at once under the flat
+                // names the namespace desugaring rewrites member accesses to.
+                if specifier.kind == ImportKind::Namespace {
+                    for (name, target) in &imported_symbols {
+                        let local = namespace_member_binding(&specifier.local, name);
+                        symbols.insert(local.clone(), target.target.clone());
+                        let ty = if target.enum_info.is_some() {
+                            Type::Named(local.clone())
+                        } else {
+                            target.ty.clone()
+                        };
+                        import_types.insert(local.clone(), ty);
+                        if let Some(fields) = &target.interface_fields {
+                            import_interfaces.insert(local.clone(), fields.clone());
+                        }
+                        if let Some(alias_ty) = &target.type_alias_ty {
+                            import_type_aliases.insert(local.clone(), alias_ty.clone());
+                        }
+                        if let Some(enum_info) = &target.enum_info {
+                            import_enums.insert(local.clone(), enum_info.clone());
+                        }
+                        if !target.throws.is_empty() {
+                            import_throws.insert(local.clone(), target.throws.clone());
+                        }
+                    }
+                    continue;
                 }
                 let target = imported_symbols.get(&specifier.imported).ok_or_else(|| {
                     format!(
@@ -468,11 +577,41 @@ impl ModuleLoader<'_> {
             symbols.insert(name.to_string(), target);
         }
 
+        // `export const n = 42;` carries `Type::Infer` on the declaration, so
+        // the exported type has to come from the analysis that just ran;
+        // otherwise importers see `<inferred>` and every use fails. Top-level
+        // names are unique here, but an inner binding may shadow one, so the
+        // widest scope wins.
+        let mut inferred_types: HashMap<&str, &Type> = HashMap::new();
+        let mut inferred_scopes: HashMap<&str, usize> = HashMap::new();
+        for symbol in &analysis.symbols {
+            let Some(ty) = &symbol.semantic_type else {
+                continue;
+            };
+            if matches!(ty, Type::Infer) {
+                continue;
+            }
+            let width = symbol.scope.end.saturating_sub(symbol.scope.start);
+            if inferred_scopes
+                .get(symbol.name.as_str())
+                .is_none_or(|current| width > *current)
+            {
+                inferred_scopes.insert(symbol.name.as_str(), width);
+                inferred_types.insert(symbol.name.as_str(), ty);
+            }
+        }
+
         let mut declarations = HashMap::new();
         for (name, target, item) in local_declarations {
+            let mut ty = item_type(item).unwrap();
+            if matches!(ty, Type::Infer) {
+                if let Some(inferred) = inferred_types.get(name.as_str()) {
+                    ty = (*inferred).clone();
+                }
+            }
             let info = ExportInfo {
                 target,
-                ty: item_type(item).unwrap(),
+                ty,
                 interface_fields: item_interface_fields(item),
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
@@ -481,19 +620,59 @@ impl ModuleLoader<'_> {
             declarations.insert(name, info);
         }
 
-        let mut exports = HashMap::new();
-        for exported in &program.exports {
-            let target = declarations.get(exported).ok_or_else(|| {
-                format!(
-                    "error: cannot export undeclared name `{exported}` from `{}`",
-                    path.display()
-                )
-            })?;
-            if exports.insert(exported.clone(), target.clone()).is_some() {
+        let mut exports: HashMap<String, ExportInfo> = HashMap::new();
+        let mut publish = |name: &str, info: ExportInfo| -> Result<(), String> {
+            if exports.insert(name.to_string(), info).is_some() {
                 return Err(format!(
-                    "error: duplicate export `{exported}` in `{}`",
+                    "error: duplicate export `{name}` in `{}`",
                     path.display()
                 ));
+            }
+            Ok(())
+        };
+        for export in &program.exports {
+            match export {
+                ExportDecl::Named {
+                    exported, local, ..
+                } => {
+                    let target = declarations.get(local).ok_or_else(|| {
+                        format!(
+                            "error: cannot export undeclared name `{local}` from `{}`",
+                            path.display()
+                        )
+                    })?;
+                    publish(exported, target.clone())?;
+                }
+                // A reexport forwards the source module's symbol without
+                // binding it here, so the dependency is resolved but nothing
+                // enters this module's scope.
+                ExportDecl::Re {
+                    exported,
+                    imported,
+                    source,
+                    ..
+                } => {
+                    let forwarded = self.resolve_export_source(path, source)?;
+                    let target = forwarded.get(imported).ok_or_else(|| {
+                        format!("error: module `{source}` does not export `{imported}`")
+                    })?;
+                    publish(exported, target.clone())?;
+                }
+                // `export *` forwards every named export of the source.
+                // ECMAScript deliberately does not forward `default`, and a
+                // collision is an error rather than a silent last-wins.
+                ExportDecl::All { source, .. } => {
+                    let forwarded = self.resolve_export_source(path, source)?;
+                    let mut names = forwarded.keys().cloned().collect::<Vec<_>>();
+                    names.sort();
+                    for name in names {
+                        if name == DEFAULT_EXPORT {
+                            continue;
+                        }
+                        let info = forwarded[&name].clone();
+                        publish(&name, info)?;
+                    }
+                }
             }
         }
 
@@ -530,6 +709,7 @@ impl ModuleLoader<'_> {
             });
         }
         let mut renamer = Renamer::new(symbols);
+        renamer.namespaces = namespace_locals(&program);
         self.items.extend(
             program
                 .items
@@ -643,6 +823,9 @@ fn item_enum_info(item: &Item) -> Option<ResolvedEnum> {
 struct Renamer {
     symbols: HashMap<String, String>,
     scopes: Vec<HashSet<String>>,
+    /// Locals bound by `import * as m`. A member access on one of these is
+    /// rewritten to the flat binding before the usual renaming applies.
+    namespaces: HashSet<String>,
 }
 
 impl Renamer {
@@ -650,6 +833,48 @@ impl Renamer {
         Self {
             symbols,
             scopes: Vec::new(),
+            namespaces: HashSet::new(),
+        }
+    }
+
+    /// The namespace a bare identifier names, if it is one and is not shadowed
+    /// by a local binding of the same name.
+    fn namespace_of(&self, expr: &Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Ident(name)
+                if self.namespaces.contains(name)
+                    && !self.scopes.iter().any(|scope| scope.contains(name)) =>
+            {
+                Some(name.clone())
+            }
+            _ => None,
+        }
+    }
+
+    fn collapse_namespace_access(&mut self, expr: &mut Expr) {
+        match &mut expr.kind {
+            ExprKind::FieldAccess { object, field } => {
+                if let Some(namespace) = self.namespace_of(object) {
+                    expr.kind = ExprKind::Ident(namespace_member_binding(&namespace, field));
+                }
+            }
+            ExprKind::MethodCall {
+                object,
+                method,
+                type_args,
+                args,
+                ..
+            } => {
+                if let Some(namespace) = self.namespace_of(object) {
+                    let callee = namespace_member_binding(&namespace, method);
+                    expr.kind = ExprKind::FnCall {
+                        callee,
+                        type_args: std::mem::take(type_args),
+                        args: std::mem::take(args),
+                    };
+                }
+            }
+            _ => {}
         }
     }
 
@@ -927,6 +1152,12 @@ impl Renamer {
     }
 
     fn rename_expr(&mut self, expr: &mut Expr) {
+        // A member access on an `import * as m` binding collapses to the flat
+        // binding first, so the renaming below sees an ordinary identifier.
+        // Done before the match because it replaces the node's whole kind.
+        if !self.namespaces.is_empty() {
+            self.collapse_namespace_access(expr);
+        }
         // Rewriting in place keeps the node's span: only the kind changes.
         match &mut expr.kind {
             ExprKind::ObjectLit(fields) => {
