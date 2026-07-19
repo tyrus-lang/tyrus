@@ -293,6 +293,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_closure_vars: vec![HashSet::new()],
             owned_closure_drop_fns: vec![HashMap::new()],
             owned_native_vars: vec![HashSet::new()],
+            optional_chain_depth: 0,
             pending_owned_native_results: Vec::new(),
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
@@ -574,7 +575,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn record_owned_native_result(&mut self, value: BasicValueEnum<'ctx>, ty: Type) {
-        if !self.async_results.is_empty() {
+        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
             return;
         }
         self.pending_owned_native_results.push((value, ty));
@@ -607,6 +608,17 @@ impl<'ctx> Codegen<'ctx> {
                 scope.insert(name.to_string());
             }
         }
+    }
+
+    /// Ownership of `value` moves into an aggregate being built, so the value
+    /// stops being a loose result this scope would release.
+    ///
+    /// Without this, a freshly allocated string stored in an object field was
+    /// freed twice: once as the pending result and once as the object's field
+    /// during the object's own cleanup.
+    pub(super) fn consume_pending_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) {
+        self.pending_owned_native_results
+            .retain(|(pending, _)| pending.as_value_ref() != value.as_value_ref());
     }
 
     pub(super) fn has_nested_owned_native_results(

@@ -464,12 +464,15 @@ impl<'ctx> Codegen<'ctx> {
         self.arrow_fn_count += 1;
         self.push_scope();
         self.store_var(&temporary, receiver_slot, (*receiver_type).clone());
+        self.optional_chain_depth += 1;
         let result = self.emit_method_call(
             &Expr::synthetic(ExprKind::Ident(temporary)),
             method,
             &[],
             args,
-        )?;
+        );
+        self.optional_chain_depth -= 1;
+        let result = result?;
         self.pop_scope();
 
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -573,11 +576,44 @@ impl<'ctx> Codegen<'ctx> {
                 .map(transparent_codegen_type),
             Some(Type::Array(_) | Type::Tuple(_))
         ) {
-            return self.emit_array_method(object, method, args);
+            let result = self.emit_array_method(object, method, args)?;
+            // A method that builds a fresh array owns its data buffer, the same
+            // way an allocating string method owns its characters.
+            if array_method_allocates(method) {
+                // `map` may change the element type, so the result's own type
+                // is what describes the allocation — not the receiver's.
+                let call = Expr::synthetic(ExprKind::MethodCall {
+                    object: Box::new(object.clone()),
+                    method: method.to_string(),
+                    method_span: tyrus_core::span::Span::DUMMY,
+                    type_args: type_args.to_vec(),
+                    args: args.to_vec(),
+                });
+                if let Some(ty) = self
+                    .expr_type_hint(&call)
+                    .map(|ty| self.resolve_type(&ty))
+                    .filter(|ty| matches!(transparent_codegen_type(ty), Type::Array(_)))
+                {
+                    self.record_owned_native_result(result, ty);
+                }
+            }
+            return Ok(result);
         }
 
         if matches!(self.expr_type_hint(object), Some(Type::Str)) {
-            return self.emit_string_method(object, method, args);
+            let result = self.emit_string_method(object, method, args)?;
+            // A method that builds a fresh string hands its allocation to the
+            // caller. Recording that here is what lets the value be released
+            // when it goes out of scope; without it every such call leaked, and
+            // in a loop the leak grew with the iteration count.
+            //
+            // The list is explicit rather than "everything returning a string",
+            // because a method that returns a borrowed or static pointer must
+            // never be freed.
+            if string_method_allocates(method) {
+                self.record_owned_native_result(result, Type::Str);
+            }
+            return Ok(result);
         }
 
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
@@ -2157,4 +2193,47 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(done);
         self.builder.build_return(None).unwrap();
     }
+}
+
+/// Whether a `string` method returns a newly allocated string the caller owns.
+///
+/// Anything not listed here either returns a scalar (`length`, `indexOf`) or a
+/// pointer the callee still owns, and freeing those would be a double free.
+fn string_method_allocates(method: &str) -> bool {
+    matches!(
+        method,
+        "concat"
+            | "toUpperCase"
+            | "toLowerCase"
+            | "trim"
+            | "trimStart"
+            | "trimEnd"
+            | "slice"
+            | "substring"
+            | "replace"
+            | "repeat"
+            | "padStart"
+            | "padEnd"
+    )
+}
+
+/// Whether an array method returns a newly allocated array the caller owns.
+///
+/// Methods that mutate in place (`push`, `sort`, `reverse`) hand back the same
+/// buffer the receiver already owns, and freeing that would be a double free.
+/// Methods returning a scalar (`length`, `indexOf`, `includes`) allocate
+/// nothing.
+fn array_method_allocates(method: &str) -> bool {
+    matches!(
+        method,
+        "map"
+            | "filter"
+            | "slice"
+            | "concat"
+            | "flat"
+            | "flatMap"
+            | "toReversed"
+            | "toSorted"
+            | "with"
+    )
 }

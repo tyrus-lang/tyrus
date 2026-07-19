@@ -110,6 +110,14 @@ pub struct Codegen<'ctx> {
     enums: HashMap<String, ResolvedEnum>,
     /// Monotonic suffix for anonymous function symbols.
     arrow_fn_count: usize,
+    /// Depth of optional-chain lowering currently open.
+    ///
+    /// A `?.` call is emitted inside a conditional branch, while a scope's
+    /// cleanup runs after the branches rejoin. Recording ownership there
+    /// produced LLVM IR where the value did not dominate its own release, so
+    /// ownership is not tracked inside a chain: the value is left to leak
+    /// rather than emitting invalid code or freeing on a path that never ran.
+    optional_chain_depth: usize,
     /// Where emission into `main` left off, which is not the last block appended
     /// to it: a validated top-level declaration appends its failure block after
     /// the block that carries on.

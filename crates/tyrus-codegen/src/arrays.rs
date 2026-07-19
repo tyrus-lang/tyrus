@@ -89,6 +89,9 @@ impl<'ctx> Codegen<'ctx> {
             if !field.decorators.is_empty() {
                 self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
             }
+            // The field now owns the value, so the enclosing scope must not
+            // release it as a loose result as well.
+            self.consume_pending_owned_native_result(value);
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, &field.name)
