@@ -56,6 +56,14 @@ const add5 = makeAdder(5); // inferred as `(i32) => i32`
 console.log(add5(3)); // 8
 ```
 
+The returned function can also be called directly, without a binding in between. The callee is then an expression rather than a name, so it carries no signature to look up: its type is the whole contract, and calling something that is not a function value is `E0618` with the range on the callee.
+
+<!-- @include: ../.fragments/language/functions-generics/immediate-call.md -->
+
+::: warning Capture across two levels is not supported yet
+A closure that captures a binding from two levels out, as in `(a) => (b) => (c) => a + b + c`, is rejected by closure conversion. `tyrus check` currently accepts it and code generation then fails, so the failure surfaces at build time rather than during checking.
+:::
+
 
 ## Mutable Parameters
 

@@ -603,7 +603,9 @@ impl ModuleLoader<'_> {
 
         let mut declarations = HashMap::new();
         for (name, target, item) in local_declarations {
-            let mut ty = item_type(item).unwrap();
+            let Some(mut ty) = item_type(item) else {
+                continue;
+            };
             if matches!(ty, Type::Infer) {
                 if let Some(inferred) = inferred_types.get(name.as_str()) {
                     ty = (*inferred).clone();
@@ -761,6 +763,12 @@ fn item_name(item: &Item) -> Option<&str> {
             ..
         })
         | Item::TypeAlias { name, .. }
+        // An enum has to be listed here like any other declaration. Without it
+        // a local enum was never renamed per module, so two modules each
+        // declaring `enum Status` merged into one name: the member lookup then
+        // resolved against the wrong enum and code generation failed with
+        // `cannot infer object type for field ...`, while `tyrus check` passed.
+        | Item::EnumDecl { name, .. }
         | Item::InterfaceDecl { name, .. } => Some(name),
         _ => None,
     }
@@ -779,7 +787,10 @@ fn item_type(item: &Item) -> Option<Type> {
             ..
         }) => Some(ty.clone()),
         Item::TypeAlias { ty, .. } => Some(ty.clone()),
-        Item::InterfaceDecl { name, .. } => Some(Type::Named(name.clone())),
+        // An enum's own name is its type; members are read through `enum_info`.
+        Item::EnumDecl { name, .. } | Item::InterfaceDecl { name, .. } => {
+            Some(Type::Named(name.clone()))
+        }
         _ => None,
     }
 }

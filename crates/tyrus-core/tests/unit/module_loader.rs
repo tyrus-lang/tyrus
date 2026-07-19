@@ -925,3 +925,50 @@ fn an_exported_binding_without_an_annotation_keeps_its_inferred_type() {
     assert!(load_program(&root.join("main.tyr"), None).is_ok());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn two_modules_may_each_declare_an_enum_with_the_same_name() {
+    // Regression: `item_name` did not cover `Item::EnumDecl`, so a local enum
+    // was never renamed per module. Two modules each declaring `enum Status`
+    // merged into one name, the member lookup resolved against the wrong enum,
+    // and code generation failed with `cannot infer object type for field ...`
+    // while `tyrus check` reported no error.
+    let root = module_test_root("enum-collision");
+    fs::write(
+        root.join("a.tyr"),
+        "enum Status { Success, Error }\nexport const fromA = (): i32 => Status.Success as i32;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("b.tyr"),
+        "enum Status { NotFound = 404 }\nexport const fromB = (): i32 => Status.NotFound as i32;",
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { fromA } from "./a";
+            import { fromB } from "./b";
+            const first: i32 = fromA();
+            const second: i32 = fromB();
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    // Each module keeps its own enum under a module-unique name.
+    let enums = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::EnumDecl { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(enums.len(), 2, "each module keeps its own enum: {enums:?}");
+    assert!(
+        enums.iter().all(|name| name.starts_with("__tyrus_module_")),
+        "both enums must be renamed per module: {enums:?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

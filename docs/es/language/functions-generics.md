@@ -56,6 +56,14 @@ const add5 = makeAdder(5); // inferred as `(i32) => i32`
 console.log(add5(3)); // 8
 ```
 
+La función devuelta también puede llamarse directamente, sin un binding intermedio. El callee pasa a ser una expresión, y no un nombre, así que no lleva una firma que consultar: su tipo es el contrato completo, y llamar algo que no es un valor de función da `E0618` con el rango en el callee.
+
+<!-- @include: ../../.fragments/language/functions-generics/immediate-call.md -->
+
+::: warning La captura de dos niveles aún no está soportada
+Una closure que captura un binding de dos niveles arriba, como en `(a) => (b) => (c) => a + b + c`, es rechazada por la closure conversion. `tyrus check` hoy la acepta y la generación de código falla después, así que el fallo aparece en el build y no en la comprobación.
+:::
+
 
 ## Parámetros Mutables
 
