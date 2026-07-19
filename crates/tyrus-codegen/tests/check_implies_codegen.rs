@@ -141,10 +141,11 @@ fn ordinary_programs_hold_the_invariant() {
                 const main = (): void => {
                     const parts: string[] = "a,b,c".split(",");
                     const upper: string = parts[0].toUpperCase();
-                    const numbers: i32[] = [1, 2, 3];
-                    const doubled: i32[] = numbers.map((v: i32): i32 => v * 2);
+                    const doubled: i32[] = [1, 2, 3].map((v: i32): i32 => v * 2);
+                    const widened: i64[] = [1, 2];
                     console.log(upper);
                     console.log(doubled.length);
+                    console.log(widened[0]);
                 };
             "#,
         ),

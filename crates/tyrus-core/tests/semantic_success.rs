@@ -2094,3 +2094,47 @@ fn accepts_calling_the_result_of_a_call() {
         "#,
     );
 }
+
+#[test]
+fn accepts_methods_and_fields_directly_on_an_array_literal() {
+    // An array literal carries its elements' value types rather than a settled
+    // `Type`, which is what lets `const xs: i64[] = [1, 2]` widen. Member
+    // lookup matches on `Type::Array`, so calling straight on the literal used
+    // to report `no method named 'map' for type 'integer literal[]'`.
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const doubled: i32[] = [1, 2, 3].map((value: i32): i32 => value * 2);
+                console.log(doubled.length);
+                console.log([1, 2, 3].length);
+                console.log(["a", "b"].join("-"));
+                console.log([3, 1, 2].includes(2));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn an_array_literal_still_widens_to_the_annotated_element_type() {
+    // Settling the element type for member lookup must not settle it for a
+    // binding, or `[1, 2]` would stop widening to the annotation.
+    assert_well_typed(
+        r#"
+            const takeWide = (values: i64[]): usize => values.length;
+
+            const main = (): void => {
+                const wide: i64[] = [1, 2];
+                const wider: i128[] = [1, 2];
+                const floats: f64[] = [1.5, 2.5];
+                const unsigned: u32[] = [1, 2];
+                const nested: i64[][] = [[1], [2]];
+                console.log(wide[0]);
+                console.log(wider[0]);
+                console.log(floats[0]);
+                console.log(unsigned[0]);
+                console.log(nested.length);
+                console.log(takeWide([1, 2]));
+            };
+        "#,
+    );
+}

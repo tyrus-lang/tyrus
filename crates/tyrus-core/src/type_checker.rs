@@ -5567,6 +5567,19 @@ impl TypeChecker {
         } else {
             (object_ty, false)
         };
+        // An array literal carries its elements' value types rather than a
+        // settled `Type`, which is what lets `const xs: i64[] = [1, 2]` widen
+        // the literals. Method dispatch below matches on `Type::Array`, so a
+        // call straight on the literal (`[1, 2, 3].map(...)`) found no method
+        // and reported `integer literal[]`. Settling the element type here is
+        // the same unification the binding path already performs.
+        let object_ty = match &object_ty {
+            ValueType::Array(_) => match concrete_value_type(&object_ty) {
+                Some(settled) => ValueType::Known(settled),
+                None => object_ty,
+            },
+            _ => object_ty,
+        };
         if let ValueType::Known(ty) = &object_ty {
             if let Some(payload) = promise_payload(ty) {
                 let result = self.check_promise_instance_method(payload, method, args);
@@ -7886,6 +7899,16 @@ impl TypeChecker {
     }
 
     fn check_field_on_value(&mut self, object_ty: ValueType, field: &str) -> ValueType {
+        // Same reason as in `check_method_call`: an array literal has not
+        // settled its element type yet, and every lookup below matches on
+        // `Type::Array`, so `[1, 2, 3].length` would not resolve.
+        let object_ty = match &object_ty {
+            ValueType::Array(_) => match concrete_value_type(&object_ty) {
+                Some(settled) => ValueType::Known(settled),
+                None => object_ty,
+            },
+            _ => object_ty,
+        };
         // A value typed as a generic parameter `T` exposes the members of its
         // constraint (`<T extends Named>` → `x.name`).
         if let ValueType::Known(Type::Generic(name)) = &object_ty {
