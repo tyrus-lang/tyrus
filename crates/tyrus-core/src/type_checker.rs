@@ -9503,13 +9503,15 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
             matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
                 && first_await_in_block(body).is_none()
                 || first_await_in_expr(cond).is_none()
-                    && async_direct_void_await_block_is_lowerable(body)
+                    && (async_direct_void_await_block_is_lowerable(body)
+                        || async_block_with_one_switch_is_lowerable(body))
         }
         StmtKind::DoWhile { body, cond } => {
             matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
                 && first_await_in_block(body).is_none()
                 || first_await_in_expr(cond).is_none()
-                    && async_direct_void_await_block_is_lowerable(body)
+                    && (async_direct_void_await_block_is_lowerable(body)
+                        || async_block_with_one_switch_is_lowerable(body))
         }
         StmtKind::For {
             init,
@@ -9524,7 +9526,12 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                 || first_await_in_statement(init).is_none()
                     && first_await_in_expr(cond).is_none()
                     && first_await_in_statement(update).is_none()
-                    && async_direct_void_await_block_is_lowerable(body)
+                    && (async_direct_void_await_block_is_lowerable(body)
+                        || async_block_with_one_switch_is_lowerable(body))
+        }
+        StmtKind::ForOf { iterable, body, .. } => {
+            first_await_in_expr(iterable).is_none()
+                && async_block_with_one_switch_is_lowerable(body)
         }
         StmtKind::Expr(expression) => match expression.kind() {
             ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),
@@ -9535,7 +9542,8 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
             } => {
                 first_await_in_expr(cond).is_none()
                     && (async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
-                        || async_if_both_branches_is_lowerable(then_block, else_block.as_deref()))
+                        || async_if_both_branches_is_lowerable(then_block, else_block.as_deref())
+                        || async_if_branch_switch_is_lowerable(then_block, else_block.as_deref()))
             }
             _ => first_await_in_expr(expression).is_none(),
         },
@@ -9564,9 +9572,15 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
             ..
         } => {
             let try_has_await = first_await_in_block(try_body).is_some();
+            let switch_try = async_block_with_one_switch_is_lowerable(try_body)
+                && first_await_in_block(catch_body).is_none()
+                && finally_body
+                    .as_deref()
+                    .is_none_or(|body| first_await_in_block(body).is_none());
             (!try_has_await
                 || async_direct_void_await_block_is_lowerable(try_body)
-                || async_try_body_single_if_await_is_lowerable(try_body))
+                || async_try_body_single_if_await_is_lowerable(try_body)
+                || switch_try)
                 && (catch_body
                     .iter()
                     .all(|statement| first_await_in_statement(statement).is_none())
@@ -9585,9 +9599,33 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
     }
 }
 
-/// Switch continuations support a direct awaited subject and any number of
-/// direct suspensions in their clauses. Case expressions stay synchronous so
-/// their ordered comparison chain remains part of one dispatch.
+fn async_block_with_one_switch_is_lowerable(body: &[Stmt]) -> bool {
+    let mut switches = 0usize;
+    for statement in body {
+        if matches!(statement.kind(), StmtKind::Switch { .. })
+            && first_await_in_statement(statement).is_some()
+        {
+            if !async_switch_await_is_lowerable(statement) {
+                return false;
+            }
+            switches += 1;
+        } else if first_await_in_statement(statement).is_some() {
+            return false;
+        }
+    }
+    switches == 1
+}
+
+fn async_if_branch_switch_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
+    let then_switch = async_block_with_one_switch_is_lowerable(then_block);
+    let else_body = else_block.unwrap_or_default();
+    let else_switch = async_block_with_one_switch_is_lowerable(else_body);
+    (then_switch && first_await_in_block(else_body).is_none())
+        || (else_switch && first_await_in_block(then_block).is_none())
+}
+
+/// Switch continuations support a direct awaited subject, direct awaited case
+/// expressions, and any number of direct suspensions in their clauses.
 fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
     let StmtKind::Switch {
         expr,
@@ -9602,18 +9640,24 @@ fn async_switch_await_is_lowerable(statement: &Stmt) -> bool {
         expr.kind(),
         ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()
     );
-    if (!subject_await && first_await_in_expr(expr).is_some())
-        || cases
-            .iter()
-            .any(|case| first_await_in_expr(&case.value).is_some())
-    {
+    if !subject_await && first_await_in_expr(expr).is_some() {
         return false;
+    }
+    let mut case_await = false;
+    for case in cases {
+        match case.value.kind() {
+            ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none() => {
+                case_await = true;
+            }
+            _ if first_await_in_expr(&case.value).is_some() => return false,
+            _ => {}
+        }
     }
     let bodies = cases
         .iter()
         .map(|case| case.body.as_slice())
         .chain(default.as_deref());
-    let mut has_direct_await = subject_await;
+    let mut has_direct_await = subject_await || case_await;
     for body in bodies {
         if first_await_in_block(body).is_some() {
             if !async_direct_void_await_block_is_lowerable(body) {

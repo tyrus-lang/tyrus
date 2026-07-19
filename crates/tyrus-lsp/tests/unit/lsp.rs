@@ -869,9 +869,9 @@ fn await_non_promise_diagnostic_exposes_await_range_and_related_expression() {
 
 #[test]
 fn unsupported_await_position_is_published_with_precise_range_and_related_function() {
-    // The switch subject and body may suspend, but case expressions still need
-    // ordered expression-continuation lowering.
-    let source = "async function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case await select(flag): { break; } default: { break; } } }\n";
+    // Direct awaited case expressions lower sequentially; an await nested inside
+    // a larger case expression still needs general expression continuation IR.
+    let source = "async function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case (await select(flag)) && flag: { break; } default: { break; } } }\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -901,7 +901,7 @@ fn unsupported_await_position_is_published_with_precise_range_and_related_functi
 
 #[test]
 fn a_direct_await_inside_switch_is_accepted_by_lsp_analysis() {
-    let source = "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (await select(flag)) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n";
+    let source = "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { if (flag) { switch (await select(flag)) { case await select(flag): { await step(); await step(); break; } default: { await step(); break; } } } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis

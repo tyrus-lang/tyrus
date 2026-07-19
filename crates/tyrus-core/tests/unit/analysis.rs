@@ -1442,7 +1442,7 @@ fn await_inside_an_if_within_a_try_body_lowers() {
 }
 
 #[test]
-fn multiple_direct_awaits_inside_switch_lower_but_nested_awaits_remain_explicit() {
+fn switch_awaits_and_switches_nested_in_control_flow_are_lowerable() {
     let supported = analyze(
         "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { switch (await select(flag)) { case true: { await step(); await step(); break; } default: { await step(); break; } } }\n",
     );
@@ -1455,15 +1455,27 @@ fn multiple_direct_awaits_inside_switch_lower_but_nested_awaits_remain_explicit(
         supported.diagnostics
     );
 
-    let unsupported = analyze(
-        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n",
+    let nested_switch = analyze(
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { switch (flag) { case await Promise.resolve<boolean>(true): { await step(); break; } default: { break; } } } }\n",
     );
     assert!(
-        unsupported
+        !nested_switch
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
-        "nested switch awaits must remain explicit"
+        "diagnostics: {:#?}",
+        nested_switch.diagnostics
+    );
+
+    let unsupported_nested_clause = analyze(
+        "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { switch (flag) { case true: { if (flag) { await step(); } break; } default: { break; } } }\n",
+    );
+    assert!(
+        unsupported_nested_clause
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "awaits nested inside switch clauses still require general CFG lowering"
     );
 }
 

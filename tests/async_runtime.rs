@@ -151,6 +151,103 @@ async function ownSelectedPayload(): Promise<void> {
     }
 }
 
+async function awaitedCase(label: string): Promise<string> {
+    console.log(label);
+    return label;
+}
+
+async function selectAwaitedCase(subject: string): Promise<void> {
+    switch (subject) {
+        case "sync": {
+            console.log("sync selected");
+            break;
+        }
+        case await awaitedCase("first"): {
+            console.log("first selected");
+            break;
+        }
+        case await awaitedCase("second"): {
+            console.log("second selected");
+            break;
+        }
+        default: {
+            console.log("case default");
+        }
+    }
+}
+
+async function nestedSwitches(): Promise<void> {
+    if (true) {
+        switch ("if") {
+            case "if": {
+                await Promise.resolve<void>();
+                console.log("nested if");
+                break;
+            }
+        }
+    }
+    let whileIndex: i32 = 0;
+    while (whileIndex < 2) {
+        switch (whileIndex) {
+            case 0: {
+                await Promise.resolve<void>();
+                break;
+            }
+            default: {
+                await Promise.resolve<void>();
+            }
+        }
+        whileIndex = whileIndex + 1;
+    }
+    console.log("while done");
+    let doIndex: i32 = 0;
+    do {
+        switch (doIndex) {
+            default: {
+                await Promise.resolve<void>();
+                break;
+            }
+        }
+        doIndex = doIndex + 1;
+    } while (doIndex < 2);
+    console.log("do done");
+    for (let forIndex: i32 = 0; forIndex < 2; forIndex = forIndex + 1) {
+        switch (forIndex) {
+            default: {
+                await Promise.resolve<void>();
+                break;
+            }
+        }
+    }
+    const values: i32[] = [3, 4];
+    let forOfTotal: i32 = 0;
+    for (const value of values) {
+        switch (value) {
+            default: {
+                await Promise.resolve<void>();
+                forOfTotal = forOfTotal + value;
+                break;
+            }
+        }
+    }
+    console.log(forOfTotal);
+    console.log("nested loops");
+    try {
+        switch ("try") {
+            case await Promise.reject<string>({ message: "nested switch rejected" }): {
+                break;
+            }
+            default: {
+                break;
+            }
+        }
+    } catch (error: Error) {
+        console.log(error.message);
+    } finally {
+        console.log("nested finally");
+    }
+}
+
 async function main(): Promise<void> {
     await choose("stop");
     await choose("await");
@@ -158,6 +255,10 @@ async function main(): Promise<void> {
     await choose("missing");
     await subjectOnly();
     await ownSelectedPayload();
+    await selectAwaitedCase("sync");
+    await selectAwaitedCase("second");
+    await selectAwaitedCase("missing");
+    await nestedSwitches();
     try {
         await rejectSelectedCase();
     } catch (error: Error) {
@@ -187,7 +288,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nswitch rejected\nsubject rejected\n"
+        "subject\n7\nsubject\n123\nsubject\n3\nsubject\n4123\n22\nowned switch payload\nsync selected\nfirst\nsecond\nsecond selected\nfirst\nsecond\ncase default\nnested if\nwhile done\ndo done\n7\nnested loops\nnested switch rejected\nnested finally\nswitch rejected\nsubject rejected\n"
     );
     assert!(output.stderr.is_empty());
 }

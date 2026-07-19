@@ -5636,15 +5636,17 @@ fn switch_coerces_case_literals_to_the_subject_width() {
 fn lowers_multiple_direct_awaits_inside_switch_to_resumable_cases() {
     let source = r#"
         async function main(): Promise<void> {
-            switch (await Promise.resolve<string>("selected")) {
-                case "selected": {
-                    await Promise.resolve<void>();
-                    await Promise.resolve<void>();
-                    break;
-                }
-                default: {
-                    await Promise.resolve<void>();
-                    break;
+            if (true) {
+                switch (await Promise.resolve<string>("selected")) {
+                    case await Promise.resolve<string>("selected"): {
+                        await Promise.resolve<void>();
+                        await Promise.resolve<void>();
+                        break;
+                    }
+                    default: {
+                        await Promise.resolve<void>();
+                        break;
+                    }
                 }
             }
             console.log("done");
@@ -5657,8 +5659,9 @@ fn lowers_multiple_direct_awaits_inside_switch_to_resumable_cases() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.switch.case.0"));
     assert!(ir.contains("async.switch.end"));
-    assert!(ir.contains("async.switch.subject.drop.case.0"));
-    assert!(ir.contains("async.switch.subject.drop.unmatched"));
+    assert!(ir.contains("async.frame.local.__tyrus_async_switch_subject_"));
+    assert!(ir.contains("async.switch.awaited.selected"));
+    assert!(ir.contains("async.switch.context.if.join"));
     assert!(ir.contains("async.await.ready"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
