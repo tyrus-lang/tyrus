@@ -537,6 +537,22 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            // A `Map` and a `Set` each own a native hash table behind a handle,
+            // so the runtime releases them rather than `free` on the handle.
+            Type::Map(_, _) => {
+                let free = self.declare_libc_fn("tyrus_map_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "map.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Set(_) => {
+                let free = self.declare_libc_fn("tyrus_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "set.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);

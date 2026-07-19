@@ -1773,7 +1773,11 @@ impl<'ctx> Codegen<'ctx> {
                     .clone()
                     .or_else(|| self.new_set_element_type(initial.as_deref()))
                     .ok_or_else(|| "error: cannot infer Set element type".to_string())?;
-                self.emit_new_set(&element, initial.as_deref())
+                let set = self.emit_new_set(&element, initial.as_deref())?;
+                // The set owns a native hash table, released when the binding
+                // holding it goes out of scope.
+                self.record_owned_native_result(set, Type::Set(Box::new(element)));
+                Ok(set)
             }
             Expr {
                 kind:
@@ -1787,7 +1791,12 @@ impl<'ctx> Codegen<'ctx> {
                 let (Some(key), Some(value)) = (key, value) else {
                     return Err("error: `new Map` requires key and value types".to_string());
                 };
-                self.emit_new_map(key, value, initial.as_deref())
+                let map = self.emit_new_map(key, value, initial.as_deref())?;
+                self.record_owned_native_result(
+                    map,
+                    Type::Map(Box::new(key.clone()), Box::new(value.clone())),
+                );
+                Ok(map)
             }
 
             Expr {
