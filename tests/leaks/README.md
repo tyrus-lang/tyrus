@@ -48,7 +48,7 @@ harmless; the operating system reclaims it.
 | `value-escaping-by-return` | 96 | Ownership does not travel with a `return`. Releasing in the callee would be wrong — the value escapes — so the caller's scope has to take it over. **Phase 4.** |
 | `array-of-static-strings` | 16 | The buffer of `["a", "b"]` is an allocation and its elements are not. `ReleasePlan::Buffer` expresses the release exactly, and claiming it *still* aborted every example in `../hello-tyrus` with a double free — the buffer escapes into a callee that frees it. Blocked on escape analysis. **Phase 4.** |
 | `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
-| `optional-chain` | 8 | A `?.` call allocates twice — the value and the box holding the optional — inside a conditional branch. Ownership is deliberately not recorded there: the scope's release runs after the branches rejoin, and recording it produced LLVM IR where the value did not dominate its release. Register on the merged value instead. **Phase 3.** |
+| `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
 | `throw-across-scope` | 2 | A `throw` jumps out of the scope, so what was allocated before it is never released — without releasing the thrown value itself. **Phase 4.** |
 
 ### Not yet represented

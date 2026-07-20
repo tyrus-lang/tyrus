@@ -500,6 +500,22 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(merge);
         let phi = self.builder.build_phi(pointer, "optional.result").unwrap();
         phi.add_incoming(&[(&null_result, absent_block), (&storage, present_block)]);
+
+        // The box is claimed here, on the merged value, and not where it was
+        // malloc'd: a release recorded inside `present` does not dominate the
+        // scope cleanup that runs after the branches rejoin, which is what made
+        // recording it emit invalid IR before.
+        //
+        // `Value` rather than a deeper plan for two reasons. Freeing a null
+        // pointer is a no-op in C, so the absent branch needs no guard. And the
+        // value *inside* the box escapes through `??`, which hands back the
+        // pointee — releasing it here would leave a binding holding freed
+        // memory. That inner allocation stays open, tracked as `optional-chain`.
+        self.record_owned_native_result_with(
+            phi.as_basic_value(),
+            Type::Optional(result_type.clone()),
+            crate::ReleasePlan::Value,
+        );
         Ok(phi.as_basic_value())
     }
 

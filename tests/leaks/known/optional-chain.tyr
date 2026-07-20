@@ -1,13 +1,42 @@
-// Phase 3. A `?.` call allocates twice — the value and the box holding the
-// optional — inside a conditional branch. Ownership is deliberately not
-// recorded there: the scope's release runs after the branches rejoin, and
-// recording it produced LLVM IR where the value did not dominate its release.
-// Measured at 8 bytes per iteration.
+// A `?.` call allocates twice in its present branch: the value, and the box
+// holding the optional. Both used to leak — 8 bytes per iteration.
+//
+// The box is now claimed on the *merged* value rather than where it is
+// malloc'd. Recording it inside the branch was the original blocker: the
+// scope's release runs after the branches rejoin, so a release recorded in the
+// branch does not dominate it, and the emitted IR was invalid. The plan is
+// `Value`, which needs no null guard because freeing a null pointer is a no-op.
+//
+// Still open: the value *inside* the box, around 4 bytes per iteration. It
+// escapes through `??`, which hands back the pointee — releasing it here would
+// leave a binding holding freed memory. Same blocker as the other open cases,
+// escape analysis, so it waits for Phase 4.
+//
+// The shapes below exist because the box claim is only safe if it holds for
+// every one of them: a temporary, a bound result, a bound optional, and an
+// absent receiver taking the other branch. Expected output is 1100.
+const absentLabel = (): string? => {
+    return;
+};
+
 const main = (): void => {
     const label: string? = "abc";
+    const missing: string? = absentLabel();
     let total: usize = 0;
-    for (let i: i32 = 0; i < 200; i += 1) {
+    for (let i: i32 = 0; i < 100; i += 1) {
         total += (label?.toUpperCase() ?? "x").length;
+
+        const bound: string = label?.toUpperCase() ?? "x";
+        total += bound.length;
+
+        const optional: string? = label?.toUpperCase();
+        total += optional?.length ?? 0;
+
+        total += (missing?.toUpperCase() ?? "yz").length;
+
+        const absent: string? = missing?.toUpperCase();
+        total += absent?.length ?? 0;
     }
     console.log(total);
+    console.log("assert:", 1100);
 };
