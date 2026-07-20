@@ -13,6 +13,42 @@ description: Expresiones match, arms con guard, wildcard, narrowing de unions y 
 
 Los patrones soportados incluyen matches de literal, wildcard `_`, bindings de captura, arms con guard y destructuring de objeto con match de campo literal. Los patrones de array se parsean, pero actualmente se rechazan hasta que array-pattern codegen sea implementado.
 
+## Match de Literal
+
+Compara directamente contra valores constantes como strings, números o booleanos.
+
+<!-- @include: ../../.fragments/language/pattern-matching/literal-match.md -->
+
+## Patrones de Binding
+
+Captura valores coincidentes en variables para usar en el cuerpo del arm.
+
+<!-- @include: ../../.fragments/language/pattern-matching/binding-pattern.md -->
+
+## Patrón Wildcard
+
+Usa `_` para coincidir con cualquier valor que no fue coincidido por arms anteriores.
+
+<!-- @include: ../../.fragments/language/pattern-matching/wildcard-pattern.md -->
+
+## Arms con Guard
+
+Agrega condiciones `if` en arms para coincidencia más específica.
+
+<!-- @include: ../../.fragments/language/pattern-matching/guard-pattern.md -->
+
+## Destructuring de Objeto
+
+Desestructura objetos y coincide con valores específicos de campos.
+
+<!-- @include: ../../.fragments/language/pattern-matching/object-destructure.md -->
+
+## Patrones Combinados
+
+Combina narrowing de tipo, guards y match de literal para lógica compleja.
+
+<!-- @include: ../../.fragments/language/pattern-matching/combined-patterns.md -->
+
 ## Exhaustividad
 
 Para subjects cerrados como enum, boolean, literal union y tagged union, `match` debe cubrir toda variante o incluir `_`. Arms inalcanzables se reportan como warnings.

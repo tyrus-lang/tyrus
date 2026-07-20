@@ -31,3 +31,5 @@ graphify-out/
 # LLVM coverage profiles
 *.profraw
 *.profdata
+
+.future-github

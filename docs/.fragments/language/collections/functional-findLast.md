@@ -1,5 +1,5 @@
 ```tyrus
-const numbers: i32[] = [1, 3, 5, 3, 7];
-const last: i32? = numbers.findLast(n => n === 3);
-// 5... no — 3
+const users: string[] = ["Ada", "Grace", "Linus", "Gordon", "Margaret"];
+const last: string? = users.findLast(name => name.startsWith("G"));
+// "Gordon"
 ```

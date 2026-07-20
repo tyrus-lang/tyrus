@@ -13,6 +13,42 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 Supported patterns include literal matches, wildcard `_`, capture bindings, guarded arms and object destructuring with literal field matching. Array patterns are parsed but currently rejected until array-pattern codegen is implemented.
 
+## Literal Matching
+
+Match directly against constant values like strings, numbers, or booleans.
+
+<!-- @include: ../.fragments/language/pattern-matching/literal-match.md -->
+
+## Binding Patterns
+
+Capture matched values into variables for use in the arm body.
+
+<!-- @include: ../.fragments/language/pattern-matching/binding-pattern.md -->
+
+## Wildcard Pattern
+
+Use `_` to match any value that wasn't matched by previous arms.
+
+<!-- @include: ../.fragments/language/pattern-matching/wildcard-pattern.md -->
+
+## Guarded Arms
+
+Add `if` conditions to arms for more specific matching.
+
+<!-- @include: ../.fragments/language/pattern-matching/guard-pattern.md -->
+
+## Object Destructuring
+
+Destructure objects and match against specific field values.
+
+<!-- @include: ../.fragments/language/pattern-matching/object-destructure.md -->
+
+## Combined Patterns
+
+Combine type narrowing, guards, and literal matching for complex logic.
+
+<!-- @include: ../.fragments/language/pattern-matching/combined-patterns.md -->
+
 ## Exhaustiveness
 
 For closed subjects such as enum, boolean, literal union and tagged union values, `match` should cover every variant or include `_`. Unreachable arms are reported as warnings.
