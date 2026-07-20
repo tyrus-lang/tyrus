@@ -1,0 +1,39 @@
+// Phase 2/3. Leaks 12 bytes per iteration, and the cause is not isolated yet.
+//
+// What makes this case worth keeping: every operation below is clean on its
+// own. Chained string methods bound to a name, an object built from those
+// bindings, `split`, array methods, and `Set`/`Map` with string keys were each
+// measured at zero. Only the combination leaks, which is why the per-category
+// corpus did not catch it — it came from the `memory` example in
+// `../hello-tyrus`, added precisely to repeat allocating work.
+//
+// Bisect from here: remove one operation at a time until the 12 bytes go away.
+interface Account {
+    owner: string;
+    label: string;
+}
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const owner: string = "ada lovelace".toUpperCase();
+        const label: string = owner.slice(0, 3).trim().padEnd(5, ".");
+        total += label.length;
+
+        const doubled: i32[] = [1, 2, 3].map((value: i32): i32 => value * 2);
+        total += doubled.filter((value: i32): boolean => value > 2).length;
+
+        const parts: string[] = "alpha,beta,gamma".split(",");
+        total += parts.length;
+
+        const account: Account = { owner: owner, label: label };
+        total += account.owner.length;
+
+        const seen = new Set<string>();
+        seen.add(label);
+        const counts = new Map<string, i32>();
+        counts.set(label, 1);
+        total += seen.size + counts.size;
+    }
+    console.log(total);
+};

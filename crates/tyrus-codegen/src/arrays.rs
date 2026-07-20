@@ -69,6 +69,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let struct_type = self.llvm_type(ty).into_struct_type();
         let mut result = struct_type.get_undef();
+        let mut string_fields = 0usize;
+        let mut owned_string_fields = 0usize;
         for (index, field) in fields.iter().enumerate() {
             let storage_type = field_storage_type(field);
             let value = if let Some((_, expression)) = values
@@ -91,12 +93,30 @@ impl<'ctx> Codegen<'ctx> {
             }
             // The field now owns the value, so the enclosing scope must not
             // release it as a loose result as well.
-            self.consume_pending_owned_native_result(value);
+            //
+            // Whether every string field came from an allocation decides if the
+            // object can be claimed below: a field holding a static string
+            // (`{ name: "fixed" }`) must never be released, and the object's
+            // cleanup frees its string fields as a group.
+            if matches!(
+                transparent_codegen_type(&self.resolve_type(&storage_type)),
+                Type::Str
+            ) {
+                string_fields += 1;
+                if self.forget_owned_native_result(value) {
+                    owned_string_fields += 1;
+                }
+            } else {
+                self.consume_pending_owned_native_result(value);
+            }
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, &field.name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
+        }
+        if string_fields > 0 && owned_string_fields == string_fields {
+            self.record_owned_native_result(result.into(), ty.clone());
         }
         Ok(result.into())
     }
@@ -242,6 +262,26 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_pointer_value();
 
+        // Ownership of each element moves into the array, so no element stays
+        // a loose result the scope would release on its own.
+        //
+        // The array as a whole is only claimed when *every* element was an
+        // owned allocation. A literal may mix allocated and static strings
+        // (`[name.toUpperCase(), "fixed"]`), and releasing the array deeply
+        // would then free static data. Refusing the mixed case leaks it, which
+        // is the safe side of that trade.
+        let mut owned_elements = 0usize;
+        let mut value_elements = 0usize;
+        for segment in &segments {
+            if let Segment::Value(value) = segment {
+                value_elements += 1;
+                if self.forget_owned_native_result(*value) {
+                    owned_elements += 1;
+                }
+            }
+        }
+        let claims_elements = value_elements > 0 && owned_elements == value_elements;
+
         // Fill the buffer, advancing a running element offset: a plain value
         // writes one slot; a spread `memcpy`s its whole source.
         let mut offset = usize_type.const_zero();
@@ -295,6 +335,9 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(array, length, 2, "array_capacity_field")
             .unwrap()
             .into_struct_value();
+        if claims_elements {
+            self.record_owned_native_result(array.into(), Type::Array(Box::new(element.clone())));
+        }
         Ok(array.into())
     }
 

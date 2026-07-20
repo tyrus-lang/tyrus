@@ -597,7 +597,7 @@ impl<'ctx> Codegen<'ctx> {
         self.pending_owned_native_results.push((value, ty));
     }
 
-    fn forget_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) -> bool {
+    pub(super) fn forget_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) -> bool {
         if let Some(index) = self
             .pending_owned_native_results
             .iter()

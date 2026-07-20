@@ -613,6 +613,11 @@ impl<'ctx> Codegen<'ctx> {
             if string_method_allocates(method) {
                 self.record_owned_native_result(result, Type::Str);
             }
+            // `split` is the one string method that hands back an array: the
+            // buffer and every element string belong to the caller.
+            if method == "split" {
+                self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
+            }
             return Ok(result);
         }
 
@@ -2223,7 +2228,7 @@ fn string_method_allocates(method: &str) -> bool {
 /// buffer the receiver already owns, and freeing that would be a double free.
 /// Methods returning a scalar (`length`, `indexOf`, `includes`) allocate
 /// nothing.
-fn array_method_allocates(method: &str) -> bool {
+pub(super) fn array_method_allocates(method: &str) -> bool {
     matches!(
         method,
         "map"

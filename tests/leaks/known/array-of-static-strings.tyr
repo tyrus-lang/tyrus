@@ -1,0 +1,15 @@
+// Phase 2. An array literal whose elements are all static strings leaks its
+// data buffer — 16 bytes per iteration. The elements are not allocations and
+// must not be released, but the buffer holding them is one.
+//
+// Claiming the array is not enough on its own: the release has to distinguish
+// freeing the buffer from freeing the elements, and today it only knows how to
+// do both or neither. Found while closing `string-inside-array`.
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const names: string[] = ["a", "b"];
+        total += names.length;
+    }
+    console.log(total);
+};

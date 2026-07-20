@@ -2789,7 +2789,19 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) if is_functional_array_method(method) => {
-                self.emit_functional_array_method(object, method, args, Some(expected))
+                let result =
+                    self.emit_functional_array_method(object, method, args, Some(expected))?;
+                // A call with an expected type comes through here instead of
+                // `emit_method_call`, so the ownership recorded there never ran
+                // for it: `const doubled: i32[] = xs.map(...)` leaked its buffer
+                // while the same call used as a temporary did not.
+                if crate::methods::array_method_allocates(method) {
+                    let ty = self.resolve_type(expected);
+                    if matches!(transparent_codegen_type(&ty), Type::Array(_)) {
+                        self.record_owned_native_result(result, ty);
+                    }
+                }
+                Ok(result)
             }
             (
                 Expr {
