@@ -4117,7 +4117,7 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
         let outer_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
@@ -4401,7 +4401,7 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
         let outer_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
         self.vars = outer_vars;

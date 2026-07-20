@@ -53,6 +53,15 @@ measure() {
     # the summary entirely, so a missing line means zero rather than unknown.
     local report
     report="$(cd "${root}" && valgrind --leak-check=summary --error-exitcode=0 ./target/leak-case 2>&1 >/dev/null)"
+    # Corruption outranks any byte count. Freeing twice is worse than leaking,
+    # so a case that frees something it does not own fails here whatever its
+    # leak figure — including a case in `known/`, which is allowed to leak but
+    # never allowed to corrupt.
+    if printf '%s\n' "${report}" |
+        grep -qE 'Invalid free|Invalid read|Invalid write|mismatched'; then
+        echo "corrupt"
+        return
+    fi
     local lost
     lost="$(printf '%s\n' "${report}" |
         grep 'definitely lost:' |
@@ -72,6 +81,9 @@ if [[ ${scope} == "all" || ${scope} == "clean" ]]; then
         if [[ ${lost} == "build-failed" ]]; then
             echo "    BUILD FAILED  ${name}"
             failures+=("${name} (build failed)")
+        elif [[ ${lost} == "corrupt" ]]; then
+            echo "    CORRUPTED     ${name}: invalid free or invalid access"
+            failures+=("${name} corrupted memory")
         elif [[ ${lost} == "0" ]]; then
             echo "    ok            ${name}"
         else
@@ -90,6 +102,9 @@ if [[ ${scope} == "all" ]]; then
         if [[ ${lost} == "build-failed" ]]; then
             echo "    BUILD FAILED  ${name}"
             failures+=("${name} (build failed)")
+        elif [[ ${lost} == "corrupt" ]]; then
+            echo "    CORRUPTED     ${name}: invalid free or invalid access"
+            failures+=("${name} corrupted memory")
         elif [[ ${lost} == "0" ]]; then
             echo "    FIXED         ${name}"
             failures+=("${name} no longer leaks — move it to tests/leaks/clean/")

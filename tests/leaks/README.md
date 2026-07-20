@@ -38,16 +38,17 @@ harmless; the operating system reclaims it.
 | `string-inside-object` | 2 B/iter | Same rule through interface fields. |
 | `combined-operations` | 12 B/iter | An array literal used as a method receiver (`[1, 2, 3].map(...)`) leaked its buffer: only a literal bound to a name was claimed, and every isolated array case happened to bind first. |
 | `early-return-and-copy-values` | — | Guards the shape rather than a past bug: an early return must release what the scope owns without releasing what it hands back, and `Copy` values must never be released. |
+| `array-inside-object` | 12 B/iter | An object's array field was consumed as owned and then released by nobody, because the release only ever looked at *string* fields. Closed by `ReleasePlan::Fields`. |
+| `object-with-mixed-strings` | 2 B/iter | An object mixing an allocated and a static string could not be claimed while the release freed its strings as a group. Closed by `ReleasePlan::Fields`, which names the fields to free. |
 
 ### Open
 
 | Case | B/iter | What is missing |
 |---|---|---|
 | `value-escaping-by-return` | 96 | Ownership does not travel with a `return`. Releasing in the callee would be wrong — the value escapes — so the caller's scope has to take it over. **Phase 4.** |
-| `array-of-static-strings` | 16 | A literal `["a", "b"]` leaks its *buffer*. The elements are not allocations and must not be released, but the buffer holding them is one. The release only knows how to free buffer and elements together, or neither. **Phase 2 follow-up.** |
-| `array-inside-object` | 12 | An object is claimed by looking at its *string* fields, so one whose only allocable content is an array is never claimed. Same root as the row below: ownership has to be per field. **Phase 2 follow-up.** |
+| `array-of-static-strings` | 16 | The buffer of `["a", "b"]` is an allocation and its elements are not. `ReleasePlan::Buffer` expresses the release exactly, and claiming it *still* aborted every example in `../hello-tyrus` with a double free — the buffer escapes into a callee that frees it. Blocked on escape analysis. **Phase 4.** |
+| `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
 | `optional-chain` | 8 | A `?.` call allocates twice — the value and the box holding the optional — inside a conditional branch. Ownership is deliberately not recorded there: the scope's release runs after the branches rejoin, and recording it produced LLVM IR where the value did not dominate its release. Register on the merged value instead. **Phase 3.** |
-| `object-with-mixed-strings` | 2 | An object whose string fields are part allocated and part static is not claimed at all. The release frees an object's string fields as a group, so claiming it would free the static one. Needs per-field ownership. **Phase 2 follow-up.** |
 | `throw-across-scope` | 2 | A `throw` jumps out of the scope, so what was allocated before it is never released — without releasing the thrown value itself. **Phase 4.** |
 
 ### Not yet represented
@@ -64,15 +65,31 @@ before it can be claimed either way:
 
 ## The rule ownership follows today
 
-An aggregate is claimed only when **every** allocable thing inside it came from
-an allocation. A literal mixing allocated and static strings is not claimed,
-because the release treats an aggregate's strings as a group and freeing a
-static one is corruption, not a leak. Leaking the mixed case is the safe side of
-that trade, and it is tracked above rather than hidden.
+Ownership carries a **`ReleasePlan`**, recorded where ownership is *taken* —
+the only point at which an allocation is still distinguishable from a static
+value. `Deep` releases everything the type says is allocable, `Buffer` releases
+an array's buffer and leaves its elements alone, and `Fields` names the fields
+of an aggregate to release, each under its own plan.
 
-Freeing twice is worse than leaking. Every change here is measured with valgrind
-for `Invalid free` as well as for bytes lost, and a category is promoted to
-`clean/` only when both are zero.
+The plan travels with the *binding*, not the type, because scope cleanup looks a
+value up by name and reads its declared type — and a type cannot say whether the
+parts were allocated. That is the whole reason this exists: `["a", "b"]` and
+`[a.toUpperCase(), b.toUpperCase()]` have the same type and opposite releases.
+
+This replaced an all-or-nothing rule where an aggregate was claimed only when
+every allocable thing inside it came from an allocation. Anything mixed was left
+to leak, deliberately, because the release freed an aggregate's strings as a
+group and freeing a static one is corruption rather than a leak. Naming the
+fields is what made the mixed case expressible.
+
+What a plan still cannot say is whether a value **escapes**. A buffer handed to
+a callee belongs to the callee, and the scope that built it must not release it
+however precisely it can describe the release. That is what blocks
+`array-of-static-strings`, and it is the analysis Phase 4 is about.
+
+Freeing twice is worse than leaking. `scripts/leak-check` fails on an invalid
+free or invalid access before it looks at any byte count, in `known/` as well as
+`clean/`: a case there is allowed to leak and never allowed to corrupt.
 
 ## Measurement traps
 
@@ -89,7 +106,13 @@ Three ways a leak figure turned out to be an artefact. All three cost real time:
    are possible" and omits the summary section entirely. A parser looking for
    the `definitely lost` line has to read its absence as zero.
 
-A fourth, about method rather than tooling: the aggregate figure for
+4. **A corpus of isolated cases.** Every one of the fifteen cases here reported
+   zero errors for a change that aborted `../hello-tyrus` on startup with a
+   double free. Each case exercises its category alone, and none of them passed
+   an array literal to a callee. **A green corpus is not a green build**: run
+   `../hello-tyrus` before believing a change to ownership is safe.
+
+A fifth, about method rather than tooling: the aggregate figure for
 `../hello-tyrus` is a poor metric, because it runs each example once. A
 per-iteration leak barely shows there. `src/memory/examples.tyr` exists to
 repeat allocating work for exactly that reason, and it is what surfaced

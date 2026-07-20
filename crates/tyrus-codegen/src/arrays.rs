@@ -69,8 +69,10 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let struct_type = self.llvm_type(ty).into_struct_type();
         let mut result = struct_type.get_undef();
-        let mut string_fields = 0usize;
-        let mut owned_string_fields = 0usize;
+        // Which fields the object will have to release, and how. Built as the
+        // fields are emitted, because that is the only point where an
+        // allocation is still distinguishable from a static value.
+        let mut field_plans: Vec<(usize, crate::ReleasePlan)> = Vec::new();
         for (index, field) in fields.iter().enumerate() {
             let storage_type = field_storage_type(field);
             let value = if let Some((_, expression)) = values
@@ -92,22 +94,25 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_validator_checks(value, &storage_type, &field.decorators, &field.name)?;
             }
             // The field now owns the value, so the enclosing scope must not
-            // release it as a loose result as well.
+            // release it as a loose result as well — but the object has to
+            // release it later, under the plan the value was recorded with.
             //
-            // Whether every string field came from an allocation decides if the
-            // object can be claimed below: a field holding a static string
-            // (`{ name: "fixed" }`) must never be released, and the object's
-            // cleanup frees its string fields as a group.
-            if matches!(
-                transparent_codegen_type(&self.resolve_type(&storage_type)),
-                Type::Str
-            ) {
-                string_fields += 1;
-                if self.forget_owned_native_result(value) {
-                    owned_string_fields += 1;
-                }
-            } else {
-                self.consume_pending_owned_native_result(value);
+            // Taking the plan rather than discarding it is what reaches a field
+            // the old group rule never looked at: an array held by an object
+            // was consumed here and released by nobody.
+            if let Some(plan) = self.take_owned_native_result(value) {
+                // A string field is freed directly. Releasing it as `Deep`
+                // instead routes it through the drop glue, which frees it a
+                // second time — the object's own release already covers it.
+                let plan = if matches!(
+                    transparent_codegen_type(&self.resolve_type(&storage_type)),
+                    Type::Str
+                ) {
+                    crate::ReleasePlan::Value
+                } else {
+                    plan
+                };
+                field_plans.push((index, plan));
             }
             result = self
                 .builder
@@ -115,8 +120,12 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
-        if string_fields > 0 && owned_string_fields == string_fields {
-            self.record_owned_native_result(result.into(), ty.clone());
+        if !field_plans.is_empty() {
+            self.record_owned_native_result_with(
+                result.into(),
+                ty.clone(),
+                crate::ReleasePlan::Fields(field_plans),
+            );
         }
         Ok(result.into())
     }
@@ -265,11 +274,15 @@ impl<'ctx> Codegen<'ctx> {
         // Ownership of each element moves into the array, so no element stays
         // a loose result the scope would release on its own.
         //
-        // The array as a whole is only claimed when *every* element was an
-        // owned allocation. A literal may mix allocated and static strings
-        // (`[name.toUpperCase(), "fixed"]`), and releasing the array deeply
-        // would then free static data. Refusing the mixed case leaks it, which
-        // is the safe side of that trade.
+        // How the array is released depends on what was allocated, which is
+        // known here and nowhere later — the declared type cannot tell a
+        // literal of allocated strings from one of static strings.
+        //
+        // Every element owned  → release buffer and elements (`Deep`).
+        // No element owned     → release the buffer alone (`Buffer`).
+        // Some elements owned  → still unclaimed, and still leaked. Releasing
+        //                        it needs a per-element plan; leaking is the
+        //                        safe side, and `tests/leaks/` tracks it.
         let mut owned_elements = 0usize;
         let mut value_elements = 0usize;
         for segment in &segments {
@@ -284,9 +297,19 @@ impl<'ctx> Codegen<'ctx> {
         // A `Copy` element is not an allocation, but the buffer holding the
         // elements is one. Only a literal bound to a name was being released,
         // so a literal used as a temporary — `[1, 2, 3].map(...)` — leaked its
-        // buffer. A literal of static strings is claimed by neither rule: the
-        // buffer is an allocation and the elements are not, and the release
-        // cannot yet free one without the other.
+        // buffer.
+        //
+        // A literal of *static strings* also allocates a buffer nobody frees,
+        // and claiming it is still not safe. Two attempts, both aborting every
+        // example with a double free: claiming any literal with no owned
+        // elements also claimed `Promise.all([...])`, whose buffer the runtime
+        // already frees; narrowing it to string elements still aborted, so
+        // static-string buffers reach a native callee that frees them too.
+        //
+        // A buffer that escapes into a callee cannot be claimed by the scope
+        // that built it, whatever its element type. Deciding this needs escape
+        // analysis — Phase 4 — and until then the leak is the safe side of the
+        // trade, tracked as `array-of-static-strings` in `tests/leaks/known/`.
         let claims_buffer = element.is_copy();
 
         // Fill the buffer, advancing a running element offset: a plain value
@@ -343,7 +366,16 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_struct_value();
         if claims_elements || claims_buffer {
-            self.record_owned_native_result(array.into(), Type::Array(Box::new(element.clone())));
+            let plan = if claims_elements {
+                crate::ReleasePlan::Deep
+            } else {
+                crate::ReleasePlan::Buffer
+            };
+            self.record_owned_native_result_with(
+                array.into(),
+                Type::Array(Box::new(element.clone())),
+                plan,
+            );
         }
         Ok(array.into())
     }

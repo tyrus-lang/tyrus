@@ -292,7 +292,7 @@ impl<'ctx> Codegen<'ctx> {
             non_zero_vars: vec![HashSet::new()],
             owned_closure_vars: vec![HashSet::new()],
             owned_closure_drop_fns: vec![HashMap::new()],
-            owned_native_vars: vec![HashSet::new()],
+            owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
             pending_owned_native_results: Vec::new(),
             pending_closure_drop_fn: None,
@@ -390,7 +390,7 @@ impl<'ctx> Codegen<'ctx> {
         self.non_zero_vars.push(HashSet::new());
         self.owned_closure_vars.push(HashSet::new());
         self.owned_closure_drop_fns.push(HashMap::new());
-        self.owned_native_vars.push(HashSet::new());
+        self.owned_native_vars.push(HashMap::new());
     }
     pub(super) fn pop_scope(&mut self) {
         if !self.current_block_terminated() {
@@ -475,6 +475,69 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }
         Ok(())
+    }
+
+    /// Releases a value under its plan. The single place ownership turns into
+    /// `free`, so a plan can never be silently ignored.
+    fn emit_owned_native_release(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        plan: &ReleasePlan,
+    ) {
+        match plan {
+            ReleasePlan::Deep => self.emit_owned_native_value_free(value, ty),
+            ReleasePlan::Buffer => self.emit_owned_native_buffer_free(value),
+            ReleasePlan::Value => {
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into_pointer_value().into()], "")
+                    .unwrap();
+            }
+            ReleasePlan::Fields(plans) => {
+                let resolved = self.resolve_type(ty);
+                let fields = match transparent_codegen_type(&resolved) {
+                    Type::Named(name) => self.interfaces.get(name).cloned(),
+                    Type::Object(fields) => Some(fields.clone()),
+                    _ => None,
+                };
+                let Some(fields) = fields else {
+                    return;
+                };
+                for (index, field_plan) in plans.clone() {
+                    let Some(field) = fields.get(index) else {
+                        continue;
+                    };
+                    let field_type = self.resolve_type(&field_storage_type(field));
+                    let field_value = self
+                        .builder
+                        .build_extract_value(
+                            value.into_struct_value(),
+                            index as u32,
+                            "native.cleanup.field",
+                        )
+                        .unwrap();
+                    self.emit_owned_native_release(field_value, &field_type, &field_plan);
+                }
+            }
+        }
+    }
+
+    /// Frees an array's data buffer and nothing else.
+    ///
+    /// The elements are left untouched, which is what makes this correct for a
+    /// literal of static strings and wrong for one of allocated strings — the
+    /// caller's [`ReleasePlan`] is what tells the two apart.
+    fn emit_owned_native_buffer_free(&mut self, value: BasicValueEnum<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let data = self
+            .builder
+            .build_extract_value(value.into_struct_value(), 0, "native.cleanup.buffer")
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[data.into()], "").unwrap();
     }
 
     fn emit_owned_native_value_free(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) {
@@ -564,13 +627,24 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_owned_native_cleanups_in_scope(&mut self, scope_index: usize, exclude: Option<&str>) {
         let names = self.owned_native_vars[scope_index]
             .iter()
-            .filter(|name| exclude != Some(name.as_str()))
-            .cloned()
+            .filter(|(name, _)| exclude != Some(name.as_str()))
+            .map(|(name, plan)| (name.clone(), plan.clone()))
             .collect::<Vec<_>>();
-        for name in names {
+        for (name, plan) in names {
             let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
                 continue;
             };
+            if plan != ReleasePlan::Deep {
+                // Deliberately not the drop glue: it walks the *type*, and
+                // every plan other than `Deep` exists precisely because the
+                // type over-describes what was allocated.
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&ty), slot, "native.cleanup")
+                    .unwrap();
+                self.emit_owned_native_release(value, &ty, &plan);
+                continue;
+            }
             if self.async_owned_value_supported(&ty) {
                 if let Some(function) = self
                     .builder
@@ -591,17 +665,44 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn record_owned_native_result(&mut self, value: BasicValueEnum<'ctx>, ty: Type) {
+        self.record_owned_native_result_with(value, ty, ReleasePlan::Deep);
+    }
+
+    pub(super) fn record_owned_native_result_with(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        plan: ReleasePlan,
+    ) {
         if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
             return;
         }
-        self.pending_owned_native_results.push((value, ty));
+        self.pending_owned_native_results.push((value, ty, plan));
+    }
+
+    /// Takes a pending result out, returning how it was to be released.
+    ///
+    /// [`Self::forget_owned_native_result`] answers *whether* a value was
+    /// owned, which is all an aggregate claiming itself wholesale needs. An
+    /// aggregate releasing its parts individually needs the plan itself, so it
+    /// can hand each part the release it was recorded with.
+    pub(super) fn take_owned_native_result(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Option<ReleasePlan> {
+        let index = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())?;
+        let (_, _, plan) = self.pending_owned_native_results.remove(index);
+        Some(plan)
     }
 
     pub(super) fn forget_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) -> bool {
         if let Some(index) = self
             .pending_owned_native_results
             .iter()
-            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref())
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
         {
             self.pending_owned_native_results.remove(index);
             true
@@ -614,27 +715,19 @@ impl<'ctx> Codegen<'ctx> {
         let Some(index) = self
             .pending_owned_native_results
             .iter()
-            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref())
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
         else {
             return;
         };
         if self.async_results.is_empty() {
-            self.pending_owned_native_results.remove(index);
+            // The plan travels with the binding: scope cleanup looks the value
+            // up by name and reads its declared type, which cannot say whether
+            // the parts were allocated.
+            let (_, _, plan) = self.pending_owned_native_results.remove(index);
             if let Some(scope) = self.owned_native_vars.last_mut() {
-                scope.insert(name.to_string());
+                scope.insert(name.to_string(), plan);
             }
         }
-    }
-
-    /// Ownership of `value` moves into an aggregate being built, so the value
-    /// stops being a loose result this scope would release.
-    ///
-    /// Without this, a freshly allocated string stored in an object field was
-    /// freed twice: once as the pending result and once as the object's field
-    /// during the object's own cleanup.
-    pub(super) fn consume_pending_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) {
-        self.pending_owned_native_results
-            .retain(|(pending, _)| pending.as_value_ref() != value.as_value_ref());
     }
 
     pub(super) fn has_nested_owned_native_results(
@@ -647,13 +740,17 @@ impl<'ctx> Codegen<'ctx> {
             && self
                 .pending_owned_native_results
                 .iter()
-                .any(|(pending, _)| pending.as_value_ref() != value.as_value_ref())
+                .any(|(pending, _, _)| pending.as_value_ref() != value.as_value_ref())
     }
 
     pub(super) fn mark_owned_synchronous_value(&mut self, name: &str) {
+        self.mark_owned_synchronous_value_with(name, ReleasePlan::Deep);
+    }
+
+    pub(super) fn mark_owned_synchronous_value_with(&mut self, name: &str, plan: ReleasePlan) {
         if self.async_results.is_empty() {
             if let Some(scope) = self.owned_native_vars.last_mut() {
-                scope.insert(name.to_string());
+                scope.insert(name.to_string(), plan);
             }
         }
     }
@@ -692,7 +789,7 @@ impl<'ctx> Codegen<'ctx> {
         let owns_new_value = self
             .pending_owned_native_results
             .iter()
-            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref());
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref());
         let Some(pending_index) = owns_new_value else {
             return;
         };
@@ -702,21 +799,23 @@ impl<'ctx> Codegen<'ctx> {
         let Some(scope_index) = scope_index else {
             return;
         };
-        if self.owned_native_vars[scope_index].contains(name) {
+        // The binding is about to point somewhere else, so what it owned now
+        // has to go — under the plan it was taken with, not the new one.
+        if let Some(previous_plan) = self.owned_native_vars[scope_index].get(name).cloned() {
             let previous = self
                 .builder
                 .build_load(self.llvm_type(ty), slot, "native.replace.previous")
                 .unwrap();
-            self.emit_owned_native_value_free(previous, ty);
+            self.emit_owned_native_release(previous, ty, &previous_plan);
         }
-        self.pending_owned_native_results.remove(pending_index);
-        self.owned_native_vars[scope_index].insert(name.to_string());
+        let (_, _, plan) = self.pending_owned_native_results.remove(pending_index);
+        self.owned_native_vars[scope_index].insert(name.to_string(), plan);
     }
 
     pub(super) fn discard_owned_native_result(&mut self) {
         let pending = std::mem::take(&mut self.pending_owned_native_results);
-        for (value, ty) in pending {
-            self.emit_owned_native_value_free(value, &ty);
+        for (value, ty, plan) in pending {
+            self.emit_owned_native_release(value, &ty, &plan);
         }
     }
 
@@ -724,7 +823,7 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(index) = self
             .pending_owned_native_results
             .iter()
-            .position(|(pending, _)| pending.as_value_ref() == value.as_value_ref())
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
         {
             self.pending_owned_native_results.remove(index);
         }
@@ -2125,7 +2224,7 @@ impl<'ctx> Codegen<'ctx> {
         let previous_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
         let previous_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let previous_non_zero_vars =
             std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
@@ -11161,7 +11260,7 @@ impl<'ctx> Codegen<'ctx> {
             if let Some(index) = self
                 .pending_owned_native_results
                 .iter()
-                .rposition(|(_, pending_type)| self.resolve_type(pending_type) == ty)
+                .rposition(|(_, pending_type, _)| self.resolve_type(pending_type) == ty)
             {
                 self.pending_owned_native_results.remove(index);
             }

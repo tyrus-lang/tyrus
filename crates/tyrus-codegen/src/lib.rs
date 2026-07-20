@@ -47,6 +47,42 @@ use helpers::{
     numeric_constant_type, substitute_type, transparent_codegen_type,
 };
 
+/// How to release something the current scope owns.
+///
+/// Ownership used to be a plain "this scope owns it" flag, and the release
+/// worked the rest out from the value's *type*. That is enough while every
+/// allocable thing inside a value is an allocation, and wrong as soon as one is
+/// not: `["a", "b"]` allocates its buffer but not its elements, so a release
+/// driven by the type alone either frees static strings — corruption — or frees
+/// nothing and leaks the buffer.
+///
+/// Recording the plan at the point ownership is *taken*, where what was
+/// allocated is still known, is what lets the two be told apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ReleasePlan {
+    /// Release everything the type says is allocable. What ownership has always
+    /// meant, and still correct whenever every part came from an allocation.
+    Deep,
+    /// Release an array's buffer and leave its elements alone, for a literal
+    /// whose elements are static.
+    Buffer,
+    /// Free this pointer, and nothing reachable through it.
+    ///
+    /// Distinct from `Deep` on a string, which routes through the drop glue.
+    /// A field released by its aggregate has already been accounted for, and
+    /// sending it through the glue frees it a second time.
+    Value,
+    /// Release only the listed fields, each under its own plan.
+    ///
+    /// What lets an aggregate be claimed when its parts disagree. The release
+    /// used to free an object's string fields as a group, so an object mixing
+    /// an allocated and a static string could not be claimed at all without
+    /// freeing the static one — it was left to leak. Naming the fields makes
+    /// the mixed case expressible, and reaches fields the group rule never
+    /// looked at, such as an array held by an object.
+    Fields(Vec<(usize, ReleasePlan)>),
+}
+
 pub struct Codegen<'ctx> {
     context: &'ctx Context,
     module: Module<'ctx>,
@@ -62,10 +98,10 @@ pub struct Codegen<'ctx> {
     owned_closure_vars: Vec<HashSet<String>>,
     /// Typed environment destructors for closures with recursively-owned captures.
     owned_closure_drop_fns: Vec<HashMap<String, FunctionValue<'ctx>>>,
-    /// Synchronous locals that own C-allocated results returned by native crypto calls.
-    owned_native_vars: Vec<HashSet<String>>,
-    /// C-allocated native crypto temporaries awaiting transfer or end-of-expression cleanup.
-    pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type)>,
+    /// Synchronous locals that own a native allocation, and how to release each.
+    owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
+    /// Native temporaries awaiting transfer or end-of-expression cleanup.
+    pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     /// Declared functions.

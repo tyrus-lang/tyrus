@@ -819,7 +819,7 @@ impl<'ctx> Codegen<'ctx> {
         let previous_owned_closure_drops =
             std::mem::replace(&mut self.owned_closure_drop_fns, vec![HashMap::new()]);
         let previous_owned_native =
-            std::mem::replace(&mut self.owned_native_vars, vec![HashSet::new()]);
+            std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::new()]);
