@@ -50,7 +50,7 @@ harmless; the operating system reclaims it.
 | `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
 | `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
 | `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
-| `throw-across-scope` | 2 | A `throw` jumps out of the scope, so what was allocated before it is never released — without releasing the thrown value itself. **Phase 4.** |
+| `throw-across-scope` | 2.5 (was 5) | Partly closed. A `throw` released nothing at all, unlike `return`; it now releases what its scope owns. What remains is the thrown value, which travels to the handler, so whether the handler may release it depends on where it came from — `throw "oops"` hands over a static string. **Phase 4.** |
 
 ### Not yet represented
 
@@ -91,6 +91,14 @@ however precisely it can describe the release. That is what blocks
 Freeing twice is worse than leaking. `scripts/leak-check` fails on an invalid
 free or invalid access before it looks at any byte count, in `known/` as well as
 `clean/`: a case there is allowed to leak and never allowed to corrupt.
+
+Worse still is a program that stops working. Ownership changes sit on the paths
+that leave a scope, so they can break control flow rather than memory: releasing
+at a `throw` first reused the cleanup a `return` performs, which also unwinds the
+catch contexts, and every `catch` within reach of a `throw` silently stopped
+catching while every byte count stayed green. Cases therefore print their results
+as `value` / `assert: expected` pairs, and a mismatch fails the run before
+valgrind is consulted at all.
 
 ## Measurement traps
 

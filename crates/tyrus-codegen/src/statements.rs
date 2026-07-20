@@ -2581,6 +2581,20 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         self.emit_pending_validation_cleanups_for_throw(expr);
+        // A `throw` leaves the scope for good, so whatever it owns has to go
+        // first — the same duty a `return` has, and one this path did not
+        // perform at all. The thrown value is excluded: it travels to the
+        // `catch`, and releasing it here would hand the handler freed memory.
+        //
+        // Excluding it also means it is not released by anyone. Whether the
+        // handler may claim it depends on where it came from — `throw "oops"`
+        // hands over a static string — which is the provenance question the
+        // remaining open cases share.
+        let thrown_local = match expr.kind() {
+            ExprKind::Ident(name) => Some(name.as_str()),
+            _ => None,
+        };
+        self.emit_owned_value_cleanups(thrown_local)?;
         let async_throw = self.async_throw_rejection(expr, value, thrown)?;
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw)
     }

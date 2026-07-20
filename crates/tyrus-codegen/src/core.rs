@@ -462,7 +462,14 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    pub(super) fn emit_owned_closure_cleanups(
+    /// Releases everything the live scopes own, `exclude` aside.
+    ///
+    /// Separate from [`Self::emit_owned_closure_cleanups`] because that one also
+    /// unwinds the catch contexts, which is right when leaving the function and
+    /// wrong when throwing: a `throw` needs the handler it is about to reach to
+    /// still be installed. Calling the wrong one made every `catch` in reach of
+    /// a `throw` stop catching.
+    pub(super) fn emit_owned_value_cleanups(
         &mut self,
         exclude: Option<&str>,
     ) -> Result<(), String> {
@@ -472,6 +479,14 @@ impl<'ctx> Codegen<'ctx> {
         for scope_index in (0..self.owned_native_vars.len()).rev() {
             self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
         }
+        Ok(())
+    }
+
+    pub(super) fn emit_owned_closure_cleanups(
+        &mut self,
+        exclude: Option<&str>,
+    ) -> Result<(), String> {
+        self.emit_owned_value_cleanups(exclude)?;
         for (catch_top, previous) in self.catch_context_restores.iter().rev() {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }

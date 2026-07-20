@@ -1,6 +1,22 @@
-// Phase 4. A `throw` jumps out of the scope, so what was allocated before it
-// is never released.
+// A `throw` leaves the scope for good, and this path used to release nothing at
+// all — unlike `return`, which has always released what its scope owned.
+//
+// It now does, so `bystander` below is freed. What remains is the thrown value
+// itself, 2 bytes per iteration: it travels to the handler, so the thrower must
+// not release it, and whether the *handler* may release it depends on where it
+// came from. `throw "oops"` hands over a static string. That is the provenance
+// question the remaining open cases share.
+//
+// Two shapes are here because getting this wrong is not a leak. The first
+// attempt reused the cleanup that `return` performs, which also unwinds the
+// catch contexts — right when leaving a function, wrong when throwing, because
+// the handler about to run is one of the contexts it removes. Every `catch`
+// within reach of a `throw` silently stopped catching, and `throw-inside-try`
+// is the shape that exposed it.
+//
+// Expected output is 600.
 const risky = (): string throws string => {
+    const bystander: string = "bb".toUpperCase();
     const held: string = "a".toUpperCase();
     throw held;
 };
@@ -13,6 +29,14 @@ const main = (): void => {
         } catch (error: string) {
             total += error.length;
         }
+
+        try {
+            const inner: string = "cc".toUpperCase();
+            throw inner;
+        } catch (error: string) {
+            total += error.length;
+        }
     }
     console.log(total);
+    console.log("assert:", 600);
 };

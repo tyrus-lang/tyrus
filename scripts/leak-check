@@ -49,8 +49,20 @@ measure() {
         echo "build-failed"
         return
     fi
-    # With nothing outstanding valgrind prints "no leaks are possible" and omits
-    # the summary entirely, so a missing line means zero rather than unknown.
+    # A case that stops behaving is not a case that leaks less. The `catch` in
+    # `throw-across-scope` once silently stopped catching, and every byte count
+    # here stayed green because nothing read the output. Cases print their
+    # results in `value` / `assert: expected` pairs; any mismatch fails.
+    local stdout
+    stdout="$(cd "${root}" && ./target/leak-case 2>/dev/null)"
+    if ! printf '%s\n' "${stdout}" | awk '
+        /^assert: / { if ($0 != "assert: " previous) { exit 1 } }
+        { previous = $0 }
+    '; then
+        echo "wrong-output"
+        return
+    fi
+
     local report
     report="$(cd "${root}" && valgrind --leak-check=summary --error-exitcode=0 ./target/leak-case 2>&1 >/dev/null)"
     # Corruption outranks any byte count. Freeing twice is worse than leaking,
@@ -62,6 +74,8 @@ measure() {
         echo "corrupt"
         return
     fi
+    # With nothing outstanding valgrind prints "no leaks are possible" and omits
+    # the summary entirely, so a missing line means zero rather than unknown.
     local lost
     lost="$(printf '%s\n' "${report}" |
         grep 'definitely lost:' |
@@ -84,6 +98,9 @@ if [[ ${scope} == "all" || ${scope} == "clean" ]]; then
         elif [[ ${lost} == "corrupt" ]]; then
             echo "    CORRUPTED     ${name}: invalid free or invalid access"
             failures+=("${name} corrupted memory")
+        elif [[ ${lost} == "wrong-output" ]]; then
+            echo "    WRONG OUTPUT  ${name}: an assert pair did not match"
+            failures+=("${name} produced wrong output")
         elif [[ ${lost} == "0" ]]; then
             echo "    ok            ${name}"
         else
@@ -105,6 +122,9 @@ if [[ ${scope} == "all" ]]; then
         elif [[ ${lost} == "corrupt" ]]; then
             echo "    CORRUPTED     ${name}: invalid free or invalid access"
             failures+=("${name} corrupted memory")
+        elif [[ ${lost} == "wrong-output" ]]; then
+            echo "    WRONG OUTPUT  ${name}: an assert pair did not match"
+            failures+=("${name} produced wrong output")
         elif [[ ${lost} == "0" ]]; then
             echo "    FIXED         ${name}"
             failures+=("${name} no longer leaks — move it to tests/leaks/clean/")
