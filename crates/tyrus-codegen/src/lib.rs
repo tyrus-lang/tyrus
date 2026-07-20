@@ -107,6 +107,9 @@ pub struct Codegen<'ctx> {
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    /// Functions that hand the caller a container it must release, rather than
+    /// a handle someone else still owns. See `returns_owned_container`.
+    fn_owned_returns: HashSet<String>,
     /// Types each function declares with `throws`. Only `assertThrows` needs
     /// it, to know which type its generated `catch` must bind.
     fn_throws: HashMap<String, Vec<Type>>,

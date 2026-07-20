@@ -2317,10 +2317,27 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into());
                 if is_user_defined && !async_callee {
+                    // A `Map` and a `Set` are claimed only from a callee that
+                    // provably allocated what it returns.
+                    //
+                    // A string return can be claimed unconditionally because it
+                    // is copied on the way out, so the caller always holds an
+                    // allocation of its own. A `Map` is a shared handle and is
+                    // not copied: claiming every one of them made
+                    // `(m) => m` free a map its caller still owned, 1400
+                    // invalid frees in a fifty-iteration loop.
+                    let owned_container = self.fn_owned_returns.contains(callee.as_str());
                     if let Some(ty) = self
                         .expr_type_hint(expr)
                         .map(|ty| self.resolve_type(&ty))
-                        .filter(|ty| self.async_owned_value_supported(ty))
+                        .filter(|ty| {
+                            self.async_owned_value_supported(ty)
+                                || (owned_container
+                                    && matches!(
+                                        transparent_codegen_type(ty),
+                                        Type::Map(_, _) | Type::Set(_)
+                                    ))
+                        })
                     {
                         self.record_owned_native_result(result, ty);
                     }

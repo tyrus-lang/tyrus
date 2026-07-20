@@ -298,6 +298,7 @@ impl<'ctx> Codegen<'ctx> {
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
+            fn_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
@@ -1798,6 +1799,16 @@ impl<'ctx> Codegen<'ctx> {
             if let Item::FnDecl { name, throws, .. } = item {
                 if !throws.is_empty() {
                     self.fn_throws.insert(name.clone(), throws.clone());
+                }
+            }
+        }
+        for item in &program.items {
+            if let Item::FnDecl {
+                name, params, body, ..
+            } = item
+            {
+                if returns_owned_container(params, body) {
+                    self.fn_owned_returns.insert(name.clone());
                 }
             }
         }
@@ -11895,6 +11906,87 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
         }
     }
     fields
+}
+
+/// Whether calling this function hands the caller a container it must release.
+///
+/// A `Map` and a `Set` are shared handles rather than copied values, so the
+/// caller may release one only when the callee allocated it. Answering yes for
+/// a function that returns a *borrowed* one — `(m) => m` — frees a container
+/// its caller still owns.
+///
+/// Conservative by construction: yes only when every `return` hands back a
+/// container this pass can watch being allocated, either directly or through a
+/// local `const` it never loses sight of. Anything else is no, and the value
+/// leaks instead of being freed twice. A leak is recoverable; a double free is
+/// not.
+fn returns_owned_container(params: &[Param], body: &[Stmt]) -> bool {
+    fn allocates(expr: &Expr) -> bool {
+        matches!(
+            expr.kind(),
+            ExprKind::NewMap { .. } | ExprKind::NewSet { .. }
+        )
+    }
+
+    // The statements this pass claims to understand, listed rather than
+    // excluded on purpose. A statement carrying a nested body — a branch, a
+    // loop, a `try`, a `switch` — can hold a `return` handing back a parameter,
+    // and missing one would turn this into a double free. Whitelisting means an
+    // unrecognised statement, including a variant added later, answers no.
+    let mut owned: HashSet<&str> = HashSet::new();
+    let mut returned: Vec<&Option<Expr>> = Vec::new();
+    for stmt in body {
+        match stmt.kind() {
+            StmtKind::Return(expr) => returned.push(expr),
+            StmtKind::VarDecl {
+                mutable: false,
+                name,
+                value: Some(value),
+                ..
+            } => {
+                // A `let` is deliberately not tracked: it can be reassigned to
+                // a borrowed container, and this pass does not follow
+                // assignments.
+                let shadows_param = params.iter().any(
+                    |param| matches!(&param.pattern, ParamPattern::Name(param) if param == name),
+                );
+                if allocates(value) && !shadows_param {
+                    owned.insert(name.as_str());
+                }
+            }
+            StmtKind::VarDecl { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::IndexAssign { .. }
+            | StmtKind::FieldAssign { .. }
+            | StmtKind::ArrayDestructure { .. }
+            | StmtKind::ObjectDestructure { .. } => {}
+            // An `if` is an *expression* here, so a statement-expression can
+            // carry a whole branch — and a `return` inside it belongs to this
+            // function. Allowing statement-expressions wholesale hid exactly
+            // that: a function whose branch returned a parameter looked like it
+            // only ever returned a fresh container, and freed a map its caller
+            // still owned. Only calls are allowed through, which is what a
+            // statement-expression is for.
+            StmtKind::Expr(expr) => {
+                if !matches!(
+                    expr.kind(),
+                    ExprKind::MethodCall { .. } | ExprKind::FnCall { .. }
+                ) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+
+    !returned.is_empty()
+        && returned.iter().all(|expr| match expr {
+            Some(expr) => match expr.kind() {
+                ExprKind::Ident(name) => owned.contains(name.as_str()),
+                _ => allocates(expr),
+            },
+            None => false,
+        })
 }
 
 fn validate_async_codegen_support(program: &Program) -> Result<(), String> {

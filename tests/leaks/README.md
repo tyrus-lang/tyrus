@@ -40,15 +40,16 @@ harmless; the operating system reclaims it.
 | `early-return-and-copy-values` | — | Guards the shape rather than a past bug: an early return must release what the scope owns without releasing what it hands back, and `Copy` values must never be released. |
 | `array-inside-object` | 12 B/iter | An object's array field was consumed as owned and then released by nobody, because the release only ever looked at *string* fields. Closed by `ReleasePlan::Fields`. |
 | `object-with-mixed-strings` | 2 B/iter | An object mixing an allocated and a static string could not be claimed while the release freed its strings as a group. Closed by `ReleasePlan::Fields`, which names the fields to free. |
+| `value-escaping-by-return` | 96 B/iter | A `Map` returned from a function was released by nobody: the callee gives it up correctly, and the caller did not take it over. The caller now claims it, but only from a callee that provably allocated what it returns. |
 
 ### Open
 
 | Case | B/iter | What is missing |
 |---|---|---|
-| `value-escaping-by-return` | 96 | Ownership does not travel with a `return`. Releasing in the callee would be wrong — the value escapes — so the caller's scope has to take it over. **Phase 4.** |
 | `array-of-static-strings` | 16 | The buffer of `["a", "b"]` is an allocation and its elements are not. `ReleasePlan::Buffer` expresses the release exactly, and claiming it *still* aborted every example in `../hello-tyrus` with a double free — the buffer escapes into a callee that frees it. Blocked on escape analysis. **Phase 4.** |
 | `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
 | `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
+| `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
 | `throw-across-scope` | 2 | A `throw` jumps out of the scope, so what was allocated before it is never released — without releasing the thrown value itself. **Phase 4.** |
 
 ### Not yet represented

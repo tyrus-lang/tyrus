@@ -1,0 +1,30 @@
+// The cost of refusing to claim a return, made visible.
+//
+// `conditional` allocates a fresh `Map` on one path and returns a parameter on
+// the other. The analysis behind `value-escaping-by-return` cannot tell which
+// path a given call takes, so it refuses the function outright and the fresh
+// container leaks — 96 bytes per iteration.
+//
+// This is the deliberate trade, not an oversight: claiming it would free the
+// parameter the caller still owns on the other path. It stays measured so the
+// price of the refusal is a number rather than a footnote, and so that a future
+// per-path analysis has something to close.
+const conditional = (flag: boolean, source: Map<string, i32>): Map<string, i32> => {
+    if (flag) {
+        return source;
+    }
+    const fresh = new Map<string, i32>();
+    fresh.set("b", 2);
+    return fresh;
+};
+
+const main = (): void => {
+    const shared = new Map<string, i32>();
+    shared.set("a", 1);
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        total += conditional(false, shared).size;
+    }
+    console.log(total);
+    console.log("assert:", 200);
+};
