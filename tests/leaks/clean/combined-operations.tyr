@@ -1,13 +1,11 @@
-// Phase 2/3. Leaks 12 bytes per iteration, and the cause is not isolated yet.
+// Operations that allocate, exercised together. Kept because the leak it once
+// showed was invisible to every single-category case: each operation here
+// measured zero on its own, and only the combination leaked 12 bytes per
+// iteration.
 //
-// What makes this case worth keeping: every operation below is clean on its
-// own. Chained string methods bound to a name, an object built from those
-// bindings, `split`, array methods, and `Set`/`Map` with string keys were each
-// measured at zero. Only the combination leaks, which is why the per-category
-// corpus did not catch it — it came from the `memory` example in
-// `../hello-tyrus`, added precisely to repeat allocating work.
-//
-// Bisect from here: remove one operation at a time until the 12 bytes go away.
+// The cause was the array literal used as a method receiver. `[1, 2, 3].map(...)`
+// leaks its buffer if only a literal *bound to a name* is claimed — and every
+// isolated array case happened to bind first. Found by bisecting this file.
 interface Account {
     owner: string;
     label: string;

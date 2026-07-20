@@ -281,6 +281,13 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let claims_elements = value_elements > 0 && owned_elements == value_elements;
+        // A `Copy` element is not an allocation, but the buffer holding the
+        // elements is one. Only a literal bound to a name was being released,
+        // so a literal used as a temporary — `[1, 2, 3].map(...)` — leaked its
+        // buffer. A literal of static strings is claimed by neither rule: the
+        // buffer is an allocation and the elements are not, and the release
+        // cannot yet free one without the other.
+        let claims_buffer = element.is_copy();
 
         // Fill the buffer, advancing a running element offset: a plain value
         // writes one slot; a spread `memcpy`s its whole source.
@@ -335,7 +342,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(array, length, 2, "array_capacity_field")
             .unwrap()
             .into_struct_value();
-        if claims_elements {
+        if claims_elements || claims_buffer {
             self.record_owned_native_result(array.into(), Type::Array(Box::new(element.clone())));
         }
         Ok(array.into())
