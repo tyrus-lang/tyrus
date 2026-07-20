@@ -4099,7 +4099,17 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_load(self.llvm_type(ty), *slot, "capture_value")
                     .unwrap();
-                self.builder.build_store(field, value).unwrap();
+                // A non-Copy capture is stored by *value*, which for a `string`
+                // is the buffer pointer. Copying the pointer let the environment
+                // outlive the buffer: the outer scope freed its own binding on
+                // exit and the escaped closure was left reading freed memory.
+                // Cloning gives the environment its own copy, released by the
+                // drop below, so the two ownerships never overlap.
+                if self.escaping_capture_is_owned(ty) {
+                    self.emit_async_clone_value_into(field, value, ty)?;
+                } else {
+                    self.builder.build_store(field, value).unwrap();
+                }
             }
             (env_ty, env)
         } else {
@@ -4121,6 +4131,17 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(field, *slot).unwrap();
             }
             (env_ty, env)
+        };
+
+        // Destructor for the escaping heap environment: releases each cloned
+        // capture, then frees the struct. Registered as the closure's drop below
+        // so scope cleanup calls it instead of a plain `free`, which would leak
+        // every cloned buffer. `None` when nothing was cloned (all-`Copy` or
+        // non-escaping), leaving the existing plain-`free` release in place.
+        let env_drop = if is_escaping {
+            self.emit_escaping_env_drop(&symbol, environment_type, &captures)?
+        } else {
+            None
         };
 
         let fn_type = self.llvm_closure_fn_type(&param_types, ret_type);
@@ -4356,7 +4377,66 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(closure, environment, 1, "closure.env")
             .unwrap()
             .into_struct_value();
+        // Set last, mirroring the async path: the arrow body may itself build
+        // closures and leave their own pending drop, so this closure's drop is
+        // published only once its body is fully emitted, ready for the binding
+        // that consumes it via `mark_owned_closure`.
+        self.pending_closure_drop_fn = env_drop;
         Ok(closure.into())
+    }
+
+    /// Predicate shared by the clone into an escaping environment and the drop
+    /// that releases it. They must agree exactly: cloning a field the drop does
+    /// not release leaks it, and releasing a field the clone did not own frees
+    /// borrowed memory, so both read this one function.
+    fn escaping_capture_is_owned(&self, ty: &Type) -> bool {
+        !ty.is_copy() && self.async_owned_value_supported(ty)
+    }
+
+    /// Builds the destructor for an escaping heap environment, or `None` when no
+    /// capture owns a clone. Saves and restores the insertion point, so the
+    /// caller stays positioned where it was.
+    fn emit_escaping_env_drop(
+        &mut self,
+        symbol: &str,
+        environment_type: inkwell::types::StructType<'ctx>,
+        captures: &[(String, PointerValue<'ctx>, Type)],
+    ) -> Result<Option<FunctionValue<'ctx>>, String> {
+        if !captures
+            .iter()
+            .any(|(_, _, ty)| self.escaping_capture_is_owned(ty))
+        {
+            return Ok(None);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let restore = self.builder.get_insert_block();
+        let drop = self.module.add_function(
+            &format!("{symbol}_environment_drop"),
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(drop, "entry");
+        self.builder.position_at_end(entry);
+        let environment = drop.get_first_param().unwrap().into_pointer_value();
+        for (index, (name, _, ty)) in captures.iter().enumerate() {
+            if !self.escaping_capture_is_owned(ty) {
+                continue;
+            }
+            let field = self
+                .builder
+                .build_struct_gep(environment_type, environment, index as u32, name)
+                .unwrap();
+            self.emit_async_drop_value_in_place(drop, field, ty)?;
+        }
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[environment.into()], "")
+            .unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = restore {
+            self.builder.position_at_end(block);
+        }
+        Ok(Some(drop))
     }
 
     fn emit_async_arrow_fn(

@@ -2663,6 +2663,46 @@ fn emits_conditional_throw_for_assertions() {
 }
 
 #[test]
+fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
+    // A closure capturing an owned value used to store the captured pointer in
+    // its environment, so a closure outliving the capture read freed memory.
+    // The environment must instead clone the capture (`strdup` for a string)
+    // and expose a destructor that releases the clone, mirroring the async
+    // closure path. Both halves are asserted here because dropping either one
+    // reintroduces a use-after-free or a leak.
+    let source = r#"
+        const makeCounter = (label: string): () => usize => {
+            const held: string = label.toUpperCase();
+            return (): usize => {
+                return held.length;
+            };
+        };
+        const main = (): void => {
+            const counter = makeCounter("ab");
+            console.log(counter());
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-closure-drop-{}", std::process::id()));
+    compile(&program, "closure_drop", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("@strdup"),
+        "an owned capture must be cloned into the environment, not aliased"
+    );
+    assert!(
+        ir.contains("_environment_drop"),
+        "an escaping environment must have a generated destructor"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_conversions_array_methods_and_process_exit() {
     let source = r#"
         const main = (): void => {

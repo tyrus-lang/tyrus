@@ -1,0 +1,38 @@
+// A closure returned from a function, capturing an owned value.
+//
+// This was a use-after-free: the environment stored the captured pointer, the
+// callee freed its binding on return, and calling the escaped closure read freed
+// memory — `makeCounter("ab")()` answered 6, not 2. That is fixed. The
+// environment now holds a clone, so the answer is correct and no read is
+// invalid; what remains is a leak, which is why this moved from a correctness
+// bug to a `known/` leak.
+//
+// The clone is released by a generated destructor, exactly as for a closure
+// bound at its literal site — but only the scope that *builds* the closure knows
+// that destructor. The closure value is `{ function, environment }`, with no
+// field carrying the destructor, so a caller receiving the returned closure has
+// no way to run it and the environment leaks: 8 bytes per iteration here.
+//
+// Closing it means the closure carrying its destructor so any owner can run it,
+// and the owner of a returned closure being told to. That is a closure-ABI
+// change with the same escape-analysis hazard as the other open cases — a
+// mistake there frees a closure the caller still holds — so it is deliberately
+// not bundled with the clone fix.
+//
+// Expected output is 400.
+const makeCounter = (label: string): () => usize => {
+    const held: string = label.toUpperCase();
+    return (): usize => {
+        return held.length;
+    };
+};
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const counter = makeCounter("ab");
+        total += counter();
+    }
+    console.log(total);
+    console.log("assert:", 400);
+};

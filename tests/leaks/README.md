@@ -42,6 +42,7 @@ harmless; the operating system reclaims it.
 | `object-with-mixed-strings` | 2 B/iter | An object mixing an allocated and a static string could not be claimed while the release freed its strings as a group. Closed by `ReleasePlan::Fields`, which names the fields to free. |
 | `break-and-continue` | 3 B/iter | A `break` or a `continue` terminates the block, so the scope cleanup on the fall-through path never ran. It now unwinds *partially* — to the loop body's scope and no further, since the loop's own bindings outlive the jump. |
 | `value-escaping-by-return` | 96 B/iter | A `Map` returned from a function was released by nobody: the callee gives it up correctly, and the caller did not take it over. The caller now claims it, but only from a callee that provably allocated what it returns. |
+| `closure-captures-owned-value` | 13 B/iter | A closure bound at its literal site stored the *pointer* of an owned capture in its environment, and reading it after the outer scope freed it was a use-after-free — a wrong answer, not a leak. The environment now clones each owned capture, as the async closure path already did, and a generated destructor releases the clone at scope exit. |
 
 ### Open
 
@@ -51,6 +52,7 @@ harmless; the operating system reclaims it.
 | `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
 | `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
 | `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
+| `closure-escapes-by-return` | 8 | A closure returned while capturing an owned value. The clone fix made its answer correct — this was a use-after-free — but the closure value carries no field for its destructor, so a caller receiving it cannot run it and the environment leaks. Needs a closure-ABI change carrying the destructor. |
 | `throw-across-scope` | 2.5 (was 5) | Partly closed. A `throw` released nothing at all, unlike `return`; it now releases what its scope owns. What remains is the thrown value, which travels to the handler, so whether the handler may release it depends on where it came from — `throw "oops"` hands over a static string. **Phase 4.** |
 
 ### Not yet represented
@@ -59,31 +61,9 @@ Shapes that are neither closed nor covered by a case. Each needs a program here
 before it can be claimed either way:
 
 - A closure passed to a callee while capturing an owned value: the environment
-  leaks, 8 bytes per iteration. The result is correct.
-- **A closure that escapes by `return` while capturing an owned value is not a
-  leak — it reads freed memory.** A closure environment stores the captured
-  *pointer* rather than a copy, and the exclusion that keeps a `return` from
-  releasing what it hands back only covers a returned identifier. Returning an
-  arrow that captures `held` therefore releases `held` and hands back an
-  environment pointing at it:
-
-  ```
-  const makeCounter = (label: string): () => usize => {
-      const held: string = label.toUpperCase();
-      return (): usize => {
-          return held.length;
-      };
-  };
-  ```
-
-  `makeCounter("ab")()` answers 6 where it should answer 2, and valgrind reports
-  `Invalid read of size 1`. It compiles clean, so nothing currently rejects it.
-
-  This is not in `clean/` or `known/` because a case here would fail the corpus
-  on its assert pair, which is the correct outcome for a program that computes
-  the wrong answer. Closing it means the environment owning a copy of what it
-  captures, with the environment's drop releasing it — a change to closure
-  capture, not to the release plans.
+  leaks, 8 bytes per iteration. The result is correct, and the destructor exists
+  — the closure is just never marked owned by the callee that receives it, so
+  nothing runs it. Same root as `closure-escapes-by-return`.
 - Nested aggregates: an object holding an array of objects holding strings
 - `async` functions whose payload is owned, beyond what the async frame already
   releases
