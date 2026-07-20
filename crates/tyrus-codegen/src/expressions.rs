@@ -4066,16 +4066,28 @@ impl<'ctx> Codegen<'ctx> {
         //   - No malloc/free; the environment is automatically reclaimed with the
         //     stack frame.  Captures are borrowed by reference and the outer binding
         //     remains valid after the call returns.
+        // Destructor for the escaping environment, published to the binding that
+        // owns the closure. Set inside the escaping branch, where the layout it
+        // must match is known.
+        let mut env_drop: Option<FunctionValue<'ctx>> = None;
         let (environment_type, environment) = if captures.is_empty() {
             (self.context.struct_type(&[], false), pointer.const_null())
         } else if is_escaping {
-            let env_ty = self.context.struct_type(
-                &captures
-                    .iter()
-                    .map(|(_, _, ty)| self.llvm_type(ty))
-                    .collect::<Vec<_>>(),
-                false,
-            );
+            // Escaping heap layout: `{ drop_fn, capture0, capture1, ... }`. Slot
+            // 0 carries the destructor so any owner of the closure — including a
+            // caller that received it by return, which cannot know the
+            // destructor statically — can reach it through `env[0]`. Captures
+            // therefore start at index 1; the three loops that walk them (this
+            // store, the body's load, and the destructor) all add that offset.
+            let mut field_types = vec![pointer.into()];
+            field_types.extend(captures.iter().map(|(_, _, ty)| self.llvm_type(ty)));
+            let env_ty = self.context.struct_type(&field_types, false);
+
+            // Built before the environment is filled so its pointer can be
+            // stored into slot 0. `None` when no capture owns a clone: the slot
+            // stays null and the generic drop just frees the struct.
+            env_drop = self.emit_escaping_env_drop(&symbol, env_ty, &captures)?;
+
             let size = env_ty.size_of().unwrap();
             let malloc = self.declare_libc_fn(
                 "malloc",
@@ -4090,10 +4102,21 @@ impl<'ctx> Codegen<'ctx> {
                 .basic()
                 .unwrap()
                 .into_pointer_value();
+
+            let drop_slot = self
+                .builder
+                .build_struct_gep(env_ty, env, 0, "closure_env_drop")
+                .unwrap();
+            let drop_ptr = match env_drop {
+                Some(drop) => drop.as_global_value().as_pointer_value(),
+                None => pointer.const_null(),
+            };
+            self.builder.build_store(drop_slot, drop_ptr).unwrap();
+
             for (index, (_, slot, ty)) in captures.iter().enumerate() {
                 let field = self
                     .builder
-                    .build_struct_gep(env_ty, env, index as u32, "capture")
+                    .build_struct_gep(env_ty, env, index as u32 + 1, "capture")
                     .unwrap();
                 let value = self
                     .builder
@@ -4104,7 +4127,7 @@ impl<'ctx> Codegen<'ctx> {
                 // outlive the buffer: the outer scope freed its own binding on
                 // exit and the escaped closure was left reading freed memory.
                 // Cloning gives the environment its own copy, released by the
-                // drop below, so the two ownerships never overlap.
+                // drop in slot 0, so the two ownerships never overlap.
                 if self.escaping_capture_is_owned(ty) {
                     self.emit_async_clone_value_into(field, value, ty)?;
                 } else {
@@ -4133,17 +4156,6 @@ impl<'ctx> Codegen<'ctx> {
             (env_ty, env)
         };
 
-        // Destructor for the escaping heap environment: releases each cloned
-        // capture, then frees the struct. Registered as the closure's drop below
-        // so scope cleanup calls it instead of a plain `free`, which would leak
-        // every cloned buffer. `None` when nothing was cloned (all-`Copy` or
-        // non-escaping), leaving the existing plain-`free` release in place.
-        let env_drop = if is_escaping {
-            self.emit_escaping_env_drop(&symbol, environment_type, &captures)?
-        } else {
-            None
-        };
-
         let fn_type = self.llvm_closure_fn_type(&param_types, ret_type);
         let fn_val = self.module.add_function(&symbol, fn_type, None);
         let entry = self.context.append_basic_block(fn_val, "entry");
@@ -4167,11 +4179,11 @@ impl<'ctx> Codegen<'ctx> {
                 // Escaping path: load each captured value from the env struct, copy
                 // it into a fresh alloca so the closure body can mutate it locally
                 // without aliasing the (already-freed, from the outer perspective)
-                // original slot.
+                // original slot. Captures start at index 1 — slot 0 is the drop.
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
                     let field = self
                         .builder
-                        .build_struct_gep(environment_type, env_param, index as u32, name)
+                        .build_struct_gep(environment_type, env_param, index as u32 + 1, name)
                         .unwrap();
                     let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
                     let value = self
@@ -4418,13 +4430,14 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self.context.append_basic_block(drop, "entry");
         self.builder.position_at_end(entry);
         let environment = drop.get_first_param().unwrap().into_pointer_value();
+        // Captures start at index 1: slot 0 holds this very destructor's pointer.
         for (index, (name, _, ty)) in captures.iter().enumerate() {
             if !self.escaping_capture_is_owned(ty) {
                 continue;
             }
             let field = self
                 .builder
-                .build_struct_gep(environment_type, environment, index as u32, name)
+                .build_struct_gep(environment_type, environment, index as u32 + 1, name)
                 .unwrap();
             self.emit_async_drop_value_in_place(drop, field, ty)?;
         }
