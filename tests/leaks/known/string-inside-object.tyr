@@ -1,0 +1,14 @@
+// Phase 2. Same cause as the array case, through an interface field.
+// Measured at 2 bytes per iteration.
+interface User {
+    name: string;
+}
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const user: User = { name: "a".toUpperCase() };
+        total += user.name.length;
+    }
+    console.log(total);
+};

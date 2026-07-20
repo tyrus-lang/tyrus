@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+#
+# Runs the leak corpus under valgrind.
+#
+# `tests/leaks/clean/` holds the categories that have been fixed: each must
+# report `definitely lost: 0 bytes`, so a regression fails here rather than
+# silently returning. A leak that grows with the iteration count is memory
+# exhaustion for a long-running program, and it is invisible without a check
+# like this one.
+#
+# `tests/leaks/known/` holds the categories still open. Those must *keep*
+# leaking: when one stops, the run fails asking for the file to be moved to
+# `clean/`, so a fix is never merged without locking it in. `known/` becoming
+# empty is the definition of done.
+#
+# Usage:
+#   scripts/leak-check           # whole corpus
+#   scripts/leak-check clean     # only the categories that must stay fixed
+
+set -uo pipefail
+
+project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${project_dir}"
+
+if ! command -v valgrind >/dev/null 2>&1; then
+    echo "valgrind is not installed; skipping the leak corpus." >&2
+    echo "Install it to run this check: apt-get install valgrind" >&2
+    exit 0
+fi
+
+compiler="${project_dir}/target/debug/tyrus"
+if [[ ! -x ${compiler} ]]; then
+    echo "==> Building the compiler"
+    cargo build --quiet --package tyrus --package tyrus-runtime || exit 1
+fi
+
+workspace="$(mktemp -d)"
+trap 'rm -rf "${workspace}"' EXIT
+
+# Bytes definitely lost by one program, or `build-failed`.
+measure() {
+    local source="$1"
+    local root="${workspace}/case"
+    rm -rf "${root}"
+    mkdir -p "${root}/src"
+    printf '{ "project": { "name": "leak-case", "version": "0.1.0" } }\n' >"${root}/tyrus.json"
+    cp "${source}" "${root}/src/main.tyr"
+    if ! (cd "${root}" && "${compiler}" build >/dev/null 2>&1); then
+        echo "build-failed"
+        return
+    fi
+    # With nothing outstanding valgrind prints "no leaks are possible" and omits
+    # the summary entirely, so a missing line means zero rather than unknown.
+    local report
+    report="$(cd "${root}" && valgrind --leak-check=summary --error-exitcode=0 ./target/leak-case 2>&1 >/dev/null)"
+    local lost
+    lost="$(printf '%s\n' "${report}" |
+        grep 'definitely lost:' |
+        sed 's/.*definitely lost: //; s/ bytes.*//; s/,//g')"
+    printf '%s' "${lost:-0}"
+}
+
+scope="${1:-all}"
+failures=()
+
+if [[ ${scope} == "all" || ${scope} == "clean" ]]; then
+    echo "==> Categories that must stay fixed"
+    for source in tests/leaks/clean/*.tyr; do
+        [[ -e ${source} ]] || continue
+        name="$(basename "${source}" .tyr)"
+        lost="$(measure "${source}")"
+        if [[ ${lost} == "build-failed" ]]; then
+            echo "    BUILD FAILED  ${name}"
+            failures+=("${name} (build failed)")
+        elif [[ ${lost} == "0" ]]; then
+            echo "    ok            ${name}"
+        else
+            echo "    REGRESSED     ${name}: ${lost} bytes definitely lost"
+            failures+=("${name} leaked ${lost} bytes")
+        fi
+    done
+fi
+
+if [[ ${scope} == "all" ]]; then
+    echo "==> Categories still open"
+    for source in tests/leaks/known/*.tyr; do
+        [[ -e ${source} ]] || continue
+        name="$(basename "${source}" .tyr)"
+        lost="$(measure "${source}")"
+        if [[ ${lost} == "build-failed" ]]; then
+            echo "    BUILD FAILED  ${name}"
+            failures+=("${name} (build failed)")
+        elif [[ ${lost} == "0" ]]; then
+            echo "    FIXED         ${name}"
+            failures+=("${name} no longer leaks — move it to tests/leaks/clean/")
+        else
+            echo "    open          ${name}: ${lost} bytes"
+        fi
+    done
+fi
+
+if [[ ${#failures[@]} -gt 0 ]]; then
+    echo
+    printf 'FAILED:\n' >&2
+    printf '  - %s\n' "${failures[@]}" >&2
+    exit 1
+fi
+
+echo
+echo "Leak corpus is as expected."

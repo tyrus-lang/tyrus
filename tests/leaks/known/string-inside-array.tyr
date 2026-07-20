@@ -1,0 +1,11 @@
+// Phase 2. Ownership of the string moves into the array, but the array bound
+// to an ordinary `const` is not recorded as an owner, so nothing releases it.
+// Measured at 8 bytes per iteration.
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const names: string[] = ["a".toUpperCase()];
+        total += names.length;
+    }
+    console.log(total);
+};

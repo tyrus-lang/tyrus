@@ -1,0 +1,18 @@
+// Phase 4. A `throw` jumps out of the scope, so what was allocated before it
+// is never released.
+const risky = (): string throws string => {
+    const held: string = "a".toUpperCase();
+    throw held;
+};
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        try {
+            total += risky().length;
+        } catch (error: string) {
+            total += error.length;
+        }
+    }
+    console.log(total);
+};

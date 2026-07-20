@@ -1,0 +1,9 @@
+// Phase 1. `split` allocates the array buffer and every element string; none
+// of it is released. Measured at 24 bytes per iteration.
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        total += "a,b,c".split(",").length;
+    }
+    console.log(total);
+};
