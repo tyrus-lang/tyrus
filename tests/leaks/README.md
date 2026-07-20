@@ -58,7 +58,32 @@ harmless; the operating system reclaims it.
 Shapes that are neither closed nor covered by a case. Each needs a program here
 before it can be claimed either way:
 
-- A closure that escapes while capturing an owned value
+- A closure passed to a callee while capturing an owned value: the environment
+  leaks, 8 bytes per iteration. The result is correct.
+- **A closure that escapes by `return` while capturing an owned value is not a
+  leak — it reads freed memory.** A closure environment stores the captured
+  *pointer* rather than a copy, and the exclusion that keeps a `return` from
+  releasing what it hands back only covers a returned identifier. Returning an
+  arrow that captures `held` therefore releases `held` and hands back an
+  environment pointing at it:
+
+  ```
+  const makeCounter = (label: string): () => usize => {
+      const held: string = label.toUpperCase();
+      return (): usize => {
+          return held.length;
+      };
+  };
+  ```
+
+  `makeCounter("ab")()` answers 6 where it should answer 2, and valgrind reports
+  `Invalid read of size 1`. It compiles clean, so nothing currently rejects it.
+
+  This is not in `clean/` or `known/` because a case here would fail the corpus
+  on its assert pair, which is the correct outcome for a program that computes
+  the wrong answer. Closing it means the environment owning a copy of what it
+  captures, with the environment's drop releasing it — a change to closure
+  capture, not to the release plans.
 - Nested aggregates: an object holding an array of objects holding strings
 - `async` functions whose payload is owned, beyond what the async frame already
   releases
