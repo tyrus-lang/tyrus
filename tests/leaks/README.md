@@ -40,6 +40,7 @@ harmless; the operating system reclaims it.
 | `early-return-and-copy-values` | — | Guards the shape rather than a past bug: an early return must release what the scope owns without releasing what it hands back, and `Copy` values must never be released. |
 | `array-inside-object` | 12 B/iter | An object's array field was consumed as owned and then released by nobody, because the release only ever looked at *string* fields. Closed by `ReleasePlan::Fields`. |
 | `object-with-mixed-strings` | 2 B/iter | An object mixing an allocated and a static string could not be claimed while the release freed its strings as a group. Closed by `ReleasePlan::Fields`, which names the fields to free. |
+| `break-and-continue` | 3 B/iter | A `break` or a `continue` terminates the block, so the scope cleanup on the fall-through path never ran. It now unwinds *partially* — to the loop body's scope and no further, since the loop's own bindings outlive the jump. |
 | `value-escaping-by-return` | 96 B/iter | A `Map` returned from a function was released by nobody: the callee gives it up correctly, and the caller did not take it over. The caller now claims it, but only from a callee that provably allocated what it returns. |
 
 ### Open
@@ -57,7 +58,6 @@ harmless; the operating system reclaims it.
 Shapes that are neither closed nor covered by a case. Each needs a program here
 before it can be claimed either way:
 
-- `break` and `continue` leaving a loop body that owns values
 - A closure that escapes while capturing an owned value
 - Nested aggregates: an object holding an array of objects holding strings
 - `async` functions whose payload is owned, beyond what the async frame already

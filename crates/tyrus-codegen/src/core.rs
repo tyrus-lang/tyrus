@@ -473,10 +473,24 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         exclude: Option<&str>,
     ) -> Result<(), String> {
-        for scope_index in (0..self.owned_closure_vars.len()).rev() {
+        self.emit_owned_value_cleanups_to_depth(0, exclude)
+    }
+
+    /// Releases what the scopes at or above `depth` own.
+    ///
+    /// A `return` or a `throw` leaves every scope, so they unwind to zero. A
+    /// `break` or a `continue` leaves only the scopes inside its loop: unwinding
+    /// further would release the loop's own bindings — a `for` counter among
+    /// them — while the loop is still running.
+    pub(super) fn emit_owned_value_cleanups_to_depth(
+        &mut self,
+        depth: usize,
+        exclude: Option<&str>,
+    ) -> Result<(), String> {
+        for scope_index in (depth..self.owned_closure_vars.len()).rev() {
             self.emit_owned_closure_cleanups_in_scope(scope_index, exclude)?;
         }
-        for scope_index in (0..self.owned_native_vars.len()).rev() {
+        for scope_index in (depth..self.owned_native_vars.len()).rev() {
             self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
         }
         Ok(())

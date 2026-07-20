@@ -618,6 +618,7 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 }
                 self.emit_pending_validation_cleanups_since(target.validation_depth);
+                self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
                 self.builder
                     .build_unconditional_branch(target.block)
                     .unwrap();
@@ -631,12 +632,13 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(());
                 }
                 self.emit_pending_validation_cleanups(Some(loop_depth));
-                let (continue_bb, _) = self
+                let (continue_bb, _, scope_depth) = *self
                     .loop_stack
                     .last()
                     .ok_or("internal: continue outside loop")?;
+                self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
                 self.builder
-                    .build_unconditional_branch(*continue_bb)
+                    .build_unconditional_branch(continue_bb)
                     .unwrap();
                 Ok(())
             }
@@ -2799,13 +2801,24 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Must be called immediately after the loop body's `push_scope`, which
+    /// every loop does. That scope is where a `break` or a `continue` unwinds
+    /// to: releasing from it inwards frees what the iteration owns, and
+    /// releasing past it would free the loop's own bindings — a `for` counter
+    /// among them — while the loop is still running.
     pub(super) fn push_loop_control(
         &mut self,
         continue_block: BasicBlock<'ctx>,
         break_block: BasicBlock<'ctx>,
     ) {
-        self.loop_stack.push((continue_block, break_block));
-        self.push_break_target(break_block);
+        let body_scope = self
+            .owned_native_vars
+            .len()
+            .checked_sub(1)
+            .expect("internal: loop control pushed without a body scope");
+        self.loop_stack
+            .push((continue_block, break_block, body_scope));
+        self.push_break_target_at(break_block, body_scope);
     }
 
     pub(super) fn pop_loop_control(&mut self) {
@@ -2817,11 +2830,20 @@ impl<'ctx> Codegen<'ctx> {
             .expect("internal: missing loop break target");
     }
 
+    /// A `switch` pushes its target before its case scopes exist, so the depth
+    /// it unwinds to is simply the current one. A loop pushes its target after
+    /// its body scope, and passes that scope's depth explicitly through
+    /// [`Self::push_break_target_at`].
     pub(super) fn push_break_target(&mut self, block: BasicBlock<'ctx>) {
+        self.push_break_target_at(block, self.owned_native_vars.len());
+    }
+
+    pub(super) fn push_break_target_at(&mut self, block: BasicBlock<'ctx>, scope_depth: usize) {
         self.break_targets.push(BreakTarget {
             block,
             finally_depth: self.finally_scopes.len(),
             validation_depth: self.validation_cleanup_scopes.len(),
+            scope_depth,
         });
     }
 

@@ -162,7 +162,11 @@ pub struct Codegen<'ctx> {
     /// the block that carries on.
     main_block: Option<BasicBlock<'ctx>>,
     /// Loop nest stack: (continue_bb, break_bb)
-    loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    /// Continue block, break block, and the scope depth outside the loop body.
+    /// A `continue` unwinds to that depth, which a nested `switch` inside the
+    /// loop would otherwise obscure — `break_targets` tracks the innermost
+    /// construct accepting `break`, and that is not always the loop.
+    loop_stack: Vec<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)>,
     /// Innermost construct that accepts `break` (`loop` or `switch`).
     break_targets: Vec<BreakTarget<'ctx>>,
     finally_scopes: Vec<FinallyScope>,
@@ -193,6 +197,10 @@ struct BreakTarget<'ctx> {
     block: BasicBlock<'ctx>,
     finally_depth: usize,
     validation_depth: usize,
+    /// Scopes live when the target was pushed. A `break` releases everything
+    /// owned by the scopes it jumps out of, down to this depth and no further:
+    /// the loop's own bindings, a `for` counter among them, outlive the jump.
+    scope_depth: usize,
 }
 
 #[derive(Clone)]
