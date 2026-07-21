@@ -757,6 +757,9 @@ fn transfers_owned_awaited_bindings_and_assignments_into_the_async_frame() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.await.binding.payload"));
     assert!(ir.contains("async.payload.drop.string"));
+    assert!(ir.contains("async.payload.drop.string.present"));
+    assert!(ir.contains("drop.string.next"));
+    assert!(ir.contains("release.string"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

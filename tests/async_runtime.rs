@@ -1298,3 +1298,38 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn awaited_string_assignment_transfers_payload_ownership_into_the_frame() {
+    let project = AsyncProject::new(
+        r#"async function message(value: string): Promise<string> {
+    return value;
+}
+
+async function main(): Promise<void> {
+    let value: string = "static";
+    value = await message("first".toUpperCase());
+    console.log(value);
+    value = await message("second".toUpperCase());
+    await Promise.resolve<void>();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "FIRST\nSECOND\n");
+    assert!(output.stderr.is_empty());
+}
