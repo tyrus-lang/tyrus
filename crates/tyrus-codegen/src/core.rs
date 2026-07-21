@@ -299,7 +299,6 @@ impl<'ctx> Codegen<'ctx> {
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             fn_owned_returns: HashSet::new(),
-            escape_free_owned_closures: HashSet::new(),
             fn_throws: HashMap::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
@@ -437,78 +436,68 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Drops a closure whose destructor is not known statically, by reading it
-    /// from the environment header (`env[0]`). A null environment owns nothing;
-    /// a null destructor means the environment has no owned captures and only
-    /// itself to free.
-    pub(super) fn emit_dynamic_closure_drop(
+    /// Whether `name` is a closure this scope, or an enclosing one, owns a
+    /// reference to — as opposed to a parameter or other borrow.
+    pub(super) fn is_owned_closure_binding(&self, name: &str) -> bool {
+        self.owned_closure_vars
+            .iter()
+            .any(|scope| scope.contains(name))
+    }
+
+    /// Whether an argument is a closure produced only to be passed — an inline
+    /// arrow or a call result — as opposed to a name that some binding owns. A
+    /// temporary carries a reference the callee will not release, so the caller
+    /// releases it after the call; a named closure is left to its owner.
+    pub(super) fn is_temporary_closure_argument(&self, argument: &Expr, param_type: &Type) -> bool {
+        matches!(
+            transparent_codegen_type(&self.resolve_type(param_type)),
+            Type::Function { .. }
+        ) && matches!(
+            argument.kind(),
+            ExprKind::ArrowFn { .. }
+                | ExprKind::FnCall { .. }
+                | ExprKind::MethodCall { .. }
+                | ExprKind::CallValue { .. }
+        )
+    }
+
+    /// A closure value's environment pointer — the field the runtime's
+    /// retain and release act on.
+    fn closure_environment(&self, value: BasicValueEnum<'ctx>) -> PointerValue<'ctx> {
+        self.builder
+            .build_extract_value(value.into_struct_value(), 1, "closure.env")
+            .unwrap()
+            .into_pointer_value()
+    }
+
+    /// Drops one owner's reference to a closure's environment. The runtime
+    /// decrements the count and tears the environment down only when the last
+    /// owner releases it; a null environment — a closure with no captures — is a
+    /// no-op there, so no guard is emitted here.
+    pub(super) fn emit_closure_release(
         &mut self,
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .ok_or("internal: dynamic closure drop outside a function")?;
-        let environment = self
-            .builder
-            .build_extract_value(value.into_struct_value(), 1, "closure.dyn.env")
-            .unwrap()
-            .into_pointer_value();
-
-        let has_env = self
-            .context
-            .append_basic_block(function, "closure.dyn.env.some");
-        let done = self
-            .context
-            .append_basic_block(function, "closure.dyn.done");
-        let env_is_null = self
-            .builder
-            .build_is_null(environment, "closure.dyn.null")
-            .unwrap();
+        let environment = self.closure_environment(value);
+        let release = self.declare_libc_fn("tyrus_closure_release", &[pointer.into()], None);
         self.builder
-            .build_conditional_branch(env_is_null, done, has_env)
+            .build_call(release, &[environment.into()], "")
             .unwrap();
-
-        self.builder.position_at_end(has_env);
-        // The destructor pointer is the first field, so its address is the
-        // environment's own address.
-        let drop_ptr = self
-            .builder
-            .build_load(pointer, environment, "closure.dyn.drop")
-            .unwrap()
-            .into_pointer_value();
-        let has_drop = self
-            .context
-            .append_basic_block(function, "closure.dyn.drop.some");
-        let no_drop = self
-            .context
-            .append_basic_block(function, "closure.dyn.drop.none");
-        let drop_is_null = self
-            .builder
-            .build_is_null(drop_ptr, "closure.dyn.drop.null")
-            .unwrap();
-        self.builder
-            .build_conditional_branch(drop_is_null, no_drop, has_drop)
-            .unwrap();
-
-        self.builder.position_at_end(has_drop);
-        let drop_ty = self.context.void_type().fn_type(&[pointer.into()], false);
-        self.builder
-            .build_indirect_call(drop_ty, drop_ptr, &[environment.into()], "")
-            .unwrap();
-        self.builder.build_unconditional_branch(done).unwrap();
-
-        self.builder.position_at_end(no_drop);
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[environment.into()], "")
-            .unwrap();
-        self.builder.build_unconditional_branch(done).unwrap();
-
-        self.builder.position_at_end(done);
         Ok(())
+    }
+
+    /// Records another owner of a closure's environment. Emitted where a closure
+    /// value is copied into a second owner — an alias, a capture, a store — so
+    /// that owner's later release does not free an environment the original
+    /// still holds.
+    pub(super) fn emit_closure_retain(&mut self, value: BasicValueEnum<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let environment = self.closure_environment(value);
+        let retain = self.declare_libc_fn("tyrus_closure_retain", &[pointer.into()], None);
+        self.builder
+            .build_call(retain, &[environment.into()], "")
+            .unwrap();
     }
 
     fn emit_owned_closure_cleanups_in_scope(
@@ -530,24 +519,21 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(self.llvm_type(&ty), slot, "closure.cleanup")
                 .map_err(|error| error.to_string())?;
             if let Some(drop) = self.owned_closure_drop_fns[scope_index].get(&name).copied() {
-                let environment = self
-                    .builder
-                    .build_extract_value(
-                        value.into_struct_value(),
-                        1,
-                        "closure.cleanup.environment",
-                    )
-                    .unwrap()
-                    .into_pointer_value();
+                // An async closure's environment has no reference-count header —
+                // its lifetime is managed by the async machinery — so its
+                // destructor is called directly, as it was before reference
+                // counting.
+                let environment = self.closure_environment(value);
                 self.builder
                     .build_call(drop, &[environment.into()], "")
                     .unwrap();
             } else {
-                // No statically known destructor: either a closure received
-                // from a call (dynamic drop reads it from the header), or a
-                // literal-bound closure with no owned captures (header null, so
-                // the environment is simply freed). One path serves both.
-                self.emit_dynamic_closure_drop(value)?;
+                // A synchronous closure is released by reference count: the
+                // runtime tears its environment down only when the last owner
+                // lets go, so a closure aliased into several bindings is freed
+                // exactly once. Calling its destructor directly, bypassing the
+                // count, would free it while an alias still held it.
+                self.emit_closure_release(value)?;
             }
         }
         Ok(())
@@ -1932,7 +1918,6 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        self.escape_free_owned_closures = collect_escape_free_closure_bindings(program);
         validate_async_codegen_support(program)?;
         // Generic definitions used to merge interface inheritance consistently
         // with the type checker.

@@ -2703,12 +2703,12 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
 }
 
 #[test]
-fn drops_a_returned_closure_only_when_its_binding_is_the_sole_owner() {
-    // A closure received from a call and only ever called is this scope's sole
-    // owner, so it is dropped once at scope exit through the environment header
-    // (`closure.dyn.drop`). A binding that is aliased is not the sole owner and
-    // must not be dropped, or the alias is left pointing at freed memory — so
-    // the aliasing program must NOT emit that drop.
+fn reference_counts_a_returned_closure_bound_to_a_name() {
+    // Every closure-typed binding owns a reference it releases at scope exit,
+    // so both programs release. What separates them is the alias: `const g = f`
+    // copies a closure that already exists, so it retains — adding an owner —
+    // while a binding straight from a call receives a reference the callee
+    // already accounted for and does not.
     let owned = r#"
         const makeCounter = (label: string): () => usize => {
             const held: string = label.toUpperCase();
@@ -2740,13 +2740,18 @@ fn drops_a_returned_closure_only_when_its_binding_is_the_sole_owner() {
         std::fs::remove_file(ir_path).unwrap();
         ir
     };
+    let owned_ir = emit(owned, "closure_owned");
     assert!(
-        emit(owned, "closure_owned").contains("closure.dyn.drop"),
-        "a sole-owner returned closure must be dropped at scope exit"
+        owned_ir.contains("tyrus_closure_release"),
+        "an owned closure binding must release its reference at scope exit"
     );
     assert!(
-        !emit(aliased, "closure_aliased").contains("closure.dyn.drop"),
-        "an aliased returned closure must not be dropped: the alias still holds it"
+        !owned_ir.contains("tyrus_closure_retain"),
+        "a binding straight from a call must not add a reference"
+    );
+    assert!(
+        emit(aliased, "closure_aliased").contains("tyrus_closure_retain"),
+        "aliasing a closure must add a reference for the new owner"
     );
 }
 
@@ -4020,8 +4025,8 @@ fn preserves_the_environment_of_a_stored_callback() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("closure_environment"));
     assert!(
-        ir.contains("closure.dyn.drop"),
-        "a stored closure must keep its environment through every call and release it at scope exit, through the environment-header drop"
+        ir.contains("tyrus_closure_release"),
+        "a stored closure must keep its environment through every call and release its reference at scope exit"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

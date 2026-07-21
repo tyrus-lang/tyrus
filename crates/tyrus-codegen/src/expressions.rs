@@ -1452,8 +1452,25 @@ impl<'ctx> Codegen<'ctx> {
                     .build_extract_value(closure, 1, "call_value_environment")
                     .unwrap();
                 let mut call_args = vec![environment.into()];
+                let mut closure_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
+                // The called expression itself may be a temporary — `wrap()()`
+                // calls a closure the call just produced — with a reference no
+                // binding will release.
+                if matches!(
+                    callee.kind(),
+                    ExprKind::ArrowFn { .. }
+                        | ExprKind::FnCall { .. }
+                        | ExprKind::MethodCall { .. }
+                        | ExprKind::CallValue { .. }
+                ) {
+                    closure_temporaries.push(closure.into());
+                }
                 for (arg, param) in args.iter().zip(params.iter()) {
-                    call_args.push(self.emit_expr_as(arg, param)?.into());
+                    let value = self.emit_expr_as(arg, param)?;
+                    if self.is_temporary_closure_argument(arg, param) {
+                        closure_temporaries.push(value);
+                    }
+                    call_args.push(value.into());
                 }
                 let call = self
                     .builder
@@ -1464,10 +1481,14 @@ impl<'ctx> Codegen<'ctx> {
                         "call_value",
                     )
                     .unwrap();
-                Ok(call
+                let result = call
                     .try_as_basic_value()
                     .basic()
-                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into()))
+                    .unwrap_or_else(|| self.context.i32_type().const_int(0, false).into());
+                for temporary in closure_temporaries {
+                    self.emit_closure_release(temporary)?;
+                }
+                Ok(result)
             }
             // Without an expected type an integer literal takes the narrowest
             // type that holds it. Always emitting `i32` truncated any literal
@@ -2167,6 +2188,12 @@ impl<'ctx> Codegen<'ctx> {
                 let mut compiled_args =
                     Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
                 let mut async_argument_cleanups = Vec::new();
+                // Closure values created just to be passed — an inline arrow or a
+                // call result — own a reference no binding will release. The
+                // callee borrows them, or retains its own reference if it keeps
+                // one, so releasing after the call frees them without touching a
+                // reference the callee kept.
+                let mut closure_arg_temporaries: Vec<BasicValueEnum<'ctx>> = Vec::new();
                 let async_callee = self.async_functions.contains(callee);
                 if let Some(expected) = &expected_params {
                     let fixed_count = if has_rest {
@@ -2227,6 +2254,11 @@ impl<'ctx> Codegen<'ctx> {
                                     param_type.clone(),
                                     argument.clone(),
                                 ));
+                            }
+                        }
+                        if let Some(argument) = args.get(index) {
+                            if self.is_temporary_closure_argument(argument, param_type) {
+                                closure_arg_temporaries.push(value);
                             }
                         }
                         compiled_args.push(value.into());
@@ -2310,6 +2342,9 @@ impl<'ctx> Codegen<'ctx> {
 
                 for (value, ty, expression) in async_argument_cleanups {
                     self.emit_async_cleanup_source_expression(value, &ty, &expression)?;
+                }
+                for closure in closure_arg_temporaries {
+                    self.emit_closure_release(closure)?;
                 }
 
                 let result = call
@@ -4073,19 +4108,20 @@ impl<'ctx> Codegen<'ctx> {
         let (environment_type, environment) = if captures.is_empty() {
             (self.context.struct_type(&[], false), pointer.const_null())
         } else if is_escaping {
-            // Escaping heap layout: `{ drop_fn, capture0, capture1, ... }`. Slot
-            // 0 carries the destructor so any owner of the closure — including a
-            // caller that received it by return, which cannot know the
-            // destructor statically — can reach it through `env[0]`. Captures
-            // therefore start at index 1; the three loops that walk them (this
-            // store, the body's load, and the destructor) all add that offset.
-            let mut field_types = vec![pointer.into()];
+            // Escaping heap layout: `{ i64 refcount, drop_fn, capture0, ... }`.
+            // The count at slot 0 and the destructor at slot 1 are the header
+            // the runtime's retain/release reads, so a closure aliased into
+            // several owners shares one environment freed once. Captures start
+            // at index 2; the three loops that walk them — this store, the
+            // body's load, and the destructor — all add that offset.
+            let i64_type = self.context.i64_type();
+            let mut field_types = vec![i64_type.into(), pointer.into()];
             field_types.extend(captures.iter().map(|(_, _, ty)| self.llvm_type(ty)));
             let env_ty = self.context.struct_type(&field_types, false);
 
             // Built before the environment is filled so its pointer can be
-            // stored into slot 0. `None` when no capture owns a clone: the slot
-            // stays null and the generic drop just frees the struct.
+            // stored into the header. `None` when no capture owns a clone: the
+            // slot stays null and release just frees the struct.
             env_drop = self.emit_escaping_env_drop(&symbol, env_ty, &captures)?;
 
             let size = env_ty.size_of().unwrap();
@@ -4103,9 +4139,17 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
                 .into_pointer_value();
 
+            // The creating binding is the first owner, so the count starts at 1.
+            let count_slot = self
+                .builder
+                .build_struct_gep(env_ty, env, 0, "closure_env_refcount")
+                .unwrap();
+            self.builder
+                .build_store(count_slot, i64_type.const_int(1, false))
+                .unwrap();
             let drop_slot = self
                 .builder
-                .build_struct_gep(env_ty, env, 0, "closure_env_drop")
+                .build_struct_gep(env_ty, env, 1, "closure_env_drop")
                 .unwrap();
             let drop_ptr = match env_drop {
                 Some(drop) => drop.as_global_value().as_pointer_value(),
@@ -4116,7 +4160,7 @@ impl<'ctx> Codegen<'ctx> {
             for (index, (_, slot, ty)) in captures.iter().enumerate() {
                 let field = self
                     .builder
-                    .build_struct_gep(env_ty, env, index as u32 + 1, "capture")
+                    .build_struct_gep(env_ty, env, index as u32 + 2, "capture")
                     .unwrap();
                 let value = self
                     .builder
@@ -4127,9 +4171,17 @@ impl<'ctx> Codegen<'ctx> {
                 // outlive the buffer: the outer scope freed its own binding on
                 // exit and the escaped closure was left reading freed memory.
                 // Cloning gives the environment its own copy, released by the
-                // drop in slot 0, so the two ownerships never overlap.
+                // destructor, so the two ownerships never overlap.
                 if self.escaping_capture_is_owned(ty) {
                     self.emit_async_clone_value_into(field, value, ty)?;
+                } else if self.capture_is_closure(ty) {
+                    // A captured closure is stored by value — both share one
+                    // environment — so the capture adds a reference the
+                    // destructor releases. Without it, the captured closure was
+                    // freed when the outer scope exited while this one still
+                    // held it.
+                    self.builder.build_store(field, value).unwrap();
+                    self.emit_closure_retain(value);
                 } else {
                     self.builder.build_store(field, value).unwrap();
                 }
@@ -4179,11 +4231,12 @@ impl<'ctx> Codegen<'ctx> {
                 // Escaping path: load each captured value from the env struct, copy
                 // it into a fresh alloca so the closure body can mutate it locally
                 // without aliasing the (already-freed, from the outer perspective)
-                // original slot. Captures start at index 1 — slot 0 is the drop.
+                // original slot. Captures start at index 2, after the refcount
+                // and destructor header.
                 for (index, (name, _, ty)) in captures.iter().enumerate() {
                     let field = self
                         .builder
-                        .build_struct_gep(environment_type, env_param, index as u32 + 1, name)
+                        .build_struct_gep(environment_type, env_param, index as u32 + 2, name)
                         .unwrap();
                     let slot = self.builder.build_alloca(self.llvm_type(ty), name).unwrap();
                     let value = self
@@ -4389,11 +4442,12 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(closure, environment, 1, "closure.env")
             .unwrap()
             .into_struct_value();
-        // Set last, mirroring the async path: the arrow body may itself build
-        // closures and leave their own pending drop, so this closure's drop is
-        // published only once its body is fully emitted, ready for the binding
-        // that consumes it via `mark_owned_closure`.
-        self.pending_closure_drop_fn = env_drop;
+        // A synchronous closure carries its destructor in the environment
+        // header and is released by reference count, so — unlike the async path
+        // — it does not publish a pending drop. `env_drop` is already stored in
+        // the header; binding it must not also route it through the direct-drop
+        // path, which would free it once per owner.
+        let _ = env_drop;
         Ok(closure.into())
     }
 
@@ -4405,8 +4459,17 @@ impl<'ctx> Codegen<'ctx> {
         !ty.is_copy() && self.async_owned_value_supported(ty)
     }
 
+    /// Whether a capture is itself a closure, stored by value so that both this
+    /// environment and the outer scope reference one environment.
+    fn capture_is_closure(&self, ty: &Type) -> bool {
+        matches!(
+            transparent_codegen_type(&self.resolve_type(ty)),
+            Type::Function { .. }
+        )
+    }
+
     /// Builds the destructor for an escaping heap environment, or `None` when no
-    /// capture owns a clone. Saves and restores the insertion point, so the
+    /// capture needs releasing. Saves and restores the insertion point, so the
     /// caller stays positioned where it was.
     fn emit_escaping_env_drop(
         &mut self,
@@ -4416,7 +4479,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<FunctionValue<'ctx>>, String> {
         if !captures
             .iter()
-            .any(|(_, _, ty)| self.escaping_capture_is_owned(ty))
+            .any(|(_, _, ty)| self.escaping_capture_is_owned(ty) || self.capture_is_closure(ty))
         {
             return Ok(None);
         }
@@ -4430,16 +4493,28 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self.context.append_basic_block(drop, "entry");
         self.builder.position_at_end(entry);
         let environment = drop.get_first_param().unwrap().into_pointer_value();
-        // Captures start at index 1: slot 0 holds this very destructor's pointer.
+        // Captures start at index 2, after the refcount and destructor header.
         for (index, (name, _, ty)) in captures.iter().enumerate() {
-            if !self.escaping_capture_is_owned(ty) {
+            let owned = self.escaping_capture_is_owned(ty);
+            let closure = self.capture_is_closure(ty);
+            if !owned && !closure {
                 continue;
             }
             let field = self
                 .builder
-                .build_struct_gep(environment_type, environment, index as u32 + 1, name)
+                .build_struct_gep(environment_type, environment, index as u32 + 2, name)
                 .unwrap();
-            self.emit_async_drop_value_in_place(drop, field, ty)?;
+            if owned {
+                self.emit_async_drop_value_in_place(drop, field, ty)?;
+            } else {
+                // A captured closure: release this environment's reference to it,
+                // mirroring the retain taken when it was stored.
+                let captured = self
+                    .builder
+                    .build_load(self.llvm_type(ty), field, name)
+                    .unwrap();
+                self.emit_closure_release(captured)?;
+            }
         }
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
         self.builder

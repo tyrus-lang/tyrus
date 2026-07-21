@@ -24,6 +24,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 mod arrays;
 mod async_payload;
 mod cli;
+mod closure;
 mod cors;
 mod crypto;
 #[cfg(feature = "benchmarking")]

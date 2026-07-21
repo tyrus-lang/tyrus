@@ -146,18 +146,29 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.store_var(name, alloca, ty);
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
+                        // A fresh closure: its environment is created with a
+                        // reference count of one, so this scope owns it outright.
                         self.mark_owned_closure(name);
-                    } else if self.escape_free_owned_closures.contains(&stmt.span)
-                        && self
-                            .expr_type_hint(value)
-                            .map(|hint| self.resolve_type(&hint))
-                            .is_some_and(|hint| {
-                                matches!(transparent_codegen_type(&hint), Type::Function { .. })
-                            })
+                    } else if self
+                        .expr_type_hint(value)
+                        .map(|hint| self.resolve_type(&hint))
+                        .is_some_and(|hint| {
+                            matches!(transparent_codegen_type(&hint), Type::Function { .. })
+                        })
                     {
-                        // A closure received from a call and proved never
-                        // aliased or escaping: this scope is its sole owner and
-                        // drops it once, via the destructor in its header.
+                        // Any other closure-typed binding owns a reference this
+                        // scope must release. A call hands back a reference the
+                        // callee already accounted for; anything else — an alias,
+                        // a field, a ternary — copies an existing closure, so a
+                        // reference is added for this new owner.
+                        if !matches!(
+                            value.kind(),
+                            ExprKind::FnCall { .. }
+                                | ExprKind::MethodCall { .. }
+                                | ExprKind::CallValue { .. }
+                        ) {
+                            self.emit_closure_retain(val);
+                        }
                         self.mark_owned_dynamic_closure(name);
                     }
                 }
@@ -582,6 +593,30 @@ impl<'ctx> Codegen<'ctx> {
                             self.emit_owned_closure_cleanups(None)?;
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
+                            // A closure returned by borrow (a parameter) or by
+                            // copy (a field, a ternary) hands the caller a new
+                            // owner, so a reference is added for it. A fresh
+                            // closure already carries one, and an owned local is
+                            // moved — `transferred_local` skips its release — so
+                            // neither of those is retained.
+                            if expected.as_ref().is_some_and(|ty| {
+                                matches!(transparent_codegen_type(ty), Type::Function { .. })
+                            }) {
+                                let is_fresh = matches!(
+                                    e.kind(),
+                                    ExprKind::ArrowFn { .. }
+                                        | ExprKind::FnCall { .. }
+                                        | ExprKind::MethodCall { .. }
+                                        | ExprKind::CallValue { .. }
+                                );
+                                let is_owned_local = matches!(
+                                    e.kind(),
+                                    ExprKind::Ident(name) if self.is_owned_closure_binding(name)
+                                );
+                                if !is_fresh && !is_owned_local {
+                                    self.emit_closure_retain(val);
+                                }
+                            }
                             self.transfer_owned_native_return(val);
                             self.emit_owned_closure_cleanups(transferred_local)?;
                             self.builder.build_return(Some(&val)).unwrap();
