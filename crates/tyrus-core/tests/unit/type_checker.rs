@@ -1327,6 +1327,7 @@ fn accepts_owned_element_growth_and_rejects_unhandled_in_place_async_string_arra
             await load();
             labels.push("changed");
             labels.unshift("first");
+            labels.reverse();
             const last: string? = labels.pop();
             const first: string? = labels.shift();
             console.log(last ?? "missing");

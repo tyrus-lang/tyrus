@@ -652,18 +652,19 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(element)
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
-        let async_owned_string_array = if matches!(method, "push" | "unshift" | "pop" | "shift")
-            && matches!(transparent_codegen_type(element), Type::Str)
-        {
-            match object.kind() {
-                ExprKind::Ident(name) => self
-                    .async_frame_string_array_ownership(name)
-                    .map(|ownership| (name.as_str(), ownership)),
-                _ => None,
-            }
-        } else {
-            None
-        };
+        let async_owned_string_array =
+            if matches!(method, "push" | "unshift" | "pop" | "shift" | "reverse")
+                && matches!(transparent_codegen_type(element), Type::Str)
+            {
+                match object.kind() {
+                    ExprKind::Ident(name) => self
+                        .async_frame_string_array_ownership(name)
+                        .map(|ownership| (name.as_str(), ownership)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
         if let Some((name, ownership)) = async_owned_string_array {
             let function = self
                 .builder

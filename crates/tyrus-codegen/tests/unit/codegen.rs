@@ -2117,6 +2117,7 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
             labels[0] = "cloned";
             labels.push("pushed".toUpperCase());
             labels.unshift(labels[0]);
+            labels.reverse();
             const removedLast: string? = labels.pop();
             const removedFirst: string? = labels.shift();
             await load();
@@ -2153,6 +2154,7 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("@tyrus_array_unshift_owned_string"));
     assert!(ir.contains("@tyrus_array_pop"));
     assert!(ir.contains("@tyrus_array_shift"));
+    assert!(ir.contains("@tyrus_array_reverse"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
     assert!(ir.contains("release.tracked.local.string.array.deep"));

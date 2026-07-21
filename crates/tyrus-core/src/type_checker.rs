@@ -2008,7 +2008,10 @@ impl TypeChecker {
                     },
                 ..
             }) if matches!(object.kind(), ExprKind::Ident(target) if target == name)
-                && matches!(method.as_str(), "push" | "unshift" | "pop" | "shift") =>
+                && matches!(
+                    method.as_str(),
+                    "push" | "unshift" | "pop" | "shift" | "reverse"
+                ) =>
             {
                 args.iter().all(|argument| {
                     self.async_expression_preserves_string_array_ownership(argument, name)

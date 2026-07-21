@@ -1422,6 +1422,7 @@ fn string_array_pop_and_shift_transfer_owned_elements_out_of_the_async_frame() {
 async function main(): Promise<void> {
     let labels: string[] = ["first", "middle", "last"];
     await pause();
+    labels.reverse();
     const last: string? = labels.pop();
     const first: string? = labels.shift();
     await pause();
@@ -1451,7 +1452,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "last\nfirst\nmiddle\nmiddle\nempty\n"
+        "first\nlast\nmiddle\nmiddle\nempty\n"
     );
     assert!(output.stderr.is_empty());
 }

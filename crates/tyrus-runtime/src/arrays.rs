@@ -1026,4 +1026,33 @@ mod tests {
             assert!(tyrus_array_shift(std::ptr::null_mut(), 1).is_null());
         }
     }
+
+    #[test]
+    fn reverse_reorders_owned_strings_without_duplicating_pointers() {
+        let first = CString::new("first").unwrap();
+        let last = CString::new("last").unwrap();
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(tyrus_array_push_owned_string(&mut array, first.as_ptr()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 2);
+            let before =
+                std::slice::from_raw_parts(array.data.cast::<*const c_char>(), array.length);
+            let first_pointer = before[0];
+            let last_pointer = before[1];
+            assert_eq!(
+                tyrus_array_reverse(&mut array, std::mem::size_of::<*mut c_char>()),
+                0
+            );
+            let after =
+                std::slice::from_raw_parts(array.data.cast::<*const c_char>(), array.length);
+            assert_eq!(after, &[last_pointer, first_pointer]);
+            assert_eq!(CStr::from_ptr(after[0]).to_bytes(), b"last");
+            assert_eq!(CStr::from_ptr(after[1]).to_bytes(), b"first");
+            tyrus_array_drop_string_contents(&mut array);
+        }
+    }
 }
