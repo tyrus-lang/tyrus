@@ -1308,7 +1308,7 @@ fn accepts_mutable_string_array_assignment_from_owned_function_return() {
 }
 
 #[test]
-fn rejects_element_and_in_place_mutation_of_async_string_array_locals() {
+fn accepts_indexed_mutation_and_rejects_in_place_methods_on_async_string_array_locals() {
     let indexed = r#"
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
@@ -1318,7 +1318,7 @@ fn rejects_element_and_in_place_mutation_of_async_string_array_locals() {
             console.log(labels[0]);
         }
     "#;
-    assert_error(indexed, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(indexed), Vec::<CheckDiagnostic>::new());
 
     let pushed = r#"
         async function load(): Promise<void> {}

@@ -1985,7 +1985,7 @@ impl TypeChecker {
                     && (self.async_owned_string_array_initializer(value)
                         || matches!(value.kind(), ExprKind::Await(_)))
             }
-            StmtKind::IndexAssign { name: target, .. } if target == name => false,
+            StmtKind::IndexAssign { name: target, .. } if target == name => true,
             StmtKind::TryCatch {
                 try_body,
                 catch_body,

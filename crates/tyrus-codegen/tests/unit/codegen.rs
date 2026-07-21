@@ -2114,8 +2114,10 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
         async function main(): Promise<void> {
             let labels: string[] = ["static", "array"];
             await load();
+            labels[0] = "cloned";
             labels = "owned,array".split(",");
             await load();
+            labels[1] = labels[0];
             labels = ["final", "static"];
             await load();
             console.log(labels[0]);
@@ -2136,6 +2138,10 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.labels.array.ownership"));
+    assert!(ir.contains("normalize.async.string.array.for.mutation"));
+    assert!(ir.contains("async.string.array.mutation.clone.status"));
+    assert!(ir.contains("async.string.array.element.clone"));
+    assert!(ir.contains("async.string.array.element.previous"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
     assert!(ir.contains("release.tracked.local.string.array.deep"));

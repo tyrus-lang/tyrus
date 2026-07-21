@@ -352,10 +352,13 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             StmtKind::IndexAssign { name, index, value } => {
-                if self.async_frame_string_array_ownership(name).is_some() {
-                    return Err(format!(
-                        "error: indexed assignment to mutable async string-array local `{name}` cannot preserve element ownership"
-                    ));
+                if let Some(ownership) = self.async_frame_string_array_ownership(name) {
+                    let (slot, ty) = self.async_frame_slot(name).ok_or_else(|| {
+                        format!("internal: async string-array local `{name}` has no frame slot")
+                    })?;
+                    self.normalize_async_string_array_for_mutation(
+                        fn_val, name, slot, ownership, &ty,
+                    )?;
                 }
                 let (array_slot, array_type) = self
                     .load_var(name)
@@ -428,7 +431,34 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                 };
-                let value = self.emit_expr_as(value, element)?;
+                let mut value = self.emit_expr_as(value, element)?;
+                if self.async_frame_string_array_ownership(name).is_some()
+                    && matches!(transparent_codegen_type(element), Type::Str)
+                {
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let strdup =
+                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                    value = self
+                        .builder
+                        .build_call(
+                            strdup,
+                            &[value.into_pointer_value().into()],
+                            "async.string.array.element.clone",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    let previous = self
+                        .builder
+                        .build_load(pointer, target, "async.string.array.element.previous")
+                        .unwrap()
+                        .into_pointer_value();
+                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[previous.into()], "")
+                        .unwrap();
+                }
                 self.builder.build_store(target, value).unwrap();
                 Ok(())
             }
@@ -1145,6 +1175,94 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(store).unwrap();
         self.builder.position_at_end(store);
         self.builder.build_store(slot, value).unwrap();
+    }
+
+    fn normalize_async_string_array_for_mutation(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ownership: PointerValue<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let mode = self
+            .builder
+            .build_load(
+                self.context.i8_type(),
+                ownership,
+                &format!("async.local.{name}.array.mutation.ownership"),
+            )
+            .unwrap()
+            .into_int_value();
+        let shallow = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                mode,
+                self.context.i8_type().const_int(1, false),
+                &format!("async.local.{name}.array.mutation.shallow"),
+            )
+            .unwrap();
+        let normalize = self
+            .context
+            .append_basic_block(function, "normalize.async.string.array.for.mutation");
+        let ready = self
+            .context
+            .append_basic_block(function, "mutate.async.string.array");
+        self.builder
+            .build_conditional_branch(shallow, normalize, ready)
+            .unwrap();
+
+        self.builder.position_at_end(normalize);
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let array_type = self.llvm_type(ty);
+        let cloned = self
+            .builder
+            .build_alloca(array_type, "async.string.array.mutation.clone")
+            .unwrap();
+        let clone = self.declare_libc_fn(
+            "tyrus_array_clone_strings",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                clone,
+                &[slot.into(), cloned.into()],
+                "async.string.array.mutation.clone.status",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_abort_if_negative(status, "async string-array mutation", "async.string.array")?;
+        let previous = self
+            .builder
+            .build_load(array_type, slot, "async.string.array.mutation.previous")
+            .unwrap()
+            .into_struct_value();
+        let previous_data = self
+            .builder
+            .build_extract_value(previous, 0, "async.string.array.mutation.previous.data")
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[previous_data.into()], "")
+            .unwrap();
+        let cloned_value = self
+            .builder
+            .build_load(array_type, cloned, "async.string.array.mutation.cloned")
+            .unwrap();
+        self.builder.build_store(slot, cloned_value).unwrap();
+        self.builder
+            .build_store(ownership, self.context.i8_type().const_int(2, false))
+            .unwrap();
+        self.builder.build_unconditional_branch(ready).unwrap();
+        self.builder.position_at_end(ready);
+        Ok(())
     }
 
     pub(super) fn replace_async_string_array_local(

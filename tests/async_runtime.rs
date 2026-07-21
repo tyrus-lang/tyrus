@@ -1333,3 +1333,40 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "FIRST\nSECOND\n");
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn indexed_string_array_mutation_normalizes_and_replaces_owned_elements() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let labels: string[] = ["static", "array"];
+    await pause();
+    labels[0] = "first".toUpperCase();
+    labels[1] = labels[0];
+    await pause();
+    labels[0] = "final";
+    console.log(labels[0]);
+    console.log(labels[1]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "final\nFIRST\n");
+    assert!(output.stderr.is_empty());
+}
