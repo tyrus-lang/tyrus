@@ -180,7 +180,9 @@ impl<'ctx> Codegen<'ctx> {
                 let string_ownership = self.async_frame_string_ownership(name);
                 let tracked_copy_array = self.async_frame_tracks_copy_array(name);
                 let string_array_ownership = self.async_frame_string_array_ownership(name);
-                if string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
+                if string_ownership.is_some()
+                    && !matches!(op, AssignOp::Assign | AssignOp::AddAssign)
+                {
                     return Err(format!(
                         "error: compound assignment for mutable async string local `{name}` does not have ownership-safe lowering yet"
                     ));
@@ -302,7 +304,9 @@ impl<'ctx> Codegen<'ctx> {
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
                 }
                 if let Some(ownership) = string_ownership {
-                    let new_owned = if matches!(value.kind(), ExprKind::StrLit(_)) {
+                    let new_owned = if matches!(op, AssignOp::AddAssign) {
+                        true
+                    } else if matches!(value.kind(), ExprKind::StrLit(_)) {
                         false
                     } else if self.async_owned_string_expression(value) {
                         true

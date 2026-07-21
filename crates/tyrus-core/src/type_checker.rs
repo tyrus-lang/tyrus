@@ -1834,10 +1834,11 @@ impl TypeChecker {
                 op,
                 value,
             } if target == name => {
-                matches!(op, AssignOp::Assign)
-                    && (matches!(value.kind(), ExprKind::StrLit(_))
-                        || self.async_owned_string_initializer(value)
-                        || matches!(value.kind(), ExprKind::Await(_)))
+                matches!(op, AssignOp::AddAssign)
+                    || matches!(op, AssignOp::Assign)
+                        && (matches!(value.kind(), ExprKind::StrLit(_))
+                            || self.async_owned_string_initializer(value)
+                            || matches!(value.kind(), ExprKind::Await(_)))
             }
             StmtKind::TryCatch {
                 try_body,

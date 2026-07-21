@@ -1260,3 +1260,41 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn compound_string_assignment_replaces_owned_async_frame_storage() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let message: string = "before".toUpperCase();
+    await pause();
+    message += " after";
+    await pause();
+    message += " done".toUpperCase();
+    console.log(message);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "BEFORE after DONE\n"
+    );
+    assert!(output.stderr.is_empty());
+}

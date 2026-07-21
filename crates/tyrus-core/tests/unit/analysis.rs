@@ -1138,23 +1138,17 @@ fn async_closure_capture_points_at_the_captured_reference() {
 }
 
 #[test]
-fn owned_async_local_points_at_the_declaration_and_related_await() {
+fn compound_string_assignment_across_await_is_lowerable() {
     let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet value: string = \"before\";\nawait load();\nvalue += \"after\";\nconsole.log(value);\n}\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let declaration = source.find("value").unwrap();
-    assert_eq!(diagnostic.range, declaration..declaration + "value".len());
-    assert_eq!(diagnostic.related.len(), 1);
-    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
-    assert!(diagnostic.related[0].message.contains("suspension point"));
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("initialize and reassign `value`")));
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]

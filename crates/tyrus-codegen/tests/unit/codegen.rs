@@ -1887,6 +1887,7 @@ fn tracks_and_releases_mutable_string_locals_across_awaits_and_reassignments() {
             message = "static";
             message = "after".toUpperCase();
             await load();
+            message += " concat";
             console.log(message);
         }
     "#;
@@ -1906,6 +1907,7 @@ fn tracks_and_releases_mutable_string_locals_across_awaits_and_reassignments() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.message.owned"));
     assert!(ir.contains("release.reassigned.async.string"));
+    assert!(ir.contains("concat_length"));
     assert!(ir.contains("release.tracked.local.string"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
