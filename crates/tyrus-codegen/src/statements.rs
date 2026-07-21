@@ -1177,7 +1177,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_store(slot, value).unwrap();
     }
 
-    fn normalize_async_string_array_for_mutation(
+    pub(super) fn normalize_async_string_array_for_mutation(
         &mut self,
         function: FunctionValue<'ctx>,
         name: &str,

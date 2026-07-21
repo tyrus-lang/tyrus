@@ -1370,3 +1370,44 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "final\nFIRST\n");
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn string_array_push_and_unshift_clone_elements_owned_by_the_async_frame() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let labels: string[] = ["middle"];
+    await pause();
+    labels.push("last".toUpperCase());
+    labels.unshift(labels[0]);
+    labels[1] = "changed";
+    await pause();
+    console.log(labels[0]);
+    console.log(labels[1]);
+    console.log(labels[2]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "middle\nchanged\nLAST\n"
+    );
+    assert!(output.stderr.is_empty());
+}

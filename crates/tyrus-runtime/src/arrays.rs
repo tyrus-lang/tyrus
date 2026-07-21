@@ -241,6 +241,62 @@ pub unsafe extern "C" fn tyrus_array_unshift(
     array.length as i64
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_push_owned_string(
+    array: *mut TyrusArray,
+    value: *const c_char,
+) -> i64 {
+    let Some(array) = array.as_mut() else {
+        return -1;
+    };
+    let Some(required) = array.length.checked_add(1) else {
+        return -1;
+    };
+    if value.is_null()
+        || ensure_array_capacity(array, required, std::mem::size_of::<*mut c_char>()).is_err()
+    {
+        return -1;
+    }
+    let cloned = strdup(value);
+    if cloned.is_null() {
+        return -1;
+    }
+    array
+        .data
+        .cast::<*mut c_char>()
+        .add(array.length)
+        .write(cloned);
+    array.length = required;
+    array.length as i64
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_unshift_owned_string(
+    array: *mut TyrusArray,
+    value: *const c_char,
+) -> i64 {
+    let Some(array) = array.as_mut() else {
+        return -1;
+    };
+    let Some(required) = array.length.checked_add(1) else {
+        return -1;
+    };
+    if value.is_null()
+        || ensure_array_capacity(array, required, std::mem::size_of::<*mut c_char>()).is_err()
+    {
+        return -1;
+    }
+    let cloned = strdup(value);
+    if cloned.is_null() {
+        return -1;
+    }
+    let elements = array.data.cast::<*mut c_char>();
+    std::ptr::copy(elements, elements.add(1), array.length);
+    elements.write(cloned);
+    array.length = required;
+    array.length as i64
+}
+
 fn normalize_index(index: i64, length: usize) -> usize {
     if index < 0 {
         (length as i64 + index).max(0) as usize
@@ -863,5 +919,32 @@ mod tests {
         assert_eq!(cloned.capacity, 0);
         assert_eq!(alpha.to_bytes(), b"alpha");
         assert_eq!(beta.to_bytes(), b"beta");
+    }
+
+    #[test]
+    fn owned_string_growth_clones_values_and_preserves_order() {
+        let first = CString::new("first").unwrap();
+        let last = CString::new("last").unwrap();
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 1);
+            assert_eq!(
+                tyrus_array_unshift_owned_string(&mut array, first.as_ptr()),
+                2
+            );
+            let values =
+                std::slice::from_raw_parts(array.data.cast::<*const c_char>(), array.length);
+            assert_ne!(values[0], first.as_ptr());
+            assert_ne!(values[1], last.as_ptr());
+            assert_eq!(CStr::from_ptr(values[0]).to_bytes(), b"first");
+            assert_eq!(CStr::from_ptr(values[1]).to_bytes(), b"last");
+            tyrus_array_drop_string_contents(&mut array);
+        }
+        assert!(array.data.is_null());
+        assert_eq!(array.length, 0);
     }
 }

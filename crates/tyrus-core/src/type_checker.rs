@@ -1986,6 +1986,22 @@ impl TypeChecker {
                         || matches!(value.kind(), ExprKind::Await(_)))
             }
             StmtKind::IndexAssign { name: target, .. } if target == name => true,
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::MethodCall {
+                        object,
+                        method,
+                        args,
+                        ..
+                    },
+                ..
+            }) if matches!(object.kind(), ExprKind::Ident(target) if target == name)
+                && matches!(method.as_str(), "push" | "unshift") =>
+            {
+                args.iter().all(|argument| {
+                    self.async_expression_preserves_string_array_ownership(argument, name)
+                })
+            }
             StmtKind::TryCatch {
                 try_body,
                 catch_body,

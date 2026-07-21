@@ -2115,6 +2115,8 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
             let labels: string[] = ["static", "array"];
             await load();
             labels[0] = "cloned";
+            labels.push("pushed".toUpperCase());
+            labels.unshift(labels[0]);
             labels = "owned,array".split(",");
             await load();
             labels[1] = labels[0];
@@ -2142,6 +2144,8 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("async.string.array.mutation.clone.status"));
     assert!(ir.contains("async.string.array.element.clone"));
     assert!(ir.contains("async.string.array.element.previous"));
+    assert!(ir.contains("@tyrus_array_push_owned_string"));
+    assert!(ir.contains("@tyrus_array_unshift_owned_string"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
     assert!(ir.contains("release.tracked.local.string.array.deep"));

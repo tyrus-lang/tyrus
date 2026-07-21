@@ -652,6 +652,32 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(element)
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
+        let async_owned_string_array = if matches!(method, "push" | "unshift")
+            && matches!(transparent_codegen_type(element), Type::Str)
+        {
+            match object.kind() {
+                ExprKind::Ident(name) => self
+                    .async_frame_string_array_ownership(name)
+                    .map(|ownership| (name.as_str(), ownership)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some((name, ownership)) = async_owned_string_array {
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: async string-array mutation outside function")?;
+            self.normalize_async_string_array_for_mutation(
+                function,
+                name,
+                array_slot,
+                ownership,
+                &array_type,
+            )?;
+        }
 
         let value_pointer = |this: &mut Self, value: &Expr| -> Result<PointerValue<'ctx>, String> {
             let slot = this
@@ -665,12 +691,17 @@ impl<'ctx> Codegen<'ctx> {
 
         match method {
             "push" | "unshift" => {
-                let symbol = format!("tyrus_array_{method}");
-                let function = self.declare_libc_fn(
-                    &symbol,
-                    &[pointer.into(), pointer.into(), i64_type.into()],
-                    Some(i64_type.into()),
-                );
+                let symbol = if async_owned_string_array.is_some() {
+                    format!("tyrus_array_{method}_owned_string")
+                } else {
+                    format!("tyrus_array_{method}")
+                };
+                let params = if async_owned_string_array.is_some() {
+                    vec![pointer.into(), pointer.into()]
+                } else {
+                    vec![pointer.into(), pointer.into(), i64_type.into()]
+                };
+                let function = self.declare_libc_fn(&symbol, &params, Some(i64_type.into()));
                 let mut result = self.array_length_from_slot(array_slot, llvm_array_type);
                 let values: Box<dyn Iterator<Item = &Expr>> = if method == "unshift" {
                     Box::new(args.iter().rev())
@@ -678,19 +709,25 @@ impl<'ctx> Codegen<'ctx> {
                     Box::new(args.iter())
                 };
                 for value in values {
-                    let value = value_pointer(self, value)?;
+                    let value = if async_owned_string_array.is_some() {
+                        self.emit_expr_as(value, element)?.into_pointer_value()
+                    } else {
+                        value_pointer(self, value)?
+                    };
+                    let arguments = if async_owned_string_array.is_some() {
+                        vec![array_slot.into(), value.into()]
+                    } else {
+                        vec![array_slot.into(), value.into(), element_size.into()]
+                    };
                     result = self
                         .builder
-                        .build_call(
-                            function,
-                            &[array_slot.into(), value.into(), element_size.into()],
-                            "array_length",
-                        )
+                        .build_call(function, &arguments, "array_length")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
                         .unwrap()
                         .into_int_value();
+                    self.emit_abort_if_negative(result, method, "array.method")?;
                 }
                 Ok(result.into())
             }
