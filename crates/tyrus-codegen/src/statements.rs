@@ -2577,15 +2577,21 @@ impl<'ctx> Codegen<'ctx> {
     /// Inside a `try` block the error value is stored in the active catch frame
     /// and control branches to the catch-check block.  Outside a `try` block the
     /// thrown message is printed to stderr and the process exits with code 1.
-    /// Returns the `%TyrusCatchCtx` struct type: `{ [25 x i64], ptr, ptr }`.
+    /// Returns the `%TyrusCatchCtx` struct type: `{ [25 x i64], ptr, ptr, ptr }`.
     /// Field 0: jmp_buf (200 bytes, 8-byte aligned).
-    /// Field 1: err_ptr — pointer to the catch clause's error value slot.
-    /// Field 2: prev    — pointer to the previous (outer) context, or null.
+    /// Field 1: err_ptr   — pointer to the catch clause's error value slot.
+    /// Field 2: prev      — pointer to the previous (outer) context, or null.
+    /// Field 3: owned_ptr — pointer to a byte the thrower sets to say whether
+    ///          the value at `err_ptr` is an allocation the catch may free.
+    ///          Set on every throw that reaches this context, string or not;
+    ///          the catch only acts on it for a `string` binding.
     pub(super) fn catch_ctx_type(&self) -> StructType<'ctx> {
         let jbuf_ty = self.context.i64_type().array_type(25);
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
-        self.context
-            .struct_type(&[jbuf_ty.into(), ptr_ty.into(), ptr_ty.into()], false)
+        self.context.struct_type(
+            &[jbuf_ty.into(), ptr_ty.into(), ptr_ty.into(), ptr_ty.into()],
+            false,
+        )
     }
 
     /// Get or create the `@tyrus.catch.top` thread-local global (type: `ptr`).
@@ -2643,9 +2649,40 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Ident(name) => Some(name.as_str()),
             _ => None,
         };
+        // Whether the *handler* may release the thrown value once it is done
+        // with it. Decided here, at the one point where the thrown expression
+        // is still in view: a fresh allocation (`"a".toUpperCase()`) or a moved
+        // local proven to hold one (`held`, bound from an allocation and now
+        // excluded from this scope's own cleanup). A literal or a borrowed
+        // parameter answers false, which is what keeps `throw "oops"` from
+        // being freed as if it were heap memory.
+        let owned = matches!(thrown, ThrownValue::Str) && self.thrown_value_is_owned(expr);
         self.emit_owned_value_cleanups(thrown_local)?;
         let async_throw = self.async_throw_rejection(expr, value, thrown)?;
-        self.emit_throw_value_in_async(value, thrown, fn_val, async_throw)
+        self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned)
+    }
+
+    /// Whether `expr`, thrown as a `string`, is provably an allocation the
+    /// catch handler may free — as opposed to a literal, a parameter, or
+    /// anything else this pass cannot vouch for.
+    ///
+    /// Two shapes qualify: a fresh allocation at the throw site itself
+    /// (`throw "a".toUpperCase()`), and a local bound from one earlier in this
+    /// scope (`throw held`) — found by checking the same `owned_native_vars`
+    /// bookkeeping that decides whether this scope's own cleanup would have
+    /// freed it. Anything else defaults to false, which only costs a leak.
+    fn thrown_value_is_owned(&self, expr: &Expr) -> bool {
+        if self.async_owned_string_expression(expr) {
+            return true;
+        }
+        let ExprKind::Ident(name) = expr.kind() else {
+            return false;
+        };
+        self.owned_native_vars
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .is_some_and(|plan| *plan == ReleasePlan::Deep)
     }
 
     /// The Promise to reject and the message to reject it with, when this throw is
@@ -2681,17 +2718,22 @@ impl<'ctx> Codegen<'ctx> {
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        self.emit_throw_value_in_async(value, thrown, fn_val, None)
+        self.emit_throw_value_in_async(value, thrown, fn_val, None, false)
     }
 
     /// `async_throw` carries the Promise this poll settles and the message to
     /// reject it with, when the throw happens inside an async frame.
+    ///
+    /// `owned` says whether the value is an allocation the catch may free — see
+    /// `thrown_value_is_owned`. Every non-`string` throw passes `false`: it is
+    /// simply not acted on for those, so `false` is exactly "not applicable".
     pub(super) fn emit_throw_value_in_async(
         &self,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
         async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
+        owned: bool,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
@@ -2729,6 +2771,23 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_pointer_value();
         self.builder.build_store(err_ptr, value).unwrap();
+        // Load ctx.owned_ptr (field 3) and record whether the value just stored
+        // is one the catch may free.
+        let owned_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, catch_top, 3, "throw.owned_ptr_field")
+            .unwrap();
+        let owned_ptr = self
+            .builder
+            .build_load(ptr_ty, owned_ptr_field, "throw.owned_ptr")
+            .unwrap()
+            .into_pointer_value();
+        self.builder
+            .build_store(
+                owned_ptr,
+                self.context.bool_type().const_int(owned as u64, false),
+            )
+            .unwrap();
         // longjmp(ctx.jbuf, 1)
         let jbuf = self
             .builder
@@ -3081,6 +3140,16 @@ impl<'ctx> Codegen<'ctx> {
         // ── Allocate error slot and catch context on the stack ────────────────
         let err_slot = self.builder.build_alloca(err_llvm_ty, "try.err").unwrap();
         let ctx_slot = self.builder.build_alloca(ctx_ty, "try.ctx").unwrap();
+        let owned_slot = self
+            .builder
+            .build_alloca(self.context.bool_type(), "try.err.owned")
+            .unwrap();
+        // Defaults to "not owned": a throw that somehow bypassed this context
+        // (there is none today, but this is the safe default regardless) then
+        // leaves the value unfreed rather than freeing memory it never owned.
+        self.builder
+            .build_store(owned_slot, self.context.bool_type().const_zero())
+            .unwrap();
 
         let catch_top_global = self.get_or_declare_catch_top();
         let catch_top_ptr = catch_top_global.as_pointer_value();
@@ -3102,6 +3171,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_struct_gep(ctx_ty, ctx_slot, 1, "try.ctx.err_ptr")
             .unwrap();
         self.builder.build_store(err_ptr_field, err_slot).unwrap();
+
+        // ctx.owned_ptr = owned_slot
+        let owned_ptr_field = self
+            .builder
+            .build_struct_gep(ctx_ty, ctx_slot, 3, "try.ctx.owned_ptr")
+            .unwrap();
+        self.builder
+            .build_store(owned_ptr_field, owned_slot)
+            .unwrap();
 
         // tyrus.catch.top = ctx
         self.builder.build_store(catch_top_ptr, ctx_slot).unwrap();
@@ -3220,6 +3298,12 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             if validation_cleanup.is_some_and(|scope| !scope.transferred) {
                 self.emit_validation_error_cleanup_slot(e_slot);
+            } else if matches!(catch_type, Type::Str) {
+                // Whether to free is decided at runtime, by the bit the thrower
+                // set: this catch may be reached by several `throw` sites up the
+                // call stack, some owned and some not, and there is no static
+                // way to tell which one fired.
+                self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
             }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }

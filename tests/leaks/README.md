@@ -46,6 +46,7 @@ harmless; the operating system reclaims it.
 | `closure-escapes-by-return` | 8 B/iter | A closure returned from a function and only ever called by its binding. The clone fix made its answer correct; the environment then leaked because the closure value carried no way to reach its destructor. Closed by carrying the destructor in the environment header and releasing the binding at scope exit. |
 | `closure-reference-counted` | 56 B/iter | A closure aliased by a second binding, passed to a function, returned as a parameter, or captured by an escaping closure shares one environment among several owners. The environment header carries a reference count: each copy that adds an owner retains, each owner releases at scope exit, and the last release frees it. This replaced an escape analysis that could only own a closure proven never shared, and it is what freed these shapes exactly once rather than leaking or, in an earlier attempt, freeing twice. |
 | `closure-async-bound` | 4 B/iter | An async closure has no reference-count header — its lifetime is the async state machine's — so it is released through its own destructor. Guards the split from the synchronous reference-count path, which otherwise wrote a decrement over a capture: an invalid write the whole test suite missed. |
+| `throw-value-provenance` | 2 B/iter | A `throw` released nothing at all, unlike `return`; it now releases what its scope owns, and additionally the thrown value itself once the handler is done with it — decided at the throw site (a fresh allocation or a local proven to hold one) and carried across as a runtime bit, since one `catch` can be reached by several `throw`s, owned and not. |
 
 ### Open
 
@@ -55,7 +56,7 @@ harmless; the operating system reclaims it.
 | `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
 | `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
 | `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
-| `throw-across-scope` | 2.5 (was 5) | Partly closed. A `throw` released nothing at all, unlike `return`; it now releases what its scope owns. What remains is the thrown value, which travels to the handler, so whether the handler may release it depends on where it came from — `throw "oops"` hands over a static string. **Phase 4.** |
+| `throw-rethrown-from-catch` | 2 | A caught value rethrown from its own `catch` asks the ownership question again, and the catch binding is never registered as owned — the runtime bit the original `throw` set is not consulted — so it leaks going further up rather than being freed. Needs the bit threaded through the catch binding. |
 
 ### Not yet represented
 
@@ -66,6 +67,18 @@ before it can be claimed either way:
 - `async` functions whose payload is owned, beyond what the async frame already
   releases
 - Monomorphised generic functions returning owned values
+
+### A crash found along the way, not a leak
+
+`throw "a".toUpperCase();` — an allocating call thrown directly, never bound to
+a name — fails to compile: `error[codegen]: invalid LLVM IR: "Instruction does
+not dominate all uses"`. Confirmed pre-existing, not a regression from the work
+above: it reproduces identically with the throw-ownership feature's decision
+forced to `false`, so the ownership bit is not the cause. Every other case and
+example in this corpus and in `../hello-tyrus` throws a bound local instead, so
+this exact shape had never been exercised. Left uninvestigated — it wants its
+own pass rather than a fix folded into this one — but recorded here so it is
+not lost.
 
 ## The rule ownership follows today
 

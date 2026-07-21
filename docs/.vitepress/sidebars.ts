@@ -49,6 +49,16 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
     httpError: 'HttpError',
+    encodeUtf8: 'encodeUtf8 / decodeUtf8',
+    timingSafeEqual: 'timingSafeEqual',
+    digest: 'digest',
+    hmac: 'hmac',
+    cipher: 'cipher',
+    rand: 'rand',
+    argon2: 'argon2',
+    jwt: 'jwt',
+    cancel: 'cancel',
+    sleep: 'sleep',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -99,6 +109,16 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
     httpError: 'HttpError',
+    encodeUtf8: 'encodeUtf8 / decodeUtf8',
+    timingSafeEqual: 'timingSafeEqual',
+    digest: 'digest',
+    hmac: 'hmac',
+    cipher: 'cipher',
+    rand: 'rand',
+    argon2: 'argon2',
+    jwt: 'jwt',
+    cancel: 'cancel',
+    sleep: 'sleep',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -149,6 +169,16 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     httpStatus: 'HttpStatus',
     httpReply: 'HttpReply',
     httpError: 'HttpError',
+    encodeUtf8: 'encodeUtf8 / decodeUtf8',
+    timingSafeEqual: 'timingSafeEqual',
+    digest: 'digest',
+    hmac: 'hmac',
+    cipher: 'cipher',
+    rand: 'rand',
+    argon2: 'argon2',
+    jwt: 'jwt',
+    cancel: 'cancel',
+    sleep: 'sleep',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
     runtimeApiExamples: 'Ejemplos de la API de Runtime'
@@ -246,7 +276,15 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           text: 'tyrus:crypto',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/crypto/') }
+            { text: t.guideOverview, link: withLocale('/modules/crypto/') },
+            { text: t.encodeUtf8, link: withLocale('/modules/crypto/encode-utf8') },
+            { text: t.timingSafeEqual, link: withLocale('/modules/crypto/timing-safe-equal') },
+            { text: t.digest, link: withLocale('/modules/crypto/digest') },
+            { text: t.hmac, link: withLocale('/modules/crypto/hmac') },
+            { text: t.cipher, link: withLocale('/modules/crypto/cipher') },
+            { text: t.rand, link: withLocale('/modules/crypto/rand') },
+            { text: t.argon2, link: withLocale('/modules/crypto/argon2') },
+            { text: t.jwt, link: withLocale('/modules/crypto/jwt') }
           ]
         },
         {
@@ -254,8 +292,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/tasks/') },
-            { text: 'cancel', link: withLocale('/modules/tasks/#cancel') },
-            { text: 'sleep', link: withLocale('/modules/tasks/#sleep') }
+            { text: t.cancel, link: withLocale('/modules/tasks/cancel') },
+            { text: t.sleep, link: withLocale('/modules/tasks/sleep') }
           ]
         }
       ]

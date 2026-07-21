@@ -500,6 +500,42 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
+    /// Frees the `string` a `catch` binding holds, but only when the bit the
+    /// thrower set says the value is an allocation — see `thrown_value_is_owned`.
+    /// A catch site can be reached by several `throw`s up the call stack, not
+    /// all of them owned, so this is a runtime branch rather than a static
+    /// decision.
+    pub(super) fn emit_conditional_catch_string_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        owned_slot: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let owned = self
+            .builder
+            .build_load(self.context.bool_type(), owned_slot, "catch.err.owned")
+            .unwrap()
+            .into_int_value();
+        let free_bb = self.context.append_basic_block(fn_val, "catch.err.free");
+        let done_bb = self.context.append_basic_block(fn_val, "catch.err.done");
+        self.builder
+            .build_conditional_branch(owned, free_bb, done_bb)
+            .unwrap();
+
+        self.builder.position_at_end(free_bb);
+        let value = self
+            .builder
+            .build_load(pointer, error_slot, "catch.err.value")
+            .unwrap();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[value.into()], "").unwrap();
+        self.builder.build_unconditional_branch(done_bb).unwrap();
+
+        self.builder.position_at_end(done_bb);
+        Ok(())
+    }
+
     fn emit_owned_closure_cleanups_in_scope(
         &mut self,
         scope_index: usize,
@@ -5793,6 +5829,24 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_alloca(context_type, "async.try.context")
             .unwrap();
+        // Every throw that reaches a context writes its ownership bit
+        // unconditionally, regardless of what the catch does with it, so this
+        // field has to hold a valid slot even though this path's catch body
+        // does not read it. Leaving it as whatever `build_alloca` produced was
+        // a wild pointer: the write in `emit_throw_value_in_async` landed
+        // wherever that garbage happened to point.
+        let owned_slot = self
+            .builder
+            .build_alloca(self.context.bool_type(), "async.try.error.owned")
+            .unwrap();
+        self.builder
+            .build_store(owned_slot, self.context.bool_type().const_zero())
+            .unwrap();
+        let owned_field = self
+            .builder
+            .build_struct_gep(context_type, context_slot, 3, "async.try.context.owned")
+            .unwrap();
+        self.builder.build_store(owned_field, owned_slot).unwrap();
         let catch_top = self.get_or_declare_catch_top().as_pointer_value();
         let previous = self
             .builder

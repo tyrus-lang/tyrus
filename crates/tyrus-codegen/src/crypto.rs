@@ -596,6 +596,7 @@ impl<'ctx> Codegen<'ctx> {
             super::statements::ThrownValue::Other,
             function,
             async_throw,
+            false,
         )?;
 
         self.builder.position_at_end(success);
