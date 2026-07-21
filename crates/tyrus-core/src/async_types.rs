@@ -76,7 +76,7 @@ pub fn owned_copy_array_frame_method(method: &str) -> bool {
 /// Whether a string method returns an array whose buffer and every string
 /// element are newly allocated and may therefore receive deep cleanup.
 pub fn owned_string_array_frame_method(method: &str) -> bool {
-    method == "split"
+    matches!(method, "split" | "splice")
 }
 
 /// Whether an array literal owns only its pointer buffer while every string

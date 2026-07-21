@@ -6200,6 +6200,7 @@ impl<'ctx> Codegen<'ctx> {
                     },
                     "push" | "unshift" => Some(Type::Usize),
                     "pop" | "shift" => Some(Type::Optional(element)),
+                    "splice" => Some(Type::Array(element)),
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"

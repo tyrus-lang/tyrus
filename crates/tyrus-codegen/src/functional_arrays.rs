@@ -22,6 +22,30 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
         expected: Option<&Type>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if method == "sort" {
+            if let ExprKind::Ident(name) = object.kind() {
+                if let Some(ownership) = self.async_frame_string_array_ownership(name) {
+                    if let Some(ref array_type @ Type::Array(ref element)) =
+                        self.expr_type_hint(object)
+                    {
+                        if matches!(transparent_codegen_type(element.as_ref()), Type::Str) {
+                            let slot = self
+                                .load_var(name)
+                                .map(|(slot, _)| slot)
+                                .ok_or_else(|| format!("internal: array `{name}` was not found"))?;
+                            let function = self
+                                .builder
+                                .get_insert_block()
+                                .and_then(|block| block.get_parent())
+                                .ok_or("internal: async string-array sort outside function")?;
+                            self.normalize_async_string_array_for_mutation(
+                                function, name, slot, ownership, array_type,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
         let view = self.functional_array_view(object)?;
         match method {
             "map" => self.emit_map(&view, args, expected),

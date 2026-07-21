@@ -1049,7 +1049,7 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
 
 #[test]
 fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
-    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"before\"];\nawait load();\nvalues.fill(\"after\");\nconsole.log(values[0]);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"before\"];\nawait load();\nvalues = values.concat([\"after\"]);\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -1391,7 +1391,7 @@ fn completes_console_methods_as_statement_snippets() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 36);
+    assert_eq!(items.len(), 37);
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));

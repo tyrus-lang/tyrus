@@ -653,8 +653,10 @@ impl<'ctx> Codegen<'ctx> {
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
         let async_owned_string_array =
-            if matches!(method, "push" | "unshift" | "pop" | "shift" | "reverse")
-                && matches!(transparent_codegen_type(element), Type::Str)
+            if matches!(
+                method,
+                "push" | "unshift" | "pop" | "shift" | "reverse" | "fill" | "copyWithin" | "splice"
+            ) && matches!(transparent_codegen_type(element), Type::Str)
             {
                 match object.kind() {
                     ExprKind::Ident(name) => self
@@ -749,6 +751,90 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or_else(|| format!("internal: array.{method} returned void"))
             }
+            "splice" => {
+                let start = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
+                let length = self.array_length_from_slot(array_slot, llvm_array_type);
+                let delete_count = if args.len() > 1 {
+                    self.emit_expr_as(&args[1], &Type::I64)?.into_int_value()
+                } else {
+                    length
+                };
+                let inserted_value = self.emit_array_literal(&args[2..], element)?;
+                let inserted_slot = self
+                    .builder
+                    .build_alloca(llvm_array_type, "array_splice_inserted")
+                    .unwrap();
+                self.builder
+                    .build_store(inserted_slot, inserted_value)
+                    .unwrap();
+                let inserted_data = self
+                    .builder
+                    .build_extract_value(
+                        inserted_value.into_struct_value(),
+                        0,
+                        "array_splice_inserted_data",
+                    )
+                    .unwrap()
+                    .into_pointer_value();
+                let output = self
+                    .builder
+                    .build_alloca(llvm_array_type, "array_splice_removed")
+                    .unwrap();
+                let owned_string = async_owned_string_array.is_some();
+                let function = if owned_string {
+                    self.declare_libc_fn(
+                        "tyrus_array_splice_owned_strings",
+                        &[
+                            pointer.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                        ],
+                        Some(i32_type.into()),
+                    )
+                } else {
+                    self.declare_libc_fn(
+                        "tyrus_array_splice",
+                        &[
+                            pointer.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                            i64_type.into(),
+                            i64_type.into(),
+                            pointer.into(),
+                        ],
+                        Some(i32_type.into()),
+                    )
+                };
+                let mut arguments = vec![
+                    array_slot.into(),
+                    start.into(),
+                    delete_count.into(),
+                    inserted_data.into(),
+                    i64_type
+                        .const_int(args.len().saturating_sub(2) as u64, false)
+                        .into(),
+                ];
+                if !owned_string {
+                    arguments.push(element_size.into());
+                }
+                arguments.push(output.into());
+                let status = self
+                    .builder
+                    .build_call(function, &arguments, "array_splice")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_abort_if_negative(status, "splice", "array.splice")?;
+                self.builder
+                    .build_load(llvm_array_type, output, "array_splice_result")
+                    .map_err(|error| error.to_string())
+            }
             "includes" | "indexOf" | "lastIndexOf" => {
                 let value = value_pointer(self, &args[0])?;
                 let function = self.declare_libc_fn(
@@ -821,7 +907,12 @@ impl<'ctx> Codegen<'ctx> {
                         "array_mutation",
                     )
                 } else if method == "fill" {
-                    let value = value_pointer(self, &args[0])?;
+                    let owned_string = async_owned_string_array.is_some();
+                    let value = if owned_string {
+                        self.emit_expr_as(&args[0], element)?.into_pointer_value()
+                    } else {
+                        value_pointer(self, &args[0])?
+                    };
                     let length = self.array_length_from_slot(array_slot, llvm_array_type);
                     let start = if args.len() > 1 {
                         self.emit_expr_as(&args[1], &Type::I64)?.into_int_value()
@@ -833,28 +924,37 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         length
                     };
-                    let function = self.declare_libc_fn(
-                        &symbol,
-                        &[
-                            pointer.into(),
-                            pointer.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                        ],
-                        Some(i32_type.into()),
-                    );
-                    self.builder.build_call(
-                        function,
-                        &[
-                            array_slot.into(),
-                            value.into(),
-                            start.into(),
-                            end.into(),
-                            element_size.into(),
-                        ],
-                        "array_mutation",
-                    )
+                    let function = if owned_string {
+                        self.declare_libc_fn(
+                            "tyrus_array_fill_owned_string",
+                            &[
+                                pointer.into(),
+                                pointer.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                            ],
+                            Some(i32_type.into()),
+                        )
+                    } else {
+                        self.declare_libc_fn(
+                            &symbol,
+                            &[
+                                pointer.into(),
+                                pointer.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                            ],
+                            Some(i32_type.into()),
+                        )
+                    };
+                    let mut arguments =
+                        vec![array_slot.into(), value.into(), start.into(), end.into()];
+                    if !owned_string {
+                        arguments.push(element_size.into());
+                    }
+                    self.builder
+                        .build_call(function, &arguments, "array_mutation")
                 } else {
                     let length = self.array_length_from_slot(array_slot, llvm_array_type);
                     let target = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
@@ -864,28 +964,38 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         length
                     };
-                    let function = self.declare_libc_fn(
-                        &symbol,
-                        &[
-                            pointer.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                        ],
-                        Some(i32_type.into()),
-                    );
-                    self.builder.build_call(
-                        function,
-                        &[
-                            array_slot.into(),
-                            target.into(),
-                            start.into(),
-                            end.into(),
-                            element_size.into(),
-                        ],
-                        "array_mutation",
-                    )
+                    let owned_string = async_owned_string_array.is_some();
+                    let function = if owned_string {
+                        self.declare_libc_fn(
+                            "tyrus_array_copy_within_owned_strings",
+                            &[
+                                pointer.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                            ],
+                            Some(i32_type.into()),
+                        )
+                    } else {
+                        self.declare_libc_fn(
+                            &symbol,
+                            &[
+                                pointer.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                            ],
+                            Some(i32_type.into()),
+                        )
+                    };
+                    let mut arguments =
+                        vec![array_slot.into(), target.into(), start.into(), end.into()];
+                    if !owned_string {
+                        arguments.push(element_size.into());
+                    }
+                    self.builder
+                        .build_call(function, &arguments, "array_mutation")
                 };
                 let result = result
                     .unwrap()

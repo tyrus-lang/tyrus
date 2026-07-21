@@ -1213,6 +1213,8 @@ impl<'ctx> Codegen<'ctx> {
                     if owned_string_array_frame_method(method)
                         && self.expr_type_hint(object).is_some_and(|ty| {
                             matches!(transparent_codegen_type(&ty), Type::Str | Type::Regex)
+                                || method == "splice"
+                                    && matches!(transparent_codegen_type(&ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
                         })
             )
     }

@@ -1489,6 +1489,7 @@ fn accepts_new_array_methods() {
                 const es: [usize, i32][] = a.entries();
                 const built: i32[] = Array.of(1, 2, 3);
                 const copied: i32[] = Array.from(a);
+                const spliced: i32[] = a.splice(0, 1, 40, 50);
                 const popped: i32? = a.pop();
                 const shifted: i32? = a.shift();
                 console.log(first ?? 0);
@@ -1498,6 +1499,7 @@ fn accepts_new_array_methods() {
                 console.log(es.length);
                 console.log(built.length);
                 console.log(copied.length);
+                console.log(spliced.length);
                 console.log(popped ?? 0);
                 console.log(shifted ?? 0);
                 for (const entry of es) {

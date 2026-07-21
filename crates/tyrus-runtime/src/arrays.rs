@@ -605,6 +605,43 @@ pub unsafe extern "C" fn tyrus_array_fill(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_array_fill_owned_string(
+    array: *mut TyrusArray,
+    value: *const c_char,
+    start: i64,
+    end: i64,
+) -> i32 {
+    let Some(array) = array.as_mut() else {
+        return -1;
+    };
+    if value.is_null() || validate_array(array, std::mem::size_of::<*mut c_char>()).is_err() {
+        return -1;
+    }
+    let start = normalize_index(start, array.length);
+    let end = normalize_index(end, array.length).max(start);
+    let mut replacements: Vec<*mut c_char> = Vec::with_capacity(end - start);
+    for _ in start..end {
+        let cloned = strdup(value);
+        if cloned.is_null() {
+            for replacement in replacements {
+                free(replacement.cast());
+            }
+            return -1;
+        }
+        replacements.push(cloned);
+    }
+    let elements = array.data.cast::<*mut c_char>();
+    for (index, replacement) in (start..end).zip(replacements) {
+        let previous = elements.add(index).read();
+        if !previous.is_null() {
+            free(previous.cast());
+        }
+        elements.add(index).write(replacement);
+    }
+    0
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_array_copy_within(
     array: *mut TyrusArray,
     target: i64,
@@ -630,6 +667,240 @@ pub unsafe extern "C" fn tyrus_array_copy_within(
             count * element_size,
         );
     }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_copy_within_owned_strings(
+    array: *mut TyrusArray,
+    target: i64,
+    start: i64,
+    end: i64,
+) -> i32 {
+    let Some(array) = array.as_mut() else {
+        return -1;
+    };
+    if validate_array(array, std::mem::size_of::<*mut c_char>()).is_err() {
+        return -1;
+    }
+    let target = normalize_index(target, array.length);
+    let start = normalize_index(start, array.length);
+    let count = (normalize_index(end, array.length).saturating_sub(start))
+        .min(array.length.saturating_sub(target));
+    let elements = array.data.cast::<*mut c_char>();
+    let mut replacements: Vec<*mut c_char> = Vec::with_capacity(count);
+    for offset in 0..count {
+        let source = elements.add(start + offset).read();
+        let cloned = if source.is_null() {
+            std::ptr::null_mut()
+        } else {
+            strdup(source)
+        };
+        if !source.is_null() && cloned.is_null() {
+            for replacement in replacements {
+                if !replacement.is_null() {
+                    free(replacement.cast());
+                }
+            }
+            return -1;
+        }
+        replacements.push(cloned);
+    }
+    for (offset, replacement) in replacements.into_iter().enumerate() {
+        let destination = elements.add(target + offset);
+        let previous = destination.read();
+        if !previous.is_null() {
+            free(previous.cast());
+        }
+        destination.write(replacement);
+    }
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_splice(
+    array: *mut TyrusArray,
+    start: i64,
+    delete_count: i64,
+    inserted: *const u8,
+    insert_count: usize,
+    element_size: usize,
+    removed: *mut TyrusArray,
+) -> i32 {
+    let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
+        return -1;
+    };
+    *removed = TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if validate_array(array, element_size).is_err() || (insert_count > 0 && inserted.is_null()) {
+        return -1;
+    }
+    let start = normalize_index(start, array.length);
+    let delete_count = usize::try_from(delete_count.max(0))
+        .unwrap_or(usize::MAX)
+        .min(array.length - start);
+    let Some(new_length) = array
+        .length
+        .checked_sub(delete_count)
+        .and_then(|length| length.checked_add(insert_count))
+    else {
+        return -1;
+    };
+    let removed_bytes = match delete_count.checked_mul(element_size) {
+        Some(bytes) => bytes,
+        None => return -1,
+    };
+    let removed_data = if removed_bytes == 0 {
+        std::ptr::null_mut()
+    } else {
+        malloc(removed_bytes).cast::<u8>()
+    };
+    if removed_bytes > 0 && removed_data.is_null() {
+        return -1;
+    }
+    if ensure_array_capacity(array, new_length, element_size).is_err() {
+        free(removed_data.cast());
+        return -1;
+    }
+    if delete_count > 0 {
+        std::ptr::copy_nonoverlapping(
+            array.data.add(start * element_size),
+            removed_data,
+            removed_bytes,
+        );
+    }
+    let tail_start = start + delete_count;
+    let tail_count = array.length - tail_start;
+    if tail_count > 0 && insert_count != delete_count {
+        std::ptr::copy(
+            array.data.add(tail_start * element_size),
+            array.data.add((start + insert_count) * element_size),
+            tail_count * element_size,
+        );
+    }
+    if insert_count > 0 {
+        std::ptr::copy_nonoverlapping(
+            inserted,
+            array.data.add(start * element_size),
+            insert_count * element_size,
+        );
+    }
+    array.length = new_length;
+    *removed = TyrusArray {
+        data: removed_data,
+        length: delete_count,
+        capacity: delete_count,
+    };
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_splice_owned_strings(
+    array: *mut TyrusArray,
+    start: i64,
+    delete_count: i64,
+    inserted: *const *const c_char,
+    insert_count: usize,
+    removed: *mut TyrusArray,
+) -> i32 {
+    let (Some(array), Some(removed)) = (array.as_mut(), removed.as_mut()) else {
+        return -1;
+    };
+    *removed = TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if validate_array(array, std::mem::size_of::<*mut c_char>()).is_err()
+        || (insert_count > 0 && inserted.is_null())
+    {
+        return -1;
+    }
+    let start = normalize_index(start, array.length);
+    let delete_count = usize::try_from(delete_count.max(0))
+        .unwrap_or(usize::MAX)
+        .min(array.length - start);
+    let Some(new_length) = array
+        .length
+        .checked_sub(delete_count)
+        .and_then(|length| length.checked_add(insert_count))
+    else {
+        return -1;
+    };
+    let mut replacements: Vec<*mut c_char> = Vec::with_capacity(insert_count);
+    for index in 0..insert_count {
+        let source = inserted.add(index).read();
+        if source.is_null() {
+            for replacement in replacements {
+                free(replacement.cast());
+            }
+            return -1;
+        }
+        let replacement = strdup(source);
+        if replacement.is_null() {
+            for replacement in replacements {
+                free(replacement.cast());
+            }
+            return -1;
+        }
+        replacements.push(replacement);
+    }
+    let removed_bytes = match delete_count.checked_mul(std::mem::size_of::<*mut c_char>()) {
+        Some(bytes) => bytes,
+        None => {
+            for replacement in replacements {
+                free(replacement.cast());
+            }
+            return -1;
+        }
+    };
+    let removed_data = if removed_bytes == 0 {
+        std::ptr::null_mut()
+    } else {
+        malloc(removed_bytes).cast::<u8>()
+    };
+    if removed_bytes > 0 && removed_data.is_null() {
+        for replacement in replacements {
+            free(replacement.cast());
+        }
+        return -1;
+    }
+    if ensure_array_capacity(array, new_length, std::mem::size_of::<*mut c_char>()).is_err() {
+        for replacement in replacements {
+            free(replacement.cast());
+        }
+        free(removed_data.cast());
+        return -1;
+    }
+    let elements = array.data.cast::<*mut c_char>();
+    if delete_count > 0 {
+        std::ptr::copy_nonoverlapping(
+            elements.add(start),
+            removed_data.cast::<*mut c_char>(),
+            delete_count,
+        );
+    }
+    let tail_start = start + delete_count;
+    let tail_count = array.length - tail_start;
+    if tail_count > 0 && insert_count != delete_count {
+        std::ptr::copy(
+            elements.add(tail_start),
+            elements.add(start + insert_count),
+            tail_count,
+        );
+    }
+    for (offset, replacement) in replacements.into_iter().enumerate() {
+        elements.add(start + offset).write(replacement);
+    }
+    array.length = new_length;
+    *removed = TyrusArray {
+        data: removed_data,
+        length: delete_count,
+        capacity: delete_count,
+    };
     0
 }
 
@@ -1053,6 +1324,164 @@ mod tests {
             assert_eq!(CStr::from_ptr(after[0]).to_bytes(), b"last");
             assert_eq!(CStr::from_ptr(after[1]).to_bytes(), b"first");
             tyrus_array_drop_string_contents(&mut array);
+        }
+    }
+
+    #[test]
+    fn fill_and_copy_within_replace_owned_strings_with_independent_clones() {
+        let alpha = CString::new("alpha").unwrap();
+        let beta = CString::new("beta").unwrap();
+        let fill = CString::new("fill").unwrap();
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(tyrus_array_push_owned_string(&mut array, alpha.as_ptr()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, beta.as_ptr()), 2);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, alpha.as_ptr()), 3);
+            assert_eq!(
+                tyrus_array_fill_owned_string(&mut array, fill.as_ptr(), 1, 3),
+                0
+            );
+            let filled =
+                std::slice::from_raw_parts(array.data.cast::<*const c_char>(), array.length);
+            assert_ne!(filled[1], filled[2]);
+            assert_eq!(CStr::from_ptr(filled[1]).to_bytes(), b"fill");
+            assert_eq!(CStr::from_ptr(filled[2]).to_bytes(), b"fill");
+            assert_eq!(
+                tyrus_array_copy_within_owned_strings(&mut array, 1, 0, 2),
+                0
+            );
+            let copied =
+                std::slice::from_raw_parts(array.data.cast::<*const c_char>(), array.length);
+            assert_eq!(CStr::from_ptr(copied[0]).to_bytes(), b"alpha");
+            assert_eq!(CStr::from_ptr(copied[1]).to_bytes(), b"alpha");
+            assert_eq!(CStr::from_ptr(copied[2]).to_bytes(), b"fill");
+            assert_ne!(copied[0], copied[1]);
+            tyrus_array_drop_string_contents(&mut array);
+        }
+    }
+
+    #[test]
+    fn splice_transfers_removed_owned_strings_and_clones_insertions() {
+        let first = CString::new("first").unwrap();
+        let middle = CString::new("middle").unwrap();
+        let last = CString::new("last").unwrap();
+        let inserted = CString::new("inserted").unwrap();
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut removed = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(tyrus_array_push_owned_string(&mut array, first.as_ptr()), 1);
+            assert_eq!(
+                tyrus_array_push_owned_string(&mut array, middle.as_ptr()),
+                2
+            );
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 3);
+            let insertion = [inserted.as_ptr()];
+            assert_eq!(
+                tyrus_array_splice_owned_strings(
+                    &mut array,
+                    1,
+                    1,
+                    insertion.as_ptr(),
+                    insertion.len(),
+                    &mut removed,
+                ),
+                0
+            );
+            let values =
+                std::slice::from_raw_parts(array.data.cast::<*const c_char>(), array.length);
+            let removed_values =
+                std::slice::from_raw_parts(removed.data.cast::<*const c_char>(), removed.length);
+            assert_eq!(CStr::from_ptr(values[0]).to_bytes(), b"first");
+            assert_eq!(CStr::from_ptr(values[1]).to_bytes(), b"inserted");
+            assert_eq!(CStr::from_ptr(values[2]).to_bytes(), b"last");
+            assert_ne!(values[1], inserted.as_ptr());
+            assert_eq!(CStr::from_ptr(removed_values[0]).to_bytes(), b"middle");
+            assert!(values.iter().all(|value| *value != removed_values[0]));
+            tyrus_array_drop_string_contents(&mut removed);
+            tyrus_array_drop_string_contents(&mut array);
+        }
+    }
+
+    #[test]
+    fn splice_grows_and_shrinks_copy_arrays_with_clamped_indices() {
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        let mut removed = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            for value in [1_i32, 2, 3, 4] {
+                assert!(
+                    tyrus_array_push(
+                        &mut array,
+                        (&value as *const i32).cast(),
+                        std::mem::size_of::<i32>(),
+                    ) > 0
+                );
+            }
+            let inserted = [7_i32, 8, 9];
+            assert_eq!(
+                tyrus_array_splice(
+                    &mut array,
+                    -3,
+                    2,
+                    inserted.as_ptr().cast(),
+                    inserted.len(),
+                    std::mem::size_of::<i32>(),
+                    &mut removed,
+                ),
+                0
+            );
+            assert_eq!(
+                std::slice::from_raw_parts(array.data.cast::<i32>(), array.length),
+                &[1, 7, 8, 9, 4]
+            );
+            assert_eq!(
+                std::slice::from_raw_parts(removed.data.cast::<i32>(), removed.length),
+                &[2, 3]
+            );
+            free(removed.data.cast());
+            removed = TyrusArray {
+                data: std::ptr::null_mut(),
+                length: 0,
+                capacity: 0,
+            };
+            assert_eq!(
+                tyrus_array_splice(
+                    &mut array,
+                    1,
+                    i64::MAX,
+                    std::ptr::null(),
+                    0,
+                    std::mem::size_of::<i32>(),
+                    &mut removed,
+                ),
+                0
+            );
+            assert_eq!(
+                std::slice::from_raw_parts(array.data.cast::<i32>(), array.length),
+                &[1]
+            );
+            assert_eq!(removed.length, 4);
+            free(removed.data.cast());
+            free(array.data.cast());
         }
     }
 }

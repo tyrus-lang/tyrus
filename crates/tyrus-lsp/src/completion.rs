@@ -1321,6 +1321,11 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
         ("push", "(...items: T[]) => usize", &["item"][..]),
         ("pop", "() => T?", &[][..]),
         ("shift", "() => T?", &[][..]),
+        (
+            "splice",
+            "(start: i64, deleteCount?: i64, ...items: T[]) => T[]",
+            &["start", "deleteCount", "item"][..],
+        ),
         ("unshift", "(...items: T[]) => usize", &["item"][..]),
         ("reverse", "() => T[]", &[][..]),
         ("includes", "(value: T) => boolean", &["value"][..]),

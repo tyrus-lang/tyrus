@@ -1456,3 +1456,46 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn remaining_string_array_mutations_preserve_async_frame_ownership() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let labels: string[] = ["charlie", "bravo", "alpha"];
+    await pause();
+    labels.fill("delta".toUpperCase(), 1, 2);
+    labels.copyWithin(1, 0, 1);
+    labels.sort();
+    const removed: string[] = labels.splice(1, 1, "bravo".toUpperCase());
+    await pause();
+    console.log(labels[0]);
+    console.log(labels[1]);
+    console.log(labels[2]);
+    console.log(removed[0]);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "alpha\nBRAVO\ncharlie\ncharlie\n"
+    );
+    assert!(output.stderr.is_empty());
+}

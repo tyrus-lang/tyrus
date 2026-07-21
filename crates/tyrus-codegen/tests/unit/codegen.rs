@@ -2118,6 +2118,12 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
             labels.push("pushed".toUpperCase());
             labels.unshift(labels[0]);
             labels.reverse();
+            labels.fill("filled".toUpperCase(), 0, 1);
+            labels.copyWithin(1, 0, 1);
+            labels.sort();
+            const removed: string[] = labels.splice(0, 1, "replacement".toUpperCase());
+            await load();
+            console.log(removed[0]);
             const removedLast: string? = labels.pop();
             const removedFirst: string? = labels.shift();
             await load();
@@ -2155,6 +2161,10 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("@tyrus_array_pop"));
     assert!(ir.contains("@tyrus_array_shift"));
     assert!(ir.contains("@tyrus_array_reverse"));
+    assert!(ir.contains("@tyrus_array_fill_owned_string"));
+    assert!(ir.contains("@tyrus_array_copy_within_owned_strings"));
+    assert!(ir.contains("sort.swap"));
+    assert!(ir.contains("@tyrus_array_splice_owned_strings"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
     assert!(ir.contains("release.tracked.local.string.array.deep"));
@@ -3834,6 +3844,8 @@ fn emits_native_typescript_array_methods() {
             console.log(Array.isArray("values"));
             values.push(4);
             values.unshift(0);
+            const removed: i32[] = values.splice(1, 2, 8, 9, 10);
+            console.log(removed.length);
             console.log(values.pop() ?? -1);
             console.log(values.shift() ?? -1);
             console.log(values.includes(2));
@@ -3876,6 +3888,7 @@ fn emits_native_typescript_array_methods() {
         "tyrus_array_unshift",
         "tyrus_array_pop",
         "tyrus_array_shift",
+        "tyrus_array_splice",
         "tyrus_array_index_of",
         "tyrus_array_slice",
         "tyrus_array_concat",

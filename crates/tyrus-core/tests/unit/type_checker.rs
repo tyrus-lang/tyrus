@@ -1308,7 +1308,7 @@ fn accepts_mutable_string_array_assignment_from_owned_function_return() {
 }
 
 #[test]
-fn accepts_owned_element_growth_and_rejects_unhandled_in_place_async_string_array_mutation() {
+fn accepts_owned_string_array_mutations_across_async_suspension() {
     let indexed = r#"
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
@@ -1336,16 +1336,20 @@ fn accepts_owned_element_growth_and_rejects_unhandled_in_place_async_string_arra
     "#;
     assert_eq!(diagnostics(pushed), Vec::<CheckDiagnostic>::new());
 
-    let filled = r#"
+    let in_place = r#"
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
-            let labels: string[] = ["static"];
+            let labels: string[] = ["static", "array", "values"];
             await load();
             labels.fill("changed");
+            labels.copyWithin(1, 0, 1);
+            labels.sort();
+            const removed: string[] = labels.splice(0, 1, "replacement");
+            console.log(removed[0]);
             console.log(labels[0]);
         }
     "#;
-    assert_error(filled, "async-owned-local-unsupported");
+    assert_eq!(diagnostics(in_place), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]

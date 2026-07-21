@@ -1994,7 +1994,7 @@ impl TypeChecker {
                     }),
                 ..
             } if matches!(object.kind(), ExprKind::Ident(target) if target == name)
-                && matches!(method.as_str(), "pop" | "shift") =>
+                && matches!(method.as_str(), "pop" | "shift" | "splice") =>
             {
                 true
             }
@@ -2010,7 +2010,14 @@ impl TypeChecker {
             }) if matches!(object.kind(), ExprKind::Ident(target) if target == name)
                 && matches!(
                     method.as_str(),
-                    "push" | "unshift" | "pop" | "shift" | "reverse"
+                    "push"
+                        | "unshift"
+                        | "pop"
+                        | "shift"
+                        | "reverse"
+                        | "fill"
+                        | "copyWithin"
+                        | "sort"
                 ) =>
             {
                 args.iter().all(|argument| {
@@ -5757,6 +5764,7 @@ impl TypeChecker {
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
+                "splice" => (1, usize::MAX, Type::Array(Box::new(element.clone())), true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),
                 "keys" => (0, 0, Type::Array(Box::new(Type::Usize)), false),
@@ -5833,10 +5841,12 @@ impl TypeChecker {
                 let actual = self.check_expr(arg);
                 let expected = match method {
                     "push" | "unshift" => Some(element.clone()),
+                    "splice" if index < 2 => Some(Type::I64),
+                    "splice" => Some(element.clone()),
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
-                    "at" => Some(Type::I64),
+                    "at" | "copyWithin" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
                     "join" => Some(Type::Str),

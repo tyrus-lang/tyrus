@@ -1153,7 +1153,7 @@ fn compound_string_assignment_across_await_is_lowerable() {
 
 #[test]
 fn dynamic_array_async_local_explains_the_supported_literal_form() {
-    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"dynamic\"];\nawait load();\nvalues.fill(\"changed\");\nconsole.log(values[0]);\n}\n";
+    let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"dynamic\"];\nawait load();\nvalues = values.concat([\"changed\"]);\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

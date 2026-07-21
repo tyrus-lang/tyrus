@@ -114,6 +114,12 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 
 <!-- @include: ../.fragments/language/collections/functional-lastIndexOf.md -->
 
+### splice
+
+<!-- @include: ../.fragments/language/collections/functional-splice.md -->
+
+`splice(start, deleteCount?, ...items)` mutates the receiver and returns a new array containing the removed elements. Negative starts count from the end, deletion is clamped to the available range, and inserted values must match the array element type.
+
 ### fill
 
 <!-- @include: ../.fragments/language/collections/functional-fill.md -->

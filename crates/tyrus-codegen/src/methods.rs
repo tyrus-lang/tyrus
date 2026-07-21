@@ -2256,5 +2256,6 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "toReversed"
             | "toSorted"
             | "with"
+            | "splice"
     )
 }
