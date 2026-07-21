@@ -774,7 +774,6 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             ("of", "for...of iterator keyword"),
             ("case", "switch case"),
             ("default", "switch default case"),
-            ("when", "match arm"),
             ("return", "return from function"),
             ("break", "exit the current loop"),
             ("continue", "continue the current loop"),

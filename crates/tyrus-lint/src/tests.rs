@@ -854,8 +854,8 @@ const main = (x: i32): void => {
     let matcher = r#"
 const main = (x: i32): void => {
     match (x) {
-        when (1) => { console.log("one"); }
-        when (1) => { console.log("again"); }
+        (1) => { console.log("one"); }
+        (1) => { console.log("again"); }
     }
 };
 "#;

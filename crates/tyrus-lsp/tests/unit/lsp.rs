@@ -1603,7 +1603,6 @@ fn completes_keywords_literals_and_types() {
         "forof",
         "forin",
         "trycatch",
-        "when",
         "readonly",
         "of",
         "new",

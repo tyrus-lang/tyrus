@@ -6,25 +6,25 @@ type Input =
 
 const process = (input: Input): string => {
     match (input) {
-        when (s: string) if (s.length === 0) => {
+        (s: string) if (s.length === 0) => {
             return "Empty string";
         }
-        when (s: string) => {
+        (s: string) => {
             return `String: ${s}`;
         }
-        when (n: number) if (n < 0) => {
+        (n: number) if (n < 0) => {
             return "Negative number";
         }
-        when (n: number) if (n === 0) => {
+        (n: number) if (n === 0) => {
             return "Zero";
         }
-        when (n: number) => {
+        (n: number) => {
             return `Positive number: ${n}`;
         }
-        when (true) => {
+        (true) => {
             return "Boolean true";
         }
-        when (false) => {
+        (false) => {
             return "Boolean false";
         }
     }

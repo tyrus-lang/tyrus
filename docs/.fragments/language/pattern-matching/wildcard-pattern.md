@@ -2,13 +2,13 @@
 const status: i32 = 200;
 
 match (status) {
-    when (200) => {
+    (200) => {
         console.log("OK");
     }
-    when (404) => {
+    404 => {
         console.log("Not Found");
     }
-    when (500) => {
+    (500) => {
         console.log("Server Error");
     }
     _ => {

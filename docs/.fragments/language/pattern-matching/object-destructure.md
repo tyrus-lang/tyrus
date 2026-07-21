@@ -6,16 +6,16 @@ interface Point {
 
 const describe = (point: Point): string => {
     match (point) {
-        when ({ x: 0, y: 0 }) => {
+        ({ x: 0, y: 0 }) => {
             return "Origin";
         }
-        when ({ x: 0, y }) => {
+        ({ x: 0, y }) => {
             return `On Y-axis at ${y}`;
         }
-        when ({ x, y: 0 }) => {
+        ({ x, y: 0 }) => {
             return `On X-axis at ${x}`;
         }
-        when ({ x, y }) => {
+        ({ x, y }) => {
             return `Point at (${x}, ${y})`;
         }
     }

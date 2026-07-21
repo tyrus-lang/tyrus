@@ -7,6 +7,8 @@ description: match expressions, guarded arms, wildcard arms, union narrowing, an
 
 `match` is a native tyrus control-flow form. It is intentionally different from TypeScript, which has no built-in pattern matching syntax.
 
+Arms use `pattern => body` directly. Parentheses around a pattern are optional for every supported pattern, so both `"ready" =>` and `("ready") =>` are equivalent. `when` has no active syntax, but remains reserved and cannot be used as an identifier.
+
 ## Match over Unions
 
 <!-- @include: ../.fragments/language/pattern-matching/match-over-unions.md -->

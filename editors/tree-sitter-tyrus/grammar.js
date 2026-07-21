@@ -283,10 +283,7 @@ module.exports = grammar({
 
     match_arm: $ =>
       seq(
-        'when',
-        '(',
-        field('pattern', $._match_pattern),
-        ')',
+        field('pattern', choice(seq('(', $._match_pattern, ')'), $._match_pattern)),
         optional(seq('if', '(', field('guard', $._expression), ')')),
         '=>',
         field('body', choice($.block, seq($._expression, optional(',')))),

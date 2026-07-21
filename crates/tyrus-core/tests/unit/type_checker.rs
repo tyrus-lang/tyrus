@@ -2361,7 +2361,7 @@ fn rejects_match_array_patterns_before_codegen() {
     let source = r#"
         const values: i32[] = [1, 2];
         match (values) {
-            when ([first]) => {
+            ([first]) => {
                 console.log(first);
             }
         }
@@ -2378,10 +2378,10 @@ fn accepts_exhaustive_match_over_discriminated_union() {
 
         const result: Result = { tag: "success", data: "ok" };
         match (result) {
-            when ({ tag: "success", data }) => {
+            ({ tag: "success", data }) => {
                 console.log(data);
             }
-            when ({ tag: "error", message }) => {
+            ({ tag: "error", message }) => {
                 console.log(message);
             }
         }
@@ -2398,7 +2398,7 @@ fn rejects_non_exhaustive_match_over_discriminated_union() {
 
         const result: Result = { tag: "success", data: "ok" };
         match (result) {
-            when ({ tag: "success", data }) => {
+            ({ tag: "success", data }) => {
                 console.log(data);
             }
         }
@@ -2416,7 +2416,7 @@ fn warns_on_unreachable_match_arm() {
             _ => {
                 console.log("any");
             }
-            when ("ready") => {
+            ("ready") => {
                 console.log("ready");
             }
         }
@@ -2433,10 +2433,10 @@ fn guarded_match_arm_does_not_make_match_exhaustive() {
 
         const result: Result = { tag: "success", data: "ok" };
         match (result) {
-            when ({ tag: "success", data }) if (data === "ok") => {
+            ({ tag: "success", data }) if (data === "ok") => {
                 console.log(data);
             }
-            when ({ tag: "error", message }) => {
+            ({ tag: "error", message }) => {
                 console.log(message);
             }
         }

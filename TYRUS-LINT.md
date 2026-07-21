@@ -173,7 +173,7 @@ Requires `match` over a closed type (enum, union, literal union, boolean) to cov
 enum Status { Success, Error }
 
 match (status) {
-    when (Status.Success) => {}
+    (Status.Success) => {}
 }
 ```
 
@@ -181,8 +181,8 @@ match (status) {
 
 ```tyrus
 match (status) {
-    when (Status.Success) => {}
-    when (Status.Error) => {}
+    (Status.Success) => {}
+    (Status.Error) => {}
 }
 ```
 
@@ -210,8 +210,8 @@ Detects duplicate cases in `switch` or `match`.
 
 ```tyrus
 match (status) {
-    when (Status.Success) => {}
-    when (Status.Success) => {}
+    (Status.Success) => {}
+    (Status.Success) => {}
 }
 ```
 

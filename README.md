@@ -1382,8 +1382,8 @@ type User =
 
 const nameOf = (user: User): string => {
     match (user) {
-        when ({ kind: "admin", name }) => { return name; }
-        when ({ kind: "guest", name }) => { return name; }
+        { kind: "admin", name } => { return name; }
+        ({ kind: "guest", name }) => { return name; }
     }
     return "";
 };
@@ -2908,9 +2908,9 @@ const printShape = (shape: Shape): void => {
 
 ### Pattern Match (`match`)
 
-> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in tyrus. TypeScript has no native pattern matching syntax.
+> ⚠️ **TypeScript divergence**: `match` and `when` are reserved keywords in tyrus, although `when` has no active syntax. TypeScript has no native pattern matching syntax.
 
-Pattern matching destructures and matches values using `when`/`=>` arms. Combined with union types, it mirrors the expressiveness of Rust enums:
+Pattern matching destructures and matches values using `pattern =>` arms. Combined with union types, it mirrors the expressiveness of Rust enums:
 
 ```typescript
 // Discriminated union (equivalent to a Rust enum)
@@ -2926,15 +2926,15 @@ const res: Result = createExample();
 
 match (res) {
     // Match variant by discriminant + capture data
-    when ({ tag: "success", data }) => {
+    { tag: "success", data } => {
         console.log(`Data: ${data}`);
     }
     // Guard on a captured binding
-    when ({ tag: "error", code, message }) if (code === 404) => {
+    ({ tag: "error", code, message }) if (code === 404) => {
         console.log(`Error specific 404: ${message}`);
     }
     // Match same discriminant without the guard
-    when ({ tag: "error", message }) => {
+    { tag: "error", message } => {
         console.log(`Other error: ${message}`);
     }
     // Wildcard (default)
@@ -2945,12 +2945,14 @@ match (res) {
 ```
 
 Supported patterns:
-- `when <literal> =>` — matches a specific literal value (integers, floats, strings, booleans)
+
+Parentheses around the pattern are always optional. For example, `"ready" =>` and `("ready") =>`, or `{ tag: "ok" } =>` and `({ tag: "ok" }) =>`, have identical meaning.
+- `<literal> =>` — matches a specific literal value (integers, floats, strings, booleans)
 - `_ =>` — wildcard, matches any value (acts as default)
-- `when <name> =>` — captures the value in a new binding
-- `when <pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
-- `when ({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
-- `when [a, b, ...rest] =>` — parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
+- `<name> =>` — captures the value in a new binding
+- `<pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
+- `({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
+- `[a, b, ...rest] =>` — parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
 
 The compiler narrows the matched variant and exposes only the fields present in that variant as typed bindings in the arm body and guard. For union subjects, `match` must cover every variant unless it has a wildcard or default arm. Arms that cannot be reached are reported as warnings.
 
@@ -3045,8 +3047,8 @@ These are intentional differences where tyrus chose a different path from TypeSc
 
 | Feature | TypeScript | tyrus | Reason |
 |---------|-----------|------|--------|
-| Pattern match | ❌ (no native syntax) | `match (expr) { when pattern => body }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
-| `match` / `when` as keywords | free identifiers | reserved keywords | Enables pattern match syntax |
+| Pattern match | ❌ (no native syntax) | `match (expr) { pattern => body }` | Exhaustive checking and destructuring without `if`/`switch` boilerplate |
+| `match` / `when` as keywords | free identifiers | reserved keywords | `match` enables pattern matching; `when` remains reserved without active syntax |
 | Tuple indexing | any expression, runtime bounds | integer literal only, bounds checked at compile time | Each position has a fixed type; compile-time safety |
 | Tuple assignment | shared reference | move, or copy when all elements are Copy | Ownership and value semantics inspired by Rust |
 

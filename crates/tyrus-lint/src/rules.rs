@@ -1220,10 +1220,7 @@ fn no_unreachable_code(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         let Some(next) = tokens.get(cursor + 1) else {
             continue;
         };
-        if matches!(
-            next.token,
-            Token::RBrace | Token::Case | Token::Default | Token::When
-        ) {
+        if matches!(next.token, Token::RBrace | Token::Case | Token::Default) {
             continue;
         }
         diagnostics.push(RuleDiagnostic {
@@ -1436,14 +1433,7 @@ fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             }
             Token::Match => {
                 if let Some((open, close)) = brace_block_after(tokens, index) {
-                    collect_duplicates(
-                        ctx,
-                        open,
-                        close,
-                        Token::When,
-                        Token::Arrow,
-                        &mut diagnostics,
-                    );
+                    collect_match_duplicates(ctx, open, close, &mut diagnostics);
                 }
             }
             _ => {}
@@ -1452,9 +1442,77 @@ fn no_duplicate_case(ctx: &LintContext) -> Vec<RuleDiagnostic> {
     diagnostics
 }
 
+/// Walk the immediate arms of a `match` block and compare each pattern before
+/// its `=>`. Match arms have no leading marker keyword, so every token at block
+/// depth one begins the next pattern after the preceding arm body closes.
+fn collect_match_duplicates(
+    ctx: &LintContext,
+    open: usize,
+    close: usize,
+    diagnostics: &mut Vec<RuleDiagnostic>,
+) {
+    let tokens = ctx.tokens;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut index = open + 1;
+    while index < close {
+        let start = index;
+        let mut cursor = start;
+        let mut depth = 1i32;
+        while cursor < close {
+            match tokens[cursor].token {
+                Token::LBrace | Token::LParen | Token::LBracket => depth += 1,
+                Token::RBrace | Token::RParen | Token::RBracket => depth -= 1,
+                Token::Arrow if depth == 1 => break,
+                _ => {}
+            }
+            cursor += 1;
+        }
+        if cursor == close {
+            break;
+        }
+        let span = tokens[start].range.start..tokens[cursor - 1].range.end;
+        let key = normalize(ctx.source.get(span.clone()).unwrap_or(""));
+        if !key.is_empty() && !seen.insert(key.clone()) {
+            diagnostics.push(RuleDiagnostic {
+                range: span,
+                message: format!("duplicate case `{key}`"),
+                help: Some("remove the duplicated case".to_string()),
+                note: None,
+                fix: None,
+            });
+        }
+        index = cursor + 1;
+        if matches!(
+            tokens.get(index).map(|token| &token.token),
+            Some(Token::LBrace)
+        ) {
+            let mut body_depth = 0i32;
+            while index < close {
+                match tokens[index].token {
+                    Token::LBrace => body_depth += 1,
+                    Token::RBrace => {
+                        body_depth -= 1;
+                        if body_depth == 0 {
+                            index += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                index += 1;
+            }
+        } else {
+            while index < close && !matches!(tokens[index].token, Token::Semicolon) {
+                index += 1;
+            }
+            index += usize::from(index < close);
+        }
+    }
+}
+
 /// Walk the immediate children of a `switch`/`match` block (`open`..`close`)
-/// and flag any case/arm whose normalized text repeats. `marker` opens a clause
-/// (`case` or `when`); `terminator` ends its label (`:` or `=>`). Nested blocks
+/// and flag any case whose normalized text repeats. `marker` opens a clause and
+/// `terminator` ends its label. Nested blocks
 /// are skipped via depth tracking, so an inner `switch` is handled by its own
 /// outer-loop visit.
 fn collect_duplicates(

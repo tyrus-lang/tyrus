@@ -1145,12 +1145,7 @@ impl Printer {
                 self.indent += 1;
                 for arm in arms {
                     self.newline();
-                    if matches!(arm.pattern, MatchPattern::Wildcard) {
-                        self.push("_");
-                    } else {
-                        self.push("when ");
-                        self.print_match_pattern(&arm.pattern);
-                    }
+                    self.print_match_pattern(&arm.pattern);
                     if let Some(guard) = &arm.guard {
                         self.push(" if (");
                         self.print_expr(guard);
@@ -2748,6 +2743,19 @@ mod tests {
         let source = "import { unused } from \"mod\";\n\nconst value:i32=1;\n";
         let result = crate::format_source(source, &config);
         assert_eq!(result, "const value: i32 = 1;\n");
+    }
+
+    #[test]
+    fn match_arms_format_without_when() {
+        let result = crate::format_source(
+            "const main=(value:i32):void=>{match(value){(1)=>{return;}_=>{return;}}};",
+            &Config::default(),
+        );
+        assert!(result.contains("\n        1 =>"));
+        assert!(result.contains("\n        _ =>"));
+        assert!(!result.contains("when"));
+        let mut parser = tyrus_core::parser::Parser::from_source(&result).unwrap();
+        assert!(parser.parse_program().is_ok());
     }
 
     #[test]

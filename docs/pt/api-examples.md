@@ -37,10 +37,10 @@ type PaymentStatus = { tag: "pending" } | { tag: "paid"; amount: i32 };
 
 const describe = (status: PaymentStatus): void => {
     match (status) {
-        when ({ tag: "pending" }) => {
+        { tag: "pending" } => {
             console.log("pending");
         }
-        when ({ tag: "paid", amount }) => {
+        ({ tag: "paid", amount }) => {
             console.log(amount);
         }
     }

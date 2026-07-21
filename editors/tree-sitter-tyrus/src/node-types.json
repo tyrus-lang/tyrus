@@ -1479,9 +1479,17 @@
         ]
       },
       "pattern": {
-        "multiple": false,
+        "multiple": true,
         "required": true,
         "types": [
+          {
+            "type": "(",
+            "named": false
+          },
+          {
+            "type": ")",
+            "named": false
+          },
           {
             "type": "false",
             "named": true
@@ -2903,10 +2911,6 @@
   },
   {
     "type": "void",
-    "named": false
-  },
-  {
-    "type": "when",
     "named": false
   },
   {

@@ -5,10 +5,10 @@ type Shape =
 
 const area = (shape: Shape): f64 => {
     match (shape) {
-        when ({ kind: "circle", radius }) => {
+        ({ kind: "circle", radius }) => {
             return 3.14159 * radius * radius;
         }
-        when ({ kind: "rectangle", width, height }) => {
+        ({ kind: "rectangle", width, height }) => {
             return width * height;
         }
     }

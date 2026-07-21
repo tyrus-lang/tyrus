@@ -2,13 +2,13 @@
 const value: i32 = 15;
 
 match (value) {
-    when (v) if (v < 0) => {
+    (v) if (v < 0) => {
         console.log("Negative");
     }
-    when (0) => {
+    0 => {
         console.log("Zero");
     }
-    when (v) if (v % 2 === 0) => {
+    (v) if (v % 2 === 0) => {
         console.log("Positive even");
     }
     _ => {

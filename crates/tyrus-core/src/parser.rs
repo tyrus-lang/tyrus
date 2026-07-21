@@ -150,7 +150,6 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Case => "case",
         Token::Default => "default",
         Token::Match => "match",
-        Token::When => "when",
         Token::Import => "import",
         Token::Export => "export",
         Token::Interface => "interface",
@@ -3568,45 +3567,27 @@ impl Parser {
         let default = None;
 
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
-            if matches!(self.peek(), Some(Token::When)) {
+            let pattern = self.parse_match_pattern()?;
+            let guard = if matches!(self.peek(), Some(Token::If)) {
                 self.advance();
-                let pattern = self.parse_match_pattern()?;
-                let guard = if matches!(self.peek(), Some(Token::If)) {
-                    self.advance();
-                    self.expect(&Token::LParen)?;
-                    let guard_expr = self.parse_expr()?;
-                    self.expect(&Token::RParen)?;
-                    Some(guard_expr)
-                } else {
-                    None
-                };
-                self.expect(&Token::Arrow)?;
-                let body = if matches!(self.peek(), Some(Token::LBrace)) {
-                    self.parse_block()?
-                } else {
-                    vec![self.parse_stmt()?]
-                };
-                arms.push(MatchArm {
-                    pattern,
-                    guard,
-                    body,
-                });
-            } else if matches!(self.peek(), Some(Token::Ident(s)) if s == "_") {
-                self.advance();
-                self.expect(&Token::Arrow)?;
-                let body = if matches!(self.peek(), Some(Token::LBrace)) {
-                    self.parse_block()?
-                } else {
-                    vec![self.parse_stmt()?]
-                };
-                arms.push(MatchArm {
-                    pattern: MatchPattern::Wildcard,
-                    guard: None,
-                    body,
-                });
+                self.expect(&Token::LParen)?;
+                let guard_expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Some(guard_expr)
             } else {
-                break;
-            }
+                None
+            };
+            self.expect(&Token::Arrow)?;
+            let body = if matches!(self.peek(), Some(Token::LBrace)) {
+                self.parse_block()?
+            } else {
+                vec![self.parse_stmt()?]
+            };
+            arms.push(MatchArm {
+                pattern,
+                guard,
+                body,
+            });
         }
 
         self.expect(&Token::RBrace)?;
@@ -3646,7 +3627,7 @@ impl Parser {
     }
 
     fn parse_match_pattern(&mut self) -> Result<MatchPattern, String> {
-        // Allow optional parentheses around patterns: when (pattern) =>
+        // Allow optional parentheses around patterns: (pattern) =>
         let parenthesized = matches!(self.peek(), Some(Token::LParen));
         if parenthesized {
             self.advance();

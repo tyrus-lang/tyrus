@@ -1634,3 +1634,32 @@ fn parses_a_braceless_switch_clause_with_several_statements() {
     assert_eq!(cases[2].body.len(), 2);
     assert_eq!(default.as_ref().map(|body| body.len()), Some(1));
 }
+
+#[test]
+fn parses_match_arms_without_when() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { (1) => { return; } _ => { return; } } };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::Match { arms, .. } = body[0].kind() else {
+        panic!("expected match statement");
+    };
+    assert_eq!(arms.len(), 2);
+    assert!(matches!(arms[0].pattern, MatchPattern::Lit(_)));
+    assert!(matches!(arms[1].pattern, MatchPattern::Wildcard));
+}
+
+#[test]
+fn when_remains_reserved_but_cannot_prefix_a_match_arm() {
+    let tokens = Token::lexer("when").collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(tokens, vec![Token::Ident("when".to_string())]);
+
+    Parser::from_source(
+        "const main = (value: i32): void => { match (value) { when (1) => { return; } } };",
+    )
+    .unwrap()
+    .parse_program()
+    .unwrap_err();
+}

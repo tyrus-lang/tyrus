@@ -716,10 +716,10 @@ fn positions_unreachable_match_arm_warnings_at_the_pattern() {
         const status: Status = "ready";
 
         match (status) {
-            when ("ready") => {
+            ("ready") => {
                 console.log("ready");
             }
-            when ("failed") => {
+            ("failed") => {
                 console.log("failed");
             }
             _ => {
@@ -2214,7 +2214,7 @@ fn break_inside_switch_case_is_a_valid_switch_exit() {
 
 #[test]
 fn break_inside_match_arm_points_at_the_break_and_explains() {
-    let source = "function main(): void {\n  for (let i: i32 = 0; i < 3; i += 1) {\n    match (i) {\n      when (1) => { break; }\n      _ => { console.log(i); }\n    }\n  }\n}\n";
+    let source = "function main(): void {\n  for (let i: i32 = 0; i < 3; i += 1) {\n    match (i) {\n      (1) => { break; }\n      _ => { console.log(i); }\n    }\n  }\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

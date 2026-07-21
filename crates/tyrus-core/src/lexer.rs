@@ -331,9 +331,6 @@ pub enum Token {
     #[token("match")]
     Match,
 
-    #[token("when")]
-    When,
-
     #[token("import")]
     Import,
 

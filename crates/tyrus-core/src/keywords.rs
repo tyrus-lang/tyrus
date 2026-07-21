@@ -86,7 +86,6 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "unknown",
     "usize",
     "void",
-    "when",
     "while",
 ];
 
@@ -145,6 +144,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "this",
     "unique",
     "var",
+    "when",
     "with",
     "yield",
 ];
