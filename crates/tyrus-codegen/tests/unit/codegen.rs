@@ -2117,6 +2117,11 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
             labels[0] = "cloned";
             labels.push("pushed".toUpperCase());
             labels.unshift(labels[0]);
+            const removedLast: string? = labels.pop();
+            const removedFirst: string? = labels.shift();
+            await load();
+            console.log(removedLast ?? "missing");
+            console.log(removedFirst ?? "missing");
             labels = "owned,array".split(",");
             await load();
             labels[1] = labels[0];
@@ -2146,6 +2151,8 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("async.string.array.element.previous"));
     assert!(ir.contains("@tyrus_array_push_owned_string"));
     assert!(ir.contains("@tyrus_array_unshift_owned_string"));
+    assert!(ir.contains("@tyrus_array_pop"));
+    assert!(ir.contains("@tyrus_array_shift"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
     assert!(ir.contains("release.tracked.local.string.array.deep"));
@@ -3825,6 +3832,8 @@ fn emits_native_typescript_array_methods() {
             console.log(Array.isArray("values"));
             values.push(4);
             values.unshift(0);
+            console.log(values.pop() ?? -1);
+            console.log(values.shift() ?? -1);
             console.log(values.includes(2));
             const part: i32[] = values.slice(1, 3);
             const combined: i32[] = values.concat(part);
@@ -3863,6 +3872,8 @@ fn emits_native_typescript_array_methods() {
     for symbol in [
         "tyrus_array_push",
         "tyrus_array_unshift",
+        "tyrus_array_pop",
+        "tyrus_array_shift",
         "tyrus_array_index_of",
         "tyrus_array_slice",
         "tyrus_array_concat",

@@ -6199,6 +6199,7 @@ impl<'ctx> Codegen<'ctx> {
                         other => Some(Type::Array(Box::new(other))),
                     },
                     "push" | "unshift" => Some(Type::Usize),
+                    "pop" | "shift" => Some(Type::Optional(element)),
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"

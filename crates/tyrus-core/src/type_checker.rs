@@ -1986,6 +1986,18 @@ impl TypeChecker {
                         || matches!(value.kind(), ExprKind::Await(_)))
             }
             StmtKind::IndexAssign { name: target, .. } if target == name => true,
+            StmtKind::VarDecl {
+                value:
+                    Some(Expr {
+                        kind: ExprKind::MethodCall { object, method, .. },
+                        ..
+                    }),
+                ..
+            } if matches!(object.kind(), ExprKind::Ident(target) if target == name)
+                && matches!(method.as_str(), "pop" | "shift") =>
+            {
+                true
+            }
             StmtKind::Expr(Expr {
                 kind:
                     ExprKind::MethodCall {
@@ -1996,7 +2008,7 @@ impl TypeChecker {
                     },
                 ..
             }) if matches!(object.kind(), ExprKind::Ident(target) if target == name)
-                && matches!(method.as_str(), "push" | "unshift") =>
+                && matches!(method.as_str(), "push" | "unshift" | "pop" | "shift") =>
             {
                 args.iter().all(|argument| {
                     self.async_expression_preserves_string_array_ownership(argument, name)
@@ -5741,6 +5753,7 @@ impl TypeChecker {
             }
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
+                "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),
                 "keys" => (0, 0, Type::Array(Box::new(Type::Usize)), false),

@@ -297,6 +297,47 @@ pub unsafe extern "C" fn tyrus_array_unshift_owned_string(
     array.length as i64
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: usize) -> *mut u8 {
+    let Some(array) = array.as_mut() else {
+        return std::ptr::null_mut();
+    };
+    if array.length == 0 || validate_array(array, element_size).is_err() {
+        return std::ptr::null_mut();
+    }
+    let storage = malloc(element_size.max(1)).cast::<u8>();
+    if storage.is_null() {
+        return std::ptr::null_mut();
+    }
+    let last = array.length - 1;
+    std::ptr::copy_nonoverlapping(array.data.add(last * element_size), storage, element_size);
+    array.length = last;
+    storage
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size: usize) -> *mut u8 {
+    let Some(array) = array.as_mut() else {
+        return std::ptr::null_mut();
+    };
+    if array.length == 0 || validate_array(array, element_size).is_err() {
+        return std::ptr::null_mut();
+    }
+    let storage = malloc(element_size.max(1)).cast::<u8>();
+    if storage.is_null() {
+        return std::ptr::null_mut();
+    }
+    std::ptr::copy_nonoverlapping(array.data, storage, element_size);
+    let remaining = array.length - 1;
+    std::ptr::copy(
+        array.data.add(element_size),
+        array.data,
+        remaining * element_size,
+    );
+    array.length = remaining;
+    storage
+}
+
 fn normalize_index(index: i64, length: usize) -> usize {
     if index < 0 {
         (length as i64 + index).max(0) as usize
@@ -946,5 +987,43 @@ mod tests {
         }
         assert!(array.data.is_null());
         assert_eq!(array.length, 0);
+    }
+
+    #[test]
+    fn pop_and_shift_transfer_elements_into_optional_storage() {
+        let first = CString::new("first").unwrap();
+        let middle = CString::new("middle").unwrap();
+        let last = CString::new("last").unwrap();
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(tyrus_array_push_owned_string(&mut array, first.as_ptr()), 1);
+            assert_eq!(
+                tyrus_array_push_owned_string(&mut array, middle.as_ptr()),
+                2
+            );
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 3);
+            let popped = tyrus_array_pop(&mut array, std::mem::size_of::<*mut c_char>());
+            let shifted = tyrus_array_shift(&mut array, std::mem::size_of::<*mut c_char>());
+            assert!(!popped.is_null());
+            assert!(!shifted.is_null());
+            let popped_string = *popped.cast::<*mut c_char>();
+            let shifted_string = *shifted.cast::<*mut c_char>();
+            assert_eq!(CStr::from_ptr(popped_string).to_bytes(), b"last");
+            assert_eq!(CStr::from_ptr(shifted_string).to_bytes(), b"first");
+            assert_eq!(array.length, 1);
+            let remaining = *array.data.cast::<*const c_char>();
+            assert_eq!(CStr::from_ptr(remaining).to_bytes(), b"middle");
+            free(popped_string.cast());
+            free(shifted_string.cast());
+            free(popped.cast());
+            free(shifted.cast());
+            tyrus_array_drop_string_contents(&mut array);
+            assert!(tyrus_array_pop(&mut array, std::mem::size_of::<*mut c_char>()).is_null());
+            assert!(tyrus_array_shift(std::ptr::null_mut(), 1).is_null());
+        }
     }
 }

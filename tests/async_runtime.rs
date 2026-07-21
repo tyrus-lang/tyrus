@@ -1411,3 +1411,47 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn string_array_pop_and_shift_transfer_owned_elements_out_of_the_async_frame() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let labels: string[] = ["first", "middle", "last"];
+    await pause();
+    const last: string? = labels.pop();
+    const first: string? = labels.shift();
+    await pause();
+    console.log(last ?? "missing");
+    console.log(first ?? "missing");
+    console.log(labels[0]);
+    const middle: string? = labels.pop();
+    const empty: string? = labels.pop();
+    console.log(middle ?? "missing");
+    console.log(empty ?? "empty");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "last\nfirst\nmiddle\nmiddle\nempty\n"
+    );
+    assert!(output.stderr.is_empty());
+}

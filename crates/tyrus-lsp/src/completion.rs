@@ -1318,8 +1318,10 @@ pub(super) fn non_mutating_array_completion_items() -> Vec<CompletionItem> {
 
 pub(super) fn array_completion_items() -> Vec<CompletionItem> {
     let mut items = [
-        ("push", "(...items: T[]) => i64", &["item"][..]),
-        ("unshift", "(...items: T[]) => i64", &["item"][..]),
+        ("push", "(...items: T[]) => usize", &["item"][..]),
+        ("pop", "() => T?", &[][..]),
+        ("shift", "() => T?", &[][..]),
+        ("unshift", "(...items: T[]) => usize", &["item"][..]),
         ("reverse", "() => T[]", &[][..]),
         ("includes", "(value: T) => boolean", &["value"][..]),
         ("indexOf", "(value: T) => i64", &["value"][..]),

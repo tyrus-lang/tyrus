@@ -1391,10 +1391,16 @@ fn completes_console_methods_as_statement_snippets() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 34);
+    assert_eq!(items.len(), 36);
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
+    for removal in ["pop", "shift"] {
+        let item = items.iter().find(|item| item.label == removal).unwrap();
+        assert_eq!(item.detail.as_deref(), Some("() => T?"));
+        let expected = format!("{removal}()");
+        assert_eq!(item.insert_text.as_deref(), Some(expected.as_str()));
+    }
     let map = items.iter().find(|item| item.label == "map").unwrap();
     assert!(map.detail.as_deref().unwrap().contains("<U>"));
     assert_eq!(map.insert_text.as_deref(), Some("map(${1:callback})"));

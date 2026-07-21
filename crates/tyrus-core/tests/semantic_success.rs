@@ -1481,7 +1481,7 @@ fn accepts_new_array_methods() {
     assert_well_typed(
         r#"
             const run = (): void => {
-                const a: i32[] = [10, 20, 30];
+                let a: i32[] = [10, 20, 30];
                 const first: i32? = a.at(0);
                 const last: i32? = a.at(-1);
                 const ks: usize[] = a.keys();
@@ -1489,6 +1489,8 @@ fn accepts_new_array_methods() {
                 const es: [usize, i32][] = a.entries();
                 const built: i32[] = Array.of(1, 2, 3);
                 const copied: i32[] = Array.from(a);
+                const popped: i32? = a.pop();
+                const shifted: i32? = a.shift();
                 console.log(first ?? 0);
                 console.log(last ?? 0);
                 console.log(ks.length);
@@ -1496,6 +1498,8 @@ fn accepts_new_array_methods() {
                 console.log(es.length);
                 console.log(built.length);
                 console.log(copied.length);
+                console.log(popped ?? 0);
+                console.log(shifted ?? 0);
                 for (const entry of es) {
                     console.log(entry[0]);
                 }

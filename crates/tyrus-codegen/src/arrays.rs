@@ -652,7 +652,7 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(element)
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
-        let async_owned_string_array = if matches!(method, "push" | "unshift")
+        let async_owned_string_array = if matches!(method, "push" | "unshift" | "pop" | "shift")
             && matches!(transparent_codegen_type(element), Type::Str)
         {
             match object.kind() {
@@ -730,6 +730,23 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_abort_if_negative(result, method, "array.method")?;
                 }
                 Ok(result.into())
+            }
+            "pop" | "shift" => {
+                let function = self.declare_libc_fn(
+                    &format!("tyrus_array_{method}"),
+                    &[pointer.into(), i64_type.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        function,
+                        &[array_slot.into(), element_size.into()],
+                        "array_removed_element",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or_else(|| format!("internal: array.{method} returned void"))
             }
             "includes" | "indexOf" | "lastIndexOf" => {
                 let value = value_pointer(self, &args[0])?;
