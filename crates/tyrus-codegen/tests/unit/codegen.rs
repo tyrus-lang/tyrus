@@ -2703,6 +2703,54 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
 }
 
 #[test]
+fn drops_a_returned_closure_only_when_its_binding_is_the_sole_owner() {
+    // A closure received from a call and only ever called is this scope's sole
+    // owner, so it is dropped once at scope exit through the environment header
+    // (`closure.dyn.drop`). A binding that is aliased is not the sole owner and
+    // must not be dropped, or the alias is left pointing at freed memory — so
+    // the aliasing program must NOT emit that drop.
+    let owned = r#"
+        const makeCounter = (label: string): () => usize => {
+            const held: string = label.toUpperCase();
+            return (): usize => { return held.length; };
+        };
+        const main = (): void => {
+            const f = makeCounter("ab");
+            console.log(f());
+        };
+    "#;
+    let aliased = r#"
+        const makeCounter = (label: string): () => usize => {
+            const held: string = label.toUpperCase();
+            return (): usize => { return held.length; };
+        };
+        const main = (): void => {
+            const f = makeCounter("ab");
+            const g = f;
+            console.log(g());
+        };
+    "#;
+    let emit = |source: &str, name: &str| {
+        let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!("tyrus-{name}-{}", std::process::id()));
+        compile(&program, name, output.to_str().unwrap(), false).unwrap();
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        std::fs::remove_file(ir_path).unwrap();
+        ir
+    };
+    assert!(
+        emit(owned, "closure_owned").contains("closure.dyn.drop"),
+        "a sole-owner returned closure must be dropped at scope exit"
+    );
+    assert!(
+        !emit(aliased, "closure_aliased").contains("closure.dyn.drop"),
+        "an aliased returned closure must not be dropped: the alias still holds it"
+    );
+}
+
+#[test]
 fn emits_conversions_array_methods_and_process_exit() {
     let source = r#"
         const main = (): void => {
@@ -3972,8 +4020,8 @@ fn preserves_the_environment_of_a_stored_callback() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("closure_environment"));
     assert!(
-        ir.contains("callback_environment_release"),
-        "a stored closure must keep its environment through every call and release it at scope exit"
+        ir.contains("closure.dyn.drop"),
+        "a stored closure must keep its environment through every call and release it at scope exit, through the environment-header drop"
     );
     std::fs::remove_file(ir_path).unwrap();
 }

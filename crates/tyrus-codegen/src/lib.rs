@@ -42,10 +42,12 @@ mod strings;
 mod validators;
 
 use helpers::{
-    closure_captures, field_storage_type, infer_codegen_generics, is_float_type,
-    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
-    numeric_constant_type, substitute_type, transparent_codegen_type,
+    closure_captures, collect_escape_free_closure_bindings, field_storage_type,
+    infer_codegen_generics, is_float_type, is_functional_array_method, is_integer_type,
+    is_unsigned_int_type, mangle_type, numeric_constant_type, substitute_type,
+    transparent_codegen_type,
 };
+use tyrus_core::span::Span;
 
 /// How to release something the current scope owns.
 ///
@@ -110,6 +112,9 @@ pub struct Codegen<'ctx> {
     /// Functions that hand the caller a container it must release, rather than
     /// a handle someone else still owns. See `returns_owned_container`.
     fn_owned_returns: HashSet<String>,
+    /// Spans of `const` bindings that own a closure returned by a call and are
+    /// safe to drop once at scope exit. See `collect_escape_free_closure_bindings`.
+    escape_free_owned_closures: HashSet<Span>,
     /// Types each function declares with `throws`. Only `assertThrows` needs
     /// it, to know which type its generated `catch` must bind.
     fn_throws: HashMap<String, Vec<Type>>,

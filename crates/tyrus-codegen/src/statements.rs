@@ -147,6 +147,18 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, ty);
                     if matches!(value.kind(), ExprKind::ArrowFn { .. }) {
                         self.mark_owned_closure(name);
+                    } else if self.escape_free_owned_closures.contains(&stmt.span)
+                        && self
+                            .expr_type_hint(value)
+                            .map(|hint| self.resolve_type(&hint))
+                            .is_some_and(|hint| {
+                                matches!(transparent_codegen_type(&hint), Type::Function { .. })
+                            })
+                    {
+                        // A closure received from a call and proved never
+                        // aliased or escaping: this scope is its sole owner and
+                        // drops it once, via the destructor in its header.
+                        self.mark_owned_dynamic_closure(name);
                     }
                 }
                 self.discard_owned_native_result();

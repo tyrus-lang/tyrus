@@ -299,6 +299,7 @@ impl<'ctx> Codegen<'ctx> {
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             fn_owned_returns: HashSet::new(),
+            escape_free_owned_closures: HashSet::new(),
             fn_throws: HashMap::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
@@ -424,6 +425,92 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Marks a closure received from a call (not built here) as owned by this
+    /// scope, with no static destructor: its destructor is not known at this
+    /// site — the call could return any of several closures — so cleanup reads
+    /// it from the environment header instead. Only used for a binding the
+    /// escape analysis proved is never aliased or escapes, so this is its one
+    /// owner and it is dropped exactly once.
+    pub(super) fn mark_owned_dynamic_closure(&mut self, name: &str) {
+        if let Some(scope) = self.owned_closure_vars.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    /// Drops a closure whose destructor is not known statically, by reading it
+    /// from the environment header (`env[0]`). A null environment owns nothing;
+    /// a null destructor means the environment has no owned captures and only
+    /// itself to free.
+    pub(super) fn emit_dynamic_closure_drop(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: dynamic closure drop outside a function")?;
+        let environment = self
+            .builder
+            .build_extract_value(value.into_struct_value(), 1, "closure.dyn.env")
+            .unwrap()
+            .into_pointer_value();
+
+        let has_env = self
+            .context
+            .append_basic_block(function, "closure.dyn.env.some");
+        let done = self
+            .context
+            .append_basic_block(function, "closure.dyn.done");
+        let env_is_null = self
+            .builder
+            .build_is_null(environment, "closure.dyn.null")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(env_is_null, done, has_env)
+            .unwrap();
+
+        self.builder.position_at_end(has_env);
+        // The destructor pointer is the first field, so its address is the
+        // environment's own address.
+        let drop_ptr = self
+            .builder
+            .build_load(pointer, environment, "closure.dyn.drop")
+            .unwrap()
+            .into_pointer_value();
+        let has_drop = self
+            .context
+            .append_basic_block(function, "closure.dyn.drop.some");
+        let no_drop = self
+            .context
+            .append_basic_block(function, "closure.dyn.drop.none");
+        let drop_is_null = self
+            .builder
+            .build_is_null(drop_ptr, "closure.dyn.drop.null")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(drop_is_null, no_drop, has_drop)
+            .unwrap();
+
+        self.builder.position_at_end(has_drop);
+        let drop_ty = self.context.void_type().fn_type(&[pointer.into()], false);
+        self.builder
+            .build_indirect_call(drop_ty, drop_ptr, &[environment.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+
+        self.builder.position_at_end(no_drop);
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[environment.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+
+        self.builder.position_at_end(done);
+        Ok(())
+    }
+
     fn emit_owned_closure_cleanups_in_scope(
         &mut self,
         scope_index: usize,
@@ -456,7 +543,11 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(drop, &[environment.into()], "")
                     .unwrap();
             } else {
-                self.release_synchronous_closure(value, true)?;
+                // No statically known destructor: either a closure received
+                // from a call (dynamic drop reads it from the header), or a
+                // literal-bound closure with no owned captures (header null, so
+                // the environment is simply freed). One path serves both.
+                self.emit_dynamic_closure_drop(value)?;
             }
         }
         Ok(())
@@ -1841,6 +1932,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        self.escape_free_owned_closures = collect_escape_free_closure_bindings(program);
         validate_async_codegen_support(program)?;
         // Generic definitions used to merge interface inheritance consistently
         // with the type checker.
