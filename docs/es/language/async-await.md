@@ -31,9 +31,13 @@ Las funciones flecha async siguen la misma sintaxis.
 
 ## Objetos mutables a través de await
 
-Un objeto mutable cuyos campos almacenados obligatorios sean todos valores `Copy` puede permanecer vivo a través de suspensiones. Sus campos `Copy` se pueden modificar in-place, y el binding completo se puede reemplazar por otro literal de objeto compatible. Los campos opcionales mutables y los campos con ownership en el heap, como strings, arrays y objetos anidados, siguen sin soporte a través de `await`.
+Un objeto mutable cuyos campos almacenados obligatorios sean todos valores `Copy` puede permanecer vivo a través de suspensiones. Sus campos `Copy` se pueden modificar in-place, y el binding completo se puede reemplazar por otro literal de objeto compatible.
 
 <!-- @include: ../../.fragments/language/async-await/mutable-copy-object.md -->
+
+Los objetos mutables con campos heap-owned compatibles también se pueden reemplazar como un todo. El reemplazo libera profundamente el valor anterior y clona el nuevo valor en el frame asíncrono. Los campos `Copy` aún se pueden modificar in-place, pero la mutación o asignación directa de campos string, array, optional y objeto anidado sigue sin soporte.
+
+<!-- @include: ../../.fragments/language/async-await/mutable-owned-object.md -->
 
 ## Manejo de errores
 

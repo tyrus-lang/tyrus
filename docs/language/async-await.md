@@ -31,9 +31,13 @@ Async arrow functions follow the same syntax.
 
 ## Mutable Objects Across Await
 
-A mutable object whose required stored fields are all `Copy` values can remain live across suspensions. Its `Copy` fields may be changed in place, and the whole binding may be replaced with another compatible object literal. Mutable optional fields and heap-owned fields such as strings, arrays, and nested objects remain unsupported across `await`.
+A mutable object whose required stored fields are all `Copy` values can remain live across suspensions. Its `Copy` fields may be changed in place, and the whole binding may be replaced with another compatible object literal.
 
 <!-- @include: ../.fragments/language/async-await/mutable-copy-object.md -->
+
+Mutable objects with supported heap-owned fields may also be replaced as a whole. Replacement deeply releases the previous value and clones the new value into the async frame. `Copy` fields may still be changed in place, but direct mutation or assignment of string, array, optional, and nested object fields remains unsupported.
+
+<!-- @include: ../.fragments/language/async-await/mutable-owned-object.md -->
 
 ## Error Handling
 

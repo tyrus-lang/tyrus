@@ -31,9 +31,13 @@ Funções arrow async seguem a mesma sintaxe.
 
 ## Objetos mutáveis através de await
 
-Um objeto mutável cujos campos obrigatórios armazenados sejam todos valores `Copy` pode permanecer vivo através de suspensões. Seus campos `Copy` podem ser alterados in-place, e o binding inteiro pode ser substituído por outro literal de objeto compatível. Campos opcionais mutáveis e campos com ownership no heap, como strings, arrays e objetos aninhados, continuam sem suporte através de `await`.
+Um objeto mutável cujos campos obrigatórios armazenados sejam todos valores `Copy` pode permanecer vivo através de suspensões. Seus campos `Copy` podem ser alterados in-place, e o binding inteiro pode ser substituído por outro literal de objeto compatível.
 
 <!-- @include: ../../.fragments/language/async-await/mutable-copy-object.md -->
+
+Objetos mutáveis com campos heap-owned suportados também podem ser substituídos como um todo. A substituição libera profundamente o valor anterior e clona o novo valor para o frame assíncrono. Campos `Copy` ainda podem ser alterados in-place, mas mutação ou atribuição direta de campos string, array, optional e objeto aninhado continua sem suporte.
+
+<!-- @include: ../../.fragments/language/async-await/mutable-owned-object.md -->
 
 ## Tratamento de Erros
 

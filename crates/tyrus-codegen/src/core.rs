@@ -9310,6 +9310,16 @@ impl<'ctx> Codegen<'ctx> {
                         })
                     {
                         AsyncLocalStorage::None
+                    } else if *mutable
+                        && matches!(
+                            transparent_codegen_type(&resolved),
+                            Type::Named(_) | Type::Object(_)
+                        )
+                        && value.as_ref().is_some_and(|value| {
+                            self.async_owned_local_expression(&resolved, value)
+                        })
+                    {
+                        AsyncLocalStorage::OwnedValue
                     } else if !*mutable
                         && value.as_ref().is_some_and(|value| {
                             self.async_owned_local_expression(&resolved, value)

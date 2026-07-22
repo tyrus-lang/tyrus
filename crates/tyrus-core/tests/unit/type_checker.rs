@@ -1398,6 +1398,52 @@ fn accepts_mutable_copy_object_locals_across_async_suspensions() {
 }
 
 #[test]
+fn accepts_whole_reassignment_of_mutable_owned_objects_across_async_suspensions() {
+    let source = r#"
+        interface Snapshot {
+            count: i32;
+            label: string;
+            tags: string[];
+            note?: string;
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let snapshot: Snapshot = { count: 1, label: "first", tags: ["static"] };
+            await load();
+            snapshot.count = 2;
+            snapshot = {
+                count: 3,
+                label: "second".toUpperCase(),
+                tags: "owned,array".split(","),
+                note: "present".toUpperCase(),
+            };
+            await load();
+            console.log(snapshot.label);
+            console.log(snapshot.tags[0]);
+            console.log(snapshot.note ?? "missing");
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn rejects_in_place_heap_field_mutation_on_async_owned_objects() {
+    let source = r#"
+        interface Snapshot { tags: string[]; }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let snapshot: Snapshot = { tags: ["static"] };
+            await load();
+            snapshot.tags.push("changed");
+            console.log(snapshot.tags[0]);
+        }
+    "#;
+    assert!(diagnostics(source)
+        .iter()
+        .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"));
+}
+
+#[test]
 fn accepts_recursive_owned_object_locals_across_async_suspensions() {
     let dynamic = r#"
         interface Snapshot { label: string; }

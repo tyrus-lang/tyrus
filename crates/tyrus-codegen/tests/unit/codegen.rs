@@ -2256,6 +2256,54 @@ fn stores_and_mutates_copy_object_locals_across_awaits() {
 }
 
 #[test]
+fn deeply_replaces_owned_object_locals_across_awaits() {
+    let source = r#"
+        interface Snapshot {
+            count: i32;
+            label: string;
+            tags: string[];
+            note?: string;
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let snapshot: Snapshot = { count: 1, label: "first", tags: ["static"] };
+            await load();
+            snapshot.count = 2;
+            snapshot = {
+                count: 3,
+                label: "second".toUpperCase(),
+                tags: "owned,array".split(","),
+                note: "present".toUpperCase(),
+            };
+            await load();
+            console.log(snapshot.label);
+            console.log(snapshot.tags[0]);
+            console.log(snapshot.note ?? "missing");
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-mutable-owned-object-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_mutable_owned_object_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.snapshot"));
+    assert!(ir.contains("async.drop.snapshot.slot"));
+    assert!(ir.contains("async.payload.label.slot"));
+    assert!(ir.contains("@tyrus_array_clone_strings"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_async_main_for_the_tokio_runtime() {
     let source = r#"
         async function main(): Promise<void> {

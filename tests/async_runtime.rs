@@ -1419,6 +1419,61 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn mutable_owned_objects_are_deeply_replaced_across_awaits() {
+    let project = AsyncProject::new(
+        r#"interface Snapshot {
+    count: i32;
+    label: string;
+    tags: string[];
+    note?: string;
+}
+
+async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let snapshot: Snapshot = { count: 1, label: "first", tags: ["static"] };
+    await pause();
+    snapshot.count = 2;
+    console.log(snapshot.count);
+    snapshot = {
+        count: 3,
+        label: "second".toUpperCase(),
+        tags: "owned,array".split(","),
+        note: "present".toUpperCase(),
+    };
+    await pause();
+    console.log(snapshot.count);
+    console.log(snapshot.label);
+    console.log(snapshot.tags[0]);
+    console.log(snapshot.tags[1]);
+    console.log(snapshot.note ?? "missing");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "2\n3\nSECOND\nowned\narray\nPRESENT\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn string_array_push_and_unshift_clone_elements_owned_by_the_async_frame() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> {
