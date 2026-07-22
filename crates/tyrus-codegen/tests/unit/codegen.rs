@@ -765,6 +765,42 @@ fn transfers_owned_awaited_bindings_and_assignments_into_the_async_frame() {
 }
 
 #[test]
+fn replaces_repeated_owned_await_bindings_before_the_next_loop_iteration() {
+    let source = r#"
+        async function source(value: string): Promise<string> {
+            return value + "!";
+        }
+
+        async function main(): Promise<void> {
+            for (let index: i32 = 0; index < 2; index += 1) {
+                const value: string = await source("value");
+                console.log(value);
+            }
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-repeated-owned-await-binding-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "repeated_owned_await_binding",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.local.initialized"));
+    assert!(ir.contains("async.local.drop"));
+    assert!(ir.contains("async.payload.drop.string"));
+    assert!(ir.contains("call void @free(ptr %concat)"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_async_try_catch_finally_for_rejected_await() {
     let source = r#"
         async function main(): Promise<void> {

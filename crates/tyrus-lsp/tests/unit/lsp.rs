@@ -1149,6 +1149,17 @@ fn recursive_async_parameter_forms_are_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn multiple_async_closures_with_owned_captures_are_accepted_by_lsp_analysis() {
+    let source = "async function pause(): Promise<void> {}\nasync function main(): Promise<void> { const firstPrefix: string = \"first\".toUpperCase(); const secondPrefix: string = \"second\".toUpperCase(); const first = async (suffix: string): Promise<string> => { await pause(); return firstPrefix + suffix; }; const second = async (suffix: string): Promise<string> => { await pause(); return secondPrefix + suffix; }; console.log(await first(\"!\")); console.log(await second(\"?\")); }\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);

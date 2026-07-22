@@ -1080,6 +1080,91 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn multiple_async_closures_keep_independent_owned_capture_frames() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    const firstPrefix: string = "first".toUpperCase();
+    const secondPrefix: string = "second".toUpperCase();
+    const first = async (suffix: string): Promise<string> => {
+        await pause();
+        return firstPrefix + suffix;
+    };
+    const second = async (suffix: string): Promise<string> => {
+        await pause();
+        return secondPrefix + suffix;
+    };
+    console.log(await first("!"));
+    console.log(await second("?"));
+    console.log(await first("."));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "FIRST!\nSECOND?\nFIRST.\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn cooperative_cancellation_propagates_once_and_cleans_owned_frame_state() {
+    let project = AsyncProject::new(
+        r#"import { cancel, sleep } from "tyrus:tasks";
+
+async function main(): Promise<void> {
+    const owned: string = "frame cleanup".toUpperCase();
+    const operation: Promise<void> = sleep(1000);
+    console.log(cancel(operation, "Cancelled by test"));
+    console.log(cancel(operation, "Ignored"));
+    try {
+        await operation;
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(owned);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nfalse\nCancelled by test\nFRAME CLEANUP\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn awaited_payload_still_widens_into_an_optional_binding() {
     // Gating owned *optional payloads* must not gate the documented case where the
     // payload itself is owned and only the binding is optional. This one runs, so a

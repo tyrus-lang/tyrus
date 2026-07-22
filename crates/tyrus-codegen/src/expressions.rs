@@ -5868,6 +5868,13 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),
             ExprKind::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
+                .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
+                .or_else(|| {
+                    (callee == tyrus_core::tasks::SLEEP_TARGET).then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Void],
+                    })
+                })
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
                     self.load_var(callee)

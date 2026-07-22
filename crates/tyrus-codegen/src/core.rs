@@ -1071,12 +1071,20 @@ impl<'ctx> Codegen<'ctx> {
         slot: PointerValue<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
-        let Some(storage) = self
+        let storage = if self
+            .async_frame_owned_initialization
+            .last()
+            .is_some_and(|slots| slots.contains_key(name))
+        {
+            AsyncLocalStorage::OwnedValue
+        } else if let Some(storage) = self
             .async_frame_local_storage
             .last()
             .and_then(|storage| storage.get(name))
             .copied()
-        else {
+        {
+            storage
+        } else {
             return Ok(());
         };
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
@@ -1228,9 +1236,7 @@ impl<'ctx> Codegen<'ctx> {
         let (slot, _) = self
             .async_frame_slot(name)
             .ok_or_else(|| format!("internal: nested async binding `{name}` has no frame slot"))?;
-        if matches!(action, AsyncNestedAwaitAction::Assignment { .. }) {
-            self.clear_async_frame_local_before_store(function, name, slot, ty)?;
-        }
+        self.clear_async_frame_local_before_store(function, name, slot, ty)?;
         self.builder.build_store(slot, value).unwrap();
         self.mark_async_frame_value_initialized(name, true);
         if matches!(action, AsyncNestedAwaitAction::Assignment { .. }) {
@@ -1251,6 +1257,13 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn async_owned_string_expression(&self, expression: &Expr) -> bool {
         if self.owned_user_function_call(expression) {
+            return true;
+        }
+        if matches!(expression.kind(), ExprKind::BinOp { op: BinOp::Add, .. })
+            && self
+                .expr_type_hint(expression)
+                .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Str))
+        {
             return true;
         }
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
@@ -5628,7 +5641,9 @@ impl<'ctx> Codegen<'ctx> {
                     let (slot, _) = self.async_frame_slot(name).ok_or_else(|| {
                         format!("internal: async binding `{name}` has no frame slot")
                     })?;
+                    self.clear_async_frame_local_before_store(poll, name, slot, &binding_type)?;
                     self.builder.build_store(slot, value).unwrap();
+                    self.mark_async_frame_value_initialized(name, true);
                     self.store_var(name, slot, binding_type);
                 }
                 AsyncAwaitKind::Assignment { name } => {
@@ -5637,6 +5652,7 @@ impl<'ctx> Codegen<'ctx> {
                     })?;
                     self.clear_async_frame_local_before_store(poll, name, slot, &binding_type)?;
                     self.builder.build_store(slot, value).unwrap();
+                    self.mark_async_frame_value_initialized(name, true);
                     if let Some(ownership) = self.async_frame_string_ownership(name) {
                         self.builder
                             .build_store(ownership, self.context.bool_type().const_int(1, false))
