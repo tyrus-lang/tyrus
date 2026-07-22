@@ -83,6 +83,11 @@ defineProps({
   font-size: 24px;
 }
 
+.glow-card__icon :deep(svg) {
+  width: 24px;
+  height: 24px;
+}
+
 .glow-card__badge {
   display: inline-flex;
   align-items: center;

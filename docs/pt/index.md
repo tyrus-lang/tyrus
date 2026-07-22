@@ -45,22 +45,22 @@ features:
 <p class="tyrus-home-eyebrow">Uma toolchain de linguagem, não só um parser</p>
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
-<template #icon>&#9881;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0a2.34 2.34 0 0 0 3.319 1.915a2.34 2.34 0 0 1 2.33 4.033a2.34 2.34 0 0 0 0 3.831a2.34 2.34 0 0 1-2.33 4.033a2.34 2.34 0 0 0-3.319 1.915a2.34 2.34 0 0 1-4.659 0a2.34 2.34 0 0 0-3.32-1.915a2.34 2.34 0 0 1-2.33-4.033a2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></svg></template>
 <template #title>Tipos que compilam para código nativo</template>
 <template #description>Larguras numéricas primitivas, valores opcionais, interfaces, arrays, tuplas, unions e assinaturas de função.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon>&#9888;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m21.73 18l-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4m0 4h.01"/></svg></template>
 <template #title>Diagnósticos feitos para ação</template>
 <template #description>Códigos estáveis, ranges precisos, help, exemplos de falha de runtime e Quick Fixes no editor.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon>&#9998;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"/></svg></template>
 <template #title>VS Code movido pelo LSP</template>
 <template #description>Completion, hover, signature help, inlay hints, semantic tokens, warnings, erros e code actions.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon>&#10003;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 6L9 17l-5-5"/></svg></template>
 <template #title>Lint de arquitetura de API</template>
 <template #description>Regras para controllers, services, repositories, status codes, match exaustivo, código não usado e fixes seguros.</template>
 </GlowCard>
@@ -110,22 +110,22 @@ features:
 <p class="tyrus-home-eyebrow">Superpoderes da linguagem</p>
 <div class="tyrus-home-glow-grid">
 <GlowCard size="md">
-<template #icon>&#8644;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2a2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1m8 0h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></svg></template>
 <template #title>Programação em nível de tipo</template>
 <template #description>Tipos condicionais, <code>infer</code>, <code>ReturnType</code>, <code>Partial</code>, <code>Omit</code> e <code>Record</code> — a álgebra completa de tipos TypeScript, compilada para nativo.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon>&#10004;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12l2 2l4-4"/></g></svg></template>
 <template #title>Decorators de validação</template>
 <template #description><code>@email</code>, <code>@min</code>, <code>@regex</code>, <code>@unique</code> e mais — validação declarativa em interfaces sem boilerplate.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon>&#128274;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></g></svg></template>
 <template #title>Crypto nativo</template>
 <template #description>SHA-256, Argon2, AES, HMAC, JWT, UUID v7 — embutido no runtime, sem pacotes npm.</template>
 </GlowCard>
 <GlowCard size="md">
-<template #icon>&#10002;</template>
+<template #icon><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2M6.453 15h11.094M8.5 2h7"/></svg></template>
 <template #title>Testes integrados</template>
 <template #description>Atributos <code>@test</code>, <code>assert</code>, <code>assertEqual</code>, <code>assertThrows</code> — teste seu código sem instalar framework.</template>
 </GlowCard>

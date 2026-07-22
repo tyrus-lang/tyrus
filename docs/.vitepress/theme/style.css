@@ -60,10 +60,7 @@ body {
   font-size: 42px;
   line-height: 1.08;
   letter-spacing: 0;
-  background: linear-gradient(135deg, var(--vp-c-text-1) 40%, var(--vp-c-brand-1) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+  color: var(--vp-c-text-1);
 }
 
 .VPHome .VPHero .hero-line {
