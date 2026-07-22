@@ -50,16 +50,16 @@ harmless; the operating system reclaims it.
 | `async-owned-payload-transfer` | — | Guards recursive payload clone/drop through `return await`, direct Promise adoption, consumption, and discard. |
 | `async-cancellation-owned-frame` | — | Guards settlement-once cancellation, propagation through `await`, retained owned locals, and final frame destruction. |
 | `throw-value-provenance` | 2 B/iter | A `throw` released nothing at all, unlike `return`; it now releases what its scope owns, and additionally the thrown value itself once the handler is done with it — decided at the throw site (a fresh allocation or a local proven to hold one) and carried across as a runtime bit, since one `catch` can be reached by several `throw`s, owned and not. |
+| `throw-rethrown-from-catch` | 2 B/iter | Rethrowing a caught value asked the ownership question again, and a catch binding is never registered as owned, so it always answered "not owned" — the runtime bit the original `throw` set was never consulted. Each `string`-typed `catch` now remembers where its bit lives, and a `throw` of exactly that binding loads it instead of recomputing; a chain of rethrows three handlers deep still frees exactly once. |
+| `array-literal-passed-to-a-callee` | 0 (was 8) | Existed to guard the double free documented under `array-of-static-strings`, not to track its own leak — the remaining bytes were promise machinery. They disappeared, apparently as a side effect of reference-counting closure environments; confirmed by measurement, not by tracing the exact call site. Kept in `clean/` as the same guard. |
 
 ### Open
 
 | Case | B/iter | What is missing |
 |---|---|---|
 | `array-of-static-strings` | 16 | The buffer of `["a", "b"]` is an allocation and its elements are not. `ReleasePlan::Buffer` expresses the release exactly, and claiming it *still* aborted every example in `../hello-tyrus` with a double free — the buffer escapes into a callee that frees it. Blocked on escape analysis. **Phase 4.** |
-| `array-literal-passed-to-a-callee` | 8 | Guards the double free above rather than its own leak; the bytes are promise machinery, not yet isolated. |
 | `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
 | `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
-| `throw-rethrown-from-catch` | 2 | A caught value rethrown from its own `catch` asks the ownership question again, and the catch binding is never registered as owned — the runtime bit the original `throw` set is not consulted — so it leaks going further up rather than being freed. Needs the bit threaded through the catch binding. |
 
 ### Not yet represented
 

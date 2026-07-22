@@ -596,7 +596,7 @@ impl<'ctx> Codegen<'ctx> {
             super::statements::ThrownValue::Other,
             function,
             async_throw,
-            false,
+            self.context.bool_type().const_zero(),
         )?;
 
         self.builder.position_at_end(success);

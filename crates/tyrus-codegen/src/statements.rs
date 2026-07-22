@@ -2947,16 +2947,46 @@ impl<'ctx> Codegen<'ctx> {
             _ => None,
         };
         // Whether the *handler* may release the thrown value once it is done
-        // with it. Decided here, at the one point where the thrown expression
-        // is still in view: a fresh allocation (`"a".toUpperCase()`) or a moved
-        // local proven to hold one (`held`, bound from an allocation and now
-        // excluded from this scope's own cleanup). A literal or a borrowed
-        // parameter answers false, which is what keeps `throw "oops"` from
-        // being freed as if it were heap memory.
-        let owned = matches!(thrown, ThrownValue::Str) && self.thrown_value_is_owned(expr);
+        // with it — see `emit_thrown_value_owned_bit`.
+        let owned = self.emit_thrown_value_owned_bit(thrown, expr);
         self.emit_owned_value_cleanups(thrown_local)?;
         let async_throw = self.async_throw_rejection(expr, value, thrown)?;
         self.emit_throw_value_in_async(value, thrown, fn_val, async_throw, owned)
+    }
+
+    /// Whether the catch handler may free the value about to be thrown,
+    /// packaged as the `i1` stored into the ctx's ownership byte. Non-`string`
+    /// throws always answer false — the bit is only ever read for a `string`
+    /// catch — and a `string` throw answers one of two ways:
+    ///
+    /// Dynamic: `expr` is exactly a live `catch` binding being rethrown
+    /// (`throw error;`). Whether that value is an allocation was decided by
+    /// whichever `throw` up the call stack first produced it, not by anything
+    /// visible here, so the bit is loaded from that catch's own slot instead of
+    /// recomputed — recomputing would always answer "not owned", since a catch
+    /// binding is never a registered scope-owned local.
+    ///
+    /// Static: everything else, via `thrown_value_is_owned`.
+    fn emit_thrown_value_owned_bit(&self, thrown: ThrownValue, expr: &Expr) -> IntValue<'ctx> {
+        let bool_ty = self.context.bool_type();
+        if !matches!(thrown, ThrownValue::Str) {
+            return bool_ty.const_zero();
+        }
+        if let ExprKind::Ident(name) = expr.kind() {
+            if let Some((_, slot)) = self
+                .catch_error_owned_slots
+                .iter()
+                .rev()
+                .find(|(bound, _)| bound == name)
+            {
+                return self
+                    .builder
+                    .build_load(bool_ty, *slot, "throw.rethrow.owned")
+                    .unwrap()
+                    .into_int_value();
+            }
+        }
+        bool_ty.const_int(self.thrown_value_is_owned(expr) as u64, false)
     }
 
     /// Whether `expr`, thrown as a `string`, is provably an allocation the
@@ -3015,22 +3045,31 @@ impl<'ctx> Codegen<'ctx> {
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        self.emit_throw_value_in_async(value, thrown, fn_val, None, false)
+        self.emit_throw_value_in_async(
+            value,
+            thrown,
+            fn_val,
+            None,
+            self.context.bool_type().const_zero(),
+        )
     }
 
     /// `async_throw` carries the Promise this poll settles and the message to
     /// reject it with, when the throw happens inside an async frame.
     ///
     /// `owned` says whether the value is an allocation the catch may free — see
-    /// `thrown_value_is_owned`. Every non-`string` throw passes `false`: it is
-    /// simply not acted on for those, so `false` is exactly "not applicable".
+    /// `emit_thrown_value_owned_bit`. Every non-`string` throw passes a constant
+    /// `false`: it is simply not acted on for those, so `false` is exactly "not
+    /// applicable". A rethrow of a tracked catch binding passes a *loaded*
+    /// value instead of a constant, which is the whole reason this is an
+    /// `IntValue` rather than a plain `bool`.
     pub(super) fn emit_throw_value_in_async(
         &self,
         value: BasicValueEnum<'ctx>,
         thrown: ThrownValue,
         fn_val: FunctionValue<'ctx>,
         async_throw: Option<(PointerValue<'ctx>, BasicValueEnum<'ctx>)>,
-        owned: bool,
+        owned: IntValue<'ctx>,
     ) -> Result<(), String> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_ty = self.context.i32_type();
@@ -3079,12 +3118,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(ptr_ty, owned_ptr_field, "throw.owned_ptr")
             .unwrap()
             .into_pointer_value();
-        self.builder
-            .build_store(
-                owned_ptr,
-                self.context.bool_type().const_int(owned as u64, false),
-            )
-            .unwrap();
+        self.builder.build_store(owned_ptr, owned).unwrap();
         // longjmp(ctx.jbuf, 1)
         let jbuf = self
             .builder
@@ -3583,11 +3617,25 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
             completion.intercept_throw = true;
         }
+        // Lets a `throw catch_binding;` inside this body forward the runtime
+        // ownership bit this catch received, instead of a static recheck — a
+        // catch binding is never a registered scope-owned local, so a static
+        // check would always answer "not owned" and the string would leak
+        // further up rather than continuing to be tracked. Only meaningful for
+        // a `string` catch type, since that is the only one the bit is read for.
+        let tracks_owned_rethrow = matches!(catch_type, Type::Str);
+        if tracks_owned_rethrow {
+            self.catch_error_owned_slots
+                .push((catch_binding.to_string(), owned_slot));
+        }
         for stmt in catch_body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
+        }
+        if tracks_owned_rethrow {
+            self.catch_error_owned_slots.pop();
         }
         if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
             completion.intercept_throw = false;

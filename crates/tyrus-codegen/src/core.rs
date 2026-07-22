@@ -328,6 +328,7 @@ impl<'ctx> Codegen<'ctx> {
             finally_scopes: Vec::new(),
             async_finally_completion_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
+            catch_error_owned_slots: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
             env_startup: None,
             env_var_types: HashMap::new(),
