@@ -71,7 +71,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Pattern matching exhaustivo</p>
 <h2>Cualquier forma. Cada rama estrechada.</h2>
-<p>Unions marcadas y <code>match</code> / <code>when</code> con guard clauses dan control de grado Rust en sintaxe TypeScript. El compilador garantiza que cada variante se maneja y estrecha los tipos en cada brazo.</p>
+<p>Unions marcadas y <code>match</code> con guard clauses dan control de grado Rust en sintaxe TypeScript. El compilador garantiza que cada variante se maneja y estrecha los tipos en cada brazo.</p>
 </div>
 <div>
 

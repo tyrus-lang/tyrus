@@ -5,8 +5,8 @@ type User =
 
 const nameOf = (user: User): string => {
     match (user) {
-        when ({ kind: "admin", name }) => { return name; }
-        when ({ kind: "guest", name }) => { return name; }
+        ({ kind: "admin", name }) => { return name; }
+        ({ kind: "guest", name }) => { return name; }
     }
     return "";
 };

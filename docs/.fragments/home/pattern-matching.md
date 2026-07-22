@@ -6,13 +6,13 @@ type Shape =
 
 const area = (shape: Shape): f64 => {
     match (shape) {
-        when ({ kind: "circle", radius }) => {
+        ({ kind: "circle", radius }) => {
             return 3.14159 * radius * radius;
         }
-        when ({ kind: "square", size }) => {
+        ({ kind: "square", size }) => {
             return size * size;
         }
-        when ({ kind: "rect", width, height }) => {
+        ({ kind: "rect", width, height }) => {
             return width * height;
         }
     }

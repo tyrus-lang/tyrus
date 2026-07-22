@@ -1,4 +1,4 @@
-```bash
+```shell
 tyrus lint
 tyrus lint --fix
 tyrus lint --format json

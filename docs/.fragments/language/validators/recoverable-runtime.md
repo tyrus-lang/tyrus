@@ -23,7 +23,7 @@ const main = (): void => {
         console.log(input.username); // "a"
     } catch (error: ValidationError) {
         match (error.issues.length === (1 as usize)) {
-            when (true) => {
+            (true) => {
                 const issue = error.issues[0];
                 console.log(issue.target); // "username"
                 console.log(issue.message); // "must be at least 3 characters"

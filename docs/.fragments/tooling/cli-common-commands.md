@@ -1,4 +1,4 @@
-```bash
+```shell
 tyrus check
 tyrus run
 tyrus build

@@ -12,13 +12,13 @@ type Event =
 
 const handleEvent = (event: Event): void => {
     match (event) {
-        when ({ kind: EventKind.Click, x, y }) => {
+        ({ kind: EventKind.Click, x, y }) => {
             console.log(`Click at (${x}, ${y})`); // "Click at (10, 20)"
         }
-        when ({ kind: EventKind.KeyPress, key }) => {
+        ({ kind: EventKind.KeyPress, key }) => {
             console.log(`Key: ${key}`); // "Key: enter"
         }
-        when ({ kind: EventKind.Submit, formId }) => {
+        ({ kind: EventKind.Submit, formId }) => {
             console.log(`Submit: ${formId}`); // "Submit: login"
         }
     }

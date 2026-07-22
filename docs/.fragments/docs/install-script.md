@@ -1,3 +1,3 @@
-```bash
+```shell
 ./scripts/tyrus
 ```

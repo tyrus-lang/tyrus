@@ -1,3 +1,3 @@
-```bash
+```shell
 cargo build --release
 ```

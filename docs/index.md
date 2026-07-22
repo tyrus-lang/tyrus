@@ -71,7 +71,7 @@ features:
 <div>
 <p class="tyrus-home-eyebrow">Exhaustive pattern matching</p>
 <h2>Match any shape. Narrow every branch.</h2>
-<p>Tagged unions and <code>match</code> / <code>when</code> with guard clauses give you Rust-grade control flow in TypeScript syntax. The compiler ensures every variant is handled and narrows types inside each arm.</p>
+<p>Tagged unions and <code>match</code> with guard clauses give you Rust-grade control flow in TypeScript syntax. The compiler ensures every variant is handled and narrows types inside each arm.</p>
 </div>
 <div>
 
