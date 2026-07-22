@@ -7,6 +7,7 @@ const on = (event: string, handler: Handler): void => {
     if (handlers[event] === undefined) {
         handlers[event] = [];
     }
+    
     handlers[event].push(handler);
 };
 
