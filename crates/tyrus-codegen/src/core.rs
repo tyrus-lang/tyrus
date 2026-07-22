@@ -1250,6 +1250,19 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
+    fn async_copy_object_expression(&self, ty: &Type, expression: &Expr) -> bool {
+        let ExprKind::ObjectLit(values) = expression.kind() else {
+            return false;
+        };
+        self.async_object_fields(ty).is_some_and(|fields| {
+            fields.iter().all(|field| {
+                !field.optional
+                    && self.resolve_type(&field_storage_type(field)).is_copy()
+                    && values.iter().any(|(name, _)| name == &field.name)
+            })
+        })
+    }
+
     pub(super) fn store_concrete_type(&mut self, name: &str, concrete: Type) {
         if let Some(scope) = self.var_concrete_types.last_mut() {
             scope.insert(name.to_string(), concrete);
@@ -9291,6 +9304,12 @@ impl<'ctx> Codegen<'ctx> {
                         })
                     {
                         AsyncLocalStorage::StaticObject
+                    } else if *mutable
+                        && value.as_ref().is_some_and(|value| {
+                            self.async_copy_object_expression(&resolved, value)
+                        })
+                    {
+                        AsyncLocalStorage::None
                     } else if !*mutable
                         && value.as_ref().is_some_and(|value| {
                             self.async_owned_local_expression(&resolved, value)
@@ -9316,7 +9335,10 @@ impl<'ctx> Codegen<'ctx> {
                     let supported_object = matches!(
                         local_storage,
                         AsyncLocalStorage::StaticObject | AsyncLocalStorage::OwnedValue
-                    );
+                    ) || *mutable
+                        && value.as_ref().is_some_and(|value| {
+                            self.async_copy_object_expression(&resolved, value)
+                        });
                     if !resolved.is_copy()
                         && !promise_handle
                         && !supported_string

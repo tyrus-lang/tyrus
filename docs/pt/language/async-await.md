@@ -29,6 +29,12 @@ Funções arrow async seguem a mesma sintaxe.
 
 <!-- @include: ../../.fragments/language/async-await/arrow-async.md -->
 
+## Objetos mutáveis através de await
+
+Um objeto mutável cujos campos obrigatórios armazenados sejam todos valores `Copy` pode permanecer vivo através de suspensões. Seus campos `Copy` podem ser alterados in-place, e o binding inteiro pode ser substituído por outro literal de objeto compatível. Campos opcionais mutáveis e campos com ownership no heap, como strings, arrays e objetos aninhados, continuam sem suporte através de `await`.
+
+<!-- @include: ../../.fragments/language/async-await/mutable-copy-object.md -->
+
 ## Tratamento de Erros
 
 Use `try`/`catch`/`finally` para tratar rejeições async.

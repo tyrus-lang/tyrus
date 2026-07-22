@@ -1377,6 +1377,27 @@ fn accepts_static_object_literals_across_async_suspensions() {
 }
 
 #[test]
+fn accepts_mutable_copy_object_locals_across_async_suspensions() {
+    let source = r#"
+        interface Cursor {
+            row: i32;
+            column: i32;
+            visible: boolean;
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let cursor: Cursor = { row: 1, column: 2, visible: true };
+            await load();
+            cursor.row = 3;
+            cursor = { row: 4, column: 5, visible: false };
+            await load();
+            console.log(cursor.row);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_recursive_owned_object_locals_across_async_suspensions() {
     let dynamic = r#"
         interface Snapshot { label: string; }

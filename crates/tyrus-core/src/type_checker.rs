@@ -1576,6 +1576,11 @@ impl TypeChecker {
                 && value
                     .as_ref()
                     .is_some_and(|value| self.async_static_object_initializer(&ty, value));
+            let mutable_copy_object = *mutable
+                && value.as_ref().is_some_and(|value| {
+                    self.async_copy_object_initializer(&ty, value)
+                        && self.async_mutable_copy_object_assignments_supported(body, name, &ty)
+                });
             let owned_value = !*mutable
                 && value.as_ref().is_some_and(|value| {
                     self.async_owned_local_initializer(&ty, value)
@@ -1589,6 +1594,7 @@ impl TypeChecker {
                 && !tracked_string
                 && !owned_array
                 && !static_object
+                && !mutable_copy_object
                 && !owned_value
             {
                 let local_kind = if matches!(ty, Type::Object(_))
@@ -1764,6 +1770,122 @@ impl TypeChecker {
                         && matches!(value.kind(), ExprKind::StrLit(_))
                     || async_string_array(&field_type) && static_string_array_frame_literal(value)
             })
+        })
+    }
+
+    fn async_copy_object_initializer(&mut self, ty: &Type, expression: &Expr) -> bool {
+        let ExprKind::ObjectLit(values) = expression.kind() else {
+            return false;
+        };
+        let fields = match ty {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        fields.is_some_and(|fields| {
+            fields.iter().all(|field| {
+                !field.optional
+                    && self
+                        .resolve_type_annotation(&field_value_type(field))
+                        .is_copy()
+                    && values.iter().any(|(name, _)| name == &field.name)
+            })
+        })
+    }
+
+    fn async_mutable_copy_object_assignments_supported(
+        &mut self,
+        body: &[Stmt],
+        name: &str,
+        ty: &Type,
+    ) -> bool {
+        body.iter().all(|statement| match statement.kind() {
+            StmtKind::Assign {
+                name: target,
+                op,
+                value,
+            } if target == name => {
+                matches!(op, AssignOp::Assign) && self.async_copy_object_initializer(ty, value)
+            }
+            StmtKind::FieldAssign { object, field, .. }
+                if crate::ast::place_root_ident(object).is_some_and(|root| root == name) =>
+            {
+                let fields = match ty {
+                    Type::Named(type_name) => self.interfaces.get(type_name).cloned(),
+                    Type::Object(fields) => Some(fields.clone()),
+                    _ => None,
+                };
+                fields
+                    .and_then(|fields| {
+                        fields
+                            .into_iter()
+                            .find(|candidate| candidate.name == *field)
+                    })
+                    .is_some_and(|field| {
+                        self.resolve_type_annotation(&field_value_type(&field))
+                            .is_copy()
+                    })
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                self.async_mutable_copy_object_assignments_supported(try_body, name, ty)
+                    && self.async_mutable_copy_object_assignments_supported(catch_body, name, ty)
+                    && finally_body.as_ref().is_none_or(|body| {
+                        self.async_mutable_copy_object_assignments_supported(body, name, ty)
+                    })
+            }
+            StmtKind::While { body, .. }
+            | StmtKind::DoWhile { body, .. }
+            | StmtKind::ForOf { body, .. }
+            | StmtKind::ForIn { body, .. } => {
+                self.async_mutable_copy_object_assignments_supported(body, name, ty)
+            }
+            StmtKind::For {
+                init, update, body, ..
+            } => {
+                self.async_mutable_copy_object_assignments_supported(
+                    std::slice::from_ref(init.as_ref()),
+                    name,
+                    ty,
+                ) && self.async_mutable_copy_object_assignments_supported(
+                    std::slice::from_ref(update.as_ref()),
+                    name,
+                    ty,
+                ) && self.async_mutable_copy_object_assignments_supported(body, name, ty)
+            }
+            StmtKind::Switch { cases, default, .. } => {
+                cases.iter().all(|case| {
+                    self.async_mutable_copy_object_assignments_supported(&case.body, name, ty)
+                }) && default.as_ref().is_none_or(|body| {
+                    self.async_mutable_copy_object_assignments_supported(body, name, ty)
+                })
+            }
+            StmtKind::Match { arms, default, .. } => {
+                arms.iter().all(|arm| {
+                    self.async_mutable_copy_object_assignments_supported(&arm.body, name, ty)
+                }) && default.as_ref().is_none_or(|body| {
+                    self.async_mutable_copy_object_assignments_supported(body, name, ty)
+                })
+            }
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    },
+                ..
+            }) => {
+                self.async_mutable_copy_object_assignments_supported(then_block, name, ty)
+                    && else_block.as_ref().is_none_or(|body| {
+                        self.async_mutable_copy_object_assignments_supported(body, name, ty)
+                    })
+            }
+            _ => true,
         })
     }
 

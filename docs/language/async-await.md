@@ -29,6 +29,12 @@ Async arrow functions follow the same syntax.
 
 <!-- @include: ../.fragments/language/async-await/arrow-async.md -->
 
+## Mutable Objects Across Await
+
+A mutable object whose required stored fields are all `Copy` values can remain live across suspensions. Its `Copy` fields may be changed in place, and the whole binding may be replaced with another compatible object literal. Mutable optional fields and heap-owned fields such as strings, arrays, and nested objects remain unsupported across `await`.
+
+<!-- @include: ../.fragments/language/async-await/mutable-copy-object.md -->
+
 ## Error Handling
 
 Use `try`/`catch`/`finally` to handle async rejections.

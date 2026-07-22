@@ -1372,6 +1372,53 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn mutable_copy_objects_survive_field_mutation_and_reassignment_across_awaits() {
+    let project = AsyncProject::new(
+        r#"interface Cursor {
+    row: i32;
+    column: i32;
+    visible: boolean;
+}
+
+async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let cursor: Cursor = { row: 1, column: 2, visible: true };
+    await pause();
+    cursor.row = 3;
+    console.log(cursor.row);
+    cursor = { row: 4, column: 5, visible: false };
+    await pause();
+    console.log(cursor.row);
+    console.log(cursor.column);
+    console.log(cursor.visible);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\n4\n5\nfalse\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn string_array_push_and_unshift_clone_elements_owned_by_the_async_frame() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> {

@@ -2218,6 +2218,44 @@ fn stores_static_object_locals_and_releases_nested_array_buffers_across_awaits()
 }
 
 #[test]
+fn stores_and_mutates_copy_object_locals_across_awaits() {
+    let source = r#"
+        interface Cursor {
+            row: i32;
+            column: i32;
+            visible: boolean;
+        }
+        async function load(): Promise<void> {}
+        async function main(): Promise<void> {
+            let cursor: Cursor = { row: 1, column: 2, visible: true };
+            await load();
+            cursor.row = 3;
+            cursor = { row: 4, column: 5, visible: false };
+            await load();
+            console.log(cursor.row);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-mutable-copy-object-local-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_mutable_copy_object_local",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.frame.local.cursor"));
+    assert!(ir.contains("%row = getelementptr"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_async_main_for_the_tokio_runtime() {
     let source = r#"
         async function main(): Promise<void> {

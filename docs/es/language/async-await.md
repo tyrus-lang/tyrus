@@ -29,6 +29,12 @@ Las funciones flecha async siguen la misma sintaxis.
 
 <!-- @include: ../../.fragments/language/async-await/arrow-async.md -->
 
+## Objetos mutables a través de await
+
+Un objeto mutable cuyos campos almacenados obligatorios sean todos valores `Copy` puede permanecer vivo a través de suspensiones. Sus campos `Copy` se pueden modificar in-place, y el binding completo se puede reemplazar por otro literal de objeto compatible. Los campos opcionales mutables y los campos con ownership en el heap, como strings, arrays y objetos anidados, siguen sin soporte a través de `await`.
+
+<!-- @include: ../../.fragments/language/async-await/mutable-copy-object.md -->
+
 ## Manejo de errores
 
 Usa `try`/`catch`/`finally` para manejar rechazos async.
