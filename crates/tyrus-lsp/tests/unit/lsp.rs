@@ -1138,6 +1138,17 @@ fn recursively_owned_promise_payload_delegation_is_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn recursive_async_parameter_forms_are_accepted_by_lsp_analysis() {
+    let source = "interface Profile { name: string; aliases: string[]; }\nasync function pause(): Promise<void> {}\nasync function defaultProfile(value: Profile = { name: \"Default\", aliases: [\"D\"] }): Promise<string> { await pause(); return value.name; }\nasync function optionalProfile(value?: Profile): Promise<string> { await pause(); return value?.name ?? \"missing\"; }\nasync function arrayPattern([left, right]: string[]): Promise<string> { await pause(); return left + right; }\nasync function objectPattern({ name, aliases }: Profile): Promise<string> { await pause(); return name + aliases[0]; }\nasync function objectRest(...values: Profile[]): Promise<string> { await pause(); return values[0].name; }\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);

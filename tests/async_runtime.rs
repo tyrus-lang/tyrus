@@ -995,6 +995,91 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn async_parameter_forms_survive_suspension_with_recursive_ownership() {
+    let project = AsyncProject::new(
+        r#"interface Profile {
+    name: string;
+    aliases: string[];
+}
+
+async function pause(): Promise<void> {
+    return;
+}
+
+async function defaulted(count: i32 = 2): Promise<i32> {
+    await pause();
+    return count;
+}
+
+async function optionalProfile(value?: Profile): Promise<string> {
+    await pause();
+    return value?.name ?? "missing";
+}
+
+async function defaultProfile(
+    value: Profile = { name: "Default", aliases: ["D"] },
+): Promise<string> {
+    await pause();
+    return value.aliases[0];
+}
+
+async function arrayPattern([left, right]: string[]): Promise<string> {
+    await pause();
+    return left + right;
+}
+
+async function objectPattern({ name, aliases }: Profile): Promise<string> {
+    await pause();
+    return name + aliases[0];
+}
+
+async function stringRest(...values: string[]): Promise<string> {
+    await pause();
+    return values[0] + values[1];
+}
+
+async function objectRest(...values: Profile[]): Promise<string> {
+    await pause();
+    return values[0].name + values[1].aliases[0];
+}
+
+async function main(): Promise<void> {
+    console.log(await defaulted());
+    console.log(await optionalProfile());
+    console.log(await optionalProfile({ name: "Ada", aliases: ["A"] }));
+    console.log(await defaultProfile());
+    console.log(await arrayPattern(["A", "B"]));
+    console.log(await objectPattern({ name: "Ada", aliases: ["!"] }));
+    console.log(await stringRest("A", "B"));
+    console.log(await objectRest(
+        { name: "Ada", aliases: ["A"] },
+        { name: "Grace", aliases: ["!"] },
+    ));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "2\nmissing\nAda\nD\nAB\nAda!\nAB\nAda!\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn awaited_payload_still_widens_into_an_optional_binding() {
     // Gating owned *optional payloads* must not gate the documented case where the
     // payload itself is owned and only the binding is optional. This one runs, so a
