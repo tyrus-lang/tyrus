@@ -6856,6 +6856,46 @@ fn lowers_await_in_an_if_condition() {
 }
 
 #[test]
+fn lowers_a_suspending_if_nested_in_a_while_with_loop_transfers() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function main(): Promise<void> {
+            let index: i32 = 0;
+            let total: i32 = 0;
+            while (index < 6) {
+                index += 1;
+                if (index % 2 === 0) {
+                    await pause();
+                    if (index === 2) { continue; }
+                }
+                total += index;
+                if (index === 5) { break; }
+            }
+            console.log(total);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-nested-while-if-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_nested_while_if",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.control.condition"));
+    assert!(ir.contains("async.control.after"));
+    assert!(ir.contains("async.if.selected"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_the_promise_when_an_async_function_throws() {
     // A `throw` is lowered as a jump to a catch context kept in thread-local storage.
     // A poll function has none installed, so a throw that no `catch` of the async

@@ -1,14 +1,15 @@
 ```tyrus
 interface UserInput {
     @minLength(3)
+    @maxLength(32)
     name: string;
 
-    @email("invalid e-mail")
+    @email()
     primaryEmail: string;
 
-    @min(18)
-    age: i32;
+    @min(18, "The minimum age requirement is 18")
+    age: u8;
 }
 
-const divide = (a: f64, @notEqual(0, "division by zero is not allowed") b: f64): f64 => a / b;
+const divide = (a: f64, @notEqual(0) b: f64): f64 => a / b;
 ```

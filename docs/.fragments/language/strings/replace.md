@@ -1,4 +1,4 @@
 ```tyrus
-const path: string = "src/main.tyr";
-const updated: string = path.replace(".tyr", ".ts"); // "src/main.ts"
+const path: string = "src/main.ts";
+const updated: string = path.replace(".ts", ".tyr"); // "src/main.tyr"
 ```

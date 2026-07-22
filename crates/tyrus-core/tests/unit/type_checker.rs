@@ -1483,6 +1483,28 @@ fn accepts_copy_awaits_nested_in_async_expressions() {
 }
 
 #[test]
+fn accepts_a_suspending_if_nested_in_a_while_with_break_and_continue() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function main(): Promise<void> {
+            let index: i32 = 0;
+            let total: i32 = 0;
+            while (index < 6) {
+                index += 1;
+                if (index % 2 === 0) {
+                    await pause();
+                    if (index === 2) { continue; }
+                }
+                total += index;
+                if (index === 5) { break; }
+            }
+            console.log(total);
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_a_direct_await_inside_an_if_branch() {
     let source = r#"
         async function pause(): Promise<void> {}

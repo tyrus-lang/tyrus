@@ -10262,14 +10262,16 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                 && first_await_in_block(body).is_none()
                 || first_await_in_expr(cond).is_none()
                     && (async_direct_void_await_block_is_lowerable(body)
-                        || async_block_with_one_switch_is_lowerable(body))
+                        || async_block_with_one_switch_is_lowerable(body)
+                        || async_if_in_loop_body_is_lowerable(body))
         }
         StmtKind::DoWhile { body, cond } => {
             matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
                 && first_await_in_block(body).is_none()
                 || first_await_in_expr(cond).is_none()
                     && (async_direct_void_await_block_is_lowerable(body)
-                        || async_block_with_one_switch_is_lowerable(body))
+                        || async_block_with_one_switch_is_lowerable(body)
+                        || async_if_in_loop_body_is_lowerable(body))
         }
         StmtKind::For {
             init,
@@ -10372,6 +10374,36 @@ fn async_block_with_one_switch_is_lowerable(body: &[Stmt]) -> bool {
         }
     }
     switches == 1
+}
+
+fn async_if_in_loop_body_is_lowerable(body: &[Stmt]) -> bool {
+    let mut found = false;
+    for statement in body {
+        if first_await_in_statement(statement).is_none() {
+            continue;
+        }
+        if found {
+            return false;
+        }
+        let StmtKind::Expr(expression) = statement.kind() else {
+            return false;
+        };
+        let ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } = expression.kind()
+        else {
+            return false;
+        };
+        if first_await_in_expr(cond).is_some()
+            || !async_if_branch_await_is_lowerable(then_block, else_block.as_deref())
+        {
+            return false;
+        }
+        found = true;
+    }
+    found
 }
 
 fn async_if_branch_switch_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {

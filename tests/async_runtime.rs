@@ -1262,6 +1262,92 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn suspending_if_inside_while_preserves_break_and_continue() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let index: i32 = 0;
+    let total: i32 = 0;
+    while (index < 6) {
+        index += 1;
+        if (index % 2 === 0) {
+            await pause();
+            if (index === 2) {
+                continue;
+            }
+        }
+        total += index;
+        if (index === 5) {
+            break;
+        }
+    }
+    console.log(total);
+    console.log(index);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "13\n5\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_if_inside_do_while_preserves_break_and_continue() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function main(): Promise<void> {
+    let index: i32 = 0;
+    let total: i32 = 0;
+    do {
+        index += 1;
+        if (index % 2 === 0) {
+            await pause();
+            if (index === 2) { continue; }
+        }
+        total += index;
+        if (index === 5) { break; }
+    } while (index < 6);
+    console.log(total);
+    console.log(index);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "13\n5\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn compound_string_assignment_replaces_owned_async_frame_storage() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> {

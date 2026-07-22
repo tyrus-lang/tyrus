@@ -989,6 +989,19 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
     }
 
+    fn bind_async_frame_locals(&mut self) {
+        let slots = self
+            .async_frame_slots
+            .last()
+            .into_iter()
+            .flat_map(|slots| slots.iter())
+            .map(|(name, (slot, ty))| (name.clone(), *slot, ty.clone()))
+            .collect::<Vec<_>>();
+        for (name, slot, ty) in slots {
+            self.store_var(&name, slot, ty);
+        }
+    }
+
     pub(super) fn async_frame_string_ownership(&self, name: &str) -> Option<PointerValue<'ctx>> {
         self.async_frame_string_ownership
             .last()
@@ -2968,6 +2981,7 @@ impl<'ctx> Codegen<'ctx> {
         then_block: &[Stmt],
         else_block: Option<&[Stmt]>,
         try_context: Option<AsyncTryContext>,
+        control_context: Option<AsyncControlContext>,
     ) -> Vec<AsyncAwaitSite> {
         if first_await_expression(cond).is_some() {
             return Vec::new();
@@ -3011,10 +3025,55 @@ impl<'ctx> Codegen<'ctx> {
                         first_in_branch: site_index == 0,
                         final_in_branch,
                         try_context: try_context.clone(),
+                        control_context: control_context.clone(),
                     },
                 }
             })
             .collect()
+    }
+
+    fn async_if_in_control_body_await_sites(
+        &self,
+        outer_index: usize,
+        body: &[Stmt],
+        context: AsyncControlContext,
+    ) -> Vec<AsyncAwaitSite> {
+        let mut selected = None;
+        for (index, statement) in body.iter().enumerate() {
+            if first_await_in_block(std::slice::from_ref(statement)).is_none() {
+                continue;
+            }
+            if selected.is_some() {
+                return Vec::new();
+            }
+            let StmtKind::Expr(expression) = statement.kind() else {
+                return Vec::new();
+            };
+            let ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } = expression.kind()
+            else {
+                return Vec::new();
+            };
+            if first_await_expression(cond).is_some() {
+                return Vec::new();
+            }
+            selected = Some((index, statement, cond, then_block, else_block.as_deref()));
+        }
+        let Some((index, statement, cond, then_block, else_block)) = selected else {
+            return Vec::new();
+        };
+        self.async_if_branch_await_site(
+            statement,
+            outer_index,
+            cond,
+            then_block,
+            else_block,
+            None,
+            Some(context.with_surrounding(body[..index].to_vec(), body[index + 1..].to_vec())),
+        )
     }
 
     /// Builds a single suspension site for an `if` whose branches each contain
@@ -3535,6 +3594,7 @@ impl<'ctx> Codegen<'ctx> {
                             then_block,
                             else_block.as_deref(),
                             None,
+                            None,
                         );
                         if !direct.is_empty() {
                             return direct;
@@ -3684,7 +3744,7 @@ impl<'ctx> Codegen<'ctx> {
                         if !direct.is_empty() {
                             direct
                         } else {
-                            self.async_switch_in_context_block(
+                            let nested_switch = self.async_switch_in_context_block(
                                 outer_index,
                                 body,
                                 |before, after| AsyncSwitchContext::While {
@@ -3692,7 +3752,20 @@ impl<'ctx> Codegen<'ctx> {
                                     before,
                                     after,
                                 },
-                            )
+                            );
+                            if nested_switch.is_empty() {
+                                self.async_if_in_control_body_await_sites(
+                                    outer_index,
+                                    body,
+                                    AsyncControlContext::While {
+                                        condition: cond.clone(),
+                                        before: Vec::new(),
+                                        after: Vec::new(),
+                                    },
+                                )
+                            } else {
+                                nested_switch
+                            }
                         }
                     }
                     _ => Vec::new(),
@@ -3763,7 +3836,7 @@ impl<'ctx> Codegen<'ctx> {
                         if !direct.is_empty() {
                             direct
                         } else {
-                            self.async_switch_in_context_block(
+                            let nested_switch = self.async_switch_in_context_block(
                                 outer_index,
                                 body,
                                 |before, after| AsyncSwitchContext::DoWhile {
@@ -3771,7 +3844,20 @@ impl<'ctx> Codegen<'ctx> {
                                     before,
                                     after,
                                 },
-                            )
+                            );
+                            if nested_switch.is_empty() {
+                                self.async_if_in_control_body_await_sites(
+                                    outer_index,
+                                    body,
+                                    AsyncControlContext::DoWhile {
+                                        condition: cond.clone(),
+                                        before: Vec::new(),
+                                        after: Vec::new(),
+                                    },
+                                )
+                            } else {
+                                nested_switch
+                            }
                         }
                     }
                     _ => Vec::new(),
@@ -3860,7 +3946,7 @@ impl<'ctx> Codegen<'ctx> {
                         if !direct.is_empty() {
                             direct
                         } else {
-                            self.async_switch_in_context_block(
+                            let nested_switch = self.async_switch_in_context_block(
                                 outer_index,
                                 body,
                                 |before, after| AsyncSwitchContext::For {
@@ -3870,7 +3956,8 @@ impl<'ctx> Codegen<'ctx> {
                                     before,
                                     after,
                                 },
-                            )
+                            );
+                            nested_switch
                         }
                     }
                     _ => Vec::new(),
@@ -4048,6 +4135,7 @@ impl<'ctx> Codegen<'ctx> {
                                             then_block,
                                             else_block.as_deref(),
                                             context,
+                                            None,
                                         );
                                     }
                                 }
@@ -5218,7 +5306,6 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_stmt(statement, poll)?;
                     }
                     self.pop_loop_control();
-                    self.pop_scope();
                     if !self.current_block_terminated() {
                         self.builder
                             .build_unconditional_branch(update_block)
@@ -5470,6 +5557,7 @@ impl<'ctx> Codegen<'ctx> {
             after,
             final_in_branch,
             try_context,
+            control_context,
             ..
         } = &await_site.kind
         {
@@ -5481,17 +5569,83 @@ impl<'ctx> Codegen<'ctx> {
                     .ok_or_else(|| {
                         "internal: async if continuation was not initialized".to_string()
                     })?;
+                if control_context.is_some() {
+                    let (_, condition, _, loop_after) = blocks
+                        .control_body_blocks
+                        .get(&await_site.outer_index)
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: async nested control continuation was not initialized"
+                                .to_string()
+                        })?;
+                    self.push_loop_control(condition, loop_after);
+                }
                 for statement in after {
                     if self.current_block_terminated() {
                         break;
                     }
                     self.emit_stmt(statement, poll)?;
                 }
+                if control_context.is_some() {
+                    self.pop_loop_control();
+                }
                 self.pop_scope();
                 if !self.current_block_terminated() {
                     self.builder.build_unconditional_branch(join).unwrap();
                 }
                 self.builder.position_at_end(join);
+                if let Some(context) = control_context {
+                    let (loop_body, continue_target, condition_block, loop_after) = blocks
+                        .control_body_blocks
+                        .get(&await_site.outer_index)
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: async nested control continuation was not initialized"
+                                .to_string()
+                        })?;
+                    self.push_loop_control(continue_target, loop_after);
+                    let after = match context {
+                        AsyncControlContext::While { after, .. }
+                        | AsyncControlContext::DoWhile { after, .. }
+                        | AsyncControlContext::For { after, .. } => after,
+                    };
+                    self.bind_async_frame_locals();
+                    for statement in after {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    self.pop_loop_control();
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder
+                            .build_unconditional_branch(continue_target)
+                            .unwrap();
+                    }
+                    match context {
+                        AsyncControlContext::While { .. } => {}
+                        AsyncControlContext::DoWhile { condition, .. } => {
+                            self.builder.position_at_end(continue_target);
+                            let value = self.emit_expr(condition)?.into_int_value();
+                            self.builder
+                                .build_conditional_branch(value, loop_body, loop_after)
+                                .unwrap();
+                        }
+                        AsyncControlContext::For { update, .. } => {
+                            self.builder.position_at_end(continue_target);
+                            self.emit_stmt(update, poll)?;
+                            if !self.current_block_terminated() {
+                                self.builder
+                                    .build_unconditional_branch(condition_block)
+                                    .unwrap();
+                            }
+                        }
+                    }
+                    self.pop_scope();
+                    self.bind_async_frame_locals();
+                    self.builder.position_at_end(loop_after);
+                }
                 // A suspending `if` inside a `try` converges here from both the
                 // fulfilled branch and the recovered catch, so the finally
                 // starts once for the whole try/catch/finally.
@@ -8285,10 +8439,78 @@ impl<'ctx> Codegen<'ctx> {
             await_in_then,
             first_in_branch,
             try_context,
+            control_context,
             ..
         } = &await_site.kind
         {
             if *first_in_branch {
+                if let Some(context) = control_context {
+                    let loop_body = self.context.append_basic_block(poll, "async.control.body");
+                    let loop_condition = self
+                        .context
+                        .append_basic_block(poll, "async.control.condition");
+                    let loop_continue = match context {
+                        AsyncControlContext::For { .. } => self
+                            .context
+                            .append_basic_block(poll, "async.control.update"),
+                        _ => loop_condition,
+                    };
+                    let loop_after = self.context.append_basic_block(poll, "async.control.after");
+                    blocks.control_body_blocks.insert(
+                        await_site.outer_index,
+                        (loop_body, loop_continue, loop_condition, loop_after),
+                    );
+                    self.push_scope();
+                    match context {
+                        AsyncControlContext::While { condition, .. } => {
+                            self.builder
+                                .build_unconditional_branch(loop_condition)
+                                .unwrap();
+                            self.builder.position_at_end(loop_condition);
+                            let value = self.emit_expr(condition)?.into_int_value();
+                            self.builder
+                                .build_conditional_branch(value, loop_body, loop_after)
+                                .unwrap();
+                        }
+                        AsyncControlContext::DoWhile { .. } => {
+                            self.builder.build_unconditional_branch(loop_body).unwrap();
+                        }
+                        AsyncControlContext::For {
+                            init, condition, ..
+                        } => {
+                            self.emit_stmt(init, poll)?;
+                            if self.current_block_terminated() {
+                                return Ok(());
+                            }
+                            self.bind_async_frame_locals();
+                            self.builder
+                                .build_unconditional_branch(loop_condition)
+                                .unwrap();
+                            self.builder.position_at_end(loop_condition);
+                            let value = self.emit_expr(condition)?.into_int_value();
+                            self.builder
+                                .build_conditional_branch(value, loop_body, loop_after)
+                                .unwrap();
+                        }
+                    }
+                    self.builder.position_at_end(loop_body);
+                    self.push_loop_control(loop_continue, loop_after);
+                    let outer_before = match context {
+                        AsyncControlContext::While { before, .. }
+                        | AsyncControlContext::DoWhile { before, .. }
+                        | AsyncControlContext::For { before, .. } => before,
+                    };
+                    for statement in outer_before {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    self.pop_loop_control();
+                    if self.current_block_terminated() {
+                        return Ok(());
+                    }
+                }
                 let selected = self.context.append_basic_block(poll, "async.if.selected");
                 let alternative = self
                     .context
@@ -8314,11 +8536,25 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.position_at_end(alternative);
                 self.push_scope();
+                if control_context.is_some() {
+                    let (_, condition, _, after) = blocks
+                        .control_body_blocks
+                        .get(&await_site.outer_index)
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: async nested control continuation was not initialized"
+                                .to_string()
+                        })?;
+                    self.push_loop_control(condition, after);
+                }
                 for statement in other {
                     if self.current_block_terminated() {
                         break;
                     }
                     self.emit_stmt(statement, poll)?;
+                }
+                if control_context.is_some() {
+                    self.pop_loop_control();
                 }
                 self.pop_scope();
                 if !self.current_block_terminated() {
@@ -8329,11 +8565,25 @@ impl<'ctx> Codegen<'ctx> {
             if *first_in_branch {
                 self.push_scope();
             }
+            if control_context.is_some() {
+                let (_, condition, _, after) = blocks
+                    .control_body_blocks
+                    .get(&await_site.outer_index)
+                    .copied()
+                    .ok_or_else(|| {
+                        "internal: async nested control continuation was not initialized"
+                            .to_string()
+                    })?;
+                self.push_loop_control(condition, after);
+            }
             for statement in before {
                 if self.current_block_terminated() {
                     break;
                 }
                 self.emit_stmt(statement, poll)?;
+            }
+            if control_context.is_some() {
+                self.pop_loop_control();
             }
             if self.current_block_terminated() {
                 return Ok(());
@@ -13558,6 +13808,7 @@ enum AsyncAwaitKind {
         /// propagate to the caller, and run the `finally` once the branch joins.
         /// `None` for a plain top-level `if`.
         try_context: Option<AsyncTryContext>,
+        control_context: Option<AsyncControlContext>,
     },
     /// An `if` whose branches each contain one suspending `await`. Both suspend
     /// into the same state; a frame discriminator restores the selected branch's
@@ -13648,6 +13899,56 @@ struct AsyncTryContext {
 }
 
 #[derive(Clone)]
+enum AsyncControlContext {
+    While {
+        condition: Expr,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+    },
+    DoWhile {
+        condition: Expr,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+    },
+    For {
+        init: Box<Stmt>,
+        condition: Expr,
+        update: Box<Stmt>,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+    },
+}
+
+impl AsyncControlContext {
+    fn with_surrounding(self, before: Vec<Stmt>, after: Vec<Stmt>) -> Self {
+        match self {
+            Self::While { condition, .. } => Self::While {
+                condition,
+                before,
+                after,
+            },
+            Self::DoWhile { condition, .. } => Self::DoWhile {
+                condition,
+                before,
+                after,
+            },
+            Self::For {
+                init,
+                condition,
+                update,
+                ..
+            } => Self::For {
+                init,
+                condition,
+                update,
+                before,
+                after,
+            },
+        }
+    }
+}
+
+#[derive(Clone)]
 struct AsyncExpressionGuard {
     condition: Expr,
     kind: AsyncExpressionGuardKind,
@@ -13690,6 +13991,15 @@ struct AsyncBlockRegistry<'ctx> {
         ),
     >,
     if_blocks: HashMap<usize, BasicBlock<'ctx>>,
+    control_body_blocks: HashMap<
+        usize,
+        (
+            BasicBlock<'ctx>,
+            BasicBlock<'ctx>,
+            BasicBlock<'ctx>,
+            BasicBlock<'ctx>,
+        ),
+    >,
     while_body_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     do_while_body_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     for_body_blocks: HashMap<
