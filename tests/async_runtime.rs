@@ -930,6 +930,71 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn recursively_owned_payloads_transfer_once_through_delegation_and_discard() {
+    let project = AsyncProject::new(
+        r#"interface Metadata {
+    label: string;
+    aliases: string[];
+    note?: string;
+}
+
+interface Result {
+    status: i32;
+    metadata: Metadata;
+}
+
+async function source(label: string): Promise<Result> {
+    return {
+        status: 200,
+        metadata: {
+            label: label.toUpperCase(),
+            aliases: "ready,done".split(","),
+            note: label,
+        },
+    };
+}
+
+async function delegated(label: string): Promise<Result> {
+    return await source(label);
+}
+
+async function adopted(label: string): Promise<Result> {
+    return delegated(label);
+}
+
+async function main(): Promise<void> {
+    const result: Result = await adopted("value");
+    console.log(result.status);
+    console.log(result.metadata.label);
+    console.log(result.metadata.aliases[1]);
+    console.log(result.metadata.note ?? "missing");
+    await source("discarded");
+    console.log("discarded owned payload");
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "200\nVALUE\ndone\nvalue\ndiscarded owned payload\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn awaited_payload_still_widens_into_an_optional_binding() {
     // Gating owned *optional payloads* must not gate the documented case where the
     // payload itself is owned and only the binding is optional. This one runs, so a

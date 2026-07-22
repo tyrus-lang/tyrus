@@ -1127,6 +1127,17 @@ fn owned_async_object_field_replacement_is_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn recursively_owned_promise_payload_delegation_is_accepted_by_lsp_analysis() {
+    let source = "interface Metadata { label: string; aliases: string[]; note?: string; }\ninterface Result { status: i32; metadata: Metadata; }\nasync function source(label: string): Promise<Result> { return { status: 200, metadata: { label: label.toUpperCase(), aliases: \"ready,done\".split(\",\"), note: label } }; }\nasync function delegated(label: string): Promise<Result> { return await source(label); }\nasync function adopted(label: string): Promise<Result> { return delegated(label); }\nasync function main(): Promise<void> { const result: Result = await adopted(\"value\"); console.log(result.metadata.aliases[1]); await source(\"discarded\"); }\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);
