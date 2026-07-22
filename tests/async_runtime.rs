@@ -1887,3 +1887,152 @@ async function main(): Promise<void> {
     assert_eq!(String::from_utf8(output.stdout).unwrap(), "137\n7\n");
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn recursive_async_try_preserves_return_rejection_and_finally_completion() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const failure: Error = { message: "boom" };
+        throw failure;
+    }
+}
+
+async function select(shouldFail: boolean): Promise<i32> {
+    let cleanupCount: i32 = 0;
+    let loop: i32 = 0;
+    while (loop < 1) {
+        loop += 1;
+        try {
+            if (loop === 1) {
+                await step(shouldFail);
+                return 7;
+            }
+        } catch (error: Error) {
+            console.log(error.message);
+        } finally {
+            cleanupCount += 1;
+            console.log(cleanupCount);
+        }
+    }
+    return -1;
+}
+
+async function main(): Promise<void> {
+    console.log(await select(false));
+    console.log(await select(true));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1\n7\nboom\n1\n-1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn abrupt_completions_survive_a_suspending_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function selected(): Promise<i32> {
+    try {
+        return 7;
+    } catch (error: Error) {
+        return 0;
+    } finally {
+        const marker: string = await Promise.resolve<string>("cleanup");
+        console.log(marker);
+        await pause();
+    }
+}
+
+async function transferred(): Promise<i32> {
+    let total: i32 = 0;
+    let index: i32 = -1;
+    while (index < 3) {
+        index += 1;
+        try {
+            if (index === 1) { continue; }
+            if (index === 3) { break; }
+            total += index;
+        } catch (error: Error) {
+            return -1;
+        } finally {
+            await pause();
+            console.log("loop cleanup");
+        }
+    }
+    return total;
+}
+
+async function failed(): Promise<void> throws Error {
+    try {
+        const failure: Error = { message: "completion failure" };
+        throw failure;
+    } catch (error: Error) {
+        throw error;
+    } finally {
+        await pause();
+        console.log("throw cleanup");
+    }
+}
+
+async function overridden(): Promise<i32> {
+    try {
+        return 1;
+    } catch (error: Error) {
+        return 0;
+    } finally {
+        await pause();
+        return 9;
+    }
+}
+
+async function main(): Promise<void> {
+    console.log(await selected());
+    console.log(await transferred());
+    try {
+        await failed();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(await overridden());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "cleanup\n7\nloop cleanup\nloop cleanup\nloop cleanup\nloop cleanup\n2\nthrow cleanup\ncompletion failure\n9\n"
+    );
+    assert!(output.stderr.is_empty());
+}

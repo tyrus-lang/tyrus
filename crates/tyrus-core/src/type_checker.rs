@@ -10353,7 +10353,7 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                 && finally_body.as_ref().is_none_or(|body| {
                     body.iter()
                         .all(|statement| first_await_in_statement(statement).is_none())
-                        || try_has_await && async_direct_void_await_block_is_lowerable(body)
+                        || async_direct_void_await_block_is_lowerable(body)
                 })
         }
         StmtKind::Switch { .. } => {
@@ -10425,6 +10425,24 @@ fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
         StmtKind::ForOf { iterable, body, .. } => {
             first_await_in_expr(iterable).is_none()
                 && async_recursive_control_block_is_lowerable(body)
+        }
+        StmtKind::TryCatch {
+            try_body,
+            catch_body,
+            finally_body,
+            ..
+        } => {
+            let suspending_finally = first_await_in_block(try_body).is_none()
+                && first_await_in_block(catch_body).is_none()
+                && finally_body
+                    .as_deref()
+                    .is_some_and(async_direct_void_await_block_is_lowerable);
+            suspending_finally
+                || async_recursive_control_block_is_lowerable(try_body)
+                    && first_await_in_block(catch_body).is_none()
+                    && finally_body
+                        .as_deref()
+                        .is_none_or(|body| first_await_in_block(body).is_none())
         }
         _ => false,
     }

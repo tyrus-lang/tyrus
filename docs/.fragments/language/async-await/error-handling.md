@@ -4,6 +4,17 @@ async function riskyOperation(): Promise<string> {
     throw error;
 }
 
+async function completeAfterCleanup(): Promise<i32> {
+    try {
+        return 42;
+    } catch (error: Error) {
+        return 0;
+    } finally {
+        await Promise.resolve();
+        console.log("cleanup before return");
+    }
+}
+
 async function main(): Promise<void> {
     try {
         const result: string = await riskyOperation();
@@ -13,5 +24,6 @@ async function main(): Promise<void> {
     } finally {
         console.log("cleanup complete");
     }
+    console.log(await completeAfterCleanup()); // 42
 }
 ```

@@ -910,6 +910,20 @@ fn recursively_nested_sibling_await_paths_are_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn abrupt_completions_through_suspending_finally_are_accepted_by_lsp_analysis() {
+    let source = "async function pause(): Promise<void> { return; }\nasync function selected(): Promise<i32> { try { return 7; } catch (error: Error) { return 0; } finally { await pause(); } }\nasync function transferred(flag: boolean): Promise<void> { while (flag) { try { if (flag) { continue; } break; } catch (error: Error) {} finally { await pause(); } } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn a_direct_await_inside_switch_is_accepted_by_lsp_analysis() {
     let source = "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { if (flag) { switch (await select(flag)) { case await select(flag): { await step(); await step(); break; } default: { await step(); break; } } } }\n";
     let analysis = analyze(source);

@@ -1537,6 +1537,49 @@ fn accepts_recursively_nested_async_control_flow() {
 }
 
 #[test]
+fn accepts_abrupt_completions_through_suspending_finally() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function returnsThroughFinally(): Promise<i32> {
+            try { return 7; } catch (error: Error) { return 0; } finally { await pause(); }
+        }
+        async function transfersThroughFinally(): Promise<i32> {
+            let total: i32 = 0;
+            for (let index: i32 = 0; index < 4; index += 1) {
+                try {
+                    if (index === 1) { continue; }
+                    if (index === 3) { break; }
+                    total += index;
+                } catch (error: Error) {} finally { await pause(); }
+            }
+            return total;
+        }
+        async function throwsThroughFinally(): Promise<void> throws Error {
+            try { throw { message: "boom" }; } catch (error: Error) { throw error; } finally { await pause(); }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_recursive_async_try_with_synchronous_handlers() {
+    let source = r#"
+        async function step(): Promise<void> {}
+        async function run(flag: boolean): Promise<i32> {
+            let result: i32 = 0;
+            while (flag) {
+                try {
+                    if (flag) { await step(); return 7; }
+                } catch (error: Error) { result = -1; }
+                finally { result += 1; }
+            }
+            return result;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_a_direct_await_inside_an_if_branch() {
     let source = r#"
         async function pause(): Promise<void> {}

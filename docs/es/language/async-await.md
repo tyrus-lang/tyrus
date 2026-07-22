@@ -49,6 +49,8 @@ Las suspensiones pueden aparecer a través de bloques, ramas condicionales y buc
 
 Usa `try`/`catch`/`finally` para manejar rechazos async.
 
+Cuando un `finally` suspensivo comienza con un `return`, `break`, `continue` o `throw` pendiente, el frame asíncrono conserva esa completion hasta que termina el cleanup. Una completion producida dentro de `finally` reemplaza la pendiente, y el rechazo de una operación de cleanup esperada tiene prioridad. Cada `finally` se ejecuta exactamente una vez.
+
 <!-- @include: ../../.fragments/language/async-await/error-handling.md -->
 
 Un `throw` dentro de una función async rechaza el Promise que retorna.

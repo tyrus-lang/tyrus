@@ -170,6 +170,7 @@ pub struct Codegen<'ctx> {
     /// Innermost construct that accepts `break` (`loop` or `switch`).
     break_targets: Vec<BreakTarget<'ctx>>,
     finally_scopes: Vec<FinallyScope>,
+    async_finally_completion_scopes: Vec<AsyncFinallyCompletionScope<'ctx>>,
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
     catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
@@ -208,6 +209,17 @@ struct FinallyScope {
     body: Vec<Stmt>,
     catches_throw: bool,
     loop_depth: usize,
+}
+
+#[derive(Clone)]
+struct AsyncFinallyCompletionScope<'ctx> {
+    mode_slot: PointerValue<'ctx>,
+    return_slot: Option<(PointerValue<'ctx>, Type)>,
+    entry: BasicBlock<'ctx>,
+    break_target: Option<BreakTarget<'ctx>>,
+    continue_target: Option<(BasicBlock<'ctx>, usize)>,
+    throw_slot: PointerValue<'ctx>,
+    intercept_throw: bool,
 }
 
 #[derive(Clone, Copy)]

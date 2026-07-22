@@ -49,6 +49,8 @@ Suspensions may appear through arbitrarily nested blocks, conditional branches, 
 
 Use `try`/`catch`/`finally` to handle async rejections.
 
+When a suspending `finally` is entered with a pending `return`, `break`, `continue`, or `throw`, the async frame preserves that completion until cleanup finishes. A completion produced inside `finally` replaces the pending one, and rejection from an awaited cleanup operation takes precedence. Each `finally` executes exactly once.
+
 <!-- @include: ../.fragments/language/async-await/error-handling.md -->
 
 A `throw` inside an async function rejects its returned Promise.

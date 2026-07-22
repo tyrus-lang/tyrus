@@ -504,6 +504,46 @@ impl<'ctx> Codegen<'ctx> {
                     };
                     Some(name.as_str())
                 });
+                if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
+                    match (expr.as_ref(), completion.return_slot.as_ref()) {
+                        (Some(value), Some((slot, expected))) => {
+                            if matches!(
+                                self.expr_type_hint(value).map(|ty| self.resolve_type(&ty)),
+                                Some(Type::Apply { name, args }) if name == "Promise" && args.len() == 1
+                            ) {
+                                return Err("error: direct Promise return through a suspending `finally` is not implemented yet".to_string());
+                            }
+                            let emitted = self.emit_expr_as(value, expected)?;
+                            self.builder.build_store(*slot, emitted).unwrap();
+                        }
+                        (None, None) => {}
+                        (None, Some((slot, expected)))
+                            if matches!(transparent_codegen_type(expected), Type::Optional(_)) =>
+                        {
+                            self.builder
+                                .build_store(*slot, self.llvm_type(expected).const_zero())
+                                .unwrap();
+                        }
+                        _ => {
+                            return Err(
+                                "internal: async finally return completion has an incompatible payload"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                    self.builder
+                        .build_store(
+                            completion.mode_slot,
+                            self.context.i32_type().const_int(2, false),
+                        )
+                        .unwrap();
+                    self.emit_pending_validation_cleanups(None);
+                    self.emit_owned_closure_cleanups(transferred_local)?;
+                    self.builder
+                        .build_unconditional_branch(completion.entry)
+                        .unwrap();
+                    return Ok(());
+                }
                 if let (Some(result), Some(value)) =
                     (self.async_results.last().copied(), expr.as_ref())
                 {
@@ -694,6 +734,25 @@ impl<'ctx> Codegen<'ctx> {
                     .last()
                     .copied()
                     .ok_or("internal: break outside loop or switch")?;
+                if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
+                    if completion
+                        .break_target
+                        .is_some_and(|completion_target| completion_target.block == target.block)
+                    {
+                        self.builder
+                            .build_store(
+                                completion.mode_slot,
+                                self.context.i32_type().const_int(3, false),
+                            )
+                            .unwrap();
+                        self.emit_pending_validation_cleanups_since(target.validation_depth);
+                        self.emit_owned_value_cleanups_to_depth(target.scope_depth, None)?;
+                        self.builder
+                            .build_unconditional_branch(completion.entry)
+                            .unwrap();
+                        return Ok(());
+                    }
+                }
                 self.emit_pending_finally_since(fn_val, target.finally_depth)?;
                 if self.current_block_terminated() {
                     return Ok(());
@@ -708,6 +767,30 @@ impl<'ctx> Codegen<'ctx> {
 
             StmtKind::Continue => {
                 let loop_depth = self.loop_stack.len();
+                if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
+                    if completion.continue_target.is_some_and(|(target, _)| {
+                        self.loop_stack
+                            .last()
+                            .is_some_and(|(current, _, _)| *current == target)
+                    }) {
+                        self.builder
+                            .build_store(
+                                completion.mode_slot,
+                                self.context.i32_type().const_int(4, false),
+                            )
+                            .unwrap();
+                        self.emit_pending_validation_cleanups(Some(loop_depth));
+                        let (_, _, scope_depth) = *self
+                            .loop_stack
+                            .last()
+                            .ok_or("internal: continue outside loop")?;
+                        self.emit_owned_value_cleanups_to_depth(scope_depth, None)?;
+                        self.builder
+                            .build_unconditional_branch(completion.entry)
+                            .unwrap();
+                        return Ok(());
+                    }
+                }
                 self.emit_pending_finally(fn_val, false, Some(loop_depth))?;
                 if self.current_block_terminated() {
                     return Ok(());
@@ -2753,6 +2836,47 @@ impl<'ctx> Codegen<'ctx> {
             Some(Type::Named(name)) if name == "ValidationError" => ThrownValue::Validation,
             Some(_) => ThrownValue::Other,
         };
+        if let Some(completion) = self
+            .async_finally_completion_scopes
+            .last()
+            .filter(|completion| completion.intercept_throw)
+            .cloned()
+        {
+            let message = match thrown {
+                ThrownValue::Str => value,
+                ThrownValue::Other
+                    if matches!(self.expr_type_hint(expr), Some(Type::Named(ref name)) if name == "Error") =>
+                {
+                    self.builder
+                        .build_extract_value(value.into_struct_value(), 0, "async.finally.throw.message")
+                        .map_err(|error| {
+                            format!("error: failed to preserve the message thrown through a suspending `finally`: {error}")
+                        })?
+                }
+                _ => {
+                    return Err("error: this thrown value cannot be preserved through a suspending `finally` yet".to_string());
+                }
+            };
+            self.builder
+                .build_store(completion.throw_slot, message)
+                .unwrap();
+            self.builder
+                .build_store(
+                    completion.mode_slot,
+                    self.context.i32_type().const_int(5, false),
+                )
+                .unwrap();
+            self.emit_pending_validation_cleanups_for_throw(expr);
+            let thrown_local = match expr.kind() {
+                ExprKind::Ident(name) => Some(name.as_str()),
+                _ => None,
+            };
+            self.emit_owned_value_cleanups(thrown_local)?;
+            self.builder
+                .build_unconditional_branch(completion.entry)
+                .unwrap();
+            return Ok(());
+        }
         self.emit_pending_finally(fn_val, true, None)?;
         if self.current_block_terminated() {
             return Ok(());
@@ -3245,7 +3369,7 @@ impl<'ctx> Codegen<'ctx> {
     /// boundaries. On the happy path no branching overhead is incurred; the
     /// setjmp frame is allocated on the stack and linked into the thread-local
     /// `tyrus.catch.top` linked list.
-    fn emit_try_catch(
+    pub(super) fn emit_try_catch(
         &mut self,
         try_body: &[Stmt],
         catch_binding: &str,
@@ -3405,11 +3529,17 @@ impl<'ctx> Codegen<'ctx> {
                 transferred: false,
             });
         }
+        if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
+            completion.intercept_throw = true;
+        }
         for stmt in catch_body {
             if self.current_block_terminated() {
                 break;
             }
             self.emit_stmt(stmt, fn_val)?;
+        }
+        if let Some(completion) = self.async_finally_completion_scopes.last_mut() {
+            completion.intercept_throw = false;
         }
         let validation_cleanup =
             owns_validation_issues.then(|| self.validation_cleanup_scopes.pop().unwrap());

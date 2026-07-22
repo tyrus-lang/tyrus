@@ -2552,6 +2552,8 @@ When the `try` itself suspends, `catch` and `finally` may contain repeated direc
 
 Suspensions may cross arbitrarily nested blocks, `if` branches, and loops. The native state machine preserves common enclosing loop instances and lexical scopes between sibling suspension paths, including nested `if` statements whose two branches suspend, so `break`, `continue`, branch-local bindings, and surrounding statements retain their normal behavior.
 
+A suspending `finally` persists its pending completion explicitly in the async frame. Normal flow, rejection, `return`, `break`, `continue`, and `throw` resume only after every cleanup suspension finishes; a completion produced by `finally` overrides the pending completion, and rejection from an awaited cleanup operation takes precedence. The cleanup body runs exactly once.
+
 Loop conditions may place a short-circuiting guard before a nested suspension, as in `while (active && await next(index) < limit)`. The guard is evaluated before creating the dependency on every iteration; when false, the loop exits without calling or awaiting that dependency. The awaited payload must currently be Copy.
 
 Owned async payloads currently include strings, Copy arrays, string arrays, and objects recursively composed of Copy, string, string-array, or other supported object fields. Fulfillment clones deeply when ownership is not transferred, `return await` transfers once, and generated type-specific destructors release nested object payloads. Async object parameters use the same recursive clone/drop rules.
