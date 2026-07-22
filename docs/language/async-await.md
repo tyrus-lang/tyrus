@@ -35,7 +35,7 @@ A mutable object whose required stored fields are all `Copy` values can remain l
 
 <!-- @include: ../.fragments/language/async-await/mutable-copy-object.md -->
 
-Mutable objects with supported heap-owned fields may also be replaced as a whole. Replacement deeply releases the previous value and clones the new value into the async frame. `Copy` fields may still be changed in place, but direct mutation or assignment of string, array, optional, and nested object fields remains unsupported.
+Mutable objects with supported heap-owned fields may be replaced as a whole or updated field by field. Assignment to string, array, optional, and nested object fields evaluates and deeply clones the replacement before releasing the previous field, so self-derived assignments remain valid. Mutating string-array field methods such as `push`, `splice`, `fill`, and `sort` operate directly on the frame-owned field. Every recursively owned local carries an initialization bit, and generated type-specific drop glue releases only initialized values exactly once during replacement or frame destruction.
 
 <!-- @include: ../.fragments/language/async-await/mutable-owned-object.md -->
 

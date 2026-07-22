@@ -313,6 +313,7 @@ impl<'ctx> Codegen<'ctx> {
             async_frame_tracked_copy_arrays: Vec::new(),
             async_frame_string_array_ownership: Vec::new(),
             async_frame_owned_values: Vec::new(),
+            async_frame_owned_initialization: Vec::new(),
             async_frame_local_storage: Vec::new(),
             async_await_values: Vec::new(),
             async_prescan_types: HashMap::new(),
@@ -1032,6 +1033,37 @@ impl<'ctx> Codegen<'ctx> {
             .is_some_and(|values| values.contains(name))
     }
 
+    pub(super) fn mark_async_frame_value_initialized(&mut self, name: &str, initialized: bool) {
+        let Some(slot) = self
+            .async_frame_owned_initialization
+            .last()
+            .and_then(|slots| slots.get(name))
+            .copied()
+        else {
+            return;
+        };
+        self.builder
+            .build_store(
+                slot,
+                self.context
+                    .bool_type()
+                    .const_int(u64::from(initialized), false),
+            )
+            .unwrap();
+    }
+
+    fn mark_async_frame_slot_uninitialized(&mut self, slot: PointerValue<'ctx>) {
+        let name = self.async_frame_slots.last().and_then(|slots| {
+            slots
+                .iter()
+                .find(|(_, (candidate, _))| candidate.as_value_ref() == slot.as_value_ref())
+                .map(|(name, _)| name.clone())
+        });
+        if let Some(name) = name {
+            self.mark_async_frame_value_initialized(&name, false);
+        }
+    }
+
     pub(super) fn clear_async_frame_local_before_store(
         &mut self,
         function: FunctionValue<'ctx>,
@@ -1081,7 +1113,39 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
             }
             AsyncLocalStorage::OwnedValue => {
+                let initialized = self
+                    .async_frame_owned_initialization
+                    .last()
+                    .and_then(|slots| slots.get(name))
+                    .copied()
+                    .ok_or_else(|| {
+                        format!("internal: async owned local `{name}` has no initialization flag")
+                    })?;
+                let present = self
+                    .builder
+                    .build_load(
+                        self.context.bool_type(),
+                        initialized,
+                        "async.local.initialized",
+                    )
+                    .unwrap()
+                    .into_int_value();
+                let drop = self
+                    .context
+                    .append_basic_block(function, "async.local.drop");
+                let next = self
+                    .context
+                    .append_basic_block(function, "async.local.drop.next");
+                self.builder
+                    .build_conditional_branch(present, drop, next)
+                    .unwrap();
+                self.builder.position_at_end(drop);
                 self.emit_async_drop_value_in_place(function, slot, ty)?;
+                if !self.current_block_terminated() {
+                    self.builder.build_unconditional_branch(next).unwrap();
+                }
+                self.builder.position_at_end(next);
+                self.mark_async_frame_value_initialized(name, false);
             }
             AsyncLocalStorage::StaticObject => {
                 if let Some(fields) = self.async_object_fields(ty) {
@@ -1168,6 +1232,7 @@ impl<'ctx> Codegen<'ctx> {
             self.clear_async_frame_local_before_store(function, name, slot, ty)?;
         }
         self.builder.build_store(slot, value).unwrap();
+        self.mark_async_frame_value_initialized(name, true);
         if matches!(action, AsyncNestedAwaitAction::Assignment { .. }) {
             if let Some(ownership) = self.async_frame_string_ownership(name) {
                 self.builder
@@ -5888,6 +5953,7 @@ impl<'ctx> Codegen<'ctx> {
                                 {
                                     if !ty.is_copy() && !self.current_block_terminated() {
                                         self.emit_async_drop_value_in_place(poll, slot, &ty)?;
+                                        self.mark_async_frame_slot_uninitialized(slot);
                                         self.builder
                                             .build_store(slot, self.llvm_type(&ty).const_zero())
                                             .unwrap();
@@ -8051,6 +8117,7 @@ impl<'ctx> Codegen<'ctx> {
             "internal: suspending switch subject has no async frame slot".to_string()
         })?;
         self.emit_async_drop_value_in_place(poll, slot, subject_type)?;
+        self.mark_async_frame_slot_uninitialized(slot);
         let empty = self.emit_zero(subject_type)?;
         self.builder.build_store(slot, empty).unwrap();
         Ok(())
@@ -8673,6 +8740,7 @@ impl<'ctx> Codegen<'ctx> {
                 .ok_or_else(|| "internal: async switch temporary has no frame slot".to_string())?;
             if !ty.is_copy() && !self.current_block_terminated() {
                 self.emit_async_drop_value_in_place(poll, slot, &ty)?;
+                self.mark_async_frame_slot_uninitialized(slot);
                 self.builder
                     .build_store(slot, self.llvm_type(&ty).const_zero())
                     .unwrap();
@@ -10580,6 +10648,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                 self.builder.position_at_end(failed);
                 self.emit_async_drop_value_in_place(poll, error_slot, &error_type)?;
+                self.mark_async_frame_slot_uninitialized(error_slot);
                 self.builder
                     .build_store(error_slot, self.llvm_type(&error_type).const_zero())
                     .unwrap();
@@ -10715,6 +10784,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     if matches!(statement.kind(), StmtKind::Return(_)) {
                         self.emit_async_drop_value_in_place(poll, error_slot, &error_type)?;
+                        self.mark_async_frame_slot_uninitialized(error_slot);
                         self.builder
                             .build_store(error_slot, self.llvm_type(&error_type).const_zero())
                             .unwrap();
@@ -10727,6 +10797,7 @@ impl<'ctx> Codegen<'ctx> {
                 if !self.current_block_terminated() {
                     if site.final_in_catch {
                         self.emit_async_drop_value_in_place(poll, error_slot, &error_type)?;
+                        self.mark_async_frame_slot_uninitialized(error_slot);
                         self.builder
                             .build_store(error_slot, self.llvm_type(&error_type).const_zero())
                             .unwrap();
@@ -11235,14 +11306,18 @@ impl<'ctx> Codegen<'ctx> {
                         })
                     {
                         AsyncLocalStorage::None
-                    } else if (!*mutable
+                    } else if ((!*mutable
                         || matches!(
                             transparent_codegen_type(&resolved),
                             Type::Named(_) | Type::Object(_)
                         ))
                         && value.as_ref().is_some_and(|value| {
                             self.async_owned_local_expression(&resolved, value)
-                        })
+                        }))
+                        || (matches!(
+                            transparent_codegen_type(&resolved),
+                            Type::Named(_) | Type::Object(_)
+                        ) && self.async_owned_value_supported(&resolved))
                     {
                         AsyncLocalStorage::OwnedValue
                     } else {
@@ -11549,6 +11624,12 @@ impl<'ctx> Codegen<'ctx> {
                     })
                     .map(|_| BasicTypeEnum::IntType(self.context.i8_type())),
             );
+            fields.extend(
+                frame_locals
+                    .iter()
+                    .filter(|(_, _, storage)| matches!(storage, AsyncLocalStorage::OwnedValue))
+                    .map(|_| BasicTypeEnum::IntType(self.context.bool_type())),
+            );
             self.context.struct_type(&fields, false)
         });
         if let Some(frame_type) = frame_type {
@@ -11669,6 +11750,25 @@ impl<'ctx> Codegen<'ctx> {
             }
             self.async_frame_string_array_ownership
                 .push(string_array_ownership);
+            let mut owned_initialization = HashMap::new();
+            for (local_name, _, storage) in &frame_locals {
+                if !matches!(storage, AsyncLocalStorage::OwnedValue) {
+                    continue;
+                }
+                let slot = self
+                    .builder
+                    .build_struct_gep(
+                        frame_type,
+                        frame,
+                        ownership_index as u32,
+                        &format!("async.frame.local.{local_name}.initialized"),
+                    )
+                    .unwrap();
+                owned_initialization.insert(local_name.clone(), slot);
+                ownership_index += 1;
+            }
+            self.async_frame_owned_initialization
+                .push(owned_initialization);
             self.async_frame_tracked_copy_arrays.push(
                 frame_locals
                     .iter()
@@ -11905,6 +12005,7 @@ impl<'ctx> Codegen<'ctx> {
             self.async_frame_tracked_copy_arrays.push(HashSet::new());
             self.async_frame_string_array_ownership.push(HashMap::new());
             self.async_frame_owned_values.push(HashSet::new());
+            self.async_frame_owned_initialization.push(HashMap::new());
             self.async_frame_local_storage.push(HashMap::new());
             for stmt in body {
                 self.emit_stmt(stmt, poll)?;
@@ -11923,6 +12024,7 @@ impl<'ctx> Codegen<'ctx> {
         self.async_frame_tracked_copy_arrays.pop();
         self.async_frame_string_array_ownership.pop();
         self.async_frame_owned_values.pop();
+        self.async_frame_owned_initialization.pop();
         self.async_frame_local_storage.pop();
         self.async_results.pop();
         self.async_await_values.pop();
@@ -12801,8 +12903,41 @@ impl<'ctx> Codegen<'ctx> {
                     &format!("async.drop.{local_name}.slot"),
                 )
                 .unwrap();
+            let initialized_slot = self
+                .builder
+                .build_struct_gep(
+                    frame_type,
+                    frame,
+                    ownership_index as u32,
+                    &format!("async.drop.{local_name}.initialized.slot"),
+                )
+                .unwrap();
+            ownership_index += 1;
+            let initialized = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    initialized_slot,
+                    &format!("async.drop.{local_name}.initialized"),
+                )
+                .unwrap()
+                .into_int_value();
+            let release = self
+                .context
+                .append_basic_block(drop, "release.initialized.owned.local");
+            let next = self
+                .context
+                .append_basic_block(drop, "next.initialized.owned.local");
+            self.builder
+                .build_conditional_branch(initialized, release, next)
+                .unwrap();
+            self.builder.position_at_end(release);
             self.emit_async_drop_value_in_place(drop, slot, local_type)
                 .unwrap();
+            if !self.current_block_terminated() {
+                self.builder.build_unconditional_branch(next).unwrap();
+            }
+            self.builder.position_at_end(next);
         }
         for (index, parameter) in frame_params
             .iter()

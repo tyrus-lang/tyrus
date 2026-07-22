@@ -134,6 +134,8 @@ pub struct Codegen<'ctx> {
     async_frame_string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// Immutable recursively-owned locals whose frame slot uses generated clone/drop glue.
     async_frame_owned_values: Vec<HashSet<String>>,
+    /// Initialization bits guarding recursive drop glue for owned frame locals.
+    async_frame_owned_initialization: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// Storage strategy for each local persisted in the active async frame.
     async_frame_local_storage: Vec<HashMap<String, core::AsyncLocalStorage>>,
     /// Await expressions replaced by resumed payload slots while emitting a continuation.

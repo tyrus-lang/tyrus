@@ -639,6 +639,8 @@ impl<'ctx> Codegen<'ctx> {
             self.load_var(name)
                 .map(|(slot, _)| slot)
                 .ok_or_else(|| format!("internal: array `{name}` was not found"))?
+        } else if matches!(object.kind(), ExprKind::FieldAccess { .. }) {
+            self.emit_place_ptr(object)?.0
         } else {
             let value = self.emit_expr(object)?;
             let slot = self
@@ -667,6 +669,10 @@ impl<'ctx> Codegen<'ctx> {
             } else {
                 None
             };
+        let owned_object_string_array = matches!(transparent_codegen_type(element), Type::Str)
+            && tyrus_core::ast::place_root_ident(object)
+                .is_some_and(|name| self.async_frame_owns_value(name));
+        let owns_string_elements = async_owned_string_array.is_some() || owned_object_string_array;
         if let Some((name, ownership)) = async_owned_string_array {
             let function = self
                 .builder
@@ -694,12 +700,12 @@ impl<'ctx> Codegen<'ctx> {
 
         match method {
             "push" | "unshift" => {
-                let symbol = if async_owned_string_array.is_some() {
+                let symbol = if owns_string_elements {
                     format!("tyrus_array_{method}_owned_string")
                 } else {
                     format!("tyrus_array_{method}")
                 };
-                let params = if async_owned_string_array.is_some() {
+                let params = if owns_string_elements {
                     vec![pointer.into(), pointer.into()]
                 } else {
                     vec![pointer.into(), pointer.into(), i64_type.into()]
@@ -712,12 +718,12 @@ impl<'ctx> Codegen<'ctx> {
                     Box::new(args.iter())
                 };
                 for value in values {
-                    let value = if async_owned_string_array.is_some() {
+                    let value = if owns_string_elements {
                         self.emit_expr_as(value, element)?.into_pointer_value()
                     } else {
                         value_pointer(self, value)?
                     };
-                    let arguments = if async_owned_string_array.is_some() {
+                    let arguments = if owns_string_elements {
                         vec![array_slot.into(), value.into()]
                     } else {
                         vec![array_slot.into(), value.into(), element_size.into()]
@@ -780,7 +786,7 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_alloca(llvm_array_type, "array_splice_removed")
                     .unwrap();
-                let owned_string = async_owned_string_array.is_some();
+                let owned_string = owns_string_elements;
                 let function = if owned_string {
                     self.declare_libc_fn(
                         "tyrus_array_splice_owned_strings",
@@ -907,7 +913,7 @@ impl<'ctx> Codegen<'ctx> {
                         "array_mutation",
                     )
                 } else if method == "fill" {
-                    let owned_string = async_owned_string_array.is_some();
+                    let owned_string = owns_string_elements;
                     let value = if owned_string {
                         self.emit_expr_as(&args[0], element)?.into_pointer_value()
                     } else {
@@ -964,7 +970,7 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         length
                     };
-                    let owned_string = async_owned_string_array.is_some();
+                    let owned_string = owns_string_elements;
                     let function = if owned_string {
                         self.declare_libc_fn(
                             "tyrus_array_copy_within_owned_strings",

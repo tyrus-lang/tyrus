@@ -1904,15 +1904,13 @@ impl TypeChecker {
     ) -> bool {
         body.iter().all(|statement| match statement.kind() {
             StmtKind::Assign {
-                name: target,
-                op,
-                value,
+                name: target, op, ..
             } if target == name => {
-                matches!(op, AssignOp::Assign) && self.async_owned_local_initializer(ty, value)
+                matches!(op, AssignOp::Assign) && self.async_owned_value_supported(ty)
             }
-            StmtKind::FieldAssign { object, field, .. }
-                if crate::ast::place_root_ident(object).is_some_and(|root| root == name) =>
-            {
+            StmtKind::FieldAssign {
+                object, field, op, ..
+            } if crate::ast::place_root_ident(object).is_some_and(|root| root == name) => {
                 let fields = match ty {
                     Type::Named(type_name) => self.interfaces.get(type_name).cloned(),
                     Type::Object(fields) => Some(fields.clone()),
@@ -1925,9 +1923,28 @@ impl TypeChecker {
                             .find(|candidate| candidate.name == *field)
                     })
                     .is_some_and(|field| {
-                        self.resolve_type_annotation(&field_value_type(&field))
-                            .is_copy()
+                        let field_type = self.resolve_type_annotation(&field_value_type(&field));
+                        field_type.is_copy()
+                            || matches!(op, AssignOp::Assign)
+                                && self.async_owned_value_supported(&field_type)
                     })
+            }
+            StmtKind::Expr(Expr {
+                kind: ExprKind::MethodCall { object, method, .. },
+                ..
+            }) if crate::ast::place_root_ident(object).is_some_and(|root| root == name) => {
+                matches!(
+                    method.as_str(),
+                    "push"
+                        | "unshift"
+                        | "pop"
+                        | "shift"
+                        | "reverse"
+                        | "fill"
+                        | "copyWithin"
+                        | "sort"
+                        | "splice"
+                )
             }
             StmtKind::TryCatch {
                 try_body,
@@ -2005,21 +2022,10 @@ impl TypeChecker {
         if !self.async_owned_value_supported(ty) {
             return false;
         }
-        match (ty, expression.kind()) {
-            (_, ExprKind::FnCall { callee, .. }) => self
-                .lookup(callee)
-                .and_then(|symbol| match &symbol.ty {
-                    ValueType::Known(Type::Function { ret, .. }) => Some(ret.as_ref().clone()),
-                    _ => None,
-                })
-                .is_some_and(|ret| self.async_owned_value_supported(&ret)),
-            (Type::Array(element), ExprKind::ArrayLit(values)) if !element.is_copy() => values
-                .iter()
-                .all(|value| !matches!(value.kind(), ExprKind::Spread(_))),
-            (Type::Optional(_), _) => true,
-            (Type::Named(_) | Type::Object(_), ExprKind::ObjectLit(_)) => true,
-            _ => false,
-        }
+        // Every supported owned type has recursive clone/drop glue. Frame storage
+        // clones the initializer, so safety no longer depends on recognizing a
+        // small allowlist of expressions that happen to return owned values.
+        true
     }
 
     fn async_owned_copy_array_initializer(&self, expression: &Expr) -> bool {

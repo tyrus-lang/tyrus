@@ -1658,10 +1658,21 @@ async function pause(): Promise<void> {
 }
 
 async function main(): Promise<void> {
-    let snapshot: Snapshot = { count: 1, label: "first", tags: ["static"] };
+    const seed: Snapshot = { count: 1, label: "first", tags: ["static"] };
+    let snapshot: Snapshot = seed;
     await pause();
     snapshot.count = 2;
     console.log(snapshot.count);
+    snapshot.label = snapshot.label.toUpperCase();
+    snapshot.tags = "direct,field".split(",");
+    snapshot.tags.push("tail");
+    snapshot.note = snapshot.label;
+    await pause();
+    console.log(snapshot.label);
+    console.log(snapshot.tags[0]);
+    console.log(snapshot.tags[1]);
+    console.log(snapshot.tags[2]);
+    console.log(snapshot.note ?? "missing");
     snapshot = {
         count: 3,
         label: "second".toUpperCase(),
@@ -1693,7 +1704,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "2\n3\nSECOND\nowned\narray\nPRESENT\n"
+        "2\nFIRST\ndirect\nfield\ntail\nFIRST\n3\nSECOND\nowned\narray\nPRESENT\n"
     );
     assert!(output.stderr.is_empty());
 }

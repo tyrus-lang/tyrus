@@ -10,6 +10,11 @@ async function refresh(): Promise<void> {
     let snapshot: Snapshot = { count: 1, label: "first", tags: ["static"] };
     await Promise.resolve();
     snapshot.count = 2;
+    snapshot.label = snapshot.label.toUpperCase();
+    snapshot.tags = "direct,field".split(",");
+    snapshot.tags.push("tail");
+    snapshot.note = snapshot.label;
+    await Promise.resolve();
     snapshot = {
         count: 3,
         label: "second".toUpperCase(),

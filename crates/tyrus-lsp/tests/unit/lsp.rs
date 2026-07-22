@@ -1116,6 +1116,17 @@ fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
 }
 
 #[test]
+fn owned_async_object_field_replacement_is_accepted_by_lsp_analysis() {
+    let source = "interface Snapshot { label: string; tags: string[]; }\nasync function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet snapshot: Snapshot = { label: \"first\", tags: [\"static\"] };\nawait load();\nsnapshot.label = snapshot.label.toUpperCase();\nsnapshot.tags = \"owned,array\".split(\",\");\nsnapshot.tags.push(\"tail\");\nconsole.log(snapshot.tags[2]);\n}\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn null_literal_diagnostic_is_exposed_in_lsp() {
     let source = "const value = null;\n";
     let analysis = analyze(source);

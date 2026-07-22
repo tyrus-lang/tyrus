@@ -110,6 +110,7 @@ impl<'ctx> Codegen<'ctx> {
                     if self.async_frame_owns_value(name) {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
                         self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        self.mark_async_frame_value_initialized(name, true);
                     } else if nested_owned {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
                         self.emit_async_cleanup_source_expression(val, &ty, value)?;
@@ -303,7 +304,28 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(op, AssignOp::Assign) {
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
                 }
-                if let Some(ownership) = string_ownership {
+                if self.async_frame_owns_value(name) && matches!(op, AssignOp::Assign) {
+                    let temporary = self
+                        .builder
+                        .build_alloca(self.llvm_type(&target_ty), "async.local.replacement")
+                        .unwrap();
+                    self.builder
+                        .build_store(temporary, self.llvm_type(&target_ty).const_zero())
+                        .unwrap();
+                    self.emit_async_clone_value_into(temporary, val, &target_ty)?;
+                    self.emit_async_cleanup_source_expression(val, &target_ty, value)?;
+                    self.clear_async_frame_local_before_store(fn_val, name, ptr, &target_ty)?;
+                    let replacement = self
+                        .builder
+                        .build_load(
+                            self.llvm_type(&target_ty),
+                            temporary,
+                            "async.local.replacement.value",
+                        )
+                        .unwrap();
+                    self.builder.build_store(ptr, replacement).unwrap();
+                    self.mark_async_frame_value_initialized(name, true);
+                } else if let Some(ownership) = string_ownership {
                     let new_owned = if matches!(op, AssignOp::AddAssign) {
                         true
                     } else if matches!(value.kind(), ExprKind::StrLit(_)) {
@@ -474,13 +496,42 @@ impl<'ctx> Codegen<'ctx> {
                     field: field.clone(),
                 });
                 let (field_ptr, field_ty) = self.emit_place_ptr(&target)?;
-                // In-place field mutation is lowered for Copy fields only; heap
-                // fields (strings, arrays, nested objects) would need ownership
-                // handling to release the previous value, which is not lowered yet.
                 if !transparent_codegen_type(&field_ty).is_copy() {
-                    return Err(format!(
-                        "error: assignment to non-Copy field `{field}` is not supported yet"
-                    ));
+                    if !matches!(op, AssignOp::Assign) {
+                        return Err(format!(
+                            "error: compound assignment `{op:?}` is not supported for owned field `{field}`"
+                        ));
+                    }
+                    if !self.async_owned_value_supported(&field_ty) {
+                        return Err(format!(
+                            "error: assignment to owned field `{field}` requires supported clone and drop glue"
+                        ));
+                    }
+                    // Evaluate and clone the replacement before touching the old
+                    // field. This preserves assignment evaluation order, handles
+                    // self-derived right-hand sides, and gives the destination an
+                    // independent owned value regardless of the source provenance.
+                    let replacement = self.emit_expr_as(value, &field_ty)?;
+                    let temporary = self
+                        .builder
+                        .build_alloca(self.llvm_type(&field_ty), "owned.field.replacement")
+                        .unwrap();
+                    self.builder
+                        .build_store(temporary, self.llvm_type(&field_ty).const_zero())
+                        .unwrap();
+                    self.emit_async_clone_value_into(temporary, replacement, &field_ty)?;
+                    self.emit_async_cleanup_source_expression(replacement, &field_ty, value)?;
+                    self.emit_async_drop_value_in_place(fn_val, field_ptr, &field_ty)?;
+                    let replacement = self
+                        .builder
+                        .build_load(
+                            self.llvm_type(&field_ty),
+                            temporary,
+                            "owned.field.replacement.value",
+                        )
+                        .unwrap();
+                    self.builder.build_store(field_ptr, replacement).unwrap();
+                    return Ok(());
                 }
                 let stored = match op {
                     AssignOp::Assign => self.emit_expr_as(value, &field_ty)?,

@@ -1427,20 +1427,21 @@ fn accepts_whole_reassignment_of_mutable_owned_objects_across_async_suspensions(
 }
 
 #[test]
-fn rejects_in_place_heap_field_mutation_on_async_owned_objects() {
+fn accepts_direct_owned_field_replacement_on_async_objects() {
     let source = r#"
-        interface Snapshot { tags: string[]; }
+        interface Snapshot { label: string; tags: string[]; }
         async function load(): Promise<void> {}
         async function main(): Promise<void> {
-            let snapshot: Snapshot = { tags: ["static"] };
+            const seed: Snapshot = { label: "first", tags: ["static"] };
+            let snapshot: Snapshot = seed;
             await load();
-            snapshot.tags.push("changed");
+            snapshot.label = snapshot.label.toUpperCase();
+            snapshot.tags = "changed,value".split(",");
+            snapshot.tags.push("tail");
             console.log(snapshot.tags[0]);
         }
     "#;
-    assert!(diagnostics(source)
-        .iter()
-        .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"));
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
 }
 
 #[test]

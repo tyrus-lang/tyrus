@@ -35,7 +35,7 @@ Un objeto mutable cuyos campos almacenados obligatorios sean todos valores `Copy
 
 <!-- @include: ../../.fragments/language/async-await/mutable-copy-object.md -->
 
-Los objetos mutables con campos heap-owned compatibles también se pueden reemplazar como un todo. El reemplazo libera profundamente el valor anterior y clona el nuevo valor en el frame asíncrono. Los campos `Copy` aún se pueden modificar in-place, pero la mutación o asignación directa de campos string, array, optional y objeto anidado sigue sin soporte.
+Los objetos mutables con campos heap-owned compatibles pueden reemplazarse por completo o actualizarse campo por campo. La asignación a campos string, array, optional y objetos anidados evalúa y clona profundamente el reemplazo antes de liberar el campo anterior, por lo que las asignaciones derivadas del propio valor siguen siendo válidas. Los métodos mutables de campos de arrays de strings, como `push`, `splice`, `fill` y `sort`, operan directamente sobre el campo poseído por el frame. Cada local recursivamente owned lleva un bit de inicialización, y el drop glue tipado generado libera solo los valores inicializados exactamente una vez durante el reemplazo o la destrucción del frame.
 
 <!-- @include: ../../.fragments/language/async-await/mutable-owned-object.md -->
 
