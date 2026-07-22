@@ -316,13 +316,13 @@ html[lang="es"] .VPNavBarTranslations .items .title::before,
 
 .tyrus-home-split {
   display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(360px, 1.05fr);
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 1fr);
   gap: 32px;
   align-items: center;
 }
 
 .tyrus-home-split--reversed {
-  grid-template-columns: minmax(360px, 1.05fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(360px, 1fr) minmax(0, 1fr);
 }
 
 .tyrus-home-split .language-tyrus,

@@ -145,9 +145,17 @@ features:
 </div>
 </section>
 
-<section class="tyrus-home-section">
+<section class="tyrus-home-section tyrus-home-split">
+<div>
 <p class="tyrus-home-eyebrow">Start with one command</p>
 
 <!-- @include: ./.fragments/home/new-command.md -->
 
+</div>
+<div>
+<p class="tyrus-home-eyebrow">Run with one command</p>
+
+<!-- @include: ./.fragments/home/run-command.md -->
+
+</div>
 </section>
