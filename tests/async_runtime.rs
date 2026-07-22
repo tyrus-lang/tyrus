@@ -1348,6 +1348,145 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn suspending_if_inside_for_preserves_break_continue_and_update() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    let observed: i32 = 0;
+    for (let index: i32 = 0; index < 6; index += 1) {
+        observed = index;
+        if (index % 2 === 0) {
+            await pause();
+            if (index === 0) { continue; }
+        }
+        total += index;
+        if (index === 4) { break; }
+    }
+    console.log(total);
+    console.log(observed);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "10\n4\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_if_inside_for_of_preserves_break_continue_and_iteration() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function main(): Promise<void> {
+    const values: i32[] = [1, 2, 3, 4, 5];
+    let total: i32 = 0;
+    let observed: i32 = 0;
+    for (const value of values) {
+        observed = value;
+        if (observed % 2 === 0) {
+            await pause();
+            if (observed === 2) { continue; }
+        }
+        if (observed === 4) { break; }
+        total += observed;
+    }
+    console.log(total);
+    console.log(observed);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "4\n4\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_loop_branches_preserve_return_and_throw_completion() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function selectValue(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 2) {
+        index += 1;
+        if (index === 1) {
+            await pause();
+            return 7;
+        }
+    }
+    return 0;
+}
+
+async function failFromLoop(): Promise<void> throws string {
+    for (let index: i32 = 0; index < 2; index += 1) {
+        if (index === 1) {
+            await pause();
+            throw "loop failure";
+        }
+    }
+}
+
+async function main(): Promise<void> {
+    const selected: i32 = await selectValue();
+    console.log(selected);
+    try {
+        await failFromLoop();
+    } catch (error: string) {
+        console.log(error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "7\nloop failure\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn compound_string_assignment_replaces_owned_async_frame_storage() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> {

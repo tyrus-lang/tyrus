@@ -1505,6 +1505,20 @@ fn accepts_a_suspending_if_nested_in_a_while_with_break_and_continue() {
 }
 
 #[test]
+fn accepts_suspending_if_branches_in_every_supported_loop() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function main(values: i32[]): Promise<void> {
+            let index: i32 = 0;
+            do { if (index === 0) { await pause(); } index += 1; } while (index < 1);
+            for (let current: i32 = 0; current < 1; current += 1) { if (current === 0) { await pause(); } }
+            for (const value of values) { if (value > 0) { await pause(); } }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_a_direct_await_inside_an_if_branch() {
     let source = r#"
         async function pause(): Promise<void> {}

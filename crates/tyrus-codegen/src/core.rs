@@ -3957,7 +3957,21 @@ impl<'ctx> Codegen<'ctx> {
                                     after,
                                 },
                             );
-                            nested_switch
+                            if nested_switch.is_empty() {
+                                self.async_if_in_control_body_await_sites(
+                                    outer_index,
+                                    body,
+                                    AsyncControlContext::For {
+                                        init: init.clone(),
+                                        condition: cond.clone(),
+                                        update: update.clone(),
+                                        before: Vec::new(),
+                                        after: Vec::new(),
+                                    },
+                                )
+                            } else {
+                                nested_switch
+                            }
                         }
                     }
                     _ => Vec::new(),
@@ -4031,7 +4045,7 @@ impl<'ctx> Codegen<'ctx> {
                             if !direct.is_empty() {
                                 direct
                             } else {
-                                self.async_switch_in_context_block(
+                                let nested_switch = self.async_switch_in_context_block(
                                     outer_index,
                                     loop_body,
                                     |before, after| AsyncSwitchContext::ForOf {
@@ -4041,7 +4055,22 @@ impl<'ctx> Codegen<'ctx> {
                                         before,
                                         after,
                                     },
-                                )
+                                );
+                                if nested_switch.is_empty() {
+                                    self.async_if_in_control_body_await_sites(
+                                        outer_index,
+                                        loop_body,
+                                        AsyncControlContext::ForOf {
+                                            name: name.clone(),
+                                            iterable: iterable.clone(),
+                                            element_type: element_type.clone(),
+                                            before: Vec::new(),
+                                            after: Vec::new(),
+                                        },
+                                    )
+                                } else {
+                                    nested_switch
+                                }
                             }
                         })
                         .unwrap_or_default()
@@ -5607,7 +5636,8 @@ impl<'ctx> Codegen<'ctx> {
                     let after = match context {
                         AsyncControlContext::While { after, .. }
                         | AsyncControlContext::DoWhile { after, .. }
-                        | AsyncControlContext::For { after, .. } => after,
+                        | AsyncControlContext::For { after, .. }
+                        | AsyncControlContext::ForOf { after, .. } => after,
                     };
                     self.bind_async_frame_locals();
                     for statement in after {
@@ -5617,7 +5647,6 @@ impl<'ctx> Codegen<'ctx> {
                         self.emit_stmt(statement, poll)?;
                     }
                     self.pop_loop_control();
-                    self.pop_scope();
                     if !self.current_block_terminated() {
                         self.builder
                             .build_unconditional_branch(continue_target)
@@ -5640,6 +5669,37 @@ impl<'ctx> Codegen<'ctx> {
                                     .build_unconditional_branch(condition_block)
                                     .unwrap();
                             }
+                        }
+                        AsyncControlContext::ForOf { .. } => {
+                            self.builder.position_at_end(continue_target);
+                            let (_, _, index_slot) = async_for_of_slots
+                                .get(&AsyncForOfSlotKey::Statement(await_site.outer_index))
+                                .copied()
+                                .ok_or_else(|| {
+                                    "internal: async nested for...of frame slots are missing"
+                                        .to_string()
+                                })?;
+                            let index = self
+                                .builder
+                                .build_load(
+                                    self.context.i64_type(),
+                                    index_slot,
+                                    "async.control.for_of.update.index",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            let next = self
+                                .builder
+                                .build_int_add(
+                                    index,
+                                    self.context.i64_type().const_int(1, false),
+                                    "async.control.for_of.next.index",
+                                )
+                                .unwrap();
+                            self.builder.build_store(index_slot, next).unwrap();
+                            self.builder
+                                .build_unconditional_branch(condition_block)
+                                .unwrap();
                         }
                     }
                     self.pop_scope();
@@ -8450,7 +8510,7 @@ impl<'ctx> Codegen<'ctx> {
                         .context
                         .append_basic_block(poll, "async.control.condition");
                     let loop_continue = match context {
-                        AsyncControlContext::For { .. } => self
+                        AsyncControlContext::For { .. } | AsyncControlContext::ForOf { .. } => self
                             .context
                             .append_basic_block(poll, "async.control.update"),
                         _ => loop_condition,
@@ -8492,13 +8552,105 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_conditional_branch(value, loop_body, loop_after)
                                 .unwrap();
                         }
+                        AsyncControlContext::ForOf {
+                            name,
+                            iterable,
+                            element_type,
+                            ..
+                        } => {
+                            let (data_slot, length_slot, index_slot) = async_for_of_slots
+                                .get(&AsyncForOfSlotKey::Statement(await_site.outer_index))
+                                .copied()
+                                .ok_or_else(|| {
+                                    "internal: async nested for...of frame slots are missing"
+                                        .to_string()
+                                })?;
+                            let array = self.emit_expr(iterable)?.into_struct_value();
+                            let data = self
+                                .builder
+                                .build_extract_value(array, 0, "async.control.for_of.data")
+                                .unwrap();
+                            let length = self
+                                .builder
+                                .build_extract_value(array, 1, "async.control.for_of.length")
+                                .unwrap();
+                            self.builder.build_store(data_slot, data).unwrap();
+                            self.builder.build_store(length_slot, length).unwrap();
+                            self.builder
+                                .build_store(index_slot, self.context.i64_type().const_zero())
+                                .unwrap();
+                            self.builder
+                                .build_unconditional_branch(loop_condition)
+                                .unwrap();
+                            self.builder.position_at_end(loop_condition);
+                            let index = self
+                                .builder
+                                .build_load(
+                                    self.context.i64_type(),
+                                    index_slot,
+                                    "async.control.for_of.index",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            let length = self
+                                .builder
+                                .build_load(
+                                    self.context.i64_type(),
+                                    length_slot,
+                                    "async.control.for_of.length",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            let has_next = self
+                                .builder
+                                .build_int_compare(
+                                    inkwell::IntPredicate::ULT,
+                                    index,
+                                    length,
+                                    "async.control.for_of.has_next",
+                                )
+                                .unwrap();
+                            self.builder
+                                .build_conditional_branch(has_next, loop_body, loop_after)
+                                .unwrap();
+                            self.builder.position_at_end(loop_body);
+                            let data = self
+                                .builder
+                                .build_load(pointer, data_slot, "async.control.for_of.data.load")
+                                .unwrap()
+                                .into_pointer_value();
+                            let element_pointer = unsafe {
+                                self.builder
+                                    .build_gep(
+                                        self.llvm_type(element_type),
+                                        data,
+                                        &[index],
+                                        "async.control.for_of.element.pointer",
+                                    )
+                                    .unwrap()
+                            };
+                            let element = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(element_type),
+                                    element_pointer,
+                                    "async.control.for_of.element",
+                                )
+                                .unwrap();
+                            let (binding_slot, _) = self.async_frame_slot(name).ok_or_else(|| {
+                                format!("internal: async nested for...of binding `{name}` has no frame slot")
+                            })?;
+                            self.builder.build_store(binding_slot, element).unwrap();
+                            self.store_var(name, binding_slot, element_type.clone());
+                        }
                     }
                     self.builder.position_at_end(loop_body);
                     self.push_loop_control(loop_continue, loop_after);
                     let outer_before = match context {
                         AsyncControlContext::While { before, .. }
                         | AsyncControlContext::DoWhile { before, .. }
-                        | AsyncControlContext::For { before, .. } => before,
+                        | AsyncControlContext::For { before, .. }
+                        | AsyncControlContext::ForOf { before, .. } => before,
                     };
                     for statement in outer_before {
                         if self.current_block_terminated() {
@@ -9773,6 +9925,10 @@ impl<'ctx> Codegen<'ctx> {
                 AsyncAwaitKind::ForOfBody { .. } => {
                     Some(AsyncForOfSlotKey::Statement(site.outer_index))
                 }
+                AsyncAwaitKind::IfBranch {
+                    control_context: Some(AsyncControlContext::ForOf { .. }),
+                    ..
+                } => Some(AsyncForOfSlotKey::Statement(site.outer_index)),
                 AsyncAwaitKind::SwitchSubject { context, .. }
                 | AsyncAwaitKind::SwitchCaseExpression { context, .. }
                 | AsyncAwaitKind::Switch { context, .. } => context
@@ -13917,6 +14073,13 @@ enum AsyncControlContext {
         before: Vec<Stmt>,
         after: Vec<Stmt>,
     },
+    ForOf {
+        name: String,
+        iterable: Expr,
+        element_type: Type,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+    },
 }
 
 impl AsyncControlContext {
@@ -13941,6 +14104,18 @@ impl AsyncControlContext {
                 init,
                 condition,
                 update,
+                before,
+                after,
+            },
+            Self::ForOf {
+                name,
+                iterable,
+                element_type,
+                ..
+            } => Self::ForOf {
+                name,
+                iterable,
+                element_type,
                 before,
                 after,
             },

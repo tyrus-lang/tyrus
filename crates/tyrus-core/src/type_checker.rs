@@ -10287,11 +10287,13 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                     && first_await_in_expr(cond).is_none()
                     && first_await_in_statement(update).is_none()
                     && (async_direct_void_await_block_is_lowerable(body)
-                        || async_block_with_one_switch_is_lowerable(body))
+                        || async_block_with_one_switch_is_lowerable(body)
+                        || async_if_in_loop_body_is_lowerable(body))
         }
         StmtKind::ForOf { iterable, body, .. } => {
             first_await_in_expr(iterable).is_none()
-                && async_block_with_one_switch_is_lowerable(body)
+                && (async_block_with_one_switch_is_lowerable(body)
+                    || async_if_in_loop_body_is_lowerable(body))
         }
         StmtKind::Expr(expression) => match expression.kind() {
             ExprKind::Await(dependency) => first_await_in_expr(dependency).is_none(),

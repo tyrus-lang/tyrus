@@ -882,6 +882,20 @@ fn nested_switch_for_of_await_is_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn nested_if_loop_awaits_are_accepted_by_lsp_analysis() {
+    let source = "async function step(): Promise<void> { return; }\nasync function run(values: i32[]): Promise<void> { let index: i32 = 0; while (index < 1) { if (index === 0) { await step(); } index += 1; } do { if (index === 1) { await step(); } index += 1; } while (index < 2); for (let current: i32 = 0; current < 1; current += 1) { if (current === 0) { await step(); } } for (const value of values) { if (value > 0) { await step(); } } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn a_direct_await_inside_switch_is_accepted_by_lsp_analysis() {
     let source = "async function step(): Promise<void> { return; }\nasync function select(flag: boolean): Promise<boolean> { return flag; }\nasync function run(flag: boolean): Promise<void> { if (flag) { switch (await select(flag)) { case await select(flag): { await step(); await step(); break; } default: { await step(); break; } } } }\n";
     let analysis = analyze(source);
