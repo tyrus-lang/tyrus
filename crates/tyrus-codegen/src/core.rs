@@ -2973,6 +2973,7 @@ impl<'ctx> Codegen<'ctx> {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn async_if_branch_await_site(
         &self,
         _statement: &Stmt,
@@ -3076,6 +3077,238 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    fn async_recursive_control_await_sites(
+        &mut self,
+        outer_index: usize,
+        statement: &Stmt,
+    ) -> Vec<AsyncAwaitSite> {
+        let mut contexts = Vec::new();
+        self.async_descend_control_statement(outer_index, statement, &mut contexts)
+            .unwrap_or_default()
+    }
+
+    fn async_descend_control_block(
+        &mut self,
+        outer_index: usize,
+        body: &[Stmt],
+        contexts: &mut Vec<AsyncControlContext>,
+    ) -> Option<Vec<AsyncAwaitSite>> {
+        if let Some(sites) = direct_awaits_in_block(body).filter(|sites| !sites.is_empty()) {
+            return Some(
+                sites
+                    .iter()
+                    .enumerate()
+                    .map(|(site_index, (await_index, dependency, action))| {
+                        let start = site_index
+                            .checked_sub(1)
+                            .map(|previous| sites[previous].0 + 1)
+                            .unwrap_or(0);
+                        let final_in_path = site_index + 1 == sites.len();
+                        AsyncAwaitSite {
+                            outer_index,
+                            dependency: dependency.clone(),
+                            kind: AsyncAwaitKind::ControlFlow {
+                                contexts: contexts.clone(),
+                                before: body[start..*await_index].to_vec(),
+                                after: final_in_path
+                                    .then(|| body[await_index + 1..].to_vec())
+                                    .unwrap_or_default(),
+                                action: action.clone(),
+                                enter_depth: if site_index == 0 { 0 } else { contexts.len() },
+                                exit_depth: if final_in_path { 0 } else { contexts.len() },
+                            },
+                        }
+                    })
+                    .collect(),
+            );
+        }
+        let nested = body
+            .iter()
+            .enumerate()
+            .filter(|(_, statement)| {
+                first_await_in_block(std::slice::from_ref(*statement)).is_some()
+            })
+            .collect::<Vec<_>>();
+        if nested.is_empty() {
+            return None;
+        }
+        let mut paths = Vec::new();
+        for (path_index, (index, statement)) in nested.iter().enumerate() {
+            let previous = path_index
+                .checked_sub(1)
+                .map(|previous| nested[previous].0 + 1)
+                .unwrap_or(0);
+            let next = nested
+                .get(path_index + 1)
+                .map(|(index, _)| *index)
+                .unwrap_or(body.len());
+            contexts.push(AsyncControlContext::Block {
+                before: body[previous..*index].to_vec(),
+                after: body[index + 1..next].to_vec(),
+            });
+            paths.extend(self.async_descend_control_statement(outer_index, statement, contexts)?);
+            contexts.pop();
+        }
+        for site_index in 0..paths.len() {
+            let previous_contexts = site_index
+                .checked_sub(1)
+                .and_then(|previous| control_flow_contexts(&paths[previous]))
+                .map(<[AsyncControlContext]>::to_vec);
+            let next_contexts = paths
+                .get(site_index + 1)
+                .and_then(control_flow_contexts)
+                .map(<[AsyncControlContext]>::to_vec);
+            let (contexts, enter_depth, exit_depth) =
+                control_flow_contexts_mut(&mut paths[site_index])?;
+            *enter_depth = previous_contexts
+                .as_deref()
+                .map(|previous| common_control_context_prefix(previous, contexts))
+                .unwrap_or(0);
+            *exit_depth = next_contexts
+                .as_deref()
+                .map(|next| common_control_context_prefix(contexts, next))
+                .unwrap_or(0);
+        }
+        Some(paths)
+    }
+
+    fn async_descend_control_statement(
+        &mut self,
+        outer_index: usize,
+        statement: &Stmt,
+        contexts: &mut Vec<AsyncControlContext>,
+    ) -> Option<Vec<AsyncAwaitSite>> {
+        let context_and_body = match statement.kind() {
+            StmtKind::Expr(expression) => {
+                let ExprKind::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } = expression.kind()
+                else {
+                    return None;
+                };
+                if first_await_expression(cond).is_some() {
+                    return None;
+                }
+                let else_body = else_block.as_deref().unwrap_or_default();
+                let then_suspends = first_await_in_block(then_block).is_some();
+                let else_suspends = first_await_in_block(else_body).is_some();
+                if then_suspends && else_suspends {
+                    let mut site = self.async_if_both_branches_site(
+                        outer_index,
+                        cond,
+                        then_block,
+                        else_body,
+                        None,
+                    )?;
+                    let AsyncAwaitKind::IfBothBranches {
+                        contexts: site_contexts,
+                        ..
+                    } = &mut site.kind
+                    else {
+                        unreachable!()
+                    };
+                    *site_contexts = contexts.clone();
+                    return Some(vec![site]);
+                }
+                if !then_suspends && !else_suspends {
+                    return None;
+                }
+                if then_suspends {
+                    (
+                        AsyncControlContext::If {
+                            condition: cond.as_ref().clone(),
+                            before: Vec::new(),
+                            after: Vec::new(),
+                            other: else_body.to_vec(),
+                            selected_in_then: true,
+                        },
+                        then_block.as_slice(),
+                    )
+                } else {
+                    (
+                        AsyncControlContext::If {
+                            condition: cond.as_ref().clone(),
+                            before: Vec::new(),
+                            after: Vec::new(),
+                            other: then_block.clone(),
+                            selected_in_then: false,
+                        },
+                        else_body,
+                    )
+                }
+            }
+            StmtKind::While { cond, body } if first_await_expression(cond).is_none() => (
+                AsyncControlContext::While {
+                    condition: cond.clone(),
+                    before: Vec::new(),
+                    after: Vec::new(),
+                },
+                body.as_slice(),
+            ),
+            StmtKind::DoWhile { body, cond } if first_await_expression(cond).is_none() => (
+                AsyncControlContext::DoWhile {
+                    condition: cond.clone(),
+                    before: Vec::new(),
+                    after: Vec::new(),
+                },
+                body.as_slice(),
+            ),
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } if first_await_in_simple_async_statement(init).is_none()
+                && first_await_expression(cond).is_none()
+                && first_await_in_simple_async_statement(update).is_none() =>
+            {
+                (
+                    AsyncControlContext::For {
+                        init: init.clone(),
+                        condition: cond.clone(),
+                        update: update.clone(),
+                        before: Vec::new(),
+                        after: Vec::new(),
+                    },
+                    body.as_slice(),
+                )
+            }
+            StmtKind::ForOf {
+                name,
+                iterable,
+                body,
+                ..
+            } if first_await_expression(iterable).is_none()
+                && matches!(iterable.kind(), ExprKind::Ident(_)) =>
+            {
+                let iterable_type = self.expr_type_hint(iterable)?;
+                let Type::Array(element_type) = transparent_codegen_type(&iterable_type) else {
+                    return None;
+                };
+                if !element_type.is_copy() {
+                    return None;
+                }
+                (
+                    AsyncControlContext::ForOf {
+                        name: name.clone(),
+                        iterable: iterable.clone(),
+                        element_type: self.resolve_type(element_type),
+                        before: Vec::new(),
+                        after: Vec::new(),
+                    },
+                    body.as_slice(),
+                )
+            }
+            _ => return None,
+        };
+        contexts.push(context_and_body.0);
+        let result = self.async_descend_control_block(outer_index, context_and_body.1, contexts);
+        contexts.pop();
+        result
+    }
+
     /// Builds a single suspension site for an `if` whose branches each contain
     /// exactly one direct `await`. A frame discriminator remembers the selected
     /// branch so its binding and remaining statements can resume independently.
@@ -3112,6 +3345,9 @@ impl<'ctx> Codegen<'ctx> {
             outer_index,
             dependency: then_dependency.clone(),
             kind: AsyncAwaitKind::IfBothBranches {
+                contexts: Vec::new(),
+                enter_depth: 0,
+                exit_depth: 0,
                 cond: cond.clone(),
                 then_before: then_block[..*then_index].to_vec(),
                 then_after: then_block[then_index + 1..].to_vec(),
@@ -3615,9 +3851,9 @@ impl<'ctx> Codegen<'ctx> {
                             return nested;
                         }
                         let Some(else_block) = else_block.as_deref() else {
-                            return Vec::new();
+                            return self.async_recursive_control_await_sites(outer_index, stmt);
                         };
-                        self.async_switch_in_context_block(
+                        let nested = self.async_switch_in_context_block(
                             outer_index,
                             else_block,
                             |before, after| AsyncSwitchContext::If {
@@ -3627,7 +3863,12 @@ impl<'ctx> Codegen<'ctx> {
                                 other: then_block.clone(),
                                 switch_in_then: false,
                             },
-                        )
+                        );
+                        if nested.is_empty() {
+                            self.async_recursive_control_await_sites(outer_index, stmt)
+                        } else {
+                            nested
+                        }
                     }
                     _ => self.async_expression_await_sites(stmt, outer_index),
                 },
@@ -3754,7 +3995,7 @@ impl<'ctx> Codegen<'ctx> {
                                 },
                             );
                             if nested_switch.is_empty() {
-                                self.async_if_in_control_body_await_sites(
+                                let nested_if = self.async_if_in_control_body_await_sites(
                                     outer_index,
                                     body,
                                     AsyncControlContext::While {
@@ -3762,7 +4003,12 @@ impl<'ctx> Codegen<'ctx> {
                                         before: Vec::new(),
                                         after: Vec::new(),
                                     },
-                                )
+                                );
+                                if nested_if.is_empty() {
+                                    self.async_recursive_control_await_sites(outer_index, stmt)
+                                } else {
+                                    nested_if
+                                }
                             } else {
                                 nested_switch
                             }
@@ -3846,7 +4092,7 @@ impl<'ctx> Codegen<'ctx> {
                                 },
                             );
                             if nested_switch.is_empty() {
-                                self.async_if_in_control_body_await_sites(
+                                let nested_if = self.async_if_in_control_body_await_sites(
                                     outer_index,
                                     body,
                                     AsyncControlContext::DoWhile {
@@ -3854,7 +4100,12 @@ impl<'ctx> Codegen<'ctx> {
                                         before: Vec::new(),
                                         after: Vec::new(),
                                     },
-                                )
+                                );
+                                if nested_if.is_empty() {
+                                    self.async_recursive_control_await_sites(outer_index, stmt)
+                                } else {
+                                    nested_if
+                                }
                             } else {
                                 nested_switch
                             }
@@ -3958,7 +4209,7 @@ impl<'ctx> Codegen<'ctx> {
                                 },
                             );
                             if nested_switch.is_empty() {
-                                self.async_if_in_control_body_await_sites(
+                                let nested_if = self.async_if_in_control_body_await_sites(
                                     outer_index,
                                     body,
                                     AsyncControlContext::For {
@@ -3968,7 +4219,12 @@ impl<'ctx> Codegen<'ctx> {
                                         before: Vec::new(),
                                         after: Vec::new(),
                                     },
-                                )
+                                );
+                                if nested_if.is_empty() {
+                                    self.async_recursive_control_await_sites(outer_index, stmt)
+                                } else {
+                                    nested_if
+                                }
                             } else {
                                 nested_switch
                             }
@@ -4057,7 +4313,7 @@ impl<'ctx> Codegen<'ctx> {
                                     },
                                 );
                                 if nested_switch.is_empty() {
-                                    self.async_if_in_control_body_await_sites(
+                                    let nested_if = self.async_if_in_control_body_await_sites(
                                         outer_index,
                                         loop_body,
                                         AsyncControlContext::ForOf {
@@ -4067,7 +4323,12 @@ impl<'ctx> Codegen<'ctx> {
                                             before: Vec::new(),
                                             after: Vec::new(),
                                         },
-                                    )
+                                    );
+                                    if nested_if.is_empty() {
+                                        self.async_recursive_control_await_sites(outer_index, stmt)
+                                    } else {
+                                        nested_if
+                                    }
                                 } else {
                                     nested_switch
                                 }
@@ -4708,6 +4969,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::ForCondition { .. }
             | AsyncAwaitKind::ForBody { .. }
             | AsyncAwaitKind::ForOfBody { .. }
+            | AsyncAwaitKind::ControlFlow { .. }
             | AsyncAwaitKind::IfBranch { .. }
             | AsyncAwaitKind::IfBothBranches { .. }
             | AsyncAwaitKind::SwitchSubject { .. }
@@ -4870,6 +5132,7 @@ impl<'ctx> Codegen<'ctx> {
             | AsyncAwaitKind::DoWhileBody { action, .. }
             | AsyncAwaitKind::ForBody { action, .. }
             | AsyncAwaitKind::ForOfBody { action, .. }
+            | AsyncAwaitKind::ControlFlow { action, .. }
             | AsyncAwaitKind::IfBranch { action, .. }
             | AsyncAwaitKind::Switch { action, .. }
             | AsyncAwaitKind::Try { action, .. } => match action {
@@ -4986,6 +5249,7 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::DoWhileBody { action, .. }
                 | AsyncAwaitKind::ForBody { action, .. }
                 | AsyncAwaitKind::ForOfBody { action, .. }
+                | AsyncAwaitKind::ControlFlow { action, .. }
                 | AsyncAwaitKind::IfBranch { action, .. }
                 | AsyncAwaitKind::Switch { action, .. }
                 | AsyncAwaitKind::Try { action, .. } => Some(action.clone()),
@@ -4995,6 +5259,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.store_async_nested_await_action(poll, action, value, &binding_type)?;
             }
             if let AsyncAwaitKind::IfBothBranches {
+                contexts,
                 then_action,
                 then_after,
                 else_action,
@@ -5003,6 +5268,11 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } = &await_site.kind
             {
+                let loop_targets =
+                    self.recursive_control_loop_targets(await_site.outer_index, contexts, blocks);
+                if let Some((continue_target, after)) = loop_targets {
+                    self.push_loop_control(continue_target, after);
+                }
                 let (branch_slot, _) = self.async_frame_slot(branch_storage).ok_or_else(|| {
                     "internal: async branch discriminator has no frame slot".to_string()
                 })?;
@@ -5046,6 +5316,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 self.builder.position_at_end(resumed);
+                if loop_targets.is_some() {
+                    self.pop_loop_control();
+                }
             }
             match &await_site.kind {
                 AsyncAwaitKind::Binding { name, .. } => {
@@ -5408,6 +5681,7 @@ impl<'ctx> Codegen<'ctx> {
                 | AsyncAwaitKind::DoWhileBody { .. }
                 | AsyncAwaitKind::ForBody { .. }
                 | AsyncAwaitKind::ForOfBody { .. }
+                | AsyncAwaitKind::ControlFlow { .. }
                 | AsyncAwaitKind::IfBranch { .. }
                 | AsyncAwaitKind::IfBothBranches { .. }
                 | AsyncAwaitKind::Switch { .. }
@@ -5458,6 +5732,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_store(dependency_pointer, pointer.const_null())
                 .unwrap();
             if let AsyncAwaitKind::IfBothBranches {
+                contexts,
                 then_action,
                 then_after,
                 else_action,
@@ -5466,6 +5741,11 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } = &await_site.kind
             {
+                let loop_targets =
+                    self.recursive_control_loop_targets(await_site.outer_index, contexts, blocks);
+                if let Some((continue_target, after)) = loop_targets {
+                    self.push_loop_control(continue_target, after);
+                }
                 if !matches!(then_action, AsyncNestedAwaitAction::Discard)
                     || !matches!(else_action, AsyncNestedAwaitAction::Discard)
                 {
@@ -5513,6 +5793,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
                 self.builder.position_at_end(resumed);
+                if loop_targets.is_some() {
+                    self.pop_loop_control();
+                }
             }
         }
         if let AsyncAwaitKind::Try {
@@ -5582,6 +5865,29 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        if let AsyncAwaitKind::ControlFlow {
+            contexts,
+            after,
+            exit_depth,
+            ..
+        } = &await_site.kind
+        {
+            self.emit_recursive_control_statements(
+                after,
+                await_site.outer_index,
+                contexts,
+                blocks,
+                poll,
+            )?;
+            self.finish_recursive_control_path_to(
+                await_site.outer_index,
+                contexts,
+                *exit_depth,
+                blocks,
+                poll,
+                async_for_of_slots,
+            )?;
+        }
         if let AsyncAwaitKind::IfBranch {
             after,
             final_in_branch,
@@ -5638,6 +5944,11 @@ impl<'ctx> Codegen<'ctx> {
                         | AsyncControlContext::DoWhile { after, .. }
                         | AsyncControlContext::For { after, .. }
                         | AsyncControlContext::ForOf { after, .. } => after,
+                        AsyncControlContext::Block { .. } | AsyncControlContext::If { .. } => {
+                            unreachable!(
+                                "legacy async control context cannot contain blocks or ifs"
+                            )
+                        }
                     };
                     self.bind_async_frame_locals();
                     for statement in after {
@@ -5701,6 +6012,11 @@ impl<'ctx> Codegen<'ctx> {
                                 .build_unconditional_branch(condition_block)
                                 .unwrap();
                         }
+                        AsyncControlContext::Block { .. } | AsyncControlContext::If { .. } => {
+                            unreachable!(
+                                "legacy async control context cannot contain blocks or ifs"
+                            )
+                        }
                     }
                     self.pop_scope();
                     self.bind_async_frame_locals();
@@ -5750,7 +6066,13 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        if let AsyncAwaitKind::IfBothBranches { try_context, .. } = &await_site.kind {
+        if let AsyncAwaitKind::IfBothBranches {
+            contexts,
+            exit_depth,
+            try_context,
+            ..
+        } = &await_site.kind
+        {
             // Each selected branch has completed its own continuation; converge
             // at the shared join so statements after the `if` run once.
             let join = blocks
@@ -5762,6 +6084,16 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_unconditional_branch(join).unwrap();
             }
             self.builder.position_at_end(join);
+            if *exit_depth < contexts.len() {
+                self.finish_recursive_control_path_to(
+                    await_site.outer_index,
+                    contexts,
+                    *exit_depth,
+                    blocks,
+                    poll,
+                    async_for_of_slots,
+                )?;
+            }
             if let Some(context) = try_context {
                 if !self.current_block_terminated() {
                     if let Some(finally_group) = finally_await_groups
@@ -7955,6 +8287,541 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    fn recursive_control_loop_targets(
+        &self,
+        outer_index: usize,
+        contexts: &[AsyncControlContext],
+        blocks: &AsyncBlockRegistry<'ctx>,
+    ) -> Option<(BasicBlock<'ctx>, BasicBlock<'ctx>)> {
+        contexts
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(depth, context)| {
+                matches!(
+                    context,
+                    AsyncControlContext::While { .. }
+                        | AsyncControlContext::DoWhile { .. }
+                        | AsyncControlContext::For { .. }
+                        | AsyncControlContext::ForOf { .. }
+                )
+                .then(|| blocks.recursive_control_blocks.get(&(outer_index, depth)))
+                .flatten()
+                .and_then(|blocks| match blocks {
+                    AsyncRecursiveControlBlocks::Loop {
+                        continue_target,
+                        after,
+                        ..
+                    } => Some((*continue_target, *after)),
+                    _ => None,
+                })
+            })
+    }
+
+    fn emit_recursive_control_statements(
+        &mut self,
+        statements: &[Stmt],
+        outer_index: usize,
+        active_contexts: &[AsyncControlContext],
+        blocks: &AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let loop_targets =
+            self.recursive_control_loop_targets(outer_index, active_contexts, blocks);
+        if let Some((continue_target, after)) = loop_targets {
+            self.push_loop_control(continue_target, after);
+        }
+        for statement in statements {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(statement, poll)?;
+        }
+        if loop_targets.is_some() {
+            self.pop_loop_control();
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn begin_recursive_control_path_from(
+        &mut self,
+        outer_index: usize,
+        contexts: &[AsyncControlContext],
+        enter_depth: usize,
+        blocks: &mut AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+        async_for_of_slots: &HashMap<
+            AsyncForOfSlotKey,
+            (PointerValue<'ctx>, PointerValue<'ctx>, PointerValue<'ctx>),
+        >,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        for (depth, context) in contexts.iter().enumerate().skip(enter_depth) {
+            match context {
+                AsyncControlContext::Block { before, .. } => {
+                    blocks
+                        .recursive_control_blocks
+                        .insert((outer_index, depth), AsyncRecursiveControlBlocks::Block);
+                    self.emit_recursive_control_statements(
+                        before,
+                        outer_index,
+                        &contexts[..depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+                AsyncControlContext::If {
+                    condition,
+                    before,
+                    other,
+                    selected_in_then,
+                    ..
+                } => {
+                    let selected = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.if.selected");
+                    let alternative = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.if.alternative");
+                    let join = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.if.after");
+                    blocks.recursive_control_blocks.insert(
+                        (outer_index, depth),
+                        AsyncRecursiveControlBlocks::If { join },
+                    );
+                    let value = self.emit_expr(condition)?.into_int_value();
+                    let (then_block, else_block) = if *selected_in_then {
+                        (selected, alternative)
+                    } else {
+                        (alternative, selected)
+                    };
+                    self.builder
+                        .build_conditional_branch(value, then_block, else_block)
+                        .unwrap();
+                    self.builder.position_at_end(alternative);
+                    self.push_scope();
+                    self.emit_recursive_control_statements(
+                        other,
+                        outer_index,
+                        &contexts[..depth],
+                        blocks,
+                        poll,
+                    )?;
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(join).unwrap();
+                    }
+                    self.builder.position_at_end(selected);
+                    self.push_scope();
+                    self.emit_recursive_control_statements(
+                        before,
+                        outer_index,
+                        &contexts[..=depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+                AsyncControlContext::While {
+                    condition, before, ..
+                } => {
+                    let loop_condition = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.while.condition");
+                    let loop_body = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.while.body");
+                    let loop_after = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.while.after");
+                    blocks.recursive_control_blocks.insert(
+                        (outer_index, depth),
+                        AsyncRecursiveControlBlocks::Loop {
+                            body: loop_body,
+                            continue_target: loop_condition,
+                            condition: loop_condition,
+                            after: loop_after,
+                        },
+                    );
+                    self.builder
+                        .build_unconditional_branch(loop_condition)
+                        .unwrap();
+                    self.builder.position_at_end(loop_condition);
+                    let value = self.emit_expr(condition)?.into_int_value();
+                    self.builder
+                        .build_conditional_branch(value, loop_body, loop_after)
+                        .unwrap();
+                    self.builder.position_at_end(loop_body);
+                    self.push_scope();
+                    self.emit_recursive_control_statements(
+                        before,
+                        outer_index,
+                        &contexts[..=depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+                AsyncControlContext::DoWhile { before, .. } => {
+                    let loop_body = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.do_while.body");
+                    let loop_condition = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.do_while.condition");
+                    let loop_after = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.do_while.after");
+                    blocks.recursive_control_blocks.insert(
+                        (outer_index, depth),
+                        AsyncRecursiveControlBlocks::Loop {
+                            body: loop_body,
+                            continue_target: loop_condition,
+                            condition: loop_condition,
+                            after: loop_after,
+                        },
+                    );
+                    self.builder.build_unconditional_branch(loop_body).unwrap();
+                    self.builder.position_at_end(loop_body);
+                    self.push_scope();
+                    self.emit_recursive_control_statements(
+                        before,
+                        outer_index,
+                        &contexts[..=depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+                AsyncControlContext::For {
+                    init,
+                    condition,
+                    before,
+                    ..
+                } => {
+                    let loop_body = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for.body");
+                    let update = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for.update");
+                    let loop_condition = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for.condition");
+                    let loop_after = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for.after");
+                    blocks.recursive_control_blocks.insert(
+                        (outer_index, depth),
+                        AsyncRecursiveControlBlocks::Loop {
+                            body: loop_body,
+                            continue_target: update,
+                            condition: loop_condition,
+                            after: loop_after,
+                        },
+                    );
+                    self.push_scope();
+                    self.emit_stmt(init, poll)?;
+                    self.bind_async_frame_locals();
+                    if !self.current_block_terminated() {
+                        self.builder
+                            .build_unconditional_branch(loop_condition)
+                            .unwrap();
+                    }
+                    self.builder.position_at_end(loop_condition);
+                    let value = self.emit_expr(condition)?.into_int_value();
+                    self.builder
+                        .build_conditional_branch(value, loop_body, loop_after)
+                        .unwrap();
+                    self.builder.position_at_end(loop_body);
+                    self.push_scope();
+                    self.emit_recursive_control_statements(
+                        before,
+                        outer_index,
+                        &contexts[..=depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+                AsyncControlContext::ForOf {
+                    name,
+                    iterable,
+                    element_type,
+                    before,
+                    ..
+                } => {
+                    let (data_slot, length_slot, index_slot) = async_for_of_slots
+                        .get(&AsyncForOfSlotKey::RecursiveControl(outer_index, depth))
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: recursive async for...of frame slots are missing".to_string()
+                        })?;
+                    let array = self.emit_expr(iterable)?.into_struct_value();
+                    let data = self
+                        .builder
+                        .build_extract_value(array, 0, "async.recursive.for_of.data")
+                        .unwrap();
+                    let length = self
+                        .builder
+                        .build_extract_value(array, 1, "async.recursive.for_of.length")
+                        .unwrap();
+                    self.builder.build_store(data_slot, data).unwrap();
+                    self.builder.build_store(length_slot, length).unwrap();
+                    self.builder
+                        .build_store(index_slot, self.context.i64_type().const_zero())
+                        .unwrap();
+                    let loop_body = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for_of.body");
+                    let update = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for_of.update");
+                    let loop_condition = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for_of.condition");
+                    let loop_after = self
+                        .context
+                        .append_basic_block(poll, "async.recursive.for_of.after");
+                    blocks.recursive_control_blocks.insert(
+                        (outer_index, depth),
+                        AsyncRecursiveControlBlocks::Loop {
+                            body: loop_body,
+                            continue_target: update,
+                            condition: loop_condition,
+                            after: loop_after,
+                        },
+                    );
+                    self.builder
+                        .build_unconditional_branch(loop_condition)
+                        .unwrap();
+                    self.builder.position_at_end(loop_condition);
+                    let index = self
+                        .builder
+                        .build_load(
+                            self.context.i64_type(),
+                            index_slot,
+                            "async.recursive.for_of.index",
+                        )
+                        .unwrap()
+                        .into_int_value();
+                    let length = self
+                        .builder
+                        .build_load(
+                            self.context.i64_type(),
+                            length_slot,
+                            "async.recursive.for_of.length",
+                        )
+                        .unwrap()
+                        .into_int_value();
+                    let has_next = self
+                        .builder
+                        .build_int_compare(
+                            inkwell::IntPredicate::ULT,
+                            index,
+                            length,
+                            "async.recursive.for_of.has_next",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_conditional_branch(has_next, loop_body, loop_after)
+                        .unwrap();
+                    self.builder.position_at_end(loop_body);
+                    let data = self
+                        .builder
+                        .build_load(pointer, data_slot, "async.recursive.for_of.data.load")
+                        .unwrap()
+                        .into_pointer_value();
+                    let element_pointer = unsafe {
+                        self.builder
+                            .build_gep(
+                                self.llvm_type(element_type),
+                                data,
+                                &[index],
+                                "async.recursive.for_of.element.pointer",
+                            )
+                            .unwrap()
+                    };
+                    let element = self
+                        .builder
+                        .build_load(
+                            self.llvm_type(element_type),
+                            element_pointer,
+                            "async.recursive.for_of.element",
+                        )
+                        .unwrap();
+                    let (binding_slot, _) = self.async_frame_slot(name).ok_or_else(|| {
+                        format!(
+                            "internal: recursive async for...of binding `{name}` has no frame slot"
+                        )
+                    })?;
+                    self.builder.build_store(binding_slot, element).unwrap();
+                    self.push_scope();
+                    self.store_var(name, binding_slot, element_type.clone());
+                    self.emit_recursive_control_statements(
+                        before,
+                        outer_index,
+                        &contexts[..=depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+            }
+            if self.current_block_terminated() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_recursive_control_path_to(
+        &mut self,
+        outer_index: usize,
+        contexts: &[AsyncControlContext],
+        exit_depth: usize,
+        blocks: &AsyncBlockRegistry<'ctx>,
+        poll: FunctionValue<'ctx>,
+        async_for_of_slots: &HashMap<
+            AsyncForOfSlotKey,
+            (PointerValue<'ctx>, PointerValue<'ctx>, PointerValue<'ctx>),
+        >,
+    ) -> Result<(), String> {
+        for (depth, context) in contexts.iter().enumerate().rev() {
+            if depth < exit_depth {
+                continue;
+            }
+            match context {
+                AsyncControlContext::Block { after, .. } => {
+                    self.emit_recursive_control_statements(
+                        after,
+                        outer_index,
+                        &contexts[..depth],
+                        blocks,
+                        poll,
+                    )?;
+                }
+                AsyncControlContext::If { after, .. } => {
+                    self.emit_recursive_control_statements(
+                        after,
+                        outer_index,
+                        &contexts[..depth],
+                        blocks,
+                        poll,
+                    )?;
+                    self.pop_scope();
+                    let AsyncRecursiveControlBlocks::If { join } = blocks
+                        .recursive_control_blocks
+                        .get(&(outer_index, depth))
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: recursive async if continuation is missing".to_string()
+                        })?
+                    else {
+                        return Err(
+                            "internal: recursive async if block kind is invalid".to_string()
+                        );
+                    };
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(join).unwrap();
+                    }
+                    self.builder.position_at_end(join);
+                }
+                AsyncControlContext::While { after, .. }
+                | AsyncControlContext::DoWhile { after, .. }
+                | AsyncControlContext::For { after, .. }
+                | AsyncControlContext::ForOf { after, .. } => {
+                    let AsyncRecursiveControlBlocks::Loop {
+                        body,
+                        continue_target,
+                        condition,
+                        after: loop_after,
+                    } = blocks
+                        .recursive_control_blocks
+                        .get(&(outer_index, depth))
+                        .copied()
+                        .ok_or_else(|| {
+                            "internal: recursive async loop continuation is missing".to_string()
+                        })?
+                    else {
+                        return Err(
+                            "internal: recursive async loop block kind is invalid".to_string()
+                        );
+                    };
+                    self.emit_recursive_control_statements(
+                        after,
+                        outer_index,
+                        &contexts[..=depth],
+                        blocks,
+                        poll,
+                    )?;
+                    if matches!(context, AsyncControlContext::For { .. }) {
+                        self.pop_scope();
+                    }
+                    self.pop_scope();
+                    if !self.current_block_terminated() {
+                        self.builder
+                            .build_unconditional_branch(continue_target)
+                            .unwrap();
+                    }
+                    match context {
+                        AsyncControlContext::While { .. } => {}
+                        AsyncControlContext::DoWhile {
+                            condition: expression,
+                            ..
+                        } => {
+                            self.builder.position_at_end(continue_target);
+                            let value = self.emit_expr(expression)?.into_int_value();
+                            self.builder
+                                .build_conditional_branch(value, body, loop_after)
+                                .unwrap();
+                        }
+                        AsyncControlContext::For { update, .. } => {
+                            self.builder.position_at_end(continue_target);
+                            self.emit_stmt(update, poll)?;
+                            if !self.current_block_terminated() {
+                                self.builder.build_unconditional_branch(condition).unwrap();
+                            }
+                        }
+                        AsyncControlContext::ForOf { .. } => {
+                            self.builder.position_at_end(continue_target);
+                            let (_, _, index_slot) = async_for_of_slots
+                                .get(&AsyncForOfSlotKey::RecursiveControl(outer_index, depth))
+                                .copied()
+                                .ok_or_else(|| {
+                                    "internal: recursive async for...of frame slots are missing"
+                                        .to_string()
+                                })?;
+                            let index = self
+                                .builder
+                                .build_load(
+                                    self.context.i64_type(),
+                                    index_slot,
+                                    "async.recursive.for_of.update.index",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            let next = self
+                                .builder
+                                .build_int_add(
+                                    index,
+                                    self.context.i64_type().const_int(1, false),
+                                    "async.recursive.for_of.next.index",
+                                )
+                                .unwrap();
+                            self.builder.build_store(index_slot, next).unwrap();
+                            self.builder.build_unconditional_branch(condition).unwrap();
+                        }
+                        AsyncControlContext::Block { .. } | AsyncControlContext::If { .. } => {
+                            unreachable!()
+                        }
+                    }
+                    self.builder.position_at_end(loop_after);
+                    self.bind_async_frame_locals();
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn emit_async_segment_body(
         &mut self,
@@ -8051,6 +8918,34 @@ impl<'ctx> Codegen<'ctx> {
             poll,
             async_for_of_slots,
         )?;
+        if let AsyncAwaitKind::ControlFlow {
+            contexts,
+            before,
+            enter_depth,
+            ..
+        } = &await_site.kind
+        {
+            if *enter_depth < contexts.len() {
+                self.begin_recursive_control_path_from(
+                    await_site.outer_index,
+                    contexts,
+                    *enter_depth,
+                    blocks,
+                    poll,
+                    async_for_of_slots,
+                )?;
+            }
+            self.emit_recursive_control_statements(
+                before,
+                await_site.outer_index,
+                contexts,
+                blocks,
+                poll,
+            )?;
+            if self.current_block_terminated() {
+                return Ok(());
+            }
+        }
         if let AsyncAwaitKind::SwitchCaseExpression {
             expr,
             cases,
@@ -8643,6 +9538,11 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder.build_store(binding_slot, element).unwrap();
                             self.store_var(name, binding_slot, element_type.clone());
                         }
+                        AsyncControlContext::Block { .. } | AsyncControlContext::If { .. } => {
+                            unreachable!(
+                                "legacy async control context cannot contain blocks or ifs"
+                            )
+                        }
                     }
                     self.builder.position_at_end(loop_body);
                     self.push_loop_control(loop_continue, loop_after);
@@ -8651,6 +9551,11 @@ impl<'ctx> Codegen<'ctx> {
                         | AsyncControlContext::DoWhile { before, .. }
                         | AsyncControlContext::For { before, .. }
                         | AsyncControlContext::ForOf { before, .. } => before,
+                        AsyncControlContext::Block { .. } | AsyncControlContext::If { .. } => {
+                            unreachable!(
+                                "legacy async control context cannot contain blocks or ifs"
+                            )
+                        }
                     };
                     for statement in outer_before {
                         if self.current_block_terminated() {
@@ -8741,6 +9646,8 @@ impl<'ctx> Codegen<'ctx> {
                 return Ok(());
             }
         } else if let AsyncAwaitKind::IfBothBranches {
+            contexts,
+            enter_depth,
             cond,
             then_before,
             then_dependency,
@@ -8751,6 +9658,16 @@ impl<'ctx> Codegen<'ctx> {
             ..
         } = &await_site.kind
         {
+            if *enter_depth < contexts.len() {
+                self.begin_recursive_control_path_from(
+                    await_site.outer_index,
+                    contexts,
+                    *enter_depth,
+                    blocks,
+                    poll,
+                    async_for_of_slots,
+                )?;
+            }
             let then_entry = self.context.append_basic_block(poll, "async.if.selected");
             let else_entry = self
                 .context
@@ -9712,17 +10629,11 @@ impl<'ctx> Codegen<'ctx> {
                         })
                     {
                         AsyncLocalStorage::None
-                    } else if *mutable
-                        && matches!(
+                    } else if (!*mutable
+                        || matches!(
                             transparent_codegen_type(&resolved),
                             Type::Named(_) | Type::Object(_)
-                        )
-                        && value.as_ref().is_some_and(|value| {
-                            self.async_owned_local_expression(&resolved, value)
-                        })
-                    {
-                        AsyncLocalStorage::OwnedValue
-                    } else if !*mutable
+                        ))
                         && value.as_ref().is_some_and(|value| {
                             self.async_owned_local_expression(&resolved, value)
                         })
@@ -9921,6 +10832,21 @@ impl<'ctx> Codegen<'ctx> {
         }
         let mut for_of_awaits = Vec::new();
         for site in &await_sites {
+            if let AsyncAwaitKind::ControlFlow { contexts, .. }
+            | AsyncAwaitKind::IfBothBranches { contexts, .. } = &site.kind
+            {
+                for (depth, _) in contexts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, context)| matches!(context, AsyncControlContext::ForOf { .. }))
+                {
+                    let key = AsyncForOfSlotKey::RecursiveControl(site.outer_index, depth);
+                    if !for_of_awaits.contains(&key) {
+                        for_of_awaits.push(key);
+                    }
+                }
+                continue;
+            }
             let key = match &site.kind {
                 AsyncAwaitKind::ForOfBody { .. } => {
                     Some(AsyncForOfSlotKey::Statement(site.outer_index))
@@ -13379,6 +14305,7 @@ struct AsyncSwitchClauseForOf {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum AsyncForOfSlotKey {
     Statement(usize),
+    RecursiveControl(usize, usize),
     SwitchContext(usize),
     SwitchClause(usize, usize),
 }
@@ -13797,6 +14724,7 @@ fn async_await_kind_name(kind: &AsyncAwaitKind) -> &'static str {
         AsyncAwaitKind::ForCondition { .. } => "for condition",
         AsyncAwaitKind::ForBody { .. } => "for body",
         AsyncAwaitKind::ForOfBody { .. } => "for-of body",
+        AsyncAwaitKind::ControlFlow { .. } => "nested control flow",
         AsyncAwaitKind::IfBranch { .. } => "if branch",
         AsyncAwaitKind::IfBothBranches { .. } => "if branches",
         AsyncAwaitKind::SwitchSubject { .. } => "switch subject",
@@ -13950,6 +14878,14 @@ enum AsyncAwaitKind {
         first_in_body: bool,
         final_in_body: bool,
     },
+    ControlFlow {
+        contexts: Vec<AsyncControlContext>,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+        action: AsyncNestedAwaitAction,
+        enter_depth: usize,
+        exit_depth: usize,
+    },
     IfBranch {
         cond: Expr,
         before: Vec<Stmt>,
@@ -13970,6 +14906,9 @@ enum AsyncAwaitKind {
     /// into the same state; a frame discriminator restores the selected branch's
     /// binding and statements before the shared join.
     IfBothBranches {
+        contexts: Vec<AsyncControlContext>,
+        enter_depth: usize,
+        exit_depth: usize,
         cond: Expr,
         then_before: Vec<Stmt>,
         then_after: Vec<Stmt>,
@@ -14054,8 +14993,19 @@ struct AsyncTryContext {
     finally_body: Vec<Stmt>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum AsyncControlContext {
+    Block {
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+    },
+    If {
+        condition: Expr,
+        before: Vec<Stmt>,
+        after: Vec<Stmt>,
+        other: Vec<Stmt>,
+        selected_in_then: bool,
+    },
     While {
         condition: Expr,
         before: Vec<Stmt>,
@@ -14082,9 +15032,60 @@ enum AsyncControlContext {
     },
 }
 
+fn control_flow_contexts(site: &AsyncAwaitSite) -> Option<&[AsyncControlContext]> {
+    match &site.kind {
+        AsyncAwaitKind::ControlFlow { contexts, .. }
+        | AsyncAwaitKind::IfBothBranches { contexts, .. } => Some(contexts),
+        _ => None,
+    }
+}
+
+fn control_flow_contexts_mut(
+    site: &mut AsyncAwaitSite,
+) -> Option<(&[AsyncControlContext], &mut usize, &mut usize)> {
+    match &mut site.kind {
+        AsyncAwaitKind::ControlFlow {
+            contexts,
+            enter_depth,
+            exit_depth,
+            ..
+        }
+        | AsyncAwaitKind::IfBothBranches {
+            contexts,
+            enter_depth,
+            exit_depth,
+            ..
+        } => Some((contexts, enter_depth, exit_depth)),
+        _ => None,
+    }
+}
+
+fn common_control_context_prefix(
+    left: &[AsyncControlContext],
+    right: &[AsyncControlContext],
+) -> usize {
+    left.iter()
+        .zip(right)
+        .take_while(|(left, right)| left == right)
+        .count()
+}
+
 impl AsyncControlContext {
     fn with_surrounding(self, before: Vec<Stmt>, after: Vec<Stmt>) -> Self {
         match self {
+            Self::Block { .. } => Self::Block { before, after },
+            Self::If {
+                condition,
+                other,
+                selected_in_then,
+                ..
+            } => Self::If {
+                condition,
+                before,
+                after,
+                other,
+                selected_in_then,
+            },
             Self::While { condition, .. } => Self::While {
                 condition,
                 before,
@@ -14175,6 +15176,7 @@ struct AsyncBlockRegistry<'ctx> {
             BasicBlock<'ctx>,
         ),
     >,
+    recursive_control_blocks: HashMap<(usize, usize), AsyncRecursiveControlBlocks<'ctx>>,
     while_body_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     do_while_body_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     for_body_blocks: HashMap<
@@ -14192,6 +15194,20 @@ struct AsyncBlockRegistry<'ctx> {
     switch_blocks: HashMap<usize, AsyncSwitchBlocks<'ctx>>,
     switch_context_blocks: HashMap<usize, AsyncSwitchContextBlocks<'ctx>>,
     switch_clause_loop_blocks: HashMap<(usize, usize), (BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+}
+
+#[derive(Clone, Copy)]
+enum AsyncRecursiveControlBlocks<'ctx> {
+    Block,
+    If {
+        join: BasicBlock<'ctx>,
+    },
+    Loop {
+        body: BasicBlock<'ctx>,
+        continue_target: BasicBlock<'ctx>,
+        condition: BasicBlock<'ctx>,
+        after: BasicBlock<'ctx>,
+    },
 }
 
 #[derive(Clone)]

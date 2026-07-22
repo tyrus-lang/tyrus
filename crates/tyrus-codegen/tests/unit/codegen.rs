@@ -6896,6 +6896,50 @@ fn lowers_a_suspending_if_nested_in_a_while_with_loop_transfers() {
 }
 
 #[test]
+fn lowers_await_through_recursively_nested_control_flow() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function main(): Promise<void> {
+            let outer: i32 = 0;
+            while (outer < 2) {
+                outer += 1;
+                let inner: i32 = 0;
+                while (inner < 2) {
+                    inner += 1;
+                    if (outer + inner > 0) {
+                        await pause();
+                    }
+                }
+            }
+            console.log(outer);
+        }
+        async function both(flag: boolean): Promise<void> {
+            while (flag) {
+                if (flag) { await pause(); break; } else { await pause(); break; }
+            }
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-recursive-control-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_recursive_control",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.recursive.while.condition"));
+    assert!(ir.contains("async.recursive.if.selected"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_the_promise_when_an_async_function_throws() {
     // A `throw` is lowered as a jump to a catch context kept in thread-local storage.
     // A poll function has none installed, so a throw that no `catch` of the async

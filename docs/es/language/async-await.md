@@ -39,6 +39,12 @@ Los objetos mutables con campos heap-owned compatibles también se pueden reempl
 
 <!-- @include: ../../.fragments/language/async-await/mutable-owned-object.md -->
 
+## Flujo de control anidado
+
+Las suspensiones pueden aparecer a través de bloques, ramas condicionales y bucles anidados arbitrariamente. La máquina de estados asíncrona conserva las instancias de bucle activas y los ámbitos léxicos entre rutas hermanas con suspensión, por lo que `break`, `continue`, los bindings locales de rama y las instrucciones anteriores o posteriores a cada suspensión mantienen su comportamiento normal. Ambas ramas de un `if` anidado pueden suspender.
+
+<!-- @include: ../../.fragments/language/async-await/nested-control-flow.md -->
+
 ## Manejo de errores
 
 Usa `try`/`catch`/`finally` para manejar rechazos async.

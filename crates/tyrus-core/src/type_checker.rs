@@ -10256,6 +10256,9 @@ fn async_string_array(ty: &Type) -> bool {
 }
 
 fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
+    if async_recursive_control_statement_is_lowerable(statement) {
+        return true;
+    }
     match statement.kind() {
         StmtKind::While { cond, body } => {
             matches!(cond.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
@@ -10358,6 +10361,72 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
                 || first_await_in_statement(statement).is_none()
         }
         _ => first_await_in_statement(statement).is_none(),
+    }
+}
+
+fn async_recursive_control_block_is_lowerable(body: &[Stmt]) -> bool {
+    if async_direct_void_await_block_is_lowerable(body) {
+        return true;
+    }
+    let nested = body
+        .iter()
+        .filter(|statement| first_await_in_statement(statement).is_some())
+        .collect::<Vec<_>>();
+    !nested.is_empty()
+        && nested
+            .iter()
+            .all(|statement| async_recursive_control_statement_is_lowerable(statement))
+}
+
+fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
+    match statement.kind() {
+        StmtKind::Expr(expression) => {
+            let ExprKind::If {
+                cond,
+                then_block,
+                else_block,
+            } = expression.kind()
+            else {
+                return false;
+            };
+            if first_await_in_expr(cond).is_some() {
+                return false;
+            }
+            let else_body = else_block.as_deref().unwrap_or_default();
+            let then_suspends = first_await_in_block(then_block).is_some();
+            let else_suspends = first_await_in_block(else_body).is_some();
+            if then_suspends && else_suspends {
+                return async_direct_void_await_block_is_lowerable(then_block)
+                    && async_direct_void_await_block_is_lowerable(else_body);
+            }
+            if !then_suspends && !else_suspends {
+                return false;
+            }
+            async_recursive_control_block_is_lowerable(if then_suspends {
+                then_block
+            } else {
+                else_body
+            })
+        }
+        StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
+            first_await_in_expr(cond).is_none() && async_recursive_control_block_is_lowerable(body)
+        }
+        StmtKind::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            first_await_in_statement(init).is_none()
+                && first_await_in_expr(cond).is_none()
+                && first_await_in_statement(update).is_none()
+                && async_recursive_control_block_is_lowerable(body)
+        }
+        StmtKind::ForOf { iterable, body, .. } => {
+            first_await_in_expr(iterable).is_none()
+                && async_recursive_control_block_is_lowerable(body)
+        }
+        _ => false,
     }
 }
 

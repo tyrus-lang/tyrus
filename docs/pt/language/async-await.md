@@ -39,6 +39,12 @@ Objetos mutáveis com campos heap-owned suportados também podem ser substituíd
 
 <!-- @include: ../../.fragments/language/async-await/mutable-owned-object.md -->
 
+## Fluxo de controle aninhado
+
+Suspensões podem aparecer através de blocos, ramos condicionais e laços arbitrariamente aninhados. A máquina de estados assíncrona preserva as instâncias de laço ativas e os escopos léxicos entre caminhos irmãos com suspensão, portanto `break`, `continue`, bindings locais de ramo e instruções antes ou depois de cada suspensão mantêm seu comportamento normal. Ambos os ramos de um `if` aninhado podem suspender.
+
+<!-- @include: ../../.fragments/language/async-await/nested-control-flow.md -->
+
 ## Tratamento de Erros
 
 Use `try`/`catch`/`finally` para tratar rejeições async.

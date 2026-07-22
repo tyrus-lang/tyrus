@@ -1519,6 +1519,24 @@ fn accepts_suspending_if_branches_in_every_supported_loop() {
 }
 
 #[test]
+fn accepts_recursively_nested_async_control_flow() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function nestedIf(flag: boolean): Promise<void> {
+            if (flag) { if (flag) { await pause(); } }
+        }
+        async function nestedLoops(): Promise<void> {
+            let outer: i32 = 0;
+            while (outer < 1) { let inner: i32 = 0; while (inner < 1) { await pause(); inner += 1; } outer += 1; }
+        }
+        async function bothBranchesInLoop(flag: boolean): Promise<void> {
+            while (flag) { if (flag) { await pause(); break; } else { await pause(); break; } }
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_a_direct_await_inside_an_if_branch() {
     let source = r#"
         async function pause(): Promise<void> {}

@@ -39,6 +39,12 @@ Mutable objects with supported heap-owned fields may also be replaced as a whole
 
 <!-- @include: ../.fragments/language/async-await/mutable-owned-object.md -->
 
+## Nested Control Flow
+
+Suspensions may appear through arbitrarily nested blocks, conditional branches, and loops. The async state machine preserves the active loop instances and lexical scopes between sibling suspension paths, so `break`, `continue`, branch-local bindings, and statements before or after each suspension retain their normal behavior. Both branches of a nested `if` may suspend.
+
+<!-- @include: ../.fragments/language/async-await/nested-control-flow.md -->
+
 ## Error Handling
 
 Use `try`/`catch`/`finally` to handle async rejections.

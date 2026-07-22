@@ -1826,3 +1826,64 @@ async function main(): Promise<void> {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn recursively_nested_control_flow_preserves_branches_loops_and_transfers() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    let outer: i32 = 0;
+    while (outer < 3) {
+        outer += 1;
+        let inner: i32 = 0;
+        while (inner < 4) {
+            inner += 1;
+            if (inner === 2) {
+                await pause();
+                continue;
+            }
+            if (outer === 3 && inner === 3) {
+                await pause();
+                break;
+            }
+            total += outer * 10 + inner;
+        }
+    }
+    let selected: i32 = 0;
+    while (selected < 1) {
+        if (total > 0) {
+            const left: i32 = await Promise.resolve<i32>(7);
+            selected += left;
+            break;
+        } else {
+            const right: i32 = await Promise.resolve<i32>(9);
+            selected += right;
+            break;
+        }
+    }
+    console.log(total);
+    console.log(selected);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "137\n7\n");
+    assert!(output.stderr.is_empty());
+}
