@@ -293,25 +293,31 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   max-width: min(1120px, calc(100% - 48px)) !important;
   padding-left: 0 !important;
   padding-right: 0 !important;
+  margin-bottom: 32px !important;
 }
 
 /* ── Home sections — base ─────────────────────────────────────────────────── */
 
 @keyframes tyrus-fade-up {
-  from { opacity: 0; transform: translateY(16px); }
+  from { opacity: 0; transform: translateY(32px); }
   to   { opacity: 1; transform: translateY(0); }
 }
 
 .tyrus-home-section {
   width: min(1120px, calc(100% - 48px));
-  margin: 0 auto 64px;
-  animation: tyrus-fade-up 0.6s ease both;
+  margin: 0 auto 32px;
+  opacity: 0;
+  transform: translateY(32px);
 }
 
-.tyrus-home-section:nth-child(2) { animation-delay: 0.08s; }
-.tyrus-home-section:nth-child(3) { animation-delay: 0.14s; }
-.tyrus-home-section:nth-child(4) { animation-delay: 0.20s; }
-.tyrus-home-section:nth-child(5) { animation-delay: 0.26s; }
+.tyrus-home-section + .tyrus-home-section:not(.tyrus-home-split) {
+  margin-top: 32px;
+}
+
+.tyrus-home-section.tyrus-visible,
+.tyrus-home-section:first-child {
+  animation: tyrus-fade-up 1s ease both;
+}
 
 .tyrus-home-section h2 {
   margin: 0 0 14px;
