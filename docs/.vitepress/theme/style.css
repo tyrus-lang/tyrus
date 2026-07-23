@@ -12,8 +12,8 @@ body {
 /* ── Light mode: softer backgrounds ────────────────────────────────────────── */
 
 :root:not(.dark) {
-  --vp-c-bg: #dcdfe6;
-  --vp-c-bg-soft: #d0d4dc;
+  --vp-c-bg: #f6fafc;
+  --vp-c-bg-soft: #E2EDF7;
   --vp-c-bg-elv: #e8eaef;
 }
 
@@ -167,6 +167,7 @@ body {
 
 /* ── Locale flag switcher ─────────────────────────────────────────────────── */
 
+/* Trigger button: show only flag icon, no text */
 .VPNavBarTranslations .vpi-languages,
 .VPNavScreenTranslations .icon.lang {
   position: relative;
@@ -206,42 +207,83 @@ html[lang="es"] .VPNavScreenTranslations .icon.lang::after {
   background-image: url('/es.svg');
 }
 
-.VPNavBarTranslations .items .title,
-.VPNavBarTranslations .items .VPMenuLink .link,
-.VPNavScreenTranslations > .title,
-.VPNavScreenTranslations .list .link {
-  color: transparent;
-  font-size: 0;
+/* Shrink the trigger button to flag-only width */
+.VPNavBarTranslations .button {
+  padding: 0 8px !important;
 }
 
-.VPNavBarTranslations .items .title::before,
-.VPNavBarTranslations .items .VPMenuLink .link::before,
-.VPNavScreenTranslations .list .link::before {
-  display: inline-block;
+/* Make translations container fit tightly around the button */
+.VPNavBarTranslations {
+  width: fit-content !important;
+  min-width: 0 !important;
+}
+
+/* Dropdown menu: compact, flag-only sizing */
+.VPNavBarTranslations .VPMenu {
+  min-width: 0 !important;
+  padding: 4px !important;
+}
+
+/* Title (current locale) in dropdown */
+.VPNavBarTranslations .title {
+  padding: 4px 8px !important;
+  line-height: 24px !important;
+  font-size: 0 !important;
+  color: transparent !important;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.VPNavBarTranslations .title::before {
+  display: inline-block !important;
   width: 24px;
   height: 24px;
-  vertical-align: middle;
+  content: "";
   background-position: center;
   background-repeat: no-repeat;
   background-size: contain;
-  content: "";
-}
-
-html[lang="en-US"] .VPNavBarTranslations .items .title::before,
-.VPNavBarTranslations .items .VPMenuLink .link[lang="en-US"]::before,
-.VPNavScreenTranslations .list .link[lang="en-US"]::before {
   background-image: url('/us.svg');
 }
 
-html[lang="pt-BR"] .VPNavBarTranslations .items .title::before,
-.VPNavBarTranslations .items .VPMenuLink .link[lang="pt-BR"]::before,
-.VPNavScreenTranslations .list .link[lang="pt-BR"]::before {
+html[lang="pt-BR"] .VPNavBarTranslations .title::before {
   background-image: url('/br.svg');
 }
 
-html[lang="es"] .VPNavBarTranslations .items .title::before,
-.VPNavBarTranslations .items .VPMenuLink .link[lang="es"]::before,
-.VPNavScreenTranslations .list .link[lang="es"]::before {
+html[lang="es"] .VPNavBarTranslations .title::before {
+  background-image: url('/es.svg');
+}
+
+/* Language links in dropdown */
+.VPNavBarTranslations .VPMenuLink .link {
+  padding: 4px 8px !important;
+  line-height: 24px !important;
+  font-size: 0 !important;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.VPNavBarTranslations .VPMenuLink .link::before {
+  display: inline-block !important;
+  width: 24px;
+  height: 24px;
+  content: "";
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+  flex-shrink: 0;
+}
+
+.VPNavBarTranslations .VPMenuLink .link[lang="en-US"]::before {
+  background-image: url('/us.svg');
+}
+
+.VPNavBarTranslations .VPMenuLink .link[lang="pt-BR"]::before {
+  background-image: url('/br.svg');
+}
+
+.VPNavBarTranslations .VPMenuLink .link[lang="es"]::before {
   background-image: url('/es.svg');
 }
 
