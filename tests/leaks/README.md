@@ -58,7 +58,7 @@ harmless; the operating system reclaims it.
 | Case | B/iter | What is missing |
 |---|---|---|
 | `array-of-static-strings` | 16 | The buffer of `["a", "b"]` is an allocation and its elements are not. `ReleasePlan::Buffer` expresses the release exactly, and claiming it *still* aborted every example in `../hello-tyrus` with a double free — the buffer escapes into a callee that frees it. Blocked on escape analysis. **Phase 4.** |
-| `optional-chain` | 4 (was 8) | Half closed. A `?.` call allocates the value and the box holding the optional; the box is now claimed on the *merged* value, which is what makes the release dominate it. The value inside escapes through `??`, so releasing it needs escape analysis. **Phase 4.** |
+| `optional-chain` | 12/iter (2,408 → 1,208 bytes total in the corpus case, 100 iterations) | Further narrowed. The box is claimed on the merged `??` value, and the payload inside it is now released too for the one provable shape — `left?.method() ?? fallback`, directly — closed by discarding the box's original payload after cloning it, plus teaching `emit_async_cleanup_source_expression` to recognize a coalesce as an owned expression at all (it silently never freed one before, for any type). Left open: a `?.` result bound to a name without ever going through `??` leaks its payload regardless — a different root cause (the binding's own release plan doesn't recurse into an `Optional`), found while closing the above but not fixed here. |
 | `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
 
 ### Not yet represented

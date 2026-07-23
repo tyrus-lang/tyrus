@@ -1,19 +1,44 @@
 // A `?.` call allocates twice in its present branch: the value, and the box
 // holding the optional. Both used to leak — 8 bytes per iteration.
 //
-// The box is now claimed on the *merged* value rather than where it is
-// malloc'd. Recording it inside the branch was the original blocker: the
-// scope's release runs after the branches rejoin, so a release recorded in the
-// branch does not dominate it, and the emitted IR was invalid. The plan is
-// `Value`, which needs no null guard because freeing a null pointer is a no-op.
+// The box is claimed on the *merged* value rather than where it is malloc'd.
+// Recording it inside the branch was the original blocker: the scope's release
+// runs after the branches rejoin, so a release recorded in the branch does not
+// dominate it, and the emitted IR was invalid. The plan is `Value`, which needs
+// no null guard because freeing a null pointer is a no-op.
 //
-// Still open: the value *inside* the box, around 4 bytes per iteration. It
-// escapes through `??`, which hands back the pointee — releasing it here would
-// leave a binding holding freed memory. Same blocker as the other open cases,
-// escape analysis, so it waits for Phase 4.
+// The value *inside* the box is now released too, for the one shape it is
+// provable: `left?.method() ?? fallback`, directly. The present branch clones
+// the box's payload so both branches of `??` merge into one independently-owned
+// result, and the clone left the *original* unclaimed — nothing else reads it
+// again, and nothing freed it. Only safe when `left` is exactly an
+// `OptionalMethodCall`: every string-returning method reachable through `?.`
+// genuinely allocates. `OptionalFieldAccess` does not get this — a struct field
+// can hold a static string a literal was built with, and freeing that
+// unconditionally segfaulted before this was narrowed to method calls only.
 //
-// The shapes below exist because the box claim is only safe if it holds for
-// every one of them: a temporary, a bound result, a bound optional, and an
+// A second, separate bug surfaced alongside: releasing the coalesce's own
+// result relies on `emit_async_cleanup_source_expression`, which only frees a
+// value when it recognizes the *shape* of the expression that produced it.
+// `BinOp::NullCoalesce` was not a shape it recognized, so the clone above was
+// silently never freed — forgetting a pending registration only stops it being
+// tracked, it does not itself call `free`. Now recognized, mirroring the exact
+// condition the coalesce itself uses to decide whether its result is owned.
+//
+// Both together close the `left?.method() ?? fallback` shape whether the result
+// is used as a temporary or bound to a name.
+//
+// Still open, and no longer this file's main subject: a `?.` result bound
+// directly to an optional-typed local *without* going through `??` at all
+// (`const optional: string? = label?.toUpperCase();`, used nowhere after) leaks
+// the string inside it regardless — its own release only knows `ReleasePlan::
+// Value`, which frees the box and does not recurse into what it held. This was
+// found, not fixed, while closing the shapes above: it is a different root
+// cause (a binding's own release plan, not `??`'s), left for its own pass
+// rather than folded in here under time pressure.
+//
+// The shapes below exist because the fix is only safe if it holds for all of
+// them: a temporary, a bound result, a bound-but-unconsumed optional, and an
 // absent receiver taking the other branch. Expected output is 1100.
 const absentLabel = (): string? => {
     return;

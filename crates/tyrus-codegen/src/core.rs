@@ -1267,6 +1267,30 @@ impl<'ctx> Codegen<'ctx> {
         {
             return true;
         }
+        // `??` on an optional whose payload is owned-supported always returns a
+        // value `emit_null_coalesce` itself claims (`record_owned_native_result`,
+        // unconditionally whenever this same check is true there) — mirrored
+        // here rather than shared, since that one runs mid-codegen and this one
+        // is a read-only predicate over the expression alone.
+        //
+        // Missing this left the claimed value with nobody to actually free it:
+        // the caller above only *forgets* the pending registration by SSA
+        // identity, which stops it from being double-counted but does not free
+        // anything — the actual `free()` call in `emit_async_cleanup_source_
+        // expression` is gated on this predicate recognizing the expression
+        // shape, and `BinOp::NullCoalesce` was not one it recognized.
+        if let ExprKind::BinOp {
+            op: BinOp::NullCoalesce,
+            left,
+            ..
+        } = expression.kind()
+        {
+            if let Some(Type::Optional(inner)) =
+                self.expr_type_hint(left).map(|ty| self.resolve_type(&ty))
+            {
+                return !inner.is_copy() && self.async_owned_value_supported(&inner);
+            }
+        }
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
         };

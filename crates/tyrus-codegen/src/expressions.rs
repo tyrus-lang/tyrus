@@ -5425,6 +5425,19 @@ impl<'ctx> Codegen<'ctx> {
         };
         let inner = self.resolve_type(&inner);
         let owned_result = !inner.is_copy() && self.async_owned_value_supported(&inner);
+        // Whether the box's payload is *provably* an allocation, as opposed to
+        // merely being a non-`Copy` type. `owned_result` alone is not enough: an
+        // `OptionalFieldAccess` box holds whatever the field currently has,
+        // which can be a static string a struct literal was built with, and
+        // freeing that is corruption, not a leak — confirmed with a segfault
+        // before this was narrowed. An `OptionalMethodCall` is different: every
+        // string-returning method reachable through `?.` genuinely allocates,
+        // matching the same reasoning `async_owned_string_expression` already
+        // relies on elsewhere. A `left` that is neither — an `Ident` referring
+        // to an optional bound earlier, say — is conservatively left alone too:
+        // its provenance is not visible here.
+        let present_payload_is_provably_owned =
+            owned_result && matches!(left.kind(), ExprKind::OptionalMethodCall { .. });
         let left_pointer = self.emit_expr(left)?.into_pointer_value();
         let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
         let function = self
@@ -5472,6 +5485,23 @@ impl<'ctx> Codegen<'ctx> {
                 .build_alloca(self.llvm_type(&inner), "coalesce.present.owned")
                 .unwrap();
             self.emit_async_clone_value_into(slot, present_source, &inner)?;
+            if present_payload_is_provably_owned {
+                // The clone gives the merged result its own copy, so the box's
+                // original payload is now unclaimed: nothing else will ever
+                // read it, and the box's own release only frees its header,
+                // never recursing into what it held (`ReleasePlan::Value`).
+                // Discarding it here — matching the fallback branch below,
+                // which already releases its own source after cloning —
+                // closes exactly that gap, for the one shape it is provable.
+                let discard_slot = self
+                    .builder
+                    .build_alloca(self.llvm_type(&inner), "coalesce.present.discard")
+                    .unwrap();
+                self.builder
+                    .build_store(discard_slot, present_source)
+                    .unwrap();
+                self.emit_async_drop_value_in_place(function, discard_slot, &inner)?;
+            }
             self.builder
                 .build_load(self.llvm_type(&inner), slot, "coalesce.present.value")
                 .unwrap()
