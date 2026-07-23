@@ -11,34 +11,34 @@ interface NumericFilters {
     @range(1, 50)
     offset: i32;
 
-    @positive
+    @positive()
     amount: f64;
 
-    @negative
+    @negative()
     debt: f64;
 
-    @nonNegative
+    @nonNegative()
     balance: f64;
 
-    @nonPositive
+    @nonPositive()
     withdrawal: f64;
 
     @multipleOf(5)
     quantity: i32;
 
-    @powerOfTwo
+    @powerOfTwo()
     bufferSize: i32;
 
-    @integer
+    @integer()
     count: f64;
 
-    @safeInteger
+    @safeInteger()
     largeId: f64;
 
-    @port
+    @port()
     serverPort: i32;
 
-    @statusCode
+    @statusCode()
     responseCode: i32;
 }
 
@@ -88,7 +88,7 @@ error: value must be positive
   --> src/main.tyr:33:5
    |
 33 |     amount: -5.0,
-   |     ^^^^^^ @positive
+   |     ^^^^^^ @positive()
    |
    = note: validator-decorations-violation
 
@@ -96,7 +96,7 @@ error: value must be negative
   --> src/main.tyr:34:5
    |
 34 |     debt: 10.0,
-   |     ^^^^ @negative
+   |     ^^^^ @negative()
    |
    = note: validator-decorations-violation
 
@@ -104,7 +104,7 @@ error: value must be non-negative
   --> src/main.tyr:35:5
    |
 35 |     balance: -1.0,
-   |     ^^^^^^^ @nonNegative
+   |     ^^^^^^^ @nonNegative()
    |
    = note: validator-decorations-violation
 
@@ -112,7 +112,7 @@ error: value must be non-positive
   --> src/main.tyr:36:5
    |
 36 |     withdrawal: 5.0,
-   |     ^^^^^^^^^^ @nonPositive
+   |     ^^^^^^^^^^ @nonPositive()
    |
    = note: validator-decorations-violation
 
@@ -128,7 +128,7 @@ error: value must be a power of two
   --> src/main.tyr:38:5
    |
 38 |     bufferSize: 3,
-   |     ^^^^^^^^^^ @powerOfTwo
+   |     ^^^^^^^^^^ @powerOfTwo()
    |
    = note: validator-decorations-violation
 
@@ -136,7 +136,7 @@ error: value must be an integer
   --> src/main.tyr:39:5
    |
 39 |     count: 3.14,
-   |     ^^^^^ @integer
+   |     ^^^^^ @integer()
    |
    = note: validator-decorations-violation
 
@@ -144,7 +144,7 @@ error: value must be a safe integer
   --> src/main.tyr:40:5
    |
 40 |     largeId: 9007199254740993,
-   |     ^^^^^^^ @safeInteger
+   |     ^^^^^^^ @safeInteger()
    |
    = note: validator-decorations-violation
 
@@ -152,7 +152,7 @@ error: value must be a registered port between 1024 and 49151
   --> src/main.tyr:41:5
    |
 41 |     serverPort: 80,
-   |     ^^^^^^^^^^ @port
+   |     ^^^^^^^^^^ @port()
    |
    = note: validator-decorations-violation
 
@@ -160,7 +160,7 @@ error: value must be a valid HTTP status code between 100 and 599
   --> src/main.tyr:42:5
    |
 42 |     responseCode: 99,
-   |     ^^^^^^^^^^^^ @statusCode
+   |     ^^^^^^^^^^^^ @statusCode()
    |
    = note: validator-decorations-violation
 ```
@@ -178,19 +178,19 @@ interface StringFilters {
     @length(8)
     code: string;
 
-    @notEmpty
+    @notEmpty()
     firstName: string;
 
-    @notBlank
+    @notBlank()
     bio: string;
 
-    @isTrimmed
+    @isTrimmed()
     title: string;
 
-    @isLowercase
+    @isLowercase()
     slug: string;
 
-    @isUppercase
+    @isUppercase()
     countryCode: string;
 
     @startsWith("user_")
@@ -251,7 +251,7 @@ error: value must not be empty
   --> src/main.tyr:51:5
    |
 51 |     firstName: "",
-   |     ^^^^^^^^^ @notEmpty
+   |     ^^^^^^^^^ @notEmpty()
    |
    = note: validator-decorations-violation
 
@@ -259,7 +259,7 @@ error: value must not be blank
   --> src/main.tyr:52:5
    |
 52 |     bio: "   ",
-   |     ^^^ @notBlank
+   |     ^^^ @notBlank()
    |
    = note: validator-decorations-violation
 
@@ -267,7 +267,7 @@ error: value must already be trimmed
   --> src/main.tyr:53:5
    |
 53 |     title: " spaces ",
-   |     ^^^^^ @isTrimmed
+   |     ^^^^^ @isTrimmed()
    |
    = note: validator-decorations-violation
 
@@ -275,7 +275,7 @@ error: value must already be lowercase
   --> src/main.tyr:54:5
    |
 54 |     slug: "Invalid-Slug",
-   |     ^^^^ @isLowercase
+   |     ^^^^ @isLowercase()
    |
    = note: validator-decorations-violation
 
@@ -283,7 +283,7 @@ error: value must already be uppercase
   --> src/main.tyr:55:5
    |
 55 |     countryCode: "br",
-   |     ^^^^^^^^^^^ @isUppercase
+   |     ^^^^^^^^^^^ @isUppercase()
    |
    = note: validator-decorations-violation
 
@@ -324,34 +324,34 @@ error: value must match /^[a-z]+$/
 
 ```tyrus
 interface FormatValidation {
-    @email
+    @email()
     contactEmail: string;
 
-    @url
+    @url()
     website: string;
 
-    @uuid
+    @uuid()
     sessionId: string;
 
-    @ip
+    @ip()
     clientIp: string;
 
-    @ipv4
+    @ipv4()
     localhost: string;
 
-    @ipv6
+    @ipv6()
     ipv6Host: string;
 
-    @e164
+    @e164()
     phoneNumber: string;
 
-    @cep
+    @cep()
     postalCode: string;
 
-    @cpf
+    @cpf()
     taxId: string;
 
-    @cnpj
+    @cnpj()
     companyTaxId: string;
 }
 
@@ -374,7 +374,7 @@ error: value must be a valid e-mail address
   --> src/main.tyr:42:5
    |
 42 |     contactEmail: "not-an-email",
-   |     ^^^^^^^^^^^^ @email
+   |     ^^^^^^^^^^^^ @email()
    |
    = note: validator-decorations-violation
 
@@ -382,7 +382,7 @@ error: value must be a valid URL
   --> src/main.tyr:43:5
    |
 43 |     website: "not-a-url",
-   |     ^^^^^^^ @url
+   |     ^^^^^^^ @url()
    |
    = note: validator-decorations-violation
 
@@ -390,7 +390,7 @@ error: value must be a valid UUID
   --> src/main.tyr:44:5
    |
 44 |     sessionId: "not-a-uuid",
-   |     ^^^^^^^^^ @uuid
+   |     ^^^^^^^^^ @uuid()
    |
    = note: validator-decorations-violation
 
@@ -398,7 +398,7 @@ error: value must be a valid IP address
   --> src/main.tyr:45:5
    |
 45 |     clientIp: "999.999.999.999",
-   |     ^^^^^^^^ @ip
+   |     ^^^^^^^^ @ip()
    |
    = note: validator-decorations-violation
 
@@ -406,7 +406,7 @@ error: value must be a valid IPv4 address
   --> src/main.tyr:46:5
    |
 46 |     localhost: "999.999.999.999",
-   |     ^^^^^^^^^ @ipv4
+   |     ^^^^^^^^^ @ipv4()
    |
    = note: validator-decorations-violation
 
@@ -414,7 +414,7 @@ error: value must be a valid IPv6 address
   --> src/main.tyr:47:5
    |
 47 |     ipv6Host: "not-ipv6",
-   |     ^^^^^^^^^ @ipv6
+   |     ^^^^^^^^^ @ipv6()
    |
    = note: validator-decorations-violation
 
@@ -422,7 +422,7 @@ error: value must be a valid E.164 phone number
   --> src/main.tyr:48:5
    |
 48 |     phoneNumber: "1234567890",
-   |     ^^^^^^^^^^^ @e164
+   |     ^^^^^^^^^^^ @e164()
    |
    = note: validator-decorations-violation
 
@@ -430,7 +430,7 @@ error: value must be a valid Brazilian postal code
   --> src/main.tyr:49:5
    |
 49 |     postalCode: "12345",
-   |     ^^^^^^^^^^^ @cep
+   |     ^^^^^^^^^^^ @cep()
    |
    = note: validator-decorations-violation
 
@@ -438,7 +438,7 @@ error: value must be a valid Brazilian CPF
   --> src/main.tyr:50:5
    |
 50 |     taxId: "12345678901",
-   |     ^^^^^^ @cpf
+   |     ^^^^^^ @cpf()
    |
    = note: validator-decorations-violation
 
@@ -446,7 +446,7 @@ error: value must be a valid Brazilian CNPJ
   --> src/main.tyr:51:5
    |
 51 |     companyTaxId: "12345678901234",
-   |     ^^^^^^^^^^^^ @cnpj
+   |     ^^^^^^^^^^^^ @cnpj()
    |
    = note: validator-decorations-violation
 ```
@@ -464,10 +464,10 @@ interface ArrayValidation {
     @lengthItems(3)
     coordinates: f64[];
 
-    @notEmptyItems
+    @notEmptyItems()
     members: string[];
 
-    @unique
+    @unique()
     permissions: string[];
 }
 
@@ -509,7 +509,7 @@ error: array must not be empty
   --> src/main.tyr:37:5
    |
 37 |     members: [],
-   |     ^^^^^^^ @notEmptyItems
+   |     ^^^^^^^ @notEmptyItems()
    |
    = note: validator-decorations-violation
 
@@ -517,7 +517,7 @@ error: array items must be unique
   --> src/main.tyr:38:5
    |
 38 |     permissions: ["read", "write", "read"],
-   |     ^^^^^^^^^^^ @unique
+   |     ^^^^^^^^^^^ @unique()
    |
    = note: validator-decorations-violation
 ```
@@ -585,10 +585,10 @@ error: value must not be one of ["admin", "superadmin"]
 
 ```tyrus
 interface NullabilityValidation {
-    @notNull
+    @notNull()
     requiredField: string?;
 
-    @required
+    @required()
     mandatoryParam: string;
 }
 
@@ -602,7 +602,7 @@ error: value must not be null
   --> src/main.tyr:10:5
    |
 10 |     requiredField: null,
-   |     ^^^^^^^^^^^^ @notNull
+   |     ^^^^^^^^^^^^ @notNull()
    |
    = note: validator-decorations-violation
 
@@ -610,7 +610,7 @@ error: value is required
   --> src/main.tyr:10:5
    |
 10 |     mandatoryParam: null,
-   |     ^^^^^^^^^^^^^^ @required
+   |     ^^^^^^^^^^^^^^ @required()
    |
    = note: validator-decorations-violation
 ```
