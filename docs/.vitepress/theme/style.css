@@ -812,3 +812,70 @@ html[lang="es"] .VPNavBarTranslations .title::before {
     grid-template-columns: 1fr;
   }
 }
+
+/* ── Footer ──────────────────────────────────────────────────────────────── */
+
+.tyrus-footer {
+  position: relative;
+  z-index: var(--vp-z-index-footer);
+  border-top: 1px solid var(--vp-c-gutter);
+  padding: 28px 32px;
+  background-color: var(--vp-c-bg);
+}
+
+.tyrus-footer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(49, 120, 198, 0.25), transparent);
+}
+
+.tyrus-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  max-width: var(--vp-layout-max-width);
+  margin: 0 auto;
+}
+
+.tyrus-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.tyrus-footer-logo {
+  display: flex;
+  align-items: center;
+  opacity: 0.7;
+  transition: opacity 0.25s;
+}
+
+.tyrus-footer-logo:hover {
+  opacity: 1;
+}
+
+.tyrus-footer-logo img {
+  display: block;
+}
+
+.tyrus-footer-copy {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--vp-c-text-3);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .tyrus-footer-inner {
+    justify-content: center;
+  }
+
+  .tyrus-footer-left {
+    flex-direction: column;
+    gap: 8px;
+  }
+}

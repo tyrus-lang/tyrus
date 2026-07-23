@@ -76,6 +76,7 @@ onMounted(() => {
 
 <template>
   <DefaultTheme.Layout />
+  <TyrusFooter />
 </template>
 
 <style>

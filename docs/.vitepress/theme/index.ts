@@ -7,6 +7,7 @@ import ExampleLinkCard from './components/examples/ExampleLinkCard.vue'
 import GlowCard from './components/GlowCard.vue'
 import TerminalBlock from './components/TerminalBlock.vue'
 import StatCounter from './components/StatCounter.vue'
+import TyrusFooter from './components/TyrusFooter.vue'
 
 const theme: Theme = {
   extends: DefaultTheme,
@@ -17,6 +18,7 @@ const theme: Theme = {
     app.component('GlowCard', GlowCard)
     app.component('TerminalBlock', TerminalBlock)
     app.component('StatCounter', StatCounter)
+    app.component('TyrusFooter', TyrusFooter)
   }
 }
 
