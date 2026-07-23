@@ -38,7 +38,9 @@
         "id": "tyrus",
         "aliases": [
           "tyrus",
-          "TYRUS"
+          "TYRUS",
+          "tyr",
+          "TYR"
         ],
         "extensions": [
           ".tyr"
@@ -100,7 +102,7 @@
     },
     "configurationDefaults": {
       "[tyrus]": {
-        "editor.defaultFormatter": "tyrus.tyr-language-support",
+        "editor.defaultFormatter": "tyrus.tyrus-language-support",
         "editor.formatOnSave": true
       }
     },
