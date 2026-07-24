@@ -1,0 +1,33 @@
+// `Map.keys()` / `Map.values()` / `Set.values()` leak their array buffers.
+//
+// Found while fixing `map-get-optional-box`, in the same dispatch function:
+// `emit_map_method`/`emit_set_method` build the result array through
+// `emit_collection_array`, which allocates a fresh buffer the same way an
+// allocating array method (`.map()`, `.filter()`, ...) does — but those are
+// claimed at their own call site in `emit_method_call`, right after
+// `emit_array_method` returns, gated on `array_method_allocates(method)`.
+// Map and Set dispatch to `emit_map_method`/`emit_set_method` instead, and
+// return directly from there without ever passing through that check, so
+// `keys`, `values`, and `entries` (Map) and `values` (Set) allocate and
+// nothing claims it. Confirmed on its own: 12 bytes/iteration for one
+// `keys()` plus one `values()` call over a one-entry `Map<string, i32>`.
+//
+// Closing it needs the same registration `map-get-optional-box` added for
+// `get`, extended to these methods with `Type::Array` instead of
+// `Type::Optional`, mirroring the exact check `array_method_allocates`
+// already runs for the plain-array path — `entries`, which returns an array
+// of tuples, needs its own instantiation of `record_owned_native_result`
+// since a released tuple's own owned parts (a `string` key here) have to be
+// released too if `Deep` recurses into it, unverified before assuming it
+// mirrors the scalar case.
+const main = (): void => {
+    const shared = new Map<string, i32>();
+    shared.set("a", 1);
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        total += shared.keys().length;
+        total += shared.values().length;
+    }
+    console.log(total);
+    console.log("assert:", 400);
+};

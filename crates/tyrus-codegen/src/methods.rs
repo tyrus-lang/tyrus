@@ -598,7 +598,22 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         if let Some(Type::Map(key, value)) = self.expr_type_hint(object) {
-            return self.emit_map_method(object, &key, &value, method, args);
+            let result = self.emit_map_method(object, &key, &value, method, args)?;
+            // `get` hands back a freshly `malloc`ed `T?` box — `tyrus_map_get`
+            // always allocates one, hit or miss — that nothing else claims:
+            // the general owned-container check at a call site only reacts to
+            // a `FnCall`, not a `MethodCall`, and `get`'s own type hint is
+            // already `Optional`, which is exactly what excludes it from the
+            // bare-literal-box registration in `VarDecl`. Nothing in between
+            // ever records it, so every `get` leaked its box.
+            if method == "get" {
+                self.record_owned_native_result_with(
+                    result,
+                    Type::Optional(value),
+                    crate::ReleasePlan::Deep,
+                );
+            }
+            return Ok(result);
         }
 
         if let Some(Type::Set(element)) = self.expr_type_hint(object) {
