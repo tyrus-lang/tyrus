@@ -615,12 +615,12 @@ impl<'ctx> Codegen<'ctx> {
             // `entries` shared the same gap for three buffers, not one: its
             // own tuple array, plus the key and value arrays it builds and
             // frees internally now (`emit_map_entries`, buffer-only, since
-            // each tuple aliases rather than clones their elements). What
-            // remains open is the tuple *array's own* buffer, claimed here
-            // with `Buffer` rather than `Deep`: nothing walks a `Type::Tuple`
-            // to release an owned field inside one yet, so an entry whose
-            // key is itself an allocation (a `string` key) still leaks that
-            // one thing — see `map-entries-buffers` in `tests/leaks/known/`.
+            // each tuple aliases rather than clones their elements). The
+            // tuple array itself is registered with the default `Deep` plan,
+            // which now recurses into each tuple's own owned element (a
+            // `string` key, say) through the async drop-glue system's new
+            // `Type::Tuple` support, rather than only freeing the array's own
+            // buffer.
             match method {
                 "get" => {
                     self.record_owned_native_result_with(
@@ -636,10 +636,9 @@ impl<'ctx> Codegen<'ctx> {
                     self.record_owned_native_result(result, Type::Array(value));
                 }
                 "entries" => {
-                    self.record_owned_native_result_with(
+                    self.record_owned_native_result(
                         result,
                         Type::Array(Box::new(Type::Tuple(vec![*key.clone(), *value.clone()]))),
-                        crate::ReleasePlan::Buffer,
                     );
                 }
                 _ => {}

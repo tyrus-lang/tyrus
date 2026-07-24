@@ -12664,6 +12664,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Tuple(elements) => elements
+                .iter()
+                .all(|element| element.is_copy() || self.async_owned_value_supported(element)),
             Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
             _ => false,
         }
@@ -14192,6 +14195,30 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .map_err(|error| error.to_string())?;
                     self.emit_async_drop_value_in_place(function, field_slot, &field_type)?;
+                }
+            }
+            // Same shape as `Named`/`Object` just above, positional rather
+            // than named: a tuple built by `Map.entries()` (a `string` key
+            // paired with a `Copy` value, say) is the first caller of this —
+            // nothing walked a `Type::Tuple` to release an owned element
+            // before.
+            Type::Tuple(elements) => {
+                let tuple_type = self.llvm_type(&ty).into_struct_type();
+                for (index, element_type) in elements.iter().enumerate() {
+                    let element_type = self.resolve_type(element_type);
+                    if element_type.is_copy() {
+                        continue;
+                    }
+                    let element_slot = self
+                        .builder
+                        .build_struct_gep(
+                            tuple_type,
+                            slot,
+                            index as u32,
+                            &format!("async.payload.drop.tuple.{index}.slot"),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_drop_value_in_place(function, element_slot, &element_type)?;
                 }
             }
             _ => {}
