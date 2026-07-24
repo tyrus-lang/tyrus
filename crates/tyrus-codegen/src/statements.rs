@@ -106,6 +106,54 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
+                    // A `T?` coerced from a bare value — a literal, a numeric
+                    // cast, anything whose own type is not already `Optional`
+                    // — passed through `emit_optional_box`, which never
+                    // registers its own release: some of its callers use the
+                    // box *inside* a branch a caller later merges into a phi,
+                    // and registering there could reach past that merge and
+                    // read a value that does not dominate the reference — two
+                    // attempts each broke a different IR snapshot test with
+                    // "does not dominate all uses". Registering here instead is
+                    // sound regardless of what branching happened *inside*
+                    // `emit_expr_as`: `val` is what it returned, and a callee's
+                    // return value always dominates its own call site.
+                    //
+                    // Gated to values whose own type is not already `Optional`
+                    // — an `OptionalMethodCall` or `OptionalFieldAccess` result
+                    // registers its own release already, and a plain `Ident`
+                    // read of an existing optional binding is a borrow this
+                    // scope must not also claim.
+                    //
+                    // Also gated to nothing *else* pending: boxing an
+                    // expression that itself allocates and separately
+                    // registers — `"a".toUpperCase()` coerced into `string?`
+                    // registers the *string*, distinct from the box wrapping
+                    // it — left both entries live, and the existing
+                    // nested-owned handling below (built for a different
+                    // shape, an aggregate holding an already-owned part) does
+                    // not know how to reconcile a `Value`-plan box with a
+                    // separately owned payload inside it: it double freed.
+                    // Declining here leaves the box leaking exactly as it did
+                    // before this fix, which is what it takes to keep this to
+                    // a leak and not a second corruption in the same file.
+                    let value_is_boxed_here =
+                        matches!(transparent_codegen_type(&ty), Type::Optional(_))
+                            && !matches!(value.kind(), ExprKind::Null)
+                            && !self
+                                .expr_type_hint(value)
+                                .map(|hint| self.resolve_type(&hint))
+                                .is_some_and(|hint| {
+                                    matches!(transparent_codegen_type(&hint), Type::Optional(_))
+                                })
+                            && self.pending_owned_native_results.is_empty();
+                    if value_is_boxed_here {
+                        self.record_owned_native_result_with(
+                            val,
+                            ty.clone(),
+                            crate::ReleasePlan::Value,
+                        );
+                    }
                     let nested_owned = self.has_nested_owned_native_results(val, &ty);
                     if self.async_frame_owns_value(name) {
                         self.emit_async_clone_value_into(alloca, val, &ty)?;
