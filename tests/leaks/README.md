@@ -65,16 +65,28 @@ harmless; the operating system reclaims it.
 
 ### Open
 
-None. Every case this corpus has represented is closed.
+| Case | B/iter | What is missing |
+|---|---|---|
+| `generic-monomorphization` | 12,000 total (six shapes, 200 iterations each — see the file) | `identity<T>`, `wrap<T>`, `chooseFirst<T>`, and `firstItem<T>` each get their own per-instantiation codegen, a system separate from both the synchronous return-ownership machinery and the async drop-glue every other case in this file relies on. It has its own parallel cloning glue for aggregate types (`tyrus_array_clone_owned`, `tyrus_array_clone_strings`, `__tyrus_clone_async_element_<Type>`), and none of what it produces is ever registered for release. Every shape tested leaks except a handle-shaped type (`Map`) passed by pointer rather than cloned. Closing it needs the monomorphised-generic codegen path taught to register its own clone glue's output, the same way the synchronous and async paths already do for theirs — the single largest surface found in this corpus, spanning a whole codegen subsystem rather than one call site. |
 
-### Not yet represented
+### Tested clean, not previously covered
 
-Shapes that are neither closed nor covered by a case. Each needs a program here
-before it can be claimed either way:
+`async` functions whose payload is an owned aggregate (a struct with a
+nested owned `string[]` field, not just a plain string) — through a direct
+`await`, relayed through an intermediate `async` function, held across a
+second `await` point, gathered via `Promise.all`, and discarded without
+binding. All clean: valgrind reported `definitely lost: 0 bytes` and
+`indirectly lost: 0 bytes`, only the expected one-time Tokio runtime
+overhead ("possibly lost" / "still reachable", constant regardless of
+iteration count). Not added as a `clean/` case, since nothing here was ever
+broken to guard against — recorded to close out the "not yet represented"
+list this entry used to share with `generic-monomorphization`.
 
-- `async` functions whose payload is owned, beyond what the async frame already
-  releases
-- Monomorphised generic functions returning owned values
+One related, non-leak limitation found along the way: `Promise.all` does
+not support a struct payload yet (`error[codegen]: 'Promise.all' payload
+'Tag' is not supported by native code generation`) — a missing feature, not
+a leak, so it stayed out of `Promise.all([makeUpperAsync(), ...])` above
+instead of blocking this battery on it.
 
 ## The rule ownership follows today
 

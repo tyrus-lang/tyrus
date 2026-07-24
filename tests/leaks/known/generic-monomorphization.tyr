@@ -1,0 +1,110 @@
+// Monomorphised generic functions leak almost every owned shape they touch.
+//
+// `identity<T>`, `wrap<T>`, `chooseFirst<T>`, and `firstItem<T>` (the exact
+// four in `../hello-tyrus/src/generics/examples.tyr`) each get their own
+// per-instantiation codegen (`identity.__tyrus_generic.string`,
+// `wrap.__tyrus_generic.Tag`, ...), a separate system from both the
+// synchronous `fn_owned_returns`/`fn_conditionally_owned_returns` machinery
+// and the async drop-glue this file's other cases rely on. That system has
+// its own parallel cloning glue for aggregate types —
+// `tyrus_array_clone_owned`, `tyrus_array_clone_strings`,
+// `__tyrus_clone_async_element_<Type>` — and none of what it produces is
+// ever registered for release anywhere. Every shape measured here leaks:
+//
+// - `identity<string>` on an allocating argument: the argument's own
+//   allocation, discarded rather than returned through.
+// - `chooseFirst<string>`: the *discarded* second argument, every call.
+// - `wrap<string>`: the wrapped element's clone *and* the wrapping array's
+//   own buffer — two separate allocations neither claimed.
+// - `wrap<Tag>` / `firstItem<Tag>`: the whole clone-glue chain for a struct
+//   with a nested owned `string[]` field — the largest of the six shapes,
+//   by a wide margin.
+//
+// The one shape that did *not* leak in this battery:
+// `identity<Map<string, i32>>` — a handle-shaped type passed by pointer
+// rather than cloned by this system, so there was nothing for the missing
+// registration to lose.
+//
+// Closing this needs the monomorphised-generic codegen path taught to
+// register what its own clone glue produces, the same way the synchronous
+// and async paths already do for their own allocations — a capability this
+// file's other fixes never had to add, since none of them touch generic
+// instantiation. Not attempted here: this is the single largest surface
+// found in this corpus, spanning a whole codegen subsystem rather than one
+// call site.
+interface Tag {
+    names: string[];
+}
+
+const identity = <T>(value: T): T => {
+    return value;
+};
+
+const wrap = <T>(value: T): T[] => {
+    return [value];
+};
+
+const chooseFirst = <T>(first: T, second: T): T => {
+    return first;
+};
+
+const firstItem = <T>(values: T[]): T => {
+    return values[0];
+};
+
+const makeTag = (): Tag => {
+    return { names: ["x".toUpperCase(), "y".toUpperCase()] };
+};
+
+const main = (): void => {
+    let a: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const s: string = identity("a".toUpperCase());
+        a += s.length;
+    }
+    console.log(a);
+    console.log("assert:", 200);
+
+    let b: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const m = new Map<string, i32>();
+        m.set("k", 1);
+        const m2: Map<string, i32> = identity<Map<string, i32>>(m);
+        b += m2.size;
+    }
+    console.log(b);
+    console.log("assert:", 200);
+
+    let c: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const arr: string[] = wrap("b".toUpperCase());
+        c += arr.length;
+    }
+    console.log(c);
+    console.log("assert:", 200);
+
+    let d: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const arr: Tag[] = wrap<Tag>(makeTag());
+        d += arr[0].names.length;
+    }
+    console.log(d);
+    console.log("assert:", 400);
+
+    let e: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const s: string = chooseFirst("c".toUpperCase(), "d".toUpperCase());
+        e += s.length;
+    }
+    console.log(e);
+    console.log("assert:", 200);
+
+    let f: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const arr: Tag[] = [makeTag(), makeTag()];
+        const t: Tag = firstItem<Tag>(arr);
+        f += t.names.length;
+    }
+    console.log(f);
+    console.log("assert:", 400);
+};
