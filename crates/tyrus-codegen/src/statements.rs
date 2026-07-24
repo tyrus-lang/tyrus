@@ -2922,9 +2922,15 @@ impl<'ctx> Codegen<'ctx> {
     /// (`NewMap`/`NewSet` directly, or an `Ident` this scope tracks as an
     /// owned local) rather than sharing it, since that one runs once, ahead of
     /// codegen, over the whole function, and this one runs per `return`
-    /// site, over exactly the scope live at that point — `owned_native_vars`,
-    /// which the earlier analysis cannot see and does not need to, since it
-    /// works from the source tree alone.
+    /// site, over exactly the scope live at that point — `owned_native_vars`
+    /// and `conditionally_owned_vars`, which the earlier analysis cannot see
+    /// and does not need to, since it works from the source tree alone.
+    ///
+    /// An `Ident` already tracked in `conditionally_owned_vars` (a `Forwarded`
+    /// return, per the static analysis) re-reads *that* binding's own bit
+    /// instead of writing a fresh constant: it was itself produced by a
+    /// conditionally-owned call, so its true/false is only known at runtime,
+    /// not from the shape of this `return`.
     fn emit_conditional_return_owned_bit(&mut self, fn_val: FunctionValue<'ctx>, expr: &Expr) {
         let Ok(name) = fn_val.get_name().to_str() else {
             return;
@@ -2932,22 +2938,34 @@ impl<'ctx> Codegen<'ctx> {
         if !self.fn_conditionally_owned_returns.contains(name) {
             return;
         }
-        let owned = match expr.kind() {
-            ExprKind::NewMap { .. } | ExprKind::NewSet { .. } => true,
-            ExprKind::Ident(local) => self
-                .owned_native_vars
-                .iter()
-                .rev()
-                .find_map(|scope| scope.get(local))
-                .is_some_and(|plan| *plan == ReleasePlan::Deep),
-            _ => false,
+        let owned_bit = match expr.kind() {
+            ExprKind::NewMap { .. } | ExprKind::NewSet { .. } => {
+                self.context.bool_type().const_int(1, false)
+            }
+            ExprKind::Ident(local) => {
+                if let Some(bit) = self
+                    .conditionally_owned_vars
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(local))
+                    .copied()
+                {
+                    bit
+                } else {
+                    let owned = self
+                        .owned_native_vars
+                        .iter()
+                        .rev()
+                        .find_map(|scope| scope.get(local))
+                        .is_some_and(|plan| *plan == ReleasePlan::Deep);
+                    self.context.bool_type().const_int(owned as u64, false)
+                }
+            }
+            _ => self.context.bool_type().const_int(0, false),
         };
         let global = self.get_or_declare_return_owned();
         self.builder
-            .build_store(
-                global.as_pointer_value(),
-                self.context.bool_type().const_int(owned as u64, false),
-            )
+            .build_store(global.as_pointer_value(), owned_bit)
             .unwrap();
     }
 

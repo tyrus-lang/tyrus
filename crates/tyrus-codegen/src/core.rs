@@ -2268,19 +2268,32 @@ impl<'ctx> Codegen<'ctx> {
                 name, params, body, ..
             } = item
             {
-                match returns_owned_container_analysis(params, body) {
-                    Some(bits) if !bits.is_empty() && bits.iter().all(|owned| *owned) => {
+                match returns_owned_container_analysis(
+                    params,
+                    body,
+                    &self.fn_owned_returns,
+                    &self.fn_conditionally_owned_returns,
+                ) {
+                    Some(bits)
+                        if !bits.is_empty()
+                            && bits.iter().all(|b| *b == ReturnOwnership::Owned) =>
+                    {
                         self.fn_owned_returns.insert(name.clone());
                     }
                     Some(bits)
-                        if bits.iter().any(|owned| *owned) && bits.iter().any(|owned| !*owned) =>
+                        if bits.iter().any(|b| {
+                            matches!(b, ReturnOwnership::Owned | ReturnOwnership::Forwarded)
+                        }) =>
                     {
-                        // Some paths allocate, some hand back a parameter — the
+                        // Some paths allocate or forward another conditionally-
+                        // owned call's result, some hand back a parameter — the
                         // shape the all-or-nothing check above leaves leaking.
                         // The caller cannot know which ran; the callee does, so
                         // it tells the caller through the `tyrus.return.owned`
                         // TLS bit, written at each `return` and read back right
-                        // after the call.
+                        // after the call. A `Forwarded` return re-reads the bit
+                        // the inner call already set rather than writing a
+                        // fresh constant — see `emit_conditional_return_owned_bit`.
                         self.fn_conditionally_owned_returns.insert(name.clone());
                     }
                     _ => {}
@@ -14459,12 +14472,36 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
 /// conflated — each `return` is classified against the bindings actually in
 /// scope at that exact point, not a set merged across branches that never
 /// execute together.
-fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<Vec<bool>> {
-    fn allocates(expr: &Expr) -> bool {
+/// A `return`'s provenance, classified per branch by
+/// `returns_owned_container_analysis`. `Forwarded` is distinct from `Owned`:
+/// its ownership is only known at runtime, through the `tyrus.return.owned`
+/// bit the forwarded-from call itself already carries — see
+/// `emit_conditional_return_owned_bit`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReturnOwnership {
+    Owned,
+    Borrowed,
+    Forwarded,
+}
+
+fn returns_owned_container_analysis(
+    params: &[Param],
+    body: &[Stmt],
+    owned_returning_fns: &HashSet<String>,
+    conditionally_owned_returning_fns: &HashSet<String>,
+) -> Option<Vec<ReturnOwnership>> {
+    fn allocates(expr: &Expr, owned_returning_fns: &HashSet<String>) -> bool {
         matches!(
             expr.kind(),
             ExprKind::NewMap { .. } | ExprKind::NewSet { .. }
-        )
+        ) || matches!(expr.kind(), ExprKind::FnCall { callee, .. } if owned_returning_fns.contains(callee))
+    }
+
+    fn forwards_conditional(
+        expr: &Expr,
+        conditionally_owned_returning_fns: &HashSet<String>,
+    ) -> bool {
+        matches!(expr.kind(), ExprKind::FnCall { callee, .. } if conditionally_owned_returning_fns.contains(callee))
     }
 
     fn shadows_param(params: &[Param], name: &str) -> bool {
@@ -14476,17 +14513,30 @@ fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<V
     fn walk<'a>(
         body: &'a [Stmt],
         params: &[Param],
+        owned_returning_fns: &HashSet<String>,
+        conditionally_owned_returning_fns: &HashSet<String>,
         mut owned: HashSet<&'a str>,
-        bits: &mut Vec<bool>,
+        mut forwarded: HashSet<&'a str>,
+        bits: &mut Vec<ReturnOwnership>,
     ) -> bool {
         for stmt in body {
             match stmt.kind() {
                 StmtKind::Return(expr) => bits.push(match expr {
                     Some(expr) => match expr.kind() {
-                        ExprKind::Ident(name) => owned.contains(name.as_str()),
-                        _ => allocates(expr),
+                        ExprKind::Ident(name) if owned.contains(name.as_str()) => {
+                            ReturnOwnership::Owned
+                        }
+                        ExprKind::Ident(name) if forwarded.contains(name.as_str()) => {
+                            ReturnOwnership::Forwarded
+                        }
+                        ExprKind::Ident(_) => ReturnOwnership::Borrowed,
+                        _ if forwards_conditional(expr, conditionally_owned_returning_fns) => {
+                            ReturnOwnership::Forwarded
+                        }
+                        _ if allocates(expr, owned_returning_fns) => ReturnOwnership::Owned,
+                        _ => ReturnOwnership::Borrowed,
                     },
-                    None => false,
+                    None => ReturnOwnership::Borrowed,
                 }),
                 StmtKind::VarDecl {
                     mutable: false,
@@ -14498,8 +14548,14 @@ fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<V
                     // to a borrowed container, and this pass does not follow
                     // assignments. A name shadowing a parameter is excluded the
                     // same way, so the two can never be conflated by name.
-                    if allocates(value) && !shadows_param(params, name) {
+                    if allocates(value, owned_returning_fns) && !shadows_param(params, name) {
                         owned.insert(name.as_str());
+                        forwarded.remove(name.as_str());
+                    } else if forwards_conditional(value, conditionally_owned_returning_fns)
+                        && !shadows_param(params, name)
+                    {
+                        forwarded.insert(name.as_str());
+                        owned.remove(name.as_str());
                     } else {
                         // Reusing a name that was owned from an enclosing scope
                         // for something that is not must drop it — a later
@@ -14507,6 +14563,7 @@ fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<V
                         // binding's ownership through a same-named local that
                         // shadows it without allocating.
                         owned.remove(name.as_str());
+                        forwarded.remove(name.as_str());
                     }
                 }
                 StmtKind::VarDecl { .. }
@@ -14531,11 +14588,27 @@ fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<V
                         else_block,
                         ..
                     } => {
-                        if !walk(then_block, params, owned.clone(), bits) {
+                        if !walk(
+                            then_block,
+                            params,
+                            owned_returning_fns,
+                            conditionally_owned_returning_fns,
+                            owned.clone(),
+                            forwarded.clone(),
+                            bits,
+                        ) {
                             return false;
                         }
                         if let Some(else_block) = else_block {
-                            if !walk(else_block, params, owned.clone(), bits) {
+                            if !walk(
+                                else_block,
+                                params,
+                                owned_returning_fns,
+                                conditionally_owned_returning_fns,
+                                owned.clone(),
+                                forwarded.clone(),
+                                bits,
+                            ) {
                                 return false;
                             }
                         }
@@ -14549,7 +14622,16 @@ fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<V
     }
 
     let mut bits = Vec::new();
-    walk(body, params, HashSet::new(), &mut bits).then_some(bits)
+    walk(
+        body,
+        params,
+        owned_returning_fns,
+        conditionally_owned_returning_fns,
+        HashSet::new(),
+        HashSet::new(),
+        &mut bits,
+    )
+    .then_some(bits)
 }
 
 fn validate_async_codegen_support(program: &Program) -> Result<(), String> {
