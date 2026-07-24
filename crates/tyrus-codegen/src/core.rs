@@ -13815,7 +13815,23 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let ty = self.resolve_type(ty);
         let removed_direct = self.forget_owned_native_result(value);
-        if !removed_direct && self.owned_user_function_call(expression) {
+        // `value` is not always the same SSA register the call itself
+        // registered: reloaded out of a box (the recursive `Type::Optional`
+        // arm below, for a bare value boxed into `T?`) or out of a `??`'s
+        // phi, it is a different register holding the same runtime pointer,
+        // so the direct forget above never matches it by identity. The
+        // pending entry then survives to be swept and freed a second time —
+        // this once double-freed `const label: string? = "a".toUpperCase();`
+        // for exactly that reason. Falling back to a type-keyed removal, the
+        // same way `owned_user_function_call` already does for a user
+        // function's own owned result, covers a native method call too: any
+        // expression `async_owned_string_expression` already treats as
+        // provably an allocation is about to be freed by shape below, so its
+        // registration (if the direct forget missed it) must go now as well.
+        if !removed_direct
+            && (self.owned_user_function_call(expression)
+                || self.async_owned_string_expression(expression))
+        {
             if let Some(index) = self
                 .pending_owned_native_results
                 .iter()

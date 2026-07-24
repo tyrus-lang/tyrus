@@ -59,6 +59,8 @@ harmless; the operating system reclaims it.
 | `map-get-optional-box` | 4 B/iter | `tyrus_map_get` always mallocs a fresh box for its result, hit or miss, and nothing claimed it: the general owned-container check at a call site reacts to a `FnCall`, not a `MethodCall`, and `get`'s own type hint is already `Optional`, which is exactly what excludes it from the bare-literal-box path in `VarDecl` — that path exists for the opposite shape (a bare value coerced *into* `T?`) and declines anything already optional-typed, on the assumption something else claims those. Nothing did, for this one. Found chasing an unrelated leak and confirmed to reproduce on its own. Closed by registering the result where `get` is dispatched (`ReleasePlan::Deep` on `Type::Optional`), the same way an allocating array or string method already registers immediately after its own low-level call — not deferred to the binding, since a `get` result is a single straight-line value with nothing in between to worry about dominance over. |
 | `map-and-set-buffer-methods` | 12 B/iter (one `keys()` + one `values()`, one-entry `Map<string, i32>`) | `Map.keys()`/`.values()` and `Set.values()` build their result array through `emit_collection_array`, the same allocating path an array method like `.map()` uses — but an array method is claimed at its own call site right after `emit_array_method` returns, gated on `array_method_allocates`, while Map/Set dispatch to `emit_map_method`/`emit_set_method` and returned directly, bypassing that check entirely. Closed with the same registration `map-get-optional-box` added for `get`: `Type::Array(key)` for `keys`, `Type::Array(value)` for `values`, default `ReleasePlan::Deep` — the plan the array-allocating-method path already uses for an identical shape. `entries` shared the same root cause but leaked three buffers, not one, and was split off into its own case rather than folded in here. |
 | `map-entries-buffers` | 28 B/iter (one-entry `Map<string, i32>`) | `emit_map_entries` calls `emit_collection_array` twice internally to build its own temporary keys and values arrays, then builds a third, fresh array of `[K, V]` tuples by copying each field *by value* out of those two — three buffers, none of them claimed. The internal `keys`/`values` arrays' buffers close first, freed right after the copy loop and never their elements (each tuple aliases those pointers by value copy, not a fresh clone). The outer tuple array closes by registering it with the default `Deep` plan, which routes through the async drop-glue system (`async_owned_value_supported` / `emit_async_drop_value_in_place`) — neither had a case for `Type::Tuple` before this; both gained one, mirroring the existing `Type::Named`/`Object` field-walking arm exactly (positional rather than named: skip a `Copy` element, `build_struct_gep`, recurse). The existing array-of-non-Copy-element drop path then walks the tuple array with no further change. Confirmed with valgrind reporting zero heap blocks in use at exit, and confirmed a returned entry's key is still valid — not a dangling alias into a buffer freed out from under it — by reading it back after the call. |
+| `throw-unbound-allocation` | did not compile | `throw "a".toUpperCase();` — an allocating call thrown directly, never bound to a name — failed with `error[codegen]: invalid LLVM IR: "Instruction does not dominate all uses"`. The call's own pending native-result registration was never transferred or forgotten by `emit_throw`, so it stayed pending past the throw itself — which crosses into `catch` through a real `setjmp`/`longjmp`, not through this SSA value, since the caught value is reloaded from memory. Some later, unrelated cleanup pass discovered the still-pending entry and tried to free it using the stale SSA handle, at a position structurally unreachable from the block that computed it — a dominance violation LLVM's verifier caught before the program ever ran. Closed by forgetting the pending registration in `emit_throw` right after evaluating the thrown expression, the same thing `emit_null_coalesce` already does for a value it is about to handle itself; the thrown value's actual lifetime is owned by the existing throw/catch runtime bit, not the generic pending-result mechanism. |
+| `optional-boxed-allocation-double-free` | aborted, `double free or corruption` | `const label: string? = "a".toUpperCase();` — a value that is itself a fresh allocation, coerced into `Optional` — took the *nested-owned* path in `VarDecl`, cloning the box into the binding's slot and releasing the original via `emit_async_cleanup_source_expression`, which frees a `string` by matching the *shape* of the source expression (`async_owned_string_expression` recognizes `"x".toUpperCase()`) rather than by forgetting the pending registration the call itself created. Two SSA registers held the same runtime pointer: the original call result (still pending, since boxing a value that itself separately registers deliberately declines to also register the box) and a reload of that pointer out of the box's payload slot, a different register by construction — `forget_owned_native_result` matches by exact identity, so freeing the reload never removed the original. Something later swept the still-pending entry and freed the same pointer again. Closed by broadening the type-keyed fallback removal that already existed for this exact problem with a user function's owned result (`owned_user_function_call`) to also cover `async_owned_string_expression`. |
 
 ### Open
 
@@ -73,37 +75,6 @@ before it can be claimed either way:
 - `async` functions whose payload is owned, beyond what the async frame already
   releases
 - Monomorphised generic functions returning owned values
-
-### Crashes found along the way, not leaks
-
-`throw "a".toUpperCase();` — an allocating call thrown directly, never bound to
-a name — fails to compile: `error[codegen]: invalid LLVM IR: "Instruction does
-not dominate all uses"`. Confirmed pre-existing, not a regression from the work
-above: it reproduces identically with the throw-ownership feature's decision
-forced to `false`, so the ownership bit is not the cause. Every other case and
-example in this corpus and in `../hello-tyrus` throws a bound local instead, so
-this exact shape had never been exercised. Left uninvestigated — it wants its
-own pass rather than a fix folded into this one — but recorded here so it is
-not lost.
-
-`const label: string? = "a".toUpperCase();` — a value that is itself a fresh
-allocation, coerced into an `Optional` — aborts with `double free or
-corruption`, found while closing `optional-chain` and confirmed unrelated to it
-the same way (reproduces identically with that fix's own condition forced
-`false`). The binding takes the *nested-owned* path in `VarDecl`, which clones
-the box into the binding's slot and then releases the original via
-`emit_async_cleanup_source_expression`. That function's own `Type::Optional` arm
-unwraps the payload and frees it by matching the *shape* of the source
-expression (`async_owned_string_expression` recognizes `"x".toUpperCase()`)
-rather than by forgetting the pending registration `toUpperCase()`'s own call
-site created — which is keyed by a *different* SSA value (the original call
-result, not the value reloaded out of the box), so `forget_owned_native_result`
-never matches it and it is never removed. Later cleanup finds it still pending
-and frees the same pointer again. Not added to the automated corpus: this one
-aborts rather than leaks, and `scripts/leak-check` correctly treats any
-corruption as a failure even in `known/`, so a case built to crash would break
-the gate for everyone rather than track a leak safely. Left uninvestigated for
-the same reason as the one above — recorded here, not folded in.
 
 ## The rule ownership follows today
 

@@ -3006,6 +3006,20 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let value = self.emit_expr(expr)?;
+        // A fresh allocation thrown directly (`throw "a".toUpperCase();`,
+        // never bound to a name) registers a pending native result the same
+        // way any other allocating call does. Nothing here transfers it to a
+        // binding, so left alone it stays pending indefinitely — and gets
+        // discovered and freed later by an unrelated cleanup pass, at
+        // whatever position the builder happens to be in by then (typically
+        // inside the `catch` body this value never actually reached as an
+        // SSA value, since the runtime crosses the `longjmp` boundary through
+        // memory, not registers) — an "Instruction does not dominate all
+        // uses" build failure, not a runtime bug. This value's lifetime is
+        // handled by the throw/catch ownership bit below instead, so the
+        // pending registration is forgotten here, the same way
+        // `emit_null_coalesce` forgets a value it is about to handle itself.
+        self.forget_owned_native_result(value);
         let thrown = match self.expr_type_hint(expr).as_ref() {
             Some(Type::Str) | None => ThrownValue::Str,
             Some(Type::Named(name)) if name == "ValidationError" => ThrownValue::Validation,
