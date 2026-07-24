@@ -2366,8 +2366,17 @@ impl<'ctx> Codegen<'ctx> {
                         && self
                             .fn_conditionally_owned_returns
                             .contains(callee.as_str());
+                    // `expr_type_hint` does not resolve a generic call's
+                    // concrete return type (it never annotates that AST
+                    // shape), so a call like `identity(...)` silently never
+                    // reached this registration at all — falling back to the
+                    // same read-only substitution `owned_user_function_call`
+                    // uses closes that gap for the callee's own result, the
+                    // other half of what left a generic call's return value
+                    // unclaimed.
                     if let Some(ty) = self
                         .expr_type_hint(expr)
+                        .or_else(|| self.generic_call_return_type(callee, type_args, args))
                         .map(|ty| self.resolve_type(&ty))
                         .filter(|ty| {
                             self.async_owned_value_supported(ty)

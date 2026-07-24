@@ -1488,16 +1488,70 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {
-        let ExprKind::FnCall { callee, .. } = expression.kind() else {
+        let ExprKind::FnCall {
+            callee,
+            type_args,
+            args,
+        } = expression.kind()
+        else {
             return false;
         };
         if self.async_functions.contains(callee) {
             return false;
         }
-        self.fn_signatures
+        if let Some(ty) = self
+            .fn_signatures
             .get(callee)
             .map(|(_, ty)| self.resolve_type(ty))
-            .is_some_and(|ty| self.async_owned_value_supported(&ty))
+        {
+            return self.async_owned_value_supported(&ty);
+        }
+        // `fn_signatures` is keyed by concrete function name, so a call to a
+        // generic function (`identity(...)`) is invisible here: the callee is
+        // still the bare generic name (`identity`), never the mangled
+        // per-instantiation symbol `specialize_generic_function` registers.
+        // Every check built on this predicate silently treated a generic
+        // call's result as unprovable, so nothing ever claimed what it
+        // returned. `expr_type_hint` does not resolve a generic call's
+        // concrete return type either (confirmed empirically: it answers
+        // `None` here), so the substitution is re-derived directly —
+        // read-only, mirroring exactly what `specialize_generic_function`
+        // computes, without creating or caching a specialization.
+        if let Some(ty) = self.generic_call_return_type(callee, type_args, args) {
+            return self.async_owned_value_supported(&ty);
+        }
+        false
+    }
+
+    /// The concrete, substituted return type a generic call would produce —
+    /// the read-only half of `specialize_generic_function`'s inference, used
+    /// by ownership predicates that only need the type, never the codegen'd
+    /// function.
+    pub(super) fn generic_call_return_type(
+        &self,
+        name: &str,
+        type_args: &[Type],
+        args: &[Expr],
+    ) -> Option<Type> {
+        let definition = self.generic_fns.get(name)?;
+        if !type_args.is_empty() && type_args.len() != definition.type_params.len() {
+            return None;
+        }
+        let mut substitutions = HashMap::new();
+        for (parameter, concrete) in definition.type_params.iter().zip(type_args) {
+            substitutions.insert(parameter.name.clone(), self.resolve_type(concrete));
+        }
+        for (parameter, argument) in definition.params.iter().zip(args) {
+            if let Some(actual) = self.codegen_expr_type(argument) {
+                infer_codegen_generics(&parameter.ty, &actual, &mut substitutions).ok()?;
+            }
+        }
+        for parameter in &definition.type_params {
+            if !substitutions.contains_key(&parameter.name) {
+                return None;
+            }
+        }
+        Some(substitute_type(&definition.ret_type, &substitutions))
     }
 
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
@@ -1546,6 +1600,17 @@ impl<'ctx> Codegen<'ctx> {
             || self.owned_string_array_literal_expression(expression)
         {
             Some(2)
+        } else if matches!(expression.kind(), ExprKind::ArrayLit(_)) {
+            // An array literal whose elements are neither all-static nor all
+            // provably fresh allocations — `[value]` wrapping a bare
+            // parameter reference, most commonly, whose own provenance is a
+            // separate question this local check cannot answer. The literal
+            // still built its own buffer fresh, unconditionally, so freeing
+            // just that buffer (mode 1's behavior) is always correct here:
+            // it is a wholly separate allocation from whatever the element
+            // itself turns out to be, and never double-frees anything else's
+            // own tracking of that element.
+            Some(1)
         } else {
             None
         }
