@@ -351,6 +351,16 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(cond).unwrap();
 
         self.builder.position_at_end(end);
+        // Each tuple's fields were copied *by value* out of `keys`/`values`
+        // above (`build_load` then `build_insert_value`), so a key or value
+        // that is itself an allocation (a `string` key, say) now has two
+        // pointers to the same one: the slot inside `keys`/`values`, and the
+        // one just copied into a tuple. Only the buffer that held those
+        // pointers belongs to this function — the pointers themselves moved
+        // into the tuples — so this frees the buffers alone, never an
+        // element, which would double-free what a tuple now aliases.
+        self.emit_owned_native_buffer_free(keys.into());
+        self.emit_owned_native_buffer_free(values.into());
         let array_type = self.llvm_type(&Type::Array(Box::new(tuple_ty)));
         let mut array = array_type.into_struct_type().get_undef();
         array = self

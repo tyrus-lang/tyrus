@@ -612,10 +612,15 @@ impl<'ctx> Codegen<'ctx> {
             // array method is claimed right after `emit_array_method` returns
             // (below, gated on `array_method_allocates`) — Map dispatches
             // here instead and returned directly, bypassing that check.
-            // `entries` shares the same gap for its own tuple array, plus two
-            // more buffers underneath it (its own key and value arrays), and
-            // is deliberately left unclaimed here: seen leaking three
-            // separate buffers per call.
+            // `entries` shared the same gap for three buffers, not one: its
+            // own tuple array, plus the key and value arrays it builds and
+            // frees internally now (`emit_map_entries`, buffer-only, since
+            // each tuple aliases rather than clones their elements). What
+            // remains open is the tuple *array's own* buffer, claimed here
+            // with `Buffer` rather than `Deep`: nothing walks a `Type::Tuple`
+            // to release an owned field inside one yet, so an entry whose
+            // key is itself an allocation (a `string` key) still leaks that
+            // one thing — see `map-entries-buffers` in `tests/leaks/known/`.
             match method {
                 "get" => {
                     self.record_owned_native_result_with(
@@ -629,6 +634,13 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 "values" => {
                     self.record_owned_native_result(result, Type::Array(value));
+                }
+                "entries" => {
+                    self.record_owned_native_result_with(
+                        result,
+                        Type::Array(Box::new(Type::Tuple(vec![*key.clone(), *value.clone()]))),
+                        crate::ReleasePlan::Buffer,
+                    );
                 }
                 _ => {}
             }

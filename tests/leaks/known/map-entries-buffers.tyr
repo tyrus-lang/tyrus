@@ -1,22 +1,31 @@
-// `Map.entries()` leaks three buffers per call, not one.
+// `Map.entries()` leaks each key string, one allocation per call remaining.
 //
-// Split off from `map-and-set-buffer-methods` once `keys`/`values` closed:
-// `emit_map_entries` calls `emit_collection_array` twice internally (once for
-// keys, once for values) to build its own temporary arrays, then builds a
-// third, fresh array of `[K, V]` tuples by copying out of those two — and
-// none of the three is ever claimed. Measured at 28 bytes/iteration over a
-// one-entry `Map<string, i32>` across three separate loss records under
-// valgrind: the tuple array's own buffer, the keys array, and the values
-// array.
+// Originally leaked three buffers per call (28 bytes/iteration over a
+// one-entry `Map<string, i32>`): `emit_map_entries` calls
+// `emit_collection_array` twice internally (once for keys, once for values)
+// to build its own temporary arrays, then builds a third, fresh array of
+// `[K, V]` tuples by copying each field *by value* out of those two — and
+// none of the three was ever claimed.
 //
-// Closing it needs more than the flat `record_owned_native_result(result,
-// Type::Array(...))` that closed `keys`/`values`: the two internal arrays
-// (`keys`/`values` inside `emit_map_entries`) need releasing right after
-// their data is copied into the tuples, before the function returns, since
-// nothing outside `emit_map_entries` ever sees them to claim them by name —
-// and the outer tuple array's own registration needs to describe a `Deep`
-// release over `Type::Tuple([key_ty, value_ty])`, unverified here as
-// correct for a tuple whose own field (a `string` key) is itself owned.
+// Two of the three closed: each tuple's fields are a plain value copy
+// (`build_load` then `build_insert_value`), so a key or value that is itself
+// an allocation now has two pointers to the same one — the slot inside
+// `keys`/`values`, and the copy just placed in a tuple. Only the *buffer*
+// that held those pointers belongs to `emit_map_entries`; the pointers
+// themselves moved into the tuples. Freeing the `keys`/`values` buffers
+// alone (never their elements) right after the copy loop, plus registering
+// the outer tuple array's own buffer at the dispatch site with
+// `ReleasePlan::Buffer`, closed both without touching what the tuples now
+// alias — confirmed by reading a returned entry's key after the call: still
+// valid, still the right string.
+//
+// What is left: 2 bytes/iteration, exactly the size of `"a"` plus its null
+// terminator — the key string itself, now solely owned by the tuple that
+// aliased it, and nothing walks a `Type::Tuple` to release an owned field
+// inside one. Closing it needs `emit_owned_native_value_free` (or an
+// equivalent) taught to recurse into `Type::Tuple`'s elements, which no
+// release path in this compiler does today for any type — a capability
+// change wider than this one case, not attempted here.
 const main = (): void => {
     const shared = new Map<string, i32>();
     shared.set("a", 1);

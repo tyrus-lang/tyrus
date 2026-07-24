@@ -699,7 +699,7 @@ impl<'ctx> Codegen<'ctx> {
     /// The elements are left untouched, which is what makes this correct for a
     /// literal of static strings and wrong for one of allocated strings — the
     /// caller's [`ReleasePlan`] is what tells the two apart.
-    fn emit_owned_native_buffer_free(&mut self, value: BasicValueEnum<'ctx>) {
+    pub(super) fn emit_owned_native_buffer_free(&mut self, value: BasicValueEnum<'ctx>) {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let data = self
             .builder

@@ -63,7 +63,7 @@ harmless; the operating system reclaims it.
 
 | Case | B/iter | What is missing |
 |---|---|---|
-| `map-entries-buffers` | 28 (one-entry `Map<string, i32>`) | `emit_map_entries` calls `emit_collection_array` twice internally to build its own temporary keys and values arrays, then builds a third, fresh array of `[K, V]` tuples by copying out of those two — three buffers, none of them ever claimed. Closing it needs more than the flat registration that closed `keys`/`values`: the two internal arrays need releasing right after their data is copied into the tuples, before the function returns, since nothing outside `emit_map_entries` ever sees them to claim by name; the outer tuple array's own registration needs a `Deep` release over `Type::Tuple([key_ty, value_ty])`, unverified as correct for a tuple whose own field (a `string` key) is itself owned. |
+| `map-entries-buffers` | 2 (one-entry `Map<string, i32>`, down from 28) | Two of three buffers closed: `emit_map_entries` now frees its internal `keys`/`values` arrays' buffers (never their elements — each tuple aliases those pointers by value copy, not a fresh clone) right after the copy loop, and the outer tuple array's own buffer is claimed at the dispatch site with `ReleasePlan::Buffer`. What remains is the key string itself, now solely owned by the tuple that aliased it: nothing walks a `Type::Tuple` to release an owned field inside one, in any release path in this compiler. Closing the rest needs that capability added generally, not just for this call site. |
 
 ### Not yet represented
 
