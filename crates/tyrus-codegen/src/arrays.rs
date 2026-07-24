@@ -299,18 +299,17 @@ impl<'ctx> Codegen<'ctx> {
         // so a literal used as a temporary — `[1, 2, 3].map(...)` — leaked its
         // buffer.
         //
-        // A literal of *static strings* also allocates a buffer nobody frees,
-        // and claiming it is still not safe. Two attempts, both aborting every
-        // example with a double free: claiming any literal with no owned
-        // elements also claimed `Promise.all([...])`, whose buffer the runtime
-        // already frees; narrowing it to string elements still aborted, so
-        // static-string buffers reach a native callee that frees them too.
-        //
-        // A buffer that escapes into a callee cannot be claimed by the scope
-        // that built it, whatever its element type. Deciding this needs escape
-        // analysis — Phase 4 — and until then the leak is the safe side of the
-        // trade, tracked as `array-of-static-strings` in `tests/leaks/known/`.
-        let claims_buffer = element.is_copy();
+        // A literal of *static strings* also allocates a buffer nobody frees —
+        // no element is an allocation, but the buffer holding them is one, same
+        // as the `Copy` case above. Two earlier attempts at claiming it each
+        // aborted every example in `../hello-tyrus` with a double free, both
+        // blamed on the buffer escaping into a native callee that frees it
+        // (`Promise.all([...])` by name). Re-examined later: `Promise.all`'s
+        // own runtime never frees the caller's buffer at all — it borrows it
+        // and makes its own copy — and reconstructing both original crash
+        // shapes measures zero leaks and zero invalid frees today. See
+        // `tests/leaks/clean/array-of-static-strings.tyr`.
+        let claims_buffer = element.is_copy() || (value_elements > 0 && owned_elements == 0);
 
         // Fill the buffer, advancing a running element offset: a plain value
         // writes one slot; a spread `memcpy`s its whole source.

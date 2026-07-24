@@ -52,13 +52,13 @@ harmless; the operating system reclaims it.
 | `throw-value-provenance` | 2 B/iter | A `throw` released nothing at all, unlike `return`; it now releases what its scope owns, and additionally the thrown value itself once the handler is done with it — decided at the throw site (a fresh allocation or a local proven to hold one) and carried across as a runtime bit, since one `catch` can be reached by several `throw`s, owned and not. |
 | `throw-rethrown-from-catch` | 2 B/iter | Rethrowing a caught value asked the ownership question again, and a catch binding is never registered as owned, so it always answered "not owned" — the runtime bit the original `throw` set was never consulted. Each `string`-typed `catch` now remembers where its bit lives, and a `throw` of exactly that binding loads it instead of recomputing; a chain of rethrows three handlers deep still frees exactly once. |
 | `array-literal-passed-to-a-callee` | 0 (was 8) | Existed to guard the double free documented under `array-of-static-strings`, not to track its own leak — the remaining bytes were promise machinery. They disappeared, apparently as a side effect of reference-counting closure environments; confirmed by measurement, not by tracing the exact call site. Kept in `clean/` as the same guard. |
+| `array-of-static-strings` | 16 B/iter | The buffer of `["a", "b"]` is an allocation and its elements are not; `ReleasePlan::Buffer` expresses the release exactly. Two earlier attempts at claiming it each aborted every example in `../hello-tyrus`, blamed on the buffer escaping into `Promise.all([...])`, which was thought to free it. Re-examined later: `Promise.all`'s own runtime never frees the caller's buffer — it borrows it and makes its own copy — and reconstructing both original crashes now measures zero leaks and zero invalid frees. Whatever caused the aborts is gone, most plausibly as a side effect of other work this session, the same way `array-literal-passed-to-a-callee` closed on its own. |
 | `optional-chain` | 0 (was 2,408 total, 100 iterations) | Four fixes, closing every shape in the file. The payload inside a `??`'s box is released for the one provable shape (`left?.method() ?? fallback`) by discarding it after cloning; `emit_async_cleanup_source_expression` was taught to recognize a coalesce as an owned expression at all (it silently never freed one before, for any type); the box's own registered plan changed from a flat `Value` to `Deep`, so a bound-without-`??` result recurses into its payload too; a previously-unregistered `OptionalFieldAccess` box was wired up (`Value`, a struct field's provenance being unprovable). The last, non-scaling residue — a bare literal boxed by the shared `emit_optional_box` helper, which never registered its own release — closed at the one place proven safe regardless of what branching happens inside that helper: the binding, right after `emit_expr_as` returns a value, since a callee's return always dominates its own call site by construction. Two earlier attempts to register *inside* `emit_optional_box`/`emit_expr_as` each broke a different IR snapshot test the same way the very first box-release attempt in this file did (a numeric-range check and a `&&=`/`||=`/`??=` short-circuit assignment both use the box inside a branch a caller later merges into a phi) and were reverted rather than landed half-validated. |
 
 ### Open
 
 | Case | B/iter | What is missing |
 |---|---|---|
-| `array-of-static-strings` | 16 | The buffer of `["a", "b"]` is an allocation and its elements are not. `ReleasePlan::Buffer` expresses the release exactly, and claiming it *still* aborted every example in `../hello-tyrus` with a double free — the buffer escapes into a callee that frees it. Blocked on escape analysis. **Phase 4.** |
 | `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
 
 ### Not yet represented
@@ -122,9 +122,9 @@ group and freeing a static one is corruption rather than a leak. Naming the
 fields is what made the mixed case expressible.
 
 What a plan still cannot say is whether a value **escapes**. A buffer handed to
-a callee belongs to the callee, and the scope that built it must not release it
-however precisely it can describe the release. That is what blocks
-`array-of-static-strings`, and it is the analysis Phase 4 is about.
+a callee belongs to the callee, and the scope that built it must not release
+it, however precisely it can describe the release — that is what still blocks
+`refused-owned-return`, and it is the analysis Phase 4 is about.
 
 Freeing twice is worse than leaking. `scripts/leak-check` fails on an invalid
 free or invalid access before it looks at any byte count, in `known/` as well as
