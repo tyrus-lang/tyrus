@@ -102,6 +102,17 @@ pub struct Codegen<'ctx> {
     owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
     /// Native temporaries awaiting transfer or end-of-expression cleanup.
     pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+    /// A call result from a function in `fn_conditionally_owned_returns`,
+    /// awaiting transfer to a binding, alongside the runtime bit — loaded from
+    /// `tyrus.return.owned` right after the call — saying whether the callee
+    /// actually allocated it. Parallel to `pending_owned_native_results`,
+    /// which always releases unconditionally: this releases only when the bit
+    /// says so, decided at run time rather than compile time.
+    pending_conditionally_owned_results: Vec<(BasicValueEnum<'ctx>, Type, IntValue<'ctx>)>,
+    /// Synchronous locals bound from a conditionally-owned call result, with
+    /// the bit that decides whether scope exit may release them. Parallel to
+    /// `owned_native_vars`.
+    conditionally_owned_vars: Vec<HashMap<String, IntValue<'ctx>>>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     /// Declared functions.
@@ -110,6 +121,10 @@ pub struct Codegen<'ctx> {
     /// Functions that hand the caller a container it must release, rather than
     /// a handle someone else still owns. See `returns_owned_container`.
     fn_owned_returns: HashSet<String>,
+    /// Functions whose `return`s are a genuine mix of allocated and borrowed —
+    /// disjoint from `fn_owned_returns`. The caller cannot tell which ran, so
+    /// the callee tells it through the `tyrus.return.owned` TLS bit.
+    fn_conditionally_owned_returns: HashSet<String>,
     /// Types each function declares with `throws`. Only `assertThrows` needs
     /// it, to know which type its generated `catch` must bind.
     fn_throws: HashMap<String, Vec<Type>>,

@@ -54,12 +54,13 @@ harmless; the operating system reclaims it.
 | `array-literal-passed-to-a-callee` | 0 (was 8) | Existed to guard the double free documented under `array-of-static-strings`, not to track its own leak — the remaining bytes were promise machinery. They disappeared, apparently as a side effect of reference-counting closure environments; confirmed by measurement, not by tracing the exact call site. Kept in `clean/` as the same guard. |
 | `array-of-static-strings` | 16 B/iter | The buffer of `["a", "b"]` is an allocation and its elements are not; `ReleasePlan::Buffer` expresses the release exactly. Two earlier attempts at claiming it each aborted every example in `../hello-tyrus`, blamed on the buffer escaping into `Promise.all([...])`, which was thought to free it. Re-examined later: `Promise.all`'s own runtime never frees the caller's buffer — it borrows it and makes its own copy — and reconstructing both original crashes now measures zero leaks and zero invalid frees. Whatever caused the aborts is gone, most plausibly as a side effect of other work this session, the same way `array-literal-passed-to-a-callee` closed on its own. |
 | `optional-chain` | 0 (was 2,408 total, 100 iterations) | Four fixes, closing every shape in the file. The payload inside a `??`'s box is released for the one provable shape (`left?.method() ?? fallback`) by discarding it after cloning; `emit_async_cleanup_source_expression` was taught to recognize a coalesce as an owned expression at all (it silently never freed one before, for any type); the box's own registered plan changed from a flat `Value` to `Deep`, so a bound-without-`??` result recurses into its payload too; a previously-unregistered `OptionalFieldAccess` box was wired up (`Value`, a struct field's provenance being unprovable). The last, non-scaling residue — a bare literal boxed by the shared `emit_optional_box` helper, which never registered its own release — closed at the one place proven safe regardless of what branching happens inside that helper: the binding, right after `emit_expr_as` returns a value, since a callee's return always dominates its own call site by construction. Two earlier attempts to register *inside* `emit_optional_box`/`emit_expr_as` each broke a different IR snapshot test the same way the very first box-release attempt in this file did (a numeric-range check and a `&&=`/`||=`/`??=` short-circuit assignment both use the box inside a branch a caller later merges into a phi) and were reverted rather than landed half-validated. |
+| `refused-owned-return` | 96 B/iter | A callee that allocates a `Map`/`Set` on one path and returns a parameter on another was refused outright by an all-or-nothing analysis, so what it allocated leaked. Closed with a per-return, per-branch analysis (`return`s classified inline at their lexical point, with the `owned` set cloned per `if`/`else` branch so a same-named allocation in one branch cannot vouch for a differently-provenanced one in a sibling) feeding a thread-local `i1` (`tyrus.return.owned`) the callee writes at each `return` and the caller reads immediately after the call — a load that trivially dominates everything after it. Tracked separately from `ReleasePlan` (`conditionally_owned_vars`, released by runtime bit rather than static plan) so an all-or-nothing owned function is unaffected. Building it found a real double free: reassigning a binding that already held a conditionally-owned value segfaulted, because the existing native-ownership reassignment path only releases a binding's previous value when the *new* value is itself a pending *native*-owned result, never saw a conditionally-owned pending result, and left it to be swept as an abandoned temporary while the binding's own tracking entry still pointed at the reused bit — fixed by giving reassignment its own conditional-ownership path, mirroring the native one exactly. |
 
 ### Open
 
 | Case | B/iter | What is missing |
 |---|---|---|
-| `refused-owned-return` | 96 | The price of the refusal above, kept visible. A callee that allocates on one path and returns a parameter on the other is refused outright, so what it allocates leaks. Closing it needs per-path analysis. |
+| `conditionally-owned-return-not-propagated` | 96 | `refused-owned-return`'s runtime bit stops at the first hand-off: a function that returns a conditionally-owned call's result unchanged (`const inner = conditional(...); return inner;`) is classified as neither all-owned nor conditionally-owned, since `inner` was bound from a call rather than an allocating expression, so nothing registers its return and the caller treats it as borrowed. Closing it needs the analysis to look through a callee already in `fn_conditionally_owned_returns` and forward its bit to the wrapper's own callers. |
 
 ### Not yet represented
 
@@ -123,8 +124,13 @@ fields is what made the mixed case expressible.
 
 What a plan still cannot say is whether a value **escapes**. A buffer handed to
 a callee belongs to the callee, and the scope that built it must not release
-it, however precisely it can describe the release — that is what still blocks
-`refused-owned-return`, and it is the analysis Phase 4 is about.
+it, however precisely it can describe the release. `refused-owned-return`
+closed one shape of this — a callee whose `return`s are a genuine per-path mix
+of owned and borrowed — through a runtime bit read at the call site rather
+than a static plan. What a plan, and that bit, still cannot say is whether
+ownership survives a *second* hand-off: a wrapper that returns a
+conditionally-owned call's result unchanged forwards nothing, which is what
+blocks `conditionally-owned-return-not-propagated`.
 
 Freeing twice is worse than leaking. `scripts/leak-check` fails on an invalid
 free or invalid access before it looks at any byte count, in `known/` as well as

@@ -168,6 +168,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     if !nested_owned {
                         self.transfer_owned_native_result(name, val);
+                        self.transfer_conditionally_owned_result(name, val);
                     }
                     if matches!(value.kind(), ExprKind::ArrayLit(_))
                         && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
@@ -351,6 +352,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 if matches!(op, AssignOp::Assign) {
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
+                    self.prepare_conditionally_owned_assignment(name, ptr, &target_ty, val);
                 }
                 if self.async_frame_owns_value(name) && matches!(op, AssignOp::Assign) {
                     let temporary = self
@@ -791,6 +793,7 @@ impl<'ctx> Codegen<'ctx> {
                                 }
                             }
                             self.transfer_owned_native_return(val);
+                            self.emit_conditional_return_owned_bit(fn_val, e);
                             self.emit_owned_closure_cleanups(transferred_local)?;
                             self.builder.build_return(Some(&val)).unwrap();
                         }
@@ -2906,6 +2909,61 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let g = self.module.add_global(ptr_ty, None, "tyrus.catch.top");
         g.set_initializer(&ptr_ty.const_null());
+        g.set_thread_local(true);
+        g
+    }
+
+    /// Writes whether *this* `return`, in a function whose provenance is a
+    /// genuine mix (`fn_conditionally_owned_returns`), hands back an
+    /// allocation — into the `tyrus.return.owned` TLS bit, read by the caller
+    /// right after the call returns.
+    ///
+    /// Mirrors `returns_owned_container_analysis`'s own per-return check
+    /// (`NewMap`/`NewSet` directly, or an `Ident` this scope tracks as an
+    /// owned local) rather than sharing it, since that one runs once, ahead of
+    /// codegen, over the whole function, and this one runs per `return`
+    /// site, over exactly the scope live at that point — `owned_native_vars`,
+    /// which the earlier analysis cannot see and does not need to, since it
+    /// works from the source tree alone.
+    fn emit_conditional_return_owned_bit(&mut self, fn_val: FunctionValue<'ctx>, expr: &Expr) {
+        let Ok(name) = fn_val.get_name().to_str() else {
+            return;
+        };
+        if !self.fn_conditionally_owned_returns.contains(name) {
+            return;
+        }
+        let owned = match expr.kind() {
+            ExprKind::NewMap { .. } | ExprKind::NewSet { .. } => true,
+            ExprKind::Ident(local) => self
+                .owned_native_vars
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(local))
+                .is_some_and(|plan| *plan == ReleasePlan::Deep),
+            _ => false,
+        };
+        let global = self.get_or_declare_return_owned();
+        self.builder
+            .build_store(
+                global.as_pointer_value(),
+                self.context.bool_type().const_int(owned as u64, false),
+            )
+            .unwrap();
+    }
+
+    /// Get or create the `@tyrus.return.owned` thread-local global (type:
+    /// `i1`). A function in `fn_conditionally_owned_returns` writes this bit
+    /// at each `return` — see `emit_conditional_return_owned_bit` — and its
+    /// caller reads it immediately after the call, a straight-line load that
+    /// dominates everything after, the same discipline the catch-context TLS
+    /// above already relies on.
+    pub(super) fn get_or_declare_return_owned(&self) -> GlobalValue<'ctx> {
+        if let Some(g) = self.module.get_global("tyrus.return.owned") {
+            return g;
+        }
+        let bool_ty = self.context.bool_type();
+        let g = self.module.add_global(bool_ty, None, "tyrus.return.owned");
+        g.set_initializer(&bool_ty.const_zero());
         g.set_thread_local(true);
         g
     }

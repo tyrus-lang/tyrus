@@ -295,10 +295,13 @@ impl<'ctx> Codegen<'ctx> {
             owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
             pending_owned_native_results: Vec::new(),
+            pending_conditionally_owned_results: Vec::new(),
+            conditionally_owned_vars: vec![HashMap::new()],
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             fn_owned_returns: HashSet::new(),
+            fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
             next_assert_throws_id: 0,
             async_functions: HashSet::new(),
@@ -395,12 +398,17 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_vars.push(HashSet::new());
         self.owned_closure_drop_fns.push(HashMap::new());
         self.owned_native_vars.push(HashMap::new());
+        self.conditionally_owned_vars.push(HashMap::new());
     }
     pub(super) fn pop_scope(&mut self) {
         if !self.current_block_terminated() {
             let _ =
                 self.emit_owned_closure_cleanups_in_scope(self.owned_closure_vars.len() - 1, None);
             self.emit_owned_native_cleanups_in_scope(self.owned_native_vars.len() - 1, None);
+            self.emit_conditionally_owned_cleanups_in_scope(
+                self.conditionally_owned_vars.len() - 1,
+                None,
+            );
         }
         self.vars.pop();
         self.var_concrete_types.pop();
@@ -408,6 +416,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_vars.pop();
         self.owned_closure_drop_fns.pop();
         self.owned_native_vars.pop();
+        self.conditionally_owned_vars.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
@@ -608,6 +617,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         for scope_index in (depth..self.owned_native_vars.len()).rev() {
             self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
+        }
+        for scope_index in (depth..self.conditionally_owned_vars.len()).rev() {
+            self.emit_conditionally_owned_cleanups_in_scope(scope_index, exclude);
         }
         Ok(())
     }
@@ -822,6 +834,42 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// The `Type::Map`/`Type::Set` sibling of `emit_owned_native_cleanups_in_
+    /// scope`, for a binding whose ownership was not decided at compile time.
+    /// The bit was loaded from `tyrus.return.owned` right after the call that
+    /// produced it — see `record_conditionally_owned_result` — and is branched
+    /// on here, at release, rather than at registration: whether to free is a
+    /// fact about *which return statement ran in the callee*, unknowable until
+    /// the callee has actually run.
+    fn emit_conditionally_owned_cleanups_in_scope(
+        &mut self,
+        scope_index: usize,
+        exclude: Option<&str>,
+    ) {
+        let names = self.conditionally_owned_vars[scope_index]
+            .iter()
+            .filter(|(name, _)| exclude != Some(name.as_str()))
+            .map(|(name, bit)| (name.clone(), *bit))
+            .collect::<Vec<_>>();
+        for (name, bit) in names {
+            let Some((slot, ty)) = self.vars[scope_index].get(&name).cloned() else {
+                continue;
+            };
+            let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            else {
+                continue;
+            };
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "conditional.owned.cleanup")
+                .unwrap();
+            self.emit_conditionally_owned_release(value, &ty, bit, function);
+        }
+    }
+
     pub(super) fn record_owned_native_result(&mut self, value: BasicValueEnum<'ctx>, ty: Type) {
         self.record_owned_native_result_with(value, ty, ReleasePlan::Deep);
     }
@@ -886,6 +934,73 @@ impl<'ctx> Codegen<'ctx> {
                 scope.insert(name.to_string(), plan);
             }
         }
+    }
+
+    /// A call result from a function in `fn_conditionally_owned_returns`,
+    /// awaiting transfer or end-of-expression cleanup — the runtime-bit
+    /// sibling of `record_owned_native_result_with`. `bit` is the value
+    /// already loaded from `tyrus.return.owned` right after the call, so it
+    /// dominates the same way that call's own result does.
+    pub(super) fn record_conditionally_owned_result(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: Type,
+        bit: IntValue<'ctx>,
+    ) {
+        if !self.async_results.is_empty() || self.optional_chain_depth > 0 {
+            return;
+        }
+        self.pending_conditionally_owned_results
+            .push((value, ty, bit));
+    }
+
+    /// The runtime-bit sibling of `transfer_owned_native_result`: moves a
+    /// pending conditional result to the binding that names it, so scope exit
+    /// releases it under the same bit it was recorded with.
+    pub(super) fn transfer_conditionally_owned_result(
+        &mut self,
+        name: &str,
+        value: BasicValueEnum<'ctx>,
+    ) {
+        let Some(index) = self
+            .pending_conditionally_owned_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+        else {
+            return;
+        };
+        if self.async_results.is_empty() {
+            let (_, _, bit) = self.pending_conditionally_owned_results.remove(index);
+            if let Some(scope) = self.conditionally_owned_vars.last_mut() {
+                scope.insert(name.to_string(), bit);
+            }
+        }
+    }
+
+    /// Releases a conditionally-owned value directly, guarded by its bit —
+    /// the runtime-bit sibling of `emit_owned_native_release`'s `Deep` arm.
+    /// Used both for an unbound temporary (`discard_owned_native_result`) and,
+    /// loaded from a binding's slot, at scope exit.
+    fn emit_conditionally_owned_release(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+        bit: IntValue<'ctx>,
+        function: FunctionValue<'ctx>,
+    ) {
+        let release = self
+            .context
+            .append_basic_block(function, "conditional.owned.release");
+        let done = self
+            .context
+            .append_basic_block(function, "conditional.owned.done");
+        self.builder
+            .build_conditional_branch(bit, release, done)
+            .unwrap();
+        self.builder.position_at_end(release);
+        self.emit_owned_native_value_free(value, ty);
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
     }
 
     pub(super) fn has_nested_owned_native_results(
@@ -970,10 +1085,70 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_native_vars[scope_index].insert(name.to_string(), plan);
     }
 
+    /// The runtime-bit sibling of `prepare_owned_native_assignment`: releases
+    /// whatever the binding used to hold under its old bit before the slot is
+    /// overwritten, and claims the new pending result so it is not later
+    /// swept as an abandoned temporary.
+    pub(super) fn prepare_conditionally_owned_assignment(
+        &mut self,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        ty: &Type,
+        value: BasicValueEnum<'ctx>,
+    ) {
+        if !self.async_results.is_empty() {
+            return;
+        }
+        let owns_new_value = self
+            .pending_conditionally_owned_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref());
+        let Some(pending_index) = owns_new_value else {
+            return;
+        };
+        let scope_index = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(name));
+        let Some(scope_index) = scope_index else {
+            return;
+        };
+        if let Some(previous_bit) = self.conditionally_owned_vars[scope_index]
+            .get(name)
+            .copied()
+        {
+            if let Some(function) = self.builder.get_insert_block().and_then(|b| b.get_parent()) {
+                let previous = self
+                    .builder
+                    .build_load(self.llvm_type(ty), slot, "conditional.replace.previous")
+                    .unwrap();
+                self.emit_conditionally_owned_release(previous, ty, previous_bit, function);
+            }
+        }
+        let (_, _, bit) = self
+            .pending_conditionally_owned_results
+            .remove(pending_index);
+        self.conditionally_owned_vars[scope_index].insert(name.to_string(), bit);
+    }
+
     pub(super) fn discard_owned_native_result(&mut self) {
         let pending = std::mem::take(&mut self.pending_owned_native_results);
         for (value, ty, plan) in pending {
             self.emit_owned_native_release(value, &ty, &plan);
+        }
+        // A conditionally-owned result used as a temporary — never bound to a
+        // name, so never reaching `transfer_conditionally_owned_result` — is
+        // discarded here the same way: released under its own runtime bit,
+        // never unconditionally.
+        let conditional = std::mem::take(&mut self.pending_conditionally_owned_results);
+        for (value, ty, bit) in conditional {
+            let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            else {
+                continue;
+            };
+            self.emit_conditionally_owned_release(value, &ty, bit, function);
         }
     }
 
@@ -2093,8 +2268,22 @@ impl<'ctx> Codegen<'ctx> {
                 name, params, body, ..
             } = item
             {
-                if returns_owned_container(params, body) {
-                    self.fn_owned_returns.insert(name.clone());
+                match returns_owned_container_analysis(params, body) {
+                    Some(bits) if !bits.is_empty() && bits.iter().all(|owned| *owned) => {
+                        self.fn_owned_returns.insert(name.clone());
+                    }
+                    Some(bits)
+                        if bits.iter().any(|owned| *owned) && bits.iter().any(|owned| !*owned) =>
+                    {
+                        // Some paths allocate, some hand back a parameter — the
+                        // shape the all-or-nothing check above leaves leaking.
+                        // The caller cannot know which ran; the callee does, so
+                        // it tells the caller through the `tyrus.return.owned`
+                        // TLS bit, written at each `return` and read back right
+                        // after the call.
+                        self.fn_conditionally_owned_returns.insert(name.clone());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -14251,19 +14440,26 @@ fn merged_union_fields(variants: &[Type]) -> Vec<Field> {
     fields
 }
 
-/// Whether calling this function hands the caller a container it must release.
+/// Whether each `return` in this function hands the caller a container it must
+/// release, or `None` if the body has a shape this pass does not understand.
 ///
 /// A `Map` and a `Set` are shared handles rather than copied values, so the
-/// caller may release one only when the callee allocated it. Answering yes for
-/// a function that returns a *borrowed* one — `(m) => m` — frees a container
-/// its caller still owns.
+/// caller may release one only when the callee allocated it — answering yes
+/// for a function that returns a *borrowed* one, `(m) => m`, frees a container
+/// its caller still owns. `returns_owned_container` (every bit true) and
+/// `returns_conditionally_owned_container` (a genuine mix) are both built on
+/// this, so the "is this one return owned" question is answered exactly once.
 ///
-/// Conservative by construction: yes only when every `return` hands back a
-/// container this pass can watch being allocated, either directly or through a
-/// local `const` it never loses sight of. Anything else is no, and the value
-/// leaks instead of being freed twice. A leak is recoverable; a double free is
-/// not.
-fn returns_owned_container(params: &[Param], body: &[Stmt]) -> bool {
+/// Conservative by construction, in two ways. First, whitelisted rather than
+/// excluded: an unrecognised statement, loop, `try`, `switch`, or `match`
+/// answers `None` rather than guessing, so a variant added later is refused
+/// automatically instead of silently mishandled. Second, an `if`'s two
+/// branches are walked with their *own* copy of what is owned so far, so a
+/// name that allocates in one branch and does not in a sibling can never be
+/// conflated — each `return` is classified against the bindings actually in
+/// scope at that exact point, not a set merged across branches that never
+/// execute together.
+fn returns_owned_container_analysis(params: &[Param], body: &[Stmt]) -> Option<Vec<bool>> {
     fn allocates(expr: &Expr) -> bool {
         matches!(
             expr.kind(),
@@ -14271,65 +14467,89 @@ fn returns_owned_container(params: &[Param], body: &[Stmt]) -> bool {
         )
     }
 
-    // The statements this pass claims to understand, listed rather than
-    // excluded on purpose. A statement carrying a nested body — a branch, a
-    // loop, a `try`, a `switch` — can hold a `return` handing back a parameter,
-    // and missing one would turn this into a double free. Whitelisting means an
-    // unrecognised statement, including a variant added later, answers no.
-    let mut owned: HashSet<&str> = HashSet::new();
-    let mut returned: Vec<&Option<Expr>> = Vec::new();
-    for stmt in body {
-        match stmt.kind() {
-            StmtKind::Return(expr) => returned.push(expr),
-            StmtKind::VarDecl {
-                mutable: false,
-                name,
-                value: Some(value),
-                ..
-            } => {
-                // A `let` is deliberately not tracked: it can be reassigned to
-                // a borrowed container, and this pass does not follow
-                // assignments.
-                let shadows_param = params.iter().any(
-                    |param| matches!(&param.pattern, ParamPattern::Name(param) if param == name),
-                );
-                if allocates(value) && !shadows_param {
-                    owned.insert(name.as_str());
-                }
-            }
-            StmtKind::VarDecl { .. }
-            | StmtKind::Assign { .. }
-            | StmtKind::IndexAssign { .. }
-            | StmtKind::FieldAssign { .. }
-            | StmtKind::ArrayDestructure { .. }
-            | StmtKind::ObjectDestructure { .. } => {}
-            // An `if` is an *expression* here, so a statement-expression can
-            // carry a whole branch — and a `return` inside it belongs to this
-            // function. Allowing statement-expressions wholesale hid exactly
-            // that: a function whose branch returned a parameter looked like it
-            // only ever returned a fresh container, and freed a map its caller
-            // still owned. Only calls are allowed through, which is what a
-            // statement-expression is for.
-            StmtKind::Expr(expr) => {
-                if !matches!(
-                    expr.kind(),
-                    ExprKind::MethodCall { .. } | ExprKind::FnCall { .. }
-                ) {
-                    return false;
-                }
-            }
-            _ => return false,
-        }
+    fn shadows_param(params: &[Param], name: &str) -> bool {
+        params
+            .iter()
+            .any(|param| matches!(&param.pattern, ParamPattern::Name(p) if p == name))
     }
 
-    !returned.is_empty()
-        && returned.iter().all(|expr| match expr {
-            Some(expr) => match expr.kind() {
-                ExprKind::Ident(name) => owned.contains(name.as_str()),
-                _ => allocates(expr),
-            },
-            None => false,
-        })
+    fn walk<'a>(
+        body: &'a [Stmt],
+        params: &[Param],
+        mut owned: HashSet<&'a str>,
+        bits: &mut Vec<bool>,
+    ) -> bool {
+        for stmt in body {
+            match stmt.kind() {
+                StmtKind::Return(expr) => bits.push(match expr {
+                    Some(expr) => match expr.kind() {
+                        ExprKind::Ident(name) => owned.contains(name.as_str()),
+                        _ => allocates(expr),
+                    },
+                    None => false,
+                }),
+                StmtKind::VarDecl {
+                    mutable: false,
+                    name,
+                    value: Some(value),
+                    ..
+                } => {
+                    // A `let` is deliberately not tracked: it can be reassigned
+                    // to a borrowed container, and this pass does not follow
+                    // assignments. A name shadowing a parameter is excluded the
+                    // same way, so the two can never be conflated by name.
+                    if allocates(value) && !shadows_param(params, name) {
+                        owned.insert(name.as_str());
+                    } else {
+                        // Reusing a name that was owned from an enclosing scope
+                        // for something that is not must drop it — a later
+                        // `return` using that name must not inherit an outer
+                        // binding's ownership through a same-named local that
+                        // shadows it without allocating.
+                        owned.remove(name.as_str());
+                    }
+                }
+                StmtKind::VarDecl { .. }
+                | StmtKind::Assign { .. }
+                | StmtKind::IndexAssign { .. }
+                | StmtKind::FieldAssign { .. }
+                | StmtKind::ArrayDestructure { .. }
+                | StmtKind::ObjectDestructure { .. } => {}
+                // An `if` is an *expression* here, so a statement-expression can
+                // carry a whole branch — and a `return` inside it belongs to
+                // this function. Descending with a *clone* of `owned` per
+                // branch, rather than sharing one set, is what keeps a
+                // fresh-in-one-branch, borrowed-in-the-other name from being
+                // conflated; not descending at all was the previous, safer but
+                // far more conservative behavior (this function refused
+                // outright). Any other statement-expression is refused, same as
+                // before.
+                StmtKind::Expr(expr) => match expr.kind() {
+                    ExprKind::MethodCall { .. } | ExprKind::FnCall { .. } => {}
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    } => {
+                        if !walk(then_block, params, owned.clone(), bits) {
+                            return false;
+                        }
+                        if let Some(else_block) = else_block {
+                            if !walk(else_block, params, owned.clone(), bits) {
+                                return false;
+                            }
+                        }
+                    }
+                    _ => return false,
+                },
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    let mut bits = Vec::new();
+    walk(body, params, HashSet::new(), &mut bits).then_some(bits)
 }
 
 fn validate_async_codegen_support(program: &Program) -> Result<(), String> {

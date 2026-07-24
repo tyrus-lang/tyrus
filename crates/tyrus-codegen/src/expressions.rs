@@ -2362,19 +2362,43 @@ impl<'ctx> Codegen<'ctx> {
                     // `(m) => m` free a map its caller still owned, 1400
                     // invalid frees in a fifty-iteration loop.
                     let owned_container = self.fn_owned_returns.contains(callee.as_str());
+                    let conditionally_owned_container = !owned_container
+                        && self
+                            .fn_conditionally_owned_returns
+                            .contains(callee.as_str());
                     if let Some(ty) = self
                         .expr_type_hint(expr)
                         .map(|ty| self.resolve_type(&ty))
                         .filter(|ty| {
                             self.async_owned_value_supported(ty)
-                                || (owned_container
+                                || ((owned_container || conditionally_owned_container)
                                     && matches!(
                                         transparent_codegen_type(ty),
                                         Type::Map(_, _) | Type::Set(_)
                                     ))
                         })
                     {
-                        self.record_owned_native_result(result, ty);
+                        if conditionally_owned_container {
+                            // The callee just wrote whether *this* call
+                            // allocated into `tyrus.return.owned`; loading it
+                            // here, immediately after the call, is a
+                            // straight-line read that dominates every later
+                            // use of it, the same discipline the throw/catch
+                            // ownership bit already relies on.
+                            let global = self.get_or_declare_return_owned();
+                            let bit = self
+                                .builder
+                                .build_load(
+                                    self.context.bool_type(),
+                                    global.as_pointer_value(),
+                                    "return.owned",
+                                )
+                                .unwrap()
+                                .into_int_value();
+                            self.record_conditionally_owned_result(result, ty, bit);
+                        } else {
+                            self.record_owned_native_result(result, ty);
+                        }
                     }
                 }
                 Ok(result)
