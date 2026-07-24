@@ -383,6 +383,18 @@ impl<'ctx> Codegen<'ctx> {
             .build_phi(pointer, "optional.field.result")
             .unwrap();
         phi.add_incoming(&[(&null_result, absent_block), (&storage, present_block)]);
+        // Unlike `emit_optional_method_call`, this box's own release was never
+        // registered at all — found while closing `optional-chain`, as an
+        // 8-byte-per-iteration leak neither a bound local nor a `??` ever
+        // claimed. `Value`, not `Deep`: the field may hold a static string a
+        // struct literal was built with, so only the header may be freed
+        // unconditionally — freeing the payload here would risk exactly the
+        // segfault that first narrowed the `??` fix to method calls only.
+        self.record_owned_native_result_with(
+            phi.as_basic_value(),
+            Type::Optional(Box::new(result_type)),
+            crate::ReleasePlan::Value,
+        );
         Ok(phi.as_basic_value())
     }
 
@@ -506,15 +518,26 @@ impl<'ctx> Codegen<'ctx> {
         // scope cleanup that runs after the branches rejoin, which is what made
         // recording it emit invalid IR before.
         //
-        // `Value` rather than a deeper plan for two reasons. Freeing a null
-        // pointer is a no-op in C, so the absent branch needs no guard. And the
-        // value *inside* the box escapes through `??`, which hands back the
-        // pointee — releasing it here would leave a binding holding freed
-        // memory. That inner allocation stays open, tracked as `optional-chain`.
+        // `Deep` rather than a flat plan: every string-returning method reached
+        // through `?.` genuinely allocates (the same reasoning
+        // `async_owned_string_expression` already relies on elsewhere), so a
+        // box this becomes the sole owner of — a `?.` result bound to a name
+        // with no further `??` — has to recurse into its payload when released,
+        // or that payload leaks forever. `Deep` on a `Type::Optional` already
+        // does exactly that: it is what `emit_async_drop_value_in_place`'s own
+        // `Type::Optional` arm performs, null-checked, for a plain scope-owned
+        // optional local.
+        //
+        // The one place that is wrong is `??`: it hands the payload out *by
+        // value* (cloned, so the merged result is independently owned), and
+        // recursing here too would free memory the coalesce result still needs.
+        // `emit_null_coalesce` accounts for this itself — it forgets this exact
+        // registration and frees only the box's own header, bypassing this plan
+        // entirely, once it has safely dealt with the payload on its own terms.
         self.record_owned_native_result_with(
             phi.as_basic_value(),
             Type::Optional(result_type.clone()),
-            crate::ReleasePlan::Value,
+            crate::ReleasePlan::Deep,
         );
         Ok(phi.as_basic_value())
     }

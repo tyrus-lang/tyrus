@@ -670,6 +670,18 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Frees a raw pointer directly, with no regard for what it points to. For
+    /// releasing a header — a box, an environment — whose contents a caller has
+    /// already accounted for on its own terms; not for a value whose type
+    /// should decide how it is released, which is what `ReleasePlan` is for.
+    pub(super) fn emit_pointer_free(&mut self, pointer_value: PointerValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[pointer_value.into()], "")
+            .unwrap();
+    }
+
     /// Frees an array's data buffer and nothing else.
     ///
     /// The elements are left untouched, which is what makes this correct for a

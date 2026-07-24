@@ -3102,6 +3102,21 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_pointer_value();
         self.builder.build_store(storage, value).unwrap();
+        // Ownership is deliberately *not* registered here, even though the
+        // header is exactly as freeable as `OptionalFieldAccess`'s (`Value`
+        // would be the right plan). This helper is shared across call sites
+        // with different control flow around them, and at least two of them —
+        // `emit_checked_payload_cast`'s numeric-range branch, and whatever
+        // built `&&=`/`||=`/`??=`'s short-circuit assignment value — use this
+        // box's result *inside* a conditional branch that a caller further
+        // merges into an outer phi. Registering the pre-merge value here
+        // reproduced the original Phase 3 blocker: a release recorded before a
+        // merge does not dominate a later free of it. Two attempts at a
+        // supposedly-safe single call site each aborted a different IR
+        // snapshot test with "Instruction does not dominate all uses" before
+        // this was reverted to leaving the box unregistered — the flat, non-
+        // scaling leak this leaves is `emit_optional_box`'s own gap, still
+        // open, tracked in `tests/leaks/known/optional-chain.tyr`.
         Ok(storage)
     }
 
@@ -5438,7 +5453,20 @@ impl<'ctx> Codegen<'ctx> {
         // its provenance is not visible here.
         let present_payload_is_provably_owned =
             owned_result && matches!(left.kind(), ExprKind::OptionalMethodCall { .. });
-        let left_pointer = self.emit_expr(left)?.into_pointer_value();
+        let left_value = self.emit_expr(left)?;
+        let left_pointer = left_value.into_pointer_value();
+        // Whether `left` evaluated to a box this expression is the sole,
+        // brand-new owner of — an `OptionalMethodCall` or `OptionalFieldAccess`
+        // result, never a bound variable merely being read. `forget` both
+        // detects this (only a fresh registration matches by SSA identity) and
+        // detaches it, so neither `discard_owned_native_result` nor a binding's
+        // `nested_owned` check can also try to release it later: this
+        // expression is about to be its one and only release, once, right
+        // below — not by whatever plan it carries (that plan is for a box that
+        // *becomes* a binding, i.e. never reaches `??` at all), but by a flat
+        // free of the header, since the payload is handled separately, per
+        // branch, immediately below.
+        let owns_left_box = self.forget_owned_native_result(left_value);
         let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
         let function = self
             .builder
@@ -5457,6 +5485,13 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(fallback);
+        // `left_pointer` is null on this path (it is why we are here), so
+        // freeing it is a no-op — included for the same reason the present
+        // branch's free is not conditional on presence: the box's lifetime
+        // ends with this expression either way.
+        if owns_left_box {
+            self.emit_pointer_free(left_pointer);
+        }
         let fallback_source = self.emit_expr_as(right, &inner)?;
         let fallback_value = if owned_result {
             let slot = self
@@ -5479,6 +5514,12 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(&inner), left_pointer, "optional_value")
             .unwrap();
+        // The payload is out; the box's own header can go now. Distinct from
+        // `present_source` (the payload) — this frees `left_pointer` itself,
+        // the block the box occupied, never touched by the discard below.
+        if owns_left_box {
+            self.emit_pointer_free(left_pointer);
+        }
         let present_value = if owned_result {
             let slot = self
                 .builder

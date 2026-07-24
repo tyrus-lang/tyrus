@@ -4,41 +4,57 @@
 // The box is claimed on the *merged* value rather than where it is malloc'd.
 // Recording it inside the branch was the original blocker: the scope's release
 // runs after the branches rejoin, so a release recorded in the branch does not
-// dominate it, and the emitted IR was invalid. The plan is `Value`, which needs
-// no null guard because freeing a null pointer is a no-op.
+// dominate it, and the emitted IR was invalid.
 //
-// The value *inside* the box is now released too, for the one shape it is
-// provable: `left?.method() ?? fallback`, directly. The present branch clones
-// the box's payload so both branches of `??` merge into one independently-owned
-// result, and the clone left the *original* unclaimed — nothing else reads it
-// again, and nothing freed it. Only safe when `left` is exactly an
-// `OptionalMethodCall`: every string-returning method reachable through `?.`
-// genuinely allocates. `OptionalFieldAccess` does not get this — a struct field
-// can hold a static string a literal was built with, and freeing that
-// unconditionally segfaulted before this was narrowed to method calls only.
+// The box's plan is `Deep`, not the flat `Value` it started as: every
+// string-returning method reachable through `?.` genuinely allocates, so a box
+// this becomes the *sole* owner of — bound to a name, no `??` at all — has to
+// recurse into its payload when released, or that payload leaks forever.
+// `Deep` on a `Type::Optional` already does exactly that, null-checked, via
+// `emit_async_drop_value_in_place`'s own `Type::Optional` arm — the same glue a
+// plain scope-owned optional local already used.
+//
+// The `??` case is the one place that would be wrong: it hands the payload out
+// *by value*, cloned, so the merged result is independently owned — recursing
+// into the original there too would free memory the result still needs.
+// `emit_null_coalesce` accounts for this itself: it forgets this exact
+// registration and frees only the box's own header, bypassing the plan
+// entirely, once it has dealt with the payload on its own terms (cloning it,
+// and — for the one shape provable, `left` exactly an `OptionalMethodCall` —
+// discarding the original after the clone; `OptionalFieldAccess` does not get
+// this, since a struct field can hold a static string a literal was built
+// with, and freeing that unconditionally segfaulted before this was narrowed).
 //
 // A second, separate bug surfaced alongside: releasing the coalesce's own
-// result relies on `emit_async_cleanup_source_expression`, which only frees a
-// value when it recognizes the *shape* of the expression that produced it.
-// `BinOp::NullCoalesce` was not a shape it recognized, so the clone above was
+// merged result relies on `emit_async_cleanup_source_expression`, which only
+// frees a value when it recognizes the *shape* of the expression that produced
+// it. `BinOp::NullCoalesce` was not a shape it recognized, so a clone was
 // silently never freed — forgetting a pending registration only stops it being
 // tracked, it does not itself call `free`. Now recognized, mirroring the exact
 // condition the coalesce itself uses to decide whether its result is owned.
 //
-// Both together close the `left?.method() ?? fallback` shape whether the result
-// is used as a temporary or bound to a name.
+// A third: `OptionalFieldAccess` had never registered its own box's release at
+// all, unlike `OptionalMethodCall` — an 8-byte-per-iteration leak neither a
+// bound local nor a `??` could ever have claimed, found while wiring the two
+// fixes above. `Value`, not `Deep`, for the same static-field reason.
 //
-// Still open, and no longer this file's main subject: a `?.` result bound
-// directly to an optional-typed local *without* going through `??` at all
-// (`const optional: string? = label?.toUpperCase();`, used nowhere after) leaks
-// the string inside it regardless — its own release only knows `ReleasePlan::
-// Value`, which frees the box and does not recurse into what it held. This was
-// found, not fixed, while closing the shapes above: it is a different root
-// cause (a binding's own release plan, not `??`'s), left for its own pass
-// rather than folded in here under time pressure.
+// What is left, and does not scale with iterations, so is a different order of
+// problem: `emit_optional_box` — the helper that wraps a bare value into `T?`,
+// used for a literal (`const x: string? = "abc"`), a numeric-cast box, and a
+// resumed async payload — still never registers its own box's release at all.
+// Two attempts to close it failed the same way registering `OptionalMethodCall`
+// eagerly once failed: some of its callers use the box *inside* a conditional
+// branch a caller then merges into an outer phi (a numeric range check; a
+// `&&=`/`||=`/`??=` short-circuit assignment), and registering the pre-merge
+// value there is invalid IR — "does not dominate all uses" — for the same
+// reason the very first box-release attempt in this file was. Both attempts
+// were reverted rather than landed half-validated. The one flat, non-scaling
+// leak left in this file is exactly this: `const label: string? = "abc";`,
+// declared once, never freed.
 //
-// The shapes below exist because the fix is only safe if it holds for all of
-// them: a temporary, a bound result, a bound-but-unconsumed optional, and an
+// The shapes below exist because the fixes above are only safe if they hold
+// for all of them: a temporary, a bound coalesce result, a bound-but-unconsumed
+// optional (the box+payload shape that motivated the `Deep` change), and an
 // absent receiver taking the other branch. Expected output is 1100.
 const absentLabel = (): string? => {
     return;
