@@ -1,0 +1,29 @@
+// `Map.entries()` leaks three buffers per call, not one.
+//
+// Split off from `map-and-set-buffer-methods` once `keys`/`values` closed:
+// `emit_map_entries` calls `emit_collection_array` twice internally (once for
+// keys, once for values) to build its own temporary arrays, then builds a
+// third, fresh array of `[K, V]` tuples by copying out of those two — and
+// none of the three is ever claimed. Measured at 28 bytes/iteration over a
+// one-entry `Map<string, i32>` across three separate loss records under
+// valgrind: the tuple array's own buffer, the keys array, and the values
+// array.
+//
+// Closing it needs more than the flat `record_owned_native_result(result,
+// Type::Array(...))` that closed `keys`/`values`: the two internal arrays
+// (`keys`/`values` inside `emit_map_entries`) need releasing right after
+// their data is copied into the tuples, before the function returns, since
+// nothing outside `emit_map_entries` ever sees them to claim them by name —
+// and the outer tuple array's own registration needs to describe a `Deep`
+// release over `Type::Tuple([key_ty, value_ty])`, unverified here as
+// correct for a tuple whose own field (a `string` key) is itself owned.
+const main = (): void => {
+    const shared = new Map<string, i32>();
+    shared.set("a", 1);
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        total += shared.entries().length;
+    }
+    console.log(total);
+    console.log("assert:", 200);
+};

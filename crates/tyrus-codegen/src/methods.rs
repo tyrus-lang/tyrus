@@ -606,18 +606,42 @@ impl<'ctx> Codegen<'ctx> {
             // already `Optional`, which is exactly what excludes it from the
             // bare-literal-box registration in `VarDecl`. Nothing in between
             // ever records it, so every `get` leaked its box.
-            if method == "get" {
-                self.record_owned_native_result_with(
-                    result,
-                    Type::Optional(value),
-                    crate::ReleasePlan::Deep,
-                );
+            //
+            // `keys`/`values` build their result array through the same
+            // allocating path an array method like `.map()` uses, but an
+            // array method is claimed right after `emit_array_method` returns
+            // (below, gated on `array_method_allocates`) — Map dispatches
+            // here instead and returned directly, bypassing that check.
+            // `entries` shares the same gap for its own tuple array, plus two
+            // more buffers underneath it (its own key and value arrays), and
+            // is deliberately left unclaimed here: seen leaking three
+            // separate buffers per call.
+            match method {
+                "get" => {
+                    self.record_owned_native_result_with(
+                        result,
+                        Type::Optional(value),
+                        crate::ReleasePlan::Deep,
+                    );
+                }
+                "keys" => {
+                    self.record_owned_native_result(result, Type::Array(key));
+                }
+                "values" => {
+                    self.record_owned_native_result(result, Type::Array(value));
+                }
+                _ => {}
             }
             return Ok(result);
         }
 
         if let Some(Type::Set(element)) = self.expr_type_hint(object) {
-            return self.emit_set_method(object, &element, method, args);
+            let result = self.emit_set_method(object, &element, method, args)?;
+            // Same gap as `Map.keys`/`.values` above.
+            if method == "values" {
+                self.record_owned_native_result(result, Type::Array(element));
+            }
+            return Ok(result);
         }
 
         // A tuple reaches the array surface through a borrowed view, so it
