@@ -161,6 +161,19 @@ fn render_treesitter_highlights() -> String {
     )
 }
 
+/// The TextMate grammar for JetBrains IDEs (IntelliJ, WebStorm, PyCharm, ...).
+/// JetBrains reads the same `.tmLanguage.json` format as VS Code; the bundle
+/// is placed under `editors/intellij/` so it can be registered via
+/// Settings → Editor → TextMate Bundles without touching the VS Code copy.
+fn render_intellij_grammar() -> Result<String, String> {
+    let vscode_grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
+    let content = fs::read_to_string(&vscode_grammar_path)
+        .map_err(|error| format!("could not read {}: {error}", vscode_grammar_path.display()))?;
+    // The reserved-keyword regex is regenerated from the lexicon so the
+    // JetBrains grammar stays in sync when keywords change.
+    render_grammar(&content)
+}
+
 /// Every generated artifact as `(path, desired content)`.
 fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
     let grammar_path = editors_dir().join("vscode/syntaxes/tyrus.tmLanguage.json");
@@ -175,6 +188,10 @@ fn artifacts() -> Result<Vec<(PathBuf, String)>, String> {
         (
             editors_dir().join("tree-sitter-tyrus/queries/highlights.scm"),
             render_treesitter_highlights(),
+        ),
+        (
+            editors_dir().join("intellij/tyrus.tmLanguage"),
+            render_intellij_grammar()?,
         ),
     ])
 }

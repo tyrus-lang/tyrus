@@ -6,15 +6,60 @@ You can use tyrus **today** via [LSP4IJ](https://github.com/redhat-developer/lsp
 
 Do **not** reimplement a lexer/parser/checker for IntelliJ. The tyrus compiler exposes everything through the `tyrus lsp` language server; the IDE consumes it, exactly like the VS Code, Neovim, and Zed integrations.
 
-## How to test (via LSP4IJ, no plugin)
+## Installation
+
+### Prerequisites
 
 1. From the repo root run `./scripts/tyrus` so `tyrus` is on your `PATH`.
-2. Install the **LSP4IJ** plugin: Settings → Plugins → Marketplace → search "LSP4IJ".
-3. Settings → Languages & Frameworks → Language Servers → `+` (New Language Server):
-   - Name: `tyrus`;
-   - Command: `tyrus lsp`;
-   - Mappings → File name patterns: `*.tyr`.
-4. Open a real example (e.g. `hello-tyrus/src/bitwise/examples.tyr`). Check: diagnostics, hover, completion, go to definition, find references, rename, and signature help all come from the server. (Base token coloring is limited without a native grammar; semantic tokens from the LSP still apply.)
+2. Run `./scripts/editors` to regenerate the TextMate grammar and other editor artifacts.
+
+### Step 1 — Install the LSP4IJ plugin
+
+Settings → **Plugins** → **Marketplace** → search **LSP4IJ** → Install.
+
+### Step 2 — Register the TextMate grammar (syntax highlighting)
+
+1. Settings → **Editor** → **TextMate Bundles**.
+2. Click the **+** button and select the VS Code extension directory:
+   ```
+   /path/to/tyrus/editors/vscode
+   ```
+   WebStorm recognizes VS Code extensions with a `package.json` as TextMate bundles.
+3. Settings → **Languages & Frameworks** → **Language Servers** → select the `tyrus` server.
+4. In the **Language** column, select **TextMate**.
+5. In the **Language ID** column, type `*.tyr`.
+6. Restart WebStorm.
+
+### Step 3 — Register the Language Server (diagnostics, hover, completion)
+
+1. Settings → **Languages & Frameworks** → **Language Servers** → click **+** (New Language Server).
+2. Configure:
+   - **Name:** `tyrus`
+   - **Command:** `tyrus lsp`
+   - **Working Directory:** `$ProjectFileDir$` (resolves to the current project root)
+3. In the **Server Environment Variables** field, add:
+   ```
+   PATH=/home/your-user/.cargo/bin:$PATH
+   ```
+   This ensures the LSP4IJ process can find the `tyrus` binary.
+4. In the **Mappings** tab, add:
+   - **File name patterns:** `*.tyr`
+5. Apply and close.
+
+### Step 4 — Verify
+
+Open a `.tyr` file (e.g. `hello-tyrus/src/main.tyr`). Check:
+
+- **Syntax highlighting** — keywords, types, strings, and comments are colored.
+- **Diagnostics** — type errors, borrow errors, and unknown identifiers appear as you type.
+- **Hover** — place the cursor over an identifier to see its type.
+- **Completion** — press `Ctrl+Space` for local and exported symbols.
+- **Go to definition** — `Ctrl+Click` or `Ctrl+B` on a symbol.
+- **Find references** — `Alt+F7` on a symbol.
+- **Rename** — `Shift+F6` on a symbol.
+- **Signature help** — parameter names appear while filling in a function call.
+
+If diagnostics and hover do not appear, open **View → Tool Windows → Language Server Protocol** to verify that `tyrus lsp` is running without errors.
 
 ## A future native plugin (deferred)
 
