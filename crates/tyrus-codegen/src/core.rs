@@ -1523,10 +1523,28 @@ impl<'ctx> Codegen<'ctx> {
             )
     }
 
+    /// An array literal whose every element is individually a provable
+    /// allocation (`["a".toUpperCase(), "b".toUpperCase()]`) needs the same
+    /// full drop as a method call that returns an owned array: each element
+    /// is a fresh string of its own, not shared with anything static the way
+    /// `static_string_array_frame_literal`'s all-`StrLit` shape is. Missing
+    /// this left a `string[]` field built this way — inside an object
+    /// literal returned by a plain function, say — leaking both its buffer
+    /// and every element, since neither existing mode recognized it.
+    fn owned_string_array_literal_expression(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::ArrayLit(values)
+                if values.iter().all(|value| self.async_owned_string_expression(value))
+        )
+    }
+
     pub(super) fn async_string_array_ownership_mode(&self, expression: &Expr) -> Option<u64> {
         if static_string_array_frame_literal(expression) {
             Some(1)
-        } else if self.async_owned_string_array_expression(expression) {
+        } else if self.async_owned_string_array_expression(expression)
+            || self.owned_string_array_literal_expression(expression)
+        {
             Some(2)
         } else {
             None
