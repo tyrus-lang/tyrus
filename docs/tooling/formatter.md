@@ -39,11 +39,97 @@ description: Complete tyrus-fmt command and configuration reference.
 | `remove_unused_imports` | `true` | `true`, `false` | Removes unused import specifiers or entire unused import declarations. |
 | `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controls trailing commas in multi-line arrays and objects. |
 
+## `array_expand`
+
+Controls when array literals expand to multiple lines.
+
+<!-- @include: ../.fragments/tooling/formatter-array-expand.md -->
+
+## `blank_lines`
+
+Controls blank lines between imports, declarations, statements, and control-flow blocks.
+
+<!-- @include: ../.fragments/tooling/formatter-blank-lines.md -->
+
+## `blank_lines_around_blocks`
+
+Adds blank lines before and after block statements and function declarations.
+
+<!-- @include: ../.fragments/tooling/formatter-blank-lines-around-blocks.md -->
+
 ## Decorated Fields
 
 `blank_lines_around_decorations` keeps validator-heavy interfaces readable.
 
 <!-- @include: ../.fragments/tooling/formatter-decorated-fields.md -->
+
+## `brace_spacing`
+
+Controls whether a space is printed between curly braces and their content.
+
+<!-- @include: ../.fragments/tooling/formatter-brace-spacing.md -->
+
+## `brace_style`
+
+Controls placement of the opening brace for function bodies and control-flow blocks.
+
+<!-- @include: ../.fragments/tooling/formatter-brace-style.md -->
+
+## `final_newline`
+
+Controls whether a trailing newline is added at the end of the file.
+
+<!-- @include: ../.fragments/tooling/formatter-final-newline.md -->
+
+## `indent_style` and `indent_width`
+
+Controls indentation style (spaces or tabs) and the number of spaces per level.
+
+<!-- @include: ../.fragments/tooling/formatter-indent-style.md -->
+
+<!-- @include: ../.fragments/tooling/formatter-indent-width.md -->
+
+## `imports_sort`
+
+Controls whether import declarations are sorted alphabetically and grouped by source type.
+
+<!-- @include: ../.fragments/tooling/formatter-imports-sort.md -->
+
+## `line_width`
+
+Maximum line length. Arrays, objects, call arguments, and ternaries that exceed this limit expand to multi-line.
+
+<!-- @include: ../.fragments/tooling/formatter-line-width.md -->
+
+## `object_expand`
+
+Controls when object literals expand to multiple lines.
+
+<!-- @include: ../.fragments/tooling/formatter-object-expand.md -->
+
+## `prefer_arrow_function`
+
+Forces every top-level function declaration to the arrow form or preserves the original form.
+
+<!-- @include: ../.fragments/tooling/formatter-prefer-arrow.md -->
+
+## `quote_style`
+
+Selects preferred string literal quotes.
+
+<!-- @include: ../.fragments/tooling/formatter-quote-style.md -->
+
+## `remove_unused_imports`
+
+Removes unused import specifiers or entire unused import declarations.
+
+<!-- @include: ../.fragments/tooling/formatter-remove-unused.md -->
+
+## `trailing_comma`
+
+Controls trailing commas in multi-line arrays and objects.
+
+<!-- @include: ../.fragments/tooling/formatter-trailing-comma.md -->
 
 ## Before and After
 

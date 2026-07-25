@@ -39,11 +39,97 @@ description: Referência completa dos comandos e da configuração do tyrus-fmt.
 | `remove_unused_imports` | `true` | `true`, `false` | Remove specifiers de import não usados ou declarações inteiras de import não usado. |
 | `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controla vírgulas finais em arrays e objetos multi-line. |
 
+## `array_expand`
+
+Controla quando arrays literais são expandidos para múltiplas linhas.
+
+<!-- @include: ../../.fragments/tooling/formatter-array-expand.md -->
+
+## `blank_lines`
+
+Controla linhas em branco entre imports, declarações, statements e blocos de controle.
+
+<!-- @include: ../../.fragments/tooling/formatter-blank-lines.md -->
+
+## `blank_lines_around_blocks`
+
+Adiciona linhas em branco antes e depois de statements de bloco e declarações de função.
+
+<!-- @include: ../../.fragments/tooling/formatter-blank-lines-around-blocks.md -->
+
 ## Campos decorados
 
 `blank_lines_around_decorations` mantém interfaces com muitos validators fáceis de ler.
 
 <!-- @include: ../../.fragments/tooling/formatter-decorated-fields.md -->
+
+## `brace_spacing`
+
+Controla se um espaço é impresso entre chaves e seu conteúdo.
+
+<!-- @include: ../../.fragments/tooling/formatter-brace-spacing.md -->
+
+## `brace_style`
+
+Controla a posição da chave de abertura em corpos de função e blocos de controle.
+
+<!-- @include: ../../.fragments/tooling/formatter-brace-style.md -->
+
+## `final_newline`
+
+Controla se uma newline final é adicionada ao final do arquivo.
+
+<!-- @include: ../../.fragments/tooling/formatter-final-newline.md -->
+
+## `indent_style` e `indent_width`
+
+Controla o estilo de indentação (espaços ou tabs) e o número de espaços por nível.
+
+<!-- @include: ../../.fragments/tooling/formatter-indent-style.md -->
+
+<!-- @include: ../../.fragments/tooling/formatter-indent-width.md -->
+
+## `imports_sort`
+
+Controla se declarações de import são ordenadas alfabeticamente e agrupadas por tipo de origem.
+
+<!-- @include: ../../.fragments/tooling/formatter-imports-sort.md -->
+
+## `line_width`
+
+Largura máxima de linha. Arrays, objetos, argumentos de chamada e ternários que excedem esse limite são expandidos para múltiplas linhas.
+
+<!-- @include: ../../.fragments/tooling/formatter-line-width.md -->
+
+## `object_expand`
+
+Controla quando objetos literais são expandidos para múltiplas linhas.
+
+<!-- @include: ../../.fragments/tooling/formatter-object-expand.md -->
+
+## `prefer_arrow_function`
+
+Força toda declaração de função de nível superior para a forma arrow ou preserva a forma original.
+
+<!-- @include: ../../.fragments/tooling/formatter-prefer-arrow.md -->
+
+## `quote_style`
+
+Seleciona aspas preferidas para strings.
+
+<!-- @include: ../../.fragments/tooling/formatter-quote-style.md -->
+
+## `remove_unused_imports`
+
+Remove specifiers de import não usados ou declarações inteiras de import não usado.
+
+<!-- @include: ../../.fragments/tooling/formatter-remove-unused.md -->
+
+## `trailing_comma`
+
+Controla vírgulas finais em arrays e objetos multi-line.
+
+<!-- @include: ../../.fragments/tooling/formatter-trailing-comma.md -->
 
 ## Antes e depois
 
