@@ -530,6 +530,91 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
 }
 
 #[test]
+fn reassigning_a_mutable_string_in_a_loop_emits_a_runtime_release_check() {
+    // `prepare_owned_native_assignment` decides whether to release a
+    // binding's previous value exactly once, at the single point in the AST
+    // where an `Assign` statement compiles — correct for two separate
+    // statements in straight-line code, but a loop compiles the same
+    // `Assign` once and executes it many times, so a static decision can
+    // never see what a *prior runtime iteration* of that store produced.
+    // Every reassignment leaked but the last. Closed by giving a
+    // `let`-declared `string` its own runtime ownership bit
+    // (`mutable_string_ownership`), read and rewritten on every
+    // reassignment: this asserts the fix at the IR level — a conditional
+    // branch guarding the release, not a decision baked in once at compile
+    // time.
+    let source = r#"
+        function main() {
+            let s: string = "";
+            for (let i: i32 = 0; i < 200; i += 1) {
+                s = "x".toUpperCase();
+            }
+            console.log(s);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-mutable-string-reassignment-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "mutable_string_reassignment",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("release.mutable.string"),
+        "expected a runtime release-if-owned branch inside the loop body:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
+    // `a + b` built a fresh `calloc`'d buffer via `emit_string_concat` but
+    // never registered it as owned anywhere — `emit_binop`'s `BinOp::Add`
+    // arm returned it unclaimed, so it leaked whether bound to a name,
+    // discarded as a temporary, or reassigned in a loop. Closed by claiming
+    // it at `emit_binop`'s own call site, the same way an allocating string
+    // method already claims itself immediately after its own low-level
+    // call — this asserts the fix at the IR level: a `strdup` is not
+    // involved here, but the same `record_owned_native_result`-driven
+    // release-at-scope-exit path a plain owned string binding already
+    // takes must fire, which the string-concat leak test's valgrind result
+    // is the real proof of; this test guards the narrower, faster-to-run
+    // claim that concatenation *reaches* that registration at all.
+    let source = r#"
+        function main() {
+            const s: string = "a" + "b";
+            console.log(s);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-string-concat-owned-{}", std::process::id()));
+    compile(
+        &program,
+        "string_concat_owned",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected the concatenated buffer to be released at scope exit:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

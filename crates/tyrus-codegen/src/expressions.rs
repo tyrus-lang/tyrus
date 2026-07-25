@@ -5081,7 +5081,14 @@ impl<'ctx> Codegen<'ctx> {
         match op {
             BinOp::Add => {
                 if lv.is_pointer_value() && rv.is_pointer_value() {
-                    self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())
+                    let concatenated =
+                        self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())?;
+                    // `emit_string_concat` always builds a fresh buffer —
+                    // unlike a value that might alias its operand, `a + b`
+                    // never returns either operand's own pointer — so this is
+                    // unconditionally an allocation nothing else claims yet.
+                    self.record_owned_native_result(concatenated, Type::Str);
+                    Ok(concatenated)
                 } else if lv.is_pointer_value() || rv.is_pointer_value() {
                     Err("error: string concatenation requires two string operands".to_string())
                 } else if lv.is_int_value() && rv.is_int_value() {

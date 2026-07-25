@@ -39,7 +39,10 @@ impl<'ctx> Codegen<'ctx> {
         }
         match stmt.kind() {
             StmtKind::VarDecl {
-                name, ty, value, ..
+                mutable,
+                name,
+                ty,
+                value,
             } => {
                 let Some(value) = value else {
                     // Deferred initialization (`let x: T;`): reserve the slot and
@@ -106,6 +109,43 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
+                    // A `let`-declared `string` may be reassigned later, and a
+                    // reassignment inside a loop needs the ownership question
+                    // ("does the *current* value need freeing before this
+                    // overwrites it?") answered at run time — see
+                    // `mutable_string_ownership` for why a static plan cannot
+                    // do this. Async locals already have their own bit
+                    // (`async_frame_string_ownership`); this is the plain,
+                    // synchronous sibling of that mechanism.
+                    if *mutable
+                        && matches!(transparent_codegen_type(&ty), Type::Str)
+                        && self.async_results.is_empty()
+                        && !self.async_frame_owns_value(name)
+                        && self.async_frame_string_ownership(name).is_none()
+                    {
+                        self.builder.build_store(alloca, val).unwrap();
+                        let is_owned = self
+                            .pending_owned_native_results
+                            .iter()
+                            .any(|(pending, _, _)| pending.as_value_ref() == val.as_value_ref());
+                        if is_owned {
+                            self.forget_owned_native_result(val);
+                        }
+                        let bit_slot = self
+                            .builder
+                            .build_alloca(self.context.bool_type(), &format!("{name}.owned"))
+                            .unwrap();
+                        self.builder
+                            .build_store(
+                                bit_slot,
+                                self.context.bool_type().const_int(is_owned as u64, false),
+                            )
+                            .unwrap();
+                        self.register_mutable_string_ownership(name, bit_slot);
+                        self.store_var(name, alloca, ty);
+                        self.discard_owned_native_result();
+                        return Ok(());
+                    }
                     // A `T?` coerced from a bare value — a literal, a numeric
                     // cast, anything whose own type is not already `Optional`
                     // — passed through `emit_optional_box`, which never
@@ -230,11 +270,17 @@ impl<'ctx> Codegen<'ctx> {
                 let string_ownership = self.async_frame_string_ownership(name);
                 let tracked_copy_array = self.async_frame_tracks_copy_array(name);
                 let string_array_ownership = self.async_frame_string_array_ownership(name);
+                let mutable_string_ownership = self.mutable_string_ownership_slot(name);
                 if string_ownership.is_some()
                     && !matches!(op, AssignOp::Assign | AssignOp::AddAssign)
                 {
                     return Err(format!(
                         "error: compound assignment for mutable async string local `{name}` does not have ownership-safe lowering yet"
+                    ));
+                }
+                if mutable_string_ownership.is_some() && !matches!(op, AssignOp::Assign) {
+                    return Err(format!(
+                        "error: compound assignment for mutable string local `{name}` does not have ownership-safe lowering yet"
                     ));
                 }
                 if tracked_copy_array && !matches!(op, AssignOp::Assign) {
@@ -415,6 +461,22 @@ impl<'ctx> Codegen<'ctx> {
                         ownership,
                         val.into_struct_value(),
                         new_mode,
+                    );
+                } else if let Some(bit_slot) = mutable_string_ownership {
+                    let is_owned = self
+                        .pending_owned_native_results
+                        .iter()
+                        .any(|(pending, _, _)| pending.as_value_ref() == val.as_value_ref());
+                    if is_owned {
+                        self.forget_owned_native_result(val);
+                    }
+                    self.replace_mutable_string_ownership(
+                        fn_val,
+                        name,
+                        ptr,
+                        bit_slot,
+                        val.into_pointer_value(),
+                        is_owned,
                     );
                 } else {
                     self.builder.build_store(ptr, val).unwrap();

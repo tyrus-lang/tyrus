@@ -113,6 +113,20 @@ pub struct Codegen<'ctx> {
     /// the bit that decides whether scope exit may release them. Parallel to
     /// `owned_native_vars`.
     conditionally_owned_vars: Vec<HashMap<String, IntValue<'ctx>>>,
+    /// A mutable (`let`) synchronous `string` local's ownership bit — a
+    /// stack slot holding an `i1`, mirroring the async `string_ownership`
+    /// mechanism but for ordinary functions. `owned_native_vars`'s plan is
+    /// decided once, at the single point in the AST where a binding is
+    /// declared or assigned; a plain `Assign` inside a loop compiles to that
+    /// same point exactly once, so a static plan cannot tell "owned, because
+    /// a *previous runtime iteration* of this very store put something
+    /// there" from "not owned, because the declaration's literal never
+    /// was" — the two look identical at compile time. Reading the bit at
+    /// run time, and rewriting it on every reassignment, is what makes the
+    /// release decision follow the value actually there instead of the
+    /// state of compilation. A name tracked here is never also entered into
+    /// `owned_native_vars`: the two are mutually exclusive per binding.
+    mutable_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     /// Declared functions.

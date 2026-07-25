@@ -297,6 +297,7 @@ impl<'ctx> Codegen<'ctx> {
             pending_owned_native_results: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::new()],
+            mutable_string_ownership: vec![HashMap::new()],
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
@@ -399,6 +400,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns.push(HashMap::new());
         self.owned_native_vars.push(HashMap::new());
         self.conditionally_owned_vars.push(HashMap::new());
+        self.mutable_string_ownership.push(HashMap::new());
     }
     pub(super) fn pop_scope(&mut self) {
         if !self.current_block_terminated() {
@@ -409,6 +411,10 @@ impl<'ctx> Codegen<'ctx> {
                 self.conditionally_owned_vars.len() - 1,
                 None,
             );
+            self.emit_mutable_string_ownership_cleanups_in_scope(
+                self.mutable_string_ownership.len() - 1,
+                None,
+            );
         }
         self.vars.pop();
         self.var_concrete_types.pop();
@@ -417,6 +423,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns.pop();
         self.owned_native_vars.pop();
         self.conditionally_owned_vars.pop();
+        self.mutable_string_ownership.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
@@ -620,6 +627,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         for scope_index in (depth..self.conditionally_owned_vars.len()).rev() {
             self.emit_conditionally_owned_cleanups_in_scope(scope_index, exclude);
+        }
+        for scope_index in (depth..self.mutable_string_ownership.len()).rev() {
+            self.emit_mutable_string_ownership_cleanups_in_scope(scope_index, exclude);
         }
         Ok(())
     }
@@ -870,6 +880,118 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// The `mutable_string_ownership` sibling of `emit_owned_native_cleanups_
+    /// in_scope`/`emit_conditionally_owned_cleanups_in_scope`: releases a
+    /// mutable `string` local's current value if its runtime ownership bit
+    /// says it is owned, at scope exit.
+    fn emit_mutable_string_ownership_cleanups_in_scope(
+        &mut self,
+        scope_index: usize,
+        exclude: Option<&str>,
+    ) {
+        let names = self.mutable_string_ownership[scope_index]
+            .iter()
+            .filter(|(name, _)| exclude != Some(name.as_str()))
+            .map(|(name, bit_slot)| (name.clone(), *bit_slot))
+            .collect::<Vec<_>>();
+        for (name, bit_slot) in names {
+            let Some((slot, _ty)) = self.vars[scope_index].get(&name).cloned() else {
+                continue;
+            };
+            let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            else {
+                continue;
+            };
+            self.emit_mutable_string_release_if_owned(function, &name, slot, bit_slot);
+        }
+    }
+
+    /// Frees the string currently in `slot` if `bit_slot`'s runtime bit says
+    /// it is owned — the release half of the mutable-string-ownership bit
+    /// mechanism, shared between scope exit and reassignment.
+    fn emit_mutable_string_release_if_owned(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        bit_slot: PointerValue<'ctx>,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let owned = self
+            .builder
+            .build_load(
+                self.context.bool_type(),
+                bit_slot,
+                &format!("mut.str.{name}.owned"),
+            )
+            .unwrap()
+            .into_int_value();
+        let release = self
+            .context
+            .append_basic_block(function, "release.mutable.string");
+        let next = self
+            .context
+            .append_basic_block(function, "release.mutable.string.next");
+        self.builder
+            .build_conditional_branch(owned, release, next)
+            .unwrap();
+        self.builder.position_at_end(release);
+        let value = self
+            .builder
+            .build_load(pointer, slot, &format!("mut.str.{name}.value"))
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[value.into()], "").unwrap();
+        self.builder.build_unconditional_branch(next).unwrap();
+        self.builder.position_at_end(next);
+    }
+
+    /// The stack slot holding a mutable `string` local's runtime ownership
+    /// bit, if `name` is tracked this way — searched innermost scope first,
+    /// like `load_var`.
+    pub(super) fn mutable_string_ownership_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
+        self.mutable_string_ownership
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+    }
+
+    pub(super) fn register_mutable_string_ownership(
+        &mut self,
+        name: &str,
+        bit_slot: PointerValue<'ctx>,
+    ) {
+        if let Some(scope) = self.mutable_string_ownership.last_mut() {
+            scope.insert(name.to_string(), bit_slot);
+        }
+    }
+
+    /// Reassigns a mutable `string` local tracked by
+    /// `mutable_string_ownership`: releases the current value if the bit
+    /// says it is owned, stores the new value, and rewrites the bit for it.
+    pub(super) fn replace_mutable_string_ownership(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        bit_slot: PointerValue<'ctx>,
+        value: PointerValue<'ctx>,
+        new_owned: bool,
+    ) {
+        self.emit_mutable_string_release_if_owned(function, name, slot, bit_slot);
+        self.builder.build_store(slot, value).unwrap();
+        self.builder
+            .build_store(
+                bit_slot,
+                self.context.bool_type().const_int(new_owned as u64, false),
+            )
+            .unwrap();
+    }
+
     pub(super) fn record_owned_native_result(&mut self, value: BasicValueEnum<'ctx>, ty: Type) {
         self.record_owned_native_result_with(value, ty, ReleasePlan::Deep);
     }
@@ -1057,6 +1179,16 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
     ) {
         if !self.async_results.is_empty() {
+            return;
+        }
+        // A mutable `string` local reassigned through a loop is tracked by
+        // its own runtime ownership bit instead (`mutable_string_ownership`)
+        // — a static plan here cannot see what a *previous runtime
+        // iteration* of the same `Assign` produced, only what compiling it
+        // once could prove, so entering it here too would either miss the
+        // release the bit already handles or, worse, claim the same pointer
+        // twice.
+        if self.mutable_string_ownership_slot(name).is_some() {
             return;
         }
         let owns_new_value = self
