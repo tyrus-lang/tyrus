@@ -328,6 +328,28 @@ fn expression_hover_stays_aligned_after_console_log() {
 }
 
 #[test]
+fn shorthand_object_field_hovers_correctly_and_does_not_corrupt_later_spans() {
+    // `{ name }` desugars to a field whose value is `Ident(name)`, sharing
+    // its one `name` token with the key — the parser never emits a second
+    // occurrence for the value to seek. The span walker used to look for
+    // one anyway (the same shape a spelled-out `{ name: name }` value
+    // needs), running the cursor to the end of the file with no match and
+    // corrupting every span recorded afterward.
+    let source = "const name: string = \"Ada\";\nconst age: i32 = 30;\nconst user = { name, age };\nconst pair: [i32, string] = [1, \"two\"];\n";
+    let analysis = analyze(source);
+    let shorthand_name = source.rfind("name").unwrap();
+    assert_eq!(
+        analysis.type_at(shorthand_name).map(|e| e.ty.clone()),
+        Some("string".to_string())
+    );
+    let two = source.find("\"two\"").unwrap();
+    assert_eq!(
+        analysis.type_at(two).map(|e| e.ty.clone()),
+        Some("string".to_string())
+    );
+}
+
+#[test]
 fn nested_tuple_literal_is_typed_positionally() {
     let source = "const nested: [[i32, i32], boolean] = [[3, 4], true];\n";
     let analysis = analyze(source);

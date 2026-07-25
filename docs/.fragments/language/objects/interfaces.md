@@ -16,4 +16,7 @@ const renamed: User = {
     ...user,
     name: "Grace",
 };
+
+const active: boolean = true;
+const shorthand: User = { id: 2, name: "Grace", active };
 ```

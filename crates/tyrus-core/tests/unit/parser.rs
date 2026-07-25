@@ -1282,6 +1282,53 @@ fn object_literal_allows_numeric_property_names() {
 }
 
 #[test]
+fn shorthand_object_field_desugars_to_a_matching_ident_value() {
+    let program = parse("const user = { name, age };");
+    let value = var_decl_value(&program);
+    let ExprKind::ObjectLit(fields) = value.kind() else {
+        panic!("expected object literal");
+    };
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields[0].0, "name");
+    assert!(matches!(fields[0].1.kind(), ExprKind::Ident(name) if name == "name"));
+    assert_eq!(fields[1].0, "age");
+    assert!(matches!(fields[1].1.kind(), ExprKind::Ident(name) if name == "age"));
+}
+
+#[test]
+fn shorthand_and_explicit_object_fields_mix_freely() {
+    let program = parse("const user = { name, age: 34, active: true };");
+    let value = var_decl_value(&program);
+    let ExprKind::ObjectLit(fields) = value.kind() else {
+        panic!("expected object literal");
+    };
+    assert!(matches!(fields[0].1.kind(), ExprKind::Ident(name) if name == "name"));
+    assert!(matches!(fields[1].1.kind(), ExprKind::IntLit(34)));
+    assert!(matches!(fields[2].1.kind(), ExprKind::BoolLit(true)));
+}
+
+#[test]
+fn shorthand_object_field_works_inside_a_spread_update() {
+    let program = parse("const updated = { ...base, name, age: 34 };");
+    let value = var_decl_value(&program);
+    let ExprKind::ObjectUpdate { fields, .. } = value.kind() else {
+        panic!("expected object update");
+    };
+    assert!(matches!(fields[0].1.kind(), ExprKind::Ident(name) if name == "name"));
+    assert!(matches!(fields[1].1.kind(), ExprKind::IntLit(34)));
+}
+
+#[test]
+fn object_field_without_a_name_matching_ident_has_no_shorthand_form() {
+    let tokens = crate::lexer::lex("const bad = { 5 };").unwrap();
+    let error = Parser::new(tokens).parse_program().unwrap_err();
+    assert!(
+        error.message.contains("has no shorthand form"),
+        "got: {error:?}"
+    );
+}
+
+#[test]
 fn function_type_parameters_may_be_named() {
     // `(x: i32) => i32` (named) and `(i32) => i32` (unnamed) both parse to the
     // same function type; parameter names are documentary and discarded.

@@ -1469,7 +1469,21 @@ impl<'a> NodeSpanCollector<'a> {
                 for (name, value) in fields {
                     let key_start = self.current_start();
                     self.seek(|token| object_key_matches(token, name));
-                    let value_range = self.expression(value);
+                    // Shorthand (`{ name }`): the parser desugars this to a
+                    // field whose value is `Ident(name)`, but the source has
+                    // only the one `name` token, already consumed above —
+                    // seeking a *second* occurrence the way a spelled-out
+                    // `{ name: name }` value would runs the cursor to the end
+                    // of the file with no match, corrupting every span after
+                    // it. The key's own range already covers the value.
+                    let value_range = if matches!(value.kind(), ExprKind::Ident(ident) if ident == name)
+                    {
+                        let range = key_start..self.last_end();
+                        self.record(AstNodeKind::Expression, range.clone());
+                        range
+                    } else {
+                        self.expression(value)
+                    };
                     // Extend the value's expression node back to its key so hovering
                     // the property name reports the field value type, not the object.
                     if let Some(node) = self.nodes.iter_mut().rev().find(|node| {
@@ -1485,8 +1499,15 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.last_start();
                 self.expression(base);
                 for (name, value) in fields {
+                    let key_start = self.current_start();
                     self.seek(|token| object_key_matches(token, name));
-                    self.expression(value);
+                    // Same shorthand shape as `ObjectLit` above.
+                    if !matches!(value.kind(), ExprKind::Ident(ident) if ident == name) {
+                        self.expression(value);
+                    } else {
+                        let range = key_start..self.last_end();
+                        self.record(AstNodeKind::Expression, range);
+                    }
                 }
                 self.seek(|token| matches!(token, Token::RBrace));
             }

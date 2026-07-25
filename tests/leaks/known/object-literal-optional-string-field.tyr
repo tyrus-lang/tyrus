@@ -1,0 +1,34 @@
+// An object literal mixing a *borrowed* string field (an `Ident` reading an
+// existing local, not itself a fresh allocation — `name: name`, or its
+// shorthand `name`) with a field that fills an `Optional` (`T?`) slot in the
+// interface leaks 8 bytes per iteration — one pointer-sized allocation,
+// matching the size of the box an `Optional` field boxes its value into.
+//
+// Found while adding examples for shorthand-property-names — not specific
+// to shorthand: `{ name: name, label: "value" }` for an interface with an
+// optional `label?: string` field leaks identically to the shorthand form
+// `{ name, label: "value" }`. Confirmed absent when the interface has no
+// optional field at all, and absent when the optional field is simply
+// omitted from the literal (left unset) rather than given a value — the
+// leak needs both an `Ident`-only (borrowed, non-fresh) field *and* a value
+// actually provided for the optional field in the same literal.
+//
+// Not yet root-caused: a plausible next step is comparing this against
+// `optional-boxed-allocation-double-free`'s fix (a literal boxed into `T?`
+// registering its own release at the binding, right after `emit_expr_as`
+// returns) — an object literal's own field-by-field construction may take a
+// different path into `emit_optional_box` that never reaches that fix.
+interface Labeled {
+    name: string;
+    label?: string;
+}
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const name: string = "Neo";
+        const value: Labeled = { name: name, label: "value" };
+        total += value.name.length;
+    }
+    console.log(total);
+};

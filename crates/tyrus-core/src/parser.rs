@@ -2827,6 +2827,8 @@ impl Parser {
                         self.advance();
                     }
                     while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                        let field_start = self.start_span();
+                        let is_ident = matches!(self.peek(), Some(Token::Ident(_)));
                         let name = match self.advance() {
                             Some(Token::Ident(name)) => name.clone(),
                             Some(Token::IntLit(value)) => value.to_string(),
@@ -2835,8 +2837,21 @@ impl Parser {
                             }
                             other => return Err(format!("Expected object field, found {other:?}")),
                         };
-                        self.expect(&Token::Colon)?;
-                        let value = self.parse_expr()?;
+                        // Shorthand (`{ name }`, sugar for `{ name: name }`): a
+                        // field with no `:` is only legal when the name is a
+                        // plain identifier — an int-literal or keyword field
+                        // name has no matching local to reference, so those
+                        // still require the explicit form.
+                        let value = if matches!(self.peek(), Some(Token::Colon)) {
+                            self.advance();
+                            self.parse_expr()?
+                        } else if is_ident {
+                            self.spanned(ExprKind::Ident(name.clone()), field_start)
+                        } else {
+                            return Err(format!(
+                                "error: field `{name}` has no shorthand form; write `{name}: value`"
+                            ));
+                        };
                         fields.push((name, value));
                         if matches!(self.peek(), Some(Token::Comma)) {
                             self.advance();
@@ -2853,6 +2868,8 @@ impl Parser {
                 }
                 let mut fields = Vec::new();
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let field_start = self.start_span();
+                    let is_ident = matches!(self.peek(), Some(Token::Ident(_)));
                     let name = match self.advance() {
                         Some(Token::Ident(name)) => name.clone(),
                         Some(Token::IntLit(value)) => value.to_string(),
@@ -2861,8 +2878,19 @@ impl Parser {
                         }
                         other => return Err(format!("Expected object field, found {other:?}")),
                     };
-                    self.expect(&Token::Colon)?;
-                    let value = self.parse_expr()?;
+                    // Shorthand (`{ name }`, sugar for `{ name: name }`): only
+                    // legal for a plain identifier field name, same reasoning
+                    // as the `ObjectUpdate` branch above.
+                    let value = if matches!(self.peek(), Some(Token::Colon)) {
+                        self.advance();
+                        self.parse_expr()?
+                    } else if is_ident {
+                        self.spanned(ExprKind::Ident(name.clone()), field_start)
+                    } else {
+                        return Err(format!(
+                            "error: field `{name}` has no shorthand form; write `{name}: value`"
+                        ));
+                    };
                     fields.push((name, value));
                     if matches!(self.peek(), Some(Token::Comma)) {
                         self.advance();

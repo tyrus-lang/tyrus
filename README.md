@@ -1391,6 +1391,15 @@ const renamed: User = {
 };
 ```
 
+When a field's value is a local variable with the same name, write the name once — `{ name }` is shorthand for `{ name: name }`, and mixes freely with explicit `key: value` fields and with a spread update:
+
+```typescript
+const id: i32 = 2;
+const name: string = "Grace";
+const active: boolean = true;
+const shorthand: User = { id, name, active };
+```
+
 Unlike TypeScript interfaces, tyrus interfaces are concrete native product types, not erased structural-only contracts. TypeScript accepts assignment or function arguments structurally when the required fields are present; tyrus treats each interface name as a distinct native struct type:
 
 ```typescript

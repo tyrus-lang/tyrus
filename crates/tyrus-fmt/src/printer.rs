@@ -2035,6 +2035,23 @@ impl Printer {
         }
     }
 
+    /// `{ name: name }` and `{ name }` parse to the same AST — the parser
+    /// desugars shorthand into a plain `Ident` field value, so there is no
+    /// stored "how the user wrote it" to preserve here the way
+    /// `prefer_arrow_function` preserves `function` vs. arrow. Always
+    /// printing the shorthand when it applies is a lossless rewrite, not a
+    /// judgment call: reprinting `name: name` in full would just be
+    /// friction against the sugar's entire point.
+    fn print_object_field(&mut self, key: &str, val: &Expr) {
+        if matches!(val.kind(), ExprKind::Ident(name) if name == key) {
+            self.push(key);
+        } else {
+            self.push(key);
+            self.push(": ");
+            self.print_expr(val);
+        }
+    }
+
     fn print_object_lit(&mut self, fields: &[(String, Expr)]) {
         self.push("{");
         if fields.is_empty() {
@@ -2050,9 +2067,7 @@ impl Printer {
                     self.newline();
                 }
                 first = false;
-                self.push(key);
-                self.push(": ");
-                self.print_expr(val);
+                self.print_object_field(key, val);
             }
             if self.has_trailing_comma() {
                 self.push(",");
@@ -2067,9 +2082,7 @@ impl Printer {
                     self.push(", ");
                 }
                 first = false;
-                self.push(key);
-                self.push(": ");
-                self.print_expr(val);
+                self.print_object_field(key, val);
             }
             self.push_space();
             self.push("}");
@@ -2081,9 +2094,7 @@ impl Printer {
         self.print_expr(base);
         for (key, value) in fields {
             self.push(", ");
-            self.push(key);
-            self.push(": ");
-            self.print_expr(value);
+            self.print_object_field(key, value);
         }
         self.push(" }");
     }
@@ -2133,7 +2144,13 @@ impl Printer {
         let space = if self.config.brace_spacing { 2 } else { 0 };
         let inner: usize = fields
             .iter()
-            .map(|(k, v)| k.len() + 2 + expr_inline_len(v))
+            .map(|(k, v)| {
+                if matches!(v.kind(), ExprKind::Ident(name) if name == k) {
+                    k.len()
+                } else {
+                    k.len() + 2 + expr_inline_len(v)
+                }
+            })
             .sum();
         let commas = 2 * (fields.len() - 1);
         self.will_exceed_width(1 + space + inner + commas + space)
@@ -2664,6 +2681,42 @@ mod tests {
         assert_eq!(
             result,
             "const main = (): void => {\n    const pi: f64 = 3.14;\n    const id: i32 = 42;\n    console.log(`Valor: ${pi:.2f} | Codigo: ${id:04d}`);\n};\n"
+        );
+    }
+
+    #[test]
+    fn collapses_a_spelled_out_field_into_shorthand_when_it_matches_its_key() {
+        // `{ name: name }` and `{ name }` parse to the same AST — the parser
+        // desugars shorthand into a plain `Ident` field value with no way to
+        // tell how the user actually wrote it, unlike `function` vs. arrow.
+        // Always printing the shorthand when it applies is a lossless
+        // rewrite, not a preserved-intent choice.
+        let result =
+            fmt("const main=():void=>{const name:string=\"Neo\";const age:i32=34;const user={name:name,age:age};};");
+        assert_eq!(
+            result,
+            "const main = (): void => {\n    const name: string = \"Neo\";\n    const age: i32 = 34;\n    const user = { name, age };\n};\n"
+        );
+    }
+
+    #[test]
+    fn keeps_a_field_expanded_when_its_value_does_not_match_the_key() {
+        let result =
+            fmt("const main=():void=>{const name:string=\"Neo\";const user={name:name,age:34};};");
+        assert_eq!(
+            result,
+            "const main = (): void => {\n    const name: string = \"Neo\";\n    const user = { name, age: 34 };\n};\n"
+        );
+    }
+
+    #[test]
+    fn collapses_shorthand_inside_a_spread_update() {
+        let result = fmt(
+            "const main=():void=>{const name:string=\"Neo\";const updated={...base,name:name};};",
+        );
+        assert_eq!(
+            result,
+            "const main = (): void => {\n    const name: string = \"Neo\";\n    const updated = { ...base, name };\n};\n"
         );
     }
 

@@ -57,6 +57,34 @@ const main = (): void => {
 }
 
 #[test]
+fn no_unused_vars_does_not_fire_for_a_variable_only_used_as_a_shorthand_object_field() {
+    // `{ name }` desugars to a field whose value is `Ident(name)` — an
+    // ordinary read, the same node shape `no-unused-vars` already inspects
+    // for `{ name: name }`, so a variable used only through the shorthand
+    // form needs no rule change of its own to count as used.
+    let source = r#"
+interface User {
+    name: string;
+    age: i32;
+}
+const main = (): void => {
+    const name: string = "Neo";
+    const age: i32 = 34;
+    const user: User = { name, age };
+    console.log(user);
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {}: {:?}",
+        diagnostics.len(),
+        diagnostics
+    );
+}
+
+#[test]
 fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() {
     let root =
         std::env::temp_dir().join(format!("tyrus-lint-native-imports-{}", std::process::id()));

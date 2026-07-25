@@ -149,6 +149,27 @@ fn accepts_string_format_specifiers_in_template_interpolations() {
 }
 
 #[test]
+fn accepts_shorthand_object_fields() {
+    assert_well_typed(
+        r#"
+            interface User {
+                name: string;
+                age: i32;
+            }
+            const main = (): void => {
+                const name: string = "Neo";
+                const age: i32 = 34;
+                const user: User = { name, age };
+                console.log(user.name);
+                console.log(user.age);
+                const updated: User = { ...user, age };
+                console.log(updated.age);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_bitwise_operators() {
     assert_well_typed(
         r#"

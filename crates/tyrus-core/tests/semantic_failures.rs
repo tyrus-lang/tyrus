@@ -201,6 +201,10 @@ fn rejects_semantically_invalid_programs() {
             "E0717",
         ),
         (
+            "const main = (): void => { const bad = { naoDeclarado }; console.log(bad); };",
+            "E0425",
+        ),
+        (
             "const pair = (): [i32, string] => [1, \"a\"]; const main = (): void => { const [x, _] = pair(); console.log(_); };",
             "E0425",
         ),
