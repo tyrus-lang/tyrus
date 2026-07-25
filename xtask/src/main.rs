@@ -24,12 +24,12 @@ fn reserved_keyword_match() -> String {
 
 /// Replaces the `match` of the `keyword.other.reserved.tyr` pattern in the VS
 /// Code TextMate grammar, leaving the rest of the file byte-for-byte unchanged.
-/// The grammar's other keyword patterns stay hand-written so VS Code keeps its
-/// fine-grained scopes (control vs loop vs import), which one generated scope
-/// would flatten. A generated catch-all pattern (see
-/// `render_fallback_keyword_pattern`) is appended afterwards as a safety net,
-/// so a keyword someone forgets to add to a hand-written scope still renders
-/// as a keyword instead of unstyled text.
+/// The grammar's other keyword and type patterns stay hand-written so VS Code
+/// keeps its fine-grained scopes (control vs loop vs import), which one
+/// generated scope would flatten. Generated catch-all patterns (see
+/// `render_fallback_pattern`) are appended afterwards as a safety net, so a
+/// keyword or primitive type someone forgets to add to a hand-written scope
+/// still renders as one instead of unstyled text.
 fn render_grammar(content: &str) -> Result<String, String> {
     let anchor = r#""name": "keyword.other.reserved.tyr", "match": ""#;
     let anchor_pos = content
@@ -46,7 +46,32 @@ fn render_grammar(content: &str) -> Result<String, String> {
         reserved_keyword_match(),
         &content[match_end..]
     );
-    render_fallback_keyword_pattern(&with_reserved_match)
+
+    use tyrus_core::keywords::{ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES};
+    let with_keyword_fallback = render_fallback_pattern(
+        &with_reserved_match,
+        FallbackPattern {
+            generated_name: "keyword.other.tyr",
+            insert_after_anchor: r#""name": "keyword.other.reserved.tyr", "match": ""#,
+            words: ACTIVE_KEYWORDS
+                .iter()
+                .filter(|word| {
+                    !PRIMITIVE_TYPES.contains(word) && !LITERAL_KEYWORDS.contains(word)
+                })
+                .copied()
+                .collect(),
+            comment: "GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.",
+        },
+    )?;
+    render_fallback_pattern(
+        &with_keyword_fallback,
+        FallbackPattern {
+            generated_name: "storage.type.tyr",
+            insert_after_anchor: r#""name": "support.type.tyr", "match": ""#,
+            words: PRIMITIVE_TYPES.to_vec(),
+            comment: "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.",
+        },
+    )
 }
 
 /// Words already claimed by *some* hand-written `match` pattern anywhere in
@@ -66,9 +91,11 @@ fn words_already_scoped(content: &str) -> std::collections::HashSet<String> {
         while end < bytes.len() && !(bytes[end] == b'"' && bytes[end - 1] != b'\\') {
             end += 1;
         }
+        // Identifier characters, not just letters: type names like `i32` or
+        // `u128` must survive as one token, not fragment at the first digit.
         let mut word = String::new();
         for ch in content[start..end].chars() {
-            if ch.is_ascii_alphabetic() || ch == '_' {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
                 word.push(ch);
             } else if !word.is_empty() {
                 words.insert(std::mem::take(&mut word));
@@ -82,60 +109,79 @@ fn words_already_scoped(content: &str) -> std::collections::HashSet<String> {
     words
 }
 
-/// Removes a previously generated fallback pattern (if present) so
-/// regeneration starts from a clean baseline instead of treating the
-/// fallback's own words as "already scoped" and shrinking it every run.
-fn strip_generated_fallback_pattern(content: &str) -> String {
-    let anchor = r#""name": "keyword.other.tyr""#;
-    let Some(name_pos) = content.find(anchor) else {
+/// Configuration for one generated catch-all fallback pattern.
+struct FallbackPattern {
+    /// The TextMate scope this pattern assigns (its `"name"` field). May
+    /// legitimately equal an existing hand-written scope's name -- the
+    /// primitive-type fallback reuses `storage.type.tyr` so a caught word
+    /// gets the same color as the hand-written ones -- because stripping and
+    /// re-detection key on `comment`, not `name`.
+    generated_name: &'static str,
+    /// A substring, unique in the file, identifying the hand-written pattern
+    /// object this fallback is inserted right after.
+    insert_after_anchor: &'static str,
+    /// Every word this fallback should catch if nothing else already claims
+    /// it.
+    words: Vec<&'static str>,
+    /// A fixed, unique comment stamped on the generated object, used to find
+    /// and strip it on the next run before recomputing "already scoped".
+    comment: &'static str,
+}
+
+/// Removes a previously generated fallback pattern (identified by its fixed
+/// `comment`), if present, so regeneration starts from a clean baseline
+/// instead of treating the fallback's own words as "already scoped" and
+/// shrinking it every run.
+fn strip_generated_pattern(content: &str, comment: &str) -> String {
+    let anchor = format!("\"comment\": \"{comment}\"");
+    let Some(comment_pos) = content.find(&anchor) else {
         return content.to_string();
     };
-    let obj_start = content[..name_pos].rfind('{').unwrap_or(name_pos);
+    let obj_start = content[..comment_pos].rfind('{').unwrap_or(comment_pos);
     let comma_start = content[..obj_start].rfind(',').unwrap_or(obj_start);
-    let obj_end = content[name_pos..]
+    let obj_end = content[comment_pos..]
         .find('}')
-        .map(|offset| name_pos + offset + 1)
+        .map(|offset| comment_pos + offset + 1)
         .unwrap_or(content.len());
     format!("{}{}", &content[..comma_start], &content[obj_end..])
 }
 
-/// Appends a generated `keyword.other.tyr` pattern right after
-/// `keyword.other.reserved.tyr`, matching every `ACTIVE_KEYWORDS` word that
-/// isn't a primitive type, a literal, or already claimed by a hand-written
-/// pattern elsewhere in the grammar. Placed last in `#keywords.patterns`, it
-/// never wins over a more specific hand-written scope for a word both cover
+/// Appends a generated pattern right after `spec.insert_after_anchor`,
+/// matching every word in `spec.words` not already claimed by a hand-written
+/// pattern elsewhere in the grammar. Placed last among its siblings, it never
+/// wins over a more specific hand-written scope for a word both cover
 /// (TextMate tries patterns in list order and the first match wins), so it
 /// only ever catches words nothing else claimed yet.
-fn render_fallback_keyword_pattern(content: &str) -> Result<String, String> {
-    use tyrus_core::keywords::{ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES};
-    let clean = strip_generated_fallback_pattern(content);
+fn render_fallback_pattern(content: &str, spec: FallbackPattern) -> Result<String, String> {
+    let clean = strip_generated_pattern(content, spec.comment);
     let scoped = words_already_scoped(&clean);
-    let fallback: Vec<&str> = ACTIVE_KEYWORDS
+    let fallback: Vec<&str> = spec
+        .words
         .iter()
-        .filter(|word| {
-            !PRIMITIVE_TYPES.contains(word)
-                && !LITERAL_KEYWORDS.contains(word)
-                && !scoped.contains(**word)
-        })
+        .filter(|word| !scoped.contains(**word))
         .copied()
         .collect();
     if fallback.is_empty() {
         return Ok(clean);
     }
 
-    let anchor = r#""name": "keyword.other.reserved.tyr", "match": ""#;
-    let anchor_pos = clean
-        .find(anchor)
-        .ok_or("reserved keyword pattern not found in the grammar")?;
-    let after_match_start = anchor_pos + anchor.len();
-    let insertion_point = clean[after_match_start..]
+    let anchor_pos = clean.find(spec.insert_after_anchor).ok_or_else(|| {
+        format!(
+            "fallback anchor not found in the grammar: {}",
+            spec.insert_after_anchor
+        )
+    })?;
+    let after_anchor = anchor_pos + spec.insert_after_anchor.len();
+    let insertion_point = clean[after_anchor..]
         .find('}')
-        .map(|offset| after_match_start + offset + 1)
-        .ok_or("unterminated reserved keyword pattern object")?;
+        .map(|offset| after_anchor + offset + 1)
+        .ok_or("unterminated anchor pattern object")?;
 
     let alternation = fallback.join("|");
+    let comment = spec.comment;
+    let generated_name = spec.generated_name;
     let pattern = format!(
-        ",\n        {{ \"comment\": \"GENERATED from ACTIVE_KEYWORDS in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any active keyword not already given a specific scope above, so a newly active keyword is never left unstyled.\", \"name\": \"keyword.other.tyr\", \"match\": \"\\\\b(?:{alternation})\\\\b\" }}"
+        ",\n        {{ \"comment\": \"{comment}\", \"name\": \"{generated_name}\", \"match\": \"\\\\b(?:{alternation})\\\\b\" }}"
     );
     Ok(format!(
         "{}{}{}",
@@ -368,6 +414,30 @@ mod tests {
         }
     }
 
+    fn keyword_fallback_spec() -> FallbackPattern {
+        use tyrus_core::keywords::{ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES};
+        FallbackPattern {
+            generated_name: "keyword.other.tyr",
+            insert_after_anchor: r#""name": "keyword.other.reserved.tyr", "match": ""#,
+            words: ACTIVE_KEYWORDS
+                .iter()
+                .filter(|word| !PRIMITIVE_TYPES.contains(word) && !LITERAL_KEYWORDS.contains(word))
+                .copied()
+                .collect(),
+            comment: "x-keyword-fallback",
+        }
+    }
+
+    fn type_fallback_spec() -> FallbackPattern {
+        use tyrus_core::keywords::PRIMITIVE_TYPES;
+        FallbackPattern {
+            generated_name: "storage.type.tyr",
+            insert_after_anchor: r#""name": "support.type.tyr", "match": ""#,
+            words: PRIMITIVE_TYPES.to_vec(),
+            comment: "x-type-fallback",
+        }
+    }
+
     #[test]
     fn fallback_pattern_catches_an_active_keyword_missing_from_every_hand_written_scope() {
         use tyrus_core::keywords::{ACTIVE_KEYWORDS, LITERAL_KEYWORDS, PRIMITIVE_TYPES};
@@ -377,7 +447,7 @@ mod tests {
         // safety net existed.
         let bare_grammar =
             r#"{ "comment": "x", "name": "keyword.other.reserved.tyr", "match": "" } ]"#;
-        let rendered = render_fallback_keyword_pattern(bare_grammar).unwrap();
+        let rendered = render_fallback_pattern(bare_grammar, keyword_fallback_spec()).unwrap();
         assert!(rendered.contains("\"name\": \"keyword.other.tyr\""));
         for word in ACTIVE_KEYWORDS {
             if PRIMITIVE_TYPES.contains(word) || LITERAL_KEYWORDS.contains(word) {
@@ -393,7 +463,7 @@ mod tests {
     #[test]
     fn fallback_pattern_never_reclaims_a_word_a_hand_written_scope_already_covers() {
         let grammar = r#"{ "name": "keyword.operator.logical.tyr", "match": "\\b(?:and|or|not)\\b" }, { "comment": "x", "name": "keyword.other.reserved.tyr", "match": "" } ]"#;
-        let rendered = render_fallback_keyword_pattern(grammar).unwrap();
+        let rendered = render_fallback_pattern(grammar, keyword_fallback_spec()).unwrap();
         let anchor = r#""name": "keyword.other.tyr", "match": ""#;
         let start = rendered.find(anchor).unwrap() + anchor.len();
         let end = start + rendered[start..].find('"').unwrap();
@@ -414,8 +484,26 @@ mod tests {
     #[test]
     fn fallback_pattern_regenerates_idempotently() {
         let grammar = r#"{ "comment": "x", "name": "keyword.other.reserved.tyr", "match": "" } ]"#;
-        let once = render_fallback_keyword_pattern(grammar).unwrap();
-        let twice = render_fallback_keyword_pattern(&once).unwrap();
+        let once = render_fallback_pattern(grammar, keyword_fallback_spec()).unwrap();
+        let twice = render_fallback_pattern(&once, keyword_fallback_spec()).unwrap();
         assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn type_fallback_pattern_catches_a_primitive_type_missing_from_every_hand_written_scope() {
+        // The exact bug report this fallback exists for: `i8`/`i16`/`u8`/`u16`
+        // and `char` were absent from the hand-written `storage.type.tyr`
+        // pattern in `#types`, so they fell through to whatever scope covers
+        // plain identifiers -- green instead of the blue every other
+        // primitive type gets.
+        let bare_grammar = r#"{ "comment": "x", "name": "support.type.tyr", "match": "" } ]"#;
+        let rendered = render_fallback_pattern(bare_grammar, type_fallback_spec()).unwrap();
+        assert!(rendered.contains("\"name\": \"storage.type.tyr\""));
+        for word in ["i8", "i16", "u8", "u16", "char"] {
+            assert!(
+                rendered.contains(word),
+                "`{word}` missing from the generated type fallback pattern"
+            );
+        }
     }
 }

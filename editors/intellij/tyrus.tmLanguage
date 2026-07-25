@@ -142,12 +142,13 @@
     "parameters": {
       "patterns": [
         {
-          "match": "(?<=\\()\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,))",
+          "comment": "The `(` opening this list must be a parameter list, not a call's argument list: either it directly follows `function name` (a declaration), or it is not itself preceded by an identifier/`)`/`]` (an arrow's own param list, never a call, which is always `callee(`). Without this, `console.log(x, y)` highlighted `x` as a parameter.",
+          "match": "(?:(?<=\\bfunction\\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]*>)?\\()|(?<=(?<![A-Za-z0-9_\\)\\]])\\())\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.tyr" } }
         },
         {
-          "comment": "Destructured parameters contain bare identifiers; a value array/object argument (e.g. styleText([\"a\"], ...)) must not match.",
-          "match": "(?<=\\()\\s*(?:\\.\\.\\.\\s*)?(\\{\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\}|\\[\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\])(?:\\?)?(?=\\s*(?::|=|,))",
+          "comment": "Destructured parameters contain bare identifiers; a value array/object argument (e.g. styleText([\"a\"], ...)) must not match. Same declaration-vs-call guard as above.",
+          "match": "(?:(?<=\\bfunction\\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]*>)?\\()|(?<=(?<![A-Za-z0-9_\\)\\]])\\())\\s*(?:\\.\\.\\.\\s*)?(\\{\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\}|\\[\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\])(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.destructured.tyr" } }
         }
       ]
@@ -265,7 +266,8 @@
       "patterns": [
         { "name": "storage.type.tyr", "match": "\\b(?:i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|RegExp|void|unknown|never)\\b" },
         { "comment": "Built-in utility types and collections, colored like the primitive types.", "name": "storage.type.tyr", "match": "\\b(?:Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|ReturnType|Parameters|Set|Map)\\b" },
-        { "name": "support.type.tyr", "match": "\\b(?:InputOptions|PasswordOptions|ConfirmOptions|SelectOptions|MultiSelectOptions|NumberOptions)\\b" }
+        { "name": "support.type.tyr", "match": "\\b(?:InputOptions|PasswordOptions|ConfirmOptions|SelectOptions|MultiSelectOptions|NumberOptions)\\b" },
+        { "comment": "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.", "name": "storage.type.tyr", "match": "\\b(?:char|i16|i8|u16|u8)\\b" }
       ]
     },
     "keywords": {
