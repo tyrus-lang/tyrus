@@ -25,6 +25,16 @@ fn function_throws_from_source(source: &str, name: &str) -> Option<Vec<Type>> {
     Some(effects)
 }
 
+/// Whether `uri` is the project's entry module (`src/main.tyr`, found by
+/// walking up to the nearest `tyrus.json`). Only there does the compiler's
+/// `main` signature rule (E0580/E0601) apply, and it must be computed per
+/// document rather than assumed, so the editor flags a broken `main` exactly
+/// where the CLI does instead of staying silent until `tyrus build`.
+pub(super) fn is_entry_point_uri(uri: &Url) -> bool {
+    uri.to_file_path()
+        .is_ok_and(|path| tyrus_core::project::is_entry_module(&path))
+}
+
 /// A resolved interface, shared by hover and completion.
 pub(super) struct InterfaceInfo {
     pub name: String,
@@ -227,9 +237,11 @@ impl Backend {
     /// correct inferred types). Used by diagnostics, hover, and semantic tokens.
     pub(super) async fn analyze_document(&self, uri: &Url, source: &str) -> DocumentAnalysis {
         let env_schema = self.env_schema().await;
+        let entry_point = is_entry_point_uri(uri);
         let mut analysis = analyze_with_context(
             source,
             AnalyzeContext {
+                entry_point,
                 env_schema: env_schema.as_ref(),
                 ..AnalyzeContext::default()
             },
@@ -253,7 +265,7 @@ impl Backend {
                 AnalyzeContext {
                     import_types: Some(&import_types),
                     import_targets: None,
-                    entry_point: false,
+                    entry_point,
                     import_interfaces: Some(&import_interfaces),
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),

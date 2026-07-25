@@ -1,8 +1,38 @@
 use super::*;
-use crate::backend::is_lint_owned_analysis_diagnostic;
+use crate::backend::{is_entry_point_uri, is_lint_owned_analysis_diagnostic};
 use crate::server::{inferred_type_inlay_hint, is_valid_inlay_argument_range};
 use tyrus_core::doc_comments::DocComment;
 use tyrus_core::span::Span;
+
+/// Creates a scratch project (`tyrus.json` + `src/main.tyr`) on disk under a
+/// unique temp directory, so `is_entry_point_uri` can walk the filesystem the
+/// same way it does for a real workspace. Returns the project root; the
+/// caller builds `<root>/src/main.tyr`'s `Url` from it.
+fn scratch_project(unique: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!("tyrus-lsp-entry-point-test-{unique}"));
+    let src = root.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(root.join("tyrus.json"), "{}\n").unwrap();
+    std::fs::write(src.join("main.tyr"), "const main = (): void => {};\n").unwrap();
+    root
+}
+
+#[test]
+fn is_entry_point_uri_recognizes_the_project_entry_module() {
+    let root = scratch_project("recognizes");
+    let uri = Url::from_file_path(root.join("src").join("main.tyr")).unwrap();
+    assert!(is_entry_point_uri(&uri));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn is_entry_point_uri_rejects_a_non_entry_module_in_the_same_project() {
+    let root = scratch_project("rejects");
+    std::fs::write(root.join("src").join("helper.tyr"), "export const x = 1;\n").unwrap();
+    let uri = Url::from_file_path(root.join("src").join("helper.tyr")).unwrap();
+    assert!(!is_entry_point_uri(&uri));
+    std::fs::remove_dir_all(&root).unwrap();
+}
 
 #[test]
 fn validator_failed_is_language_owned_not_lint_owned() {
