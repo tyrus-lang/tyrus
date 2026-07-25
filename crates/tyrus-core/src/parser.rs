@@ -2244,19 +2244,19 @@ impl Parser {
     }
 
     fn parse_equality(&mut self) -> Result<Expr, String> {
+        // `==` chains with the relational operators below (`a < b == c` is as
+        // valid as `a < b < c`), so it is handled inside
+        // `parse_chained_comparison`, not here. `!=` never chains -- there is
+        // no algebraic reading of `a != b != c` -- so it stays a plain,
+        // left-associative two-term operator at this level.
         let __start = self.start_span();
         let mut left = self.parse_comparison()?;
 
-        loop {
-            let op = match self.peek() {
-                Some(Token::EqEqEq) => BinOp::Eq,
-                Some(Token::NotEqEq) => BinOp::Neq,
-                _ => break,
-            };
+        while matches!(self.peek(), Some(Token::NotEqEq)) {
             self.advance();
             let right = self.parse_comparison()?;
             left = ExprKind::BinOp {
-                op,
+                op: BinOp::Neq,
                 left: Box::new(left),
                 right: Box::new(right),
             }
@@ -2268,37 +2268,61 @@ impl Parser {
 
     fn parse_comparison(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
-        let mut left = self.parse_addition()?;
+        let mut left = self.parse_chained_comparison()?;
 
-        loop {
-            if matches!(self.peek(), Some(Token::In)) {
-                self.advance();
-                let right = self.parse_addition()?;
-                left = ExprKind::In {
-                    key: Box::new(left),
-                    object: Box::new(right),
-                }
-                .spanned(self.finish_span(__start));
-                continue;
-            }
-            let op = match self.peek() {
-                Some(Token::Gt) => BinOp::Gt,
-                Some(Token::Lt) => BinOp::Lt,
-                Some(Token::Gte) => BinOp::Gte,
-                Some(Token::Lte) => BinOp::Lte,
-                _ => break,
-            };
+        while matches!(self.peek(), Some(Token::In)) {
             self.advance();
-            let right = self.parse_addition()?;
-            left = ExprKind::BinOp {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
+            let right = self.parse_chained_comparison()?;
+            left = ExprKind::In {
+                key: Box::new(left),
+                object: Box::new(right),
             }
             .spanned(self.finish_span(__start));
         }
 
         Ok(left)
+    }
+
+    /// `a < b`, `a < b < c`, `a <= b == c < d`, ...: one or more of
+    /// `<`, `<=`, `>`, `>=`, `==` chained directly, sugar for
+    /// `a < b && b < c && ...` that evaluates each term exactly once (see
+    /// `ExprKind::ChainedComparison`). Two terms produce a plain `BinOp`,
+    /// identical to before this sugar existed; three or more produce a
+    /// `ChainedComparison`.
+    fn parse_chained_comparison(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
+        let mut terms = vec![self.parse_addition()?];
+        let mut ops = Vec::new();
+
+        loop {
+            let op = match self.peek() {
+                Some(Token::Gt) => BinOp::Gt,
+                Some(Token::Lt) => BinOp::Lt,
+                Some(Token::Gte) => BinOp::Gte,
+                Some(Token::Lte) => BinOp::Lte,
+                Some(Token::EqEqEq) => BinOp::Eq,
+                _ => break,
+            };
+            self.advance();
+            terms.push(self.parse_addition()?);
+            ops.push(op);
+        }
+
+        match ops.len() {
+            0 => Ok(terms.pop().expect("at least one term was parsed")),
+            1 => {
+                let op = ops.pop().expect("checked len == 1");
+                let right = terms.pop().expect("two terms for one op");
+                let left = terms.pop().expect("two terms for one op");
+                Ok(ExprKind::BinOp {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                }
+                .spanned(self.finish_span(__start)))
+            }
+            _ => Ok(ExprKind::ChainedComparison { terms, ops }.spanned(self.finish_span(__start))),
+        }
     }
 
     fn parse_addition(&mut self) -> Result<Expr, String> {

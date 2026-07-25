@@ -1899,6 +1899,10 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => self.emit_binop(op, left, right),
             Expr {
+                kind: ExprKind::ChainedComparison { terms, ops },
+                ..
+            } => self.emit_chained_comparison(terms, ops),
+            Expr {
                 kind: ExprKind::Pipeline { left, right },
                 ..
             } => {
@@ -5182,59 +5186,7 @@ impl<'ctx> Codegen<'ctx> {
                     Err("error: `**` requires operands of the same numeric type".to_string())
                 }
             }
-            BinOp::Eq => {
-                if lv.is_int_value() {
-                    Ok(self
-                        .builder
-                        .build_int_compare(
-                            IntPredicate::EQ,
-                            lv.into_int_value(),
-                            rv.into_int_value(),
-                            "eq",
-                        )
-                        .unwrap()
-                        .into())
-                } else if lv.is_pointer_value() && rv.is_pointer_value() {
-                    if matches!(
-                        self.expr_type_hint(left)
-                            .as_ref()
-                            .map(transparent_codegen_type),
-                        Some(Type::Str)
-                    ) && matches!(
-                        self.expr_type_hint(right)
-                            .as_ref()
-                            .map(transparent_codegen_type),
-                        Some(Type::Str)
-                    ) {
-                        return self.emit_string_equality(
-                            lv.into_pointer_value(),
-                            rv.into_pointer_value(),
-                            true,
-                        );
-                    }
-                    let ptr = if matches!(right.kind(), ExprKind::Null) {
-                        lv.into_pointer_value()
-                    } else if matches!(left.kind(), ExprKind::Null) {
-                        rv.into_pointer_value()
-                    } else {
-                        return Err(
-                            "error: pointer equality is only supported against `null`".to_string()
-                        );
-                    };
-                    Ok(self.builder.build_is_null(ptr, "is_null").unwrap().into())
-                } else {
-                    Ok(self
-                        .builder
-                        .build_float_compare(
-                            inkwell::FloatPredicate::OEQ,
-                            lv.into_float_value(),
-                            rv.into_float_value(),
-                            "feq",
-                        )
-                        .unwrap()
-                        .into())
-                }
-            }
+            BinOp::Eq => self.emit_value_equality(lv, rv, left, right),
             BinOp::Neq => {
                 if lv.is_int_value() {
                     Ok(self
@@ -5599,6 +5551,202 @@ impl<'ctx> Codegen<'ctx> {
             self.record_owned_native_result(value, inner);
         }
         Ok(value)
+    }
+
+    /// `==` on two already-emitted values: shared by `emit_binop` (`a == b`)
+    /// and `emit_chained_comparison` (`a == b == c`, comparing an
+    /// already-cached term against the next one). `left_expr`/`right_expr`
+    /// are the source expressions the values came from, needed only to tell
+    /// a string comparison and a `null` check apart from a plain pointer
+    /// compare -- the same distinction `emit_binop`'s own `Eq` arm always
+    /// made before this was factored out.
+    fn emit_value_equality(
+        &mut self,
+        lv: BasicValueEnum<'ctx>,
+        rv: BasicValueEnum<'ctx>,
+        left_expr: &Expr,
+        right_expr: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if lv.is_int_value() {
+            Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    lv.into_int_value(),
+                    rv.into_int_value(),
+                    "eq",
+                )
+                .unwrap()
+                .into())
+        } else if lv.is_pointer_value() && rv.is_pointer_value() {
+            if matches!(
+                self.expr_type_hint(left_expr)
+                    .as_ref()
+                    .map(transparent_codegen_type),
+                Some(Type::Str)
+            ) && matches!(
+                self.expr_type_hint(right_expr)
+                    .as_ref()
+                    .map(transparent_codegen_type),
+                Some(Type::Str)
+            ) {
+                return self.emit_string_equality(
+                    lv.into_pointer_value(),
+                    rv.into_pointer_value(),
+                    true,
+                );
+            }
+            let ptr = if matches!(right_expr.kind(), ExprKind::Null) {
+                lv.into_pointer_value()
+            } else if matches!(left_expr.kind(), ExprKind::Null) {
+                rv.into_pointer_value()
+            } else {
+                return Err("error: pointer equality is only supported against `null`".to_string());
+            };
+            Ok(self.builder.build_is_null(ptr, "is_null").unwrap().into())
+        } else {
+            Ok(self
+                .builder
+                .build_float_compare(
+                    inkwell::FloatPredicate::OEQ,
+                    lv.into_float_value(),
+                    rv.into_float_value(),
+                    "feq",
+                )
+                .unwrap()
+                .into())
+        }
+    }
+
+    /// Codegen for `ExprKind::ChainedComparison` (`a < b < c`, `a <= b == c`,
+    /// ...): each term is emitted exactly once and its value reused by both
+    /// comparisons it takes part in (so a term with a side effect never runs
+    /// twice), and the whole chain short-circuits on the first failing
+    /// comparison, same as the `t0 op0 t1 && t1 op1 t2 && ...` it desugars
+    /// to conceptually. Mirrors `emit_short_circuit_boolean`'s PHI-based
+    /// short-circuit, generalized from two operands to a chain of terms.
+    pub(super) fn emit_chained_comparison(
+        &mut self,
+        terms: &[Expr],
+        ops: &[BinOp],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: chained comparison outside function")?;
+        let merge_block = self.context.append_basic_block(function, "chaincmp.merge");
+
+        // One hint for the whole chain (the first term with a known type),
+        // the same trick `emit_binop` uses for a single pair, so an
+        // untyped numeric literal at either end widens to match a
+        // concretely-typed term in the middle (`0 < temp < 100`). Sound
+        // because the type checker already required every adjacent pair to
+        // be comparable before codegen ever sees this chain.
+        let hint = terms.iter().find_map(|term| self.expr_type_hint(term));
+        let is_unsigned = hint.as_ref().map(is_unsigned_int_type).unwrap_or(false);
+        let emit_term = |this: &mut Self, term: &Expr| -> Result<BasicValueEnum<'ctx>, String> {
+            match &hint {
+                Some(expected) => this.emit_expr_as(term, expected),
+                None => this.emit_expr(term),
+            }
+        };
+
+        let mut prev_value = emit_term(self, &terms[0])?;
+        let mut incoming: Vec<(BasicValueEnum<'ctx>, BasicBlock<'ctx>)> =
+            Vec::with_capacity(ops.len());
+        for (i, op) in ops.iter().enumerate() {
+            let next_value = emit_term(self, &terms[i + 1])?;
+            let cmp = match op {
+                BinOp::Gt => {
+                    let (int_predicate, float_predicate) = if is_unsigned {
+                        (IntPredicate::UGT, inkwell::FloatPredicate::OGT)
+                    } else {
+                        (IntPredicate::SGT, inkwell::FloatPredicate::OGT)
+                    };
+                    self.emit_comparison(
+                        prev_value,
+                        next_value,
+                        int_predicate,
+                        float_predicate,
+                        "chaincmp.gt",
+                    )?
+                }
+                BinOp::Lt => {
+                    let (int_predicate, float_predicate) = if is_unsigned {
+                        (IntPredicate::ULT, inkwell::FloatPredicate::OLT)
+                    } else {
+                        (IntPredicate::SLT, inkwell::FloatPredicate::OLT)
+                    };
+                    self.emit_comparison(
+                        prev_value,
+                        next_value,
+                        int_predicate,
+                        float_predicate,
+                        "chaincmp.lt",
+                    )?
+                }
+                BinOp::Gte => {
+                    let (int_predicate, float_predicate) = if is_unsigned {
+                        (IntPredicate::UGE, inkwell::FloatPredicate::OGE)
+                    } else {
+                        (IntPredicate::SGE, inkwell::FloatPredicate::OGE)
+                    };
+                    self.emit_comparison(
+                        prev_value,
+                        next_value,
+                        int_predicate,
+                        float_predicate,
+                        "chaincmp.gte",
+                    )?
+                }
+                BinOp::Lte => {
+                    let (int_predicate, float_predicate) = if is_unsigned {
+                        (IntPredicate::ULE, inkwell::FloatPredicate::OLE)
+                    } else {
+                        (IntPredicate::SLE, inkwell::FloatPredicate::OLE)
+                    };
+                    self.emit_comparison(
+                        prev_value,
+                        next_value,
+                        int_predicate,
+                        float_predicate,
+                        "chaincmp.lte",
+                    )?
+                }
+                BinOp::Eq => {
+                    self.emit_value_equality(prev_value, next_value, &terms[i], &terms[i + 1])?
+                }
+                _ => unreachable!("chained comparisons only ever use <, <=, >, >=, =="),
+            }
+            .into_int_value();
+
+            let current_block = self.builder.get_insert_block().unwrap();
+            if i + 1 == ops.len() {
+                self.builder
+                    .build_unconditional_branch(merge_block)
+                    .unwrap();
+                incoming.push((cmp.into(), current_block));
+            } else {
+                let next_block = self.context.append_basic_block(function, "chaincmp.next");
+                self.builder
+                    .build_conditional_branch(cmp, next_block, merge_block)
+                    .unwrap();
+                incoming.push((cmp.into(), current_block));
+                self.builder.position_at_end(next_block);
+                prev_value = next_value;
+            }
+        }
+
+        self.builder.position_at_end(merge_block);
+        let phi = self
+            .builder
+            .build_phi(self.context.bool_type(), "chaincmp")
+            .unwrap();
+        for (value, block) in &incoming {
+            phi.add_incoming(&[(value, *block)]);
+        }
+        Ok(phi.as_basic_value())
     }
 
     pub(super) fn emit_comparison(
@@ -6371,6 +6519,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             ExprKind::In { .. } => Some(Type::Bool),
+            ExprKind::ChainedComparison { .. } => Some(Type::Bool),
         }
     }
 

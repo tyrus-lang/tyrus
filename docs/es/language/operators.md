@@ -23,6 +23,14 @@ tyrus mantiene operadores familiares cuando la semántica puede comprobarse est�
 
 `and`, `or` y `not` son equivalentes escritos exactos de `&&`, `||` y `!` — el lexer mapea cada par al mismo token, así que ambas grafías pueden mezclarse libremente en la misma expresión: `active and not suspended or isAdmin` y `active && !suspended || isAdmin` compilan de forma idéntica.
 
+## Comparaciones Encadenadas
+
+Tres o más de `<`, `<=`, `>`, `>=`, `===` encadenados directamente (`a < b < c`) son azúcar sintáctico para `a < b && b < c`, leyéndose más cerca de la notación algebraica que el equivalente escrito con `&&`.
+
+<!-- @include: ../../.fragments/language/operators/chained-comparison.md -->
+
+Cada término en la cadena se evalúa exactamente una vez, incluso cuando participa en dos comparaciones — un término con efecto secundario (una llamada a función) nunca se ejecuta dos veces. La cadena también hace cortocircuito como `&&`: en cuanto una comparación falla, los términos siguientes nunca se evalúan. Dos términos (`a < b`) no se ven afectados por este azúcar y siguen siendo una comparación simple; la cadena solo aplica a partir de tres términos. `!==` nunca encadena — no existe una lectura algebraica para `a != b != c` — así que siempre permanece como una comparación simple de dos términos.
+
 ## Pipeline
 
 <!-- @include: ../../.fragments/language/operators/pipeline.md -->

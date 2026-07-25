@@ -23,6 +23,14 @@ tyrus keeps familiar operators where the semantics can be checked statically and
 
 `and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
 
+## Chained Comparisons
+
+Three or more of `<`, `<=`, `>`, `>=`, `===` chained directly (`a < b < c`) are sugar for `a < b && b < c`, reading closer to algebraic notation than the equivalent written with `&&`.
+
+<!-- @include: ../.fragments/language/operators/chained-comparison.md -->
+
+Each term in the chain is evaluated exactly once, even when it takes part in two comparisons — a term with a side effect (a function call) never runs twice. The chain also short-circuits like `&&`: once one comparison fails, later terms are never evaluated. Two terms (`a < b`) are unaffected by this sugar and stay a plain comparison; the chain only applies at three terms or more. `!==` never chains — there is no algebraic reading of `a != b != c` — so it always stays a plain, two-term comparison.
+
 ## Pipeline
 
 <!-- @include: ../.fragments/language/operators/pipeline.md -->

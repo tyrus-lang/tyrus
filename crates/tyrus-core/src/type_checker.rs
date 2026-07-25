@@ -4665,6 +4665,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Str)
             }
             ExprKind::BinOp { op, left, right } => self.check_binary(op, left, right),
+            ExprKind::ChainedComparison { terms, ops } => self.check_chained_comparison(terms, ops),
             // `left |> right` has two modes. If the RHS contains `%`, evaluate
             // it with `%` bound to the LHS type. Otherwise keep the existing
             // first-argument injection fallback.
@@ -5152,6 +5153,45 @@ impl TypeChecker {
                 }
             },
         }
+    }
+
+    /// Checks `terms[0] ops[0] terms[1] ops[1] terms[2] ...` (chained
+    /// comparison sugar, `a < b < c`). Each term is checked exactly once
+    /// (`terms.iter().map(check_expr)`), then every adjacent pair is checked
+    /// with the same rule `check_binary` uses for a plain two-term
+    /// comparison -- reusing the already-computed types rather than
+    /// re-checking a term for each pair it appears in, which would double
+    /// diagnostics and, for the borrow checker downstream, double-count the
+    /// read.
+    fn check_chained_comparison(&mut self, terms: &[Expr], ops: &[BinOp]) -> ValueType {
+        let term_types: Vec<ValueType> = terms.iter().map(|term| self.check_expr(term)).collect();
+        for (i, op) in ops.iter().enumerate() {
+            let left = &terms[i];
+            let right = &terms[i + 1];
+            let left_ty = &term_types[i];
+            let right_ty = &term_types[i + 1];
+            match op {
+                BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte => {
+                    self.numeric_result("comparison", left_ty, right_ty, left, right);
+                }
+                BinOp::Eq => {
+                    if !types_overlap(left_ty, right_ty) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "cannot compare `{}` with `{}`",
+                                left_ty.display(),
+                                right_ty.display()
+                            ),
+                            expression_subject(right),
+                        );
+                    }
+                }
+                _ => unreachable!("chained comparisons only ever use <, <=, >, >=, =="),
+            }
+            self.warn_validator_fact_condition(op, left, right);
+        }
+        ValueType::Known(Type::Bool)
     }
 
     fn warn_validator_fact_condition(&mut self, op: &BinOp, left: &Expr, right: &Expr) {
@@ -11083,6 +11123,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
             key: left,
             object: right,
         } => first_await_in_expr(left).or_else(|| first_await_in_expr(right)),
+        ExprKind::ChainedComparison { terms, .. } => terms.iter().find_map(first_await_in_expr),
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
         | ExprKind::BitNot(inner)
@@ -11167,6 +11208,9 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
             key: left,
             object: right,
         } => first_await_dependency_in_expr(left).or_else(|| first_await_dependency_in_expr(right)),
+        ExprKind::ChainedComparison { terms, .. } => {
+            terms.iter().find_map(first_await_dependency_in_expr)
+        }
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
         | ExprKind::BitNot(inner)
@@ -13573,6 +13617,11 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::Pipeline { left, right } => {
             walk_expr_mutations(left, names);
             walk_expr_mutations(right, names);
+        }
+        ExprKind::ChainedComparison { terms, .. } => {
+            terms
+                .iter()
+                .for_each(|term| walk_expr_mutations(term, names));
         }
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)

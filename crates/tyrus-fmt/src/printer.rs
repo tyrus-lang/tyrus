@@ -1504,6 +1504,9 @@ impl Printer {
             ExprKind::BinOp { op, left, right } => {
                 self.print_binop(op, left, right);
             }
+            ExprKind::ChainedComparison { terms, ops } => {
+                self.print_chained_comparison(terms, ops);
+            }
             // The pipeline operator is preserved verbatim (it is only desugared
             // by the semantic passes, never by the formatter).
             ExprKind::Pipeline { left, right } => {
@@ -1963,6 +1966,36 @@ impl Printer {
         }
     }
 
+    /// `a < b < c`: prints each term with the same operator spacing
+    /// `print_binop` uses, but flat rather than nested, since a chain of 3+
+    /// terms is one node, not right- or left-nested `BinOp`s. Kept simple
+    /// (no multi-line wrap for an overlong chain, unlike `print_binop`) --
+    /// chains are short in every example this sugar exists for.
+    fn print_chained_comparison(&mut self, terms: &[Expr], ops: &[BinOp]) {
+        const CHAIN_PREC: u8 = 7;
+        let first_paren = needs_parens_left(&terms[0], CHAIN_PREC);
+        if first_paren {
+            self.push("(");
+        }
+        self.print_expr(&terms[0]);
+        if first_paren {
+            self.push(")");
+        }
+        for (op, term) in ops.iter().zip(&terms[1..]) {
+            self.push(" ");
+            self.push(binop_str(op));
+            self.push(" ");
+            let paren = needs_parens_left(term, CHAIN_PREC);
+            if paren {
+                self.push("(");
+            }
+            self.print_expr(term);
+            if paren {
+                self.push(")");
+            }
+        }
+    }
+
     fn print_array_lit(&mut self, elements: &[Expr]) {
         self.push("[");
         if elements.is_empty() {
@@ -2228,6 +2261,11 @@ fn is_right_assoc(op: &BinOp) -> bool {
 fn expr_precedence(expr: &Expr) -> Option<u8> {
     match expr.kind() {
         ExprKind::BinOp { op, .. } => Some(binop_precedence(op)),
+        // Same tier as `==`/`!=` (the lower of the two precedence levels a
+        // chain can span, since it may mix `==` with the relational
+        // operators): parenthesizing on that boundary is always safe, if
+        // occasionally one pair of parens more than strictly necessary.
+        ExprKind::ChainedComparison { .. } => Some(7),
         _ => None,
     }
 }
@@ -2354,6 +2392,11 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::BinOp { left, right, op } => {
             let op_str = binop_str(op);
             expr_inline_len(left) + 1 + op_str.len() + 1 + expr_inline_len(right)
+        }
+        ExprKind::ChainedComparison { terms, ops } => {
+            let terms_len: usize = terms.iter().map(expr_inline_len).sum();
+            let ops_len: usize = ops.iter().map(|op| binop_str(op).len() + 2).sum();
+            terms_len + ops_len
         }
         ExprKind::Pipeline { left, right } => {
             // ` |> ` is four characters.
@@ -2601,6 +2644,31 @@ mod tests {
             result,
             "const main = (): void => {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n};\n"
         );
+    }
+
+    #[test]
+    fn two_term_comparison_formats_as_a_plain_binop() {
+        let result = fmt("const value=1<2;");
+        assert_eq!(result, "const value = 1 < 2;\n");
+    }
+
+    #[test]
+    fn formats_a_chained_comparison_with_normalized_spacing() {
+        let result = fmt("const value=1<2<3;");
+        assert_eq!(result, "const value = 1 < 2 < 3;\n");
+    }
+
+    #[test]
+    fn formats_a_chained_comparison_mixing_relational_and_strict_equality() {
+        let result = fmt("const value=a<=b===c;");
+        assert_eq!(result, "const value = a <= b === c;\n");
+    }
+
+    #[test]
+    fn chained_comparison_formatting_is_idempotent() {
+        let once = fmt("const value=1<2<3;");
+        let twice = fmt(&once);
+        assert_eq!(once, twice);
     }
 
     #[test]

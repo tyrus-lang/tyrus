@@ -345,6 +345,11 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(left, used);
             collect_expr_names(right, used);
         }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                collect_expr_names(term, used);
+            }
+        }
         ExprKind::Pipeline { left, right } => {
             collect_expr_names(left, used);
             collect_expr_names(right, used);

@@ -316,6 +316,85 @@ fn infers_void_return_type_for_a_concise_arrow_body_that_logs() {
 }
 
 #[test]
+fn chained_comparison_evaluates_a_shared_middle_term_exactly_once() {
+    // `a < obterValor() <= b` must call `obterValor` once, not once per
+    // comparison it takes part in -- the whole point of `ChainedComparison`
+    // over a naive `a < obterValor() && obterValor() <= b` desugaring.
+    let source = r#"
+        function obterValor(): i32 {
+            return 25;
+        }
+
+        function main() {
+            const a: i32 = 10;
+            const b: i32 = 50;
+            console.log(a < obterValor() <= b);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-chained-comparison-single-eval-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "chained_comparison_single_eval",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let call_count = ir.matches("call i32 @obterValor(").count();
+    assert_eq!(
+        call_count, 1,
+        "expected exactly one call to obterValor:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn chained_comparison_short_circuits_with_conditional_branches() {
+    // The chain must short-circuit like `&&` (a conditional branch per
+    // comparison, not every comparison unconditionally evaluated), so a
+    // later term's side effect never runs once an earlier comparison fails.
+    let source = r#"
+        function main() {
+            const a: i32 = 10;
+            const b: i32 = 20;
+            const c: i32 = 30;
+            console.log(a < b < c);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-chained-comparison-short-circuit-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "chained_comparison_short_circuit",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("chaincmp.next"),
+        "expected a chaincmp.next block:\n{ir}"
+    );
+    assert!(
+        ir.contains("chaincmp.merge"),
+        "expected a chaincmp.merge block:\n{ir}"
+    );
+    assert!(ir.contains("br i1"), "expected a conditional branch:\n{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

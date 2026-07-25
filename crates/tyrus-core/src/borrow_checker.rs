@@ -415,6 +415,11 @@ impl BorrowChecker {
                 self.collect_reference_origins(left, origins);
                 self.collect_reference_origins(right, origins);
             }
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    self.collect_reference_origins(term, origins);
+                }
+            }
             ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     self.collect_reference_origins(left, origins);
@@ -1220,6 +1225,16 @@ impl BorrowChecker {
                 self.check_expr_read(right);
             }
 
+            // Each term is read exactly once here, matching the single
+            // `emit_expr` codegen gives it: a chain of 3+ terms desugars to
+            // `t0 op t1 && t1 op t2 && ...`, but `t1` must not be read twice
+            // just because it appears in two comparisons.
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    self.check_expr_read(term);
+                }
+            }
+
             ExprKind::Pipeline { left, right } => {
                 if contains_outer_topic(right) {
                     self.check_expr_read(left);
@@ -1732,6 +1747,11 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             ExprKind::BinOp { left, right, .. } => {
                 expr_refs(left, names);
                 expr_refs(right, names);
+            }
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    expr_refs(term, names);
+                }
             }
             ExprKind::Pipeline { left, right } => {
                 expr_refs(left, names);

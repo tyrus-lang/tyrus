@@ -2144,3 +2144,24 @@ fn an_array_literal_still_widens_to_the_annotated_element_type() {
         "#,
     );
 }
+
+#[test]
+fn accepts_chained_relational_and_equality_comparisons() {
+    assert_well_typed(
+        r#"
+            const minimo = (): i32 => 5;
+            const maximo = (): i32 => 50;
+            const main = (): void => {
+                const temp: u32 = 25;
+                const valor: i32 = 25;
+                const a: i32 = 5;
+                const b: i32 = 5;
+                const c: i32 = 5;
+                console.log(0 < temp < 100);
+                console.log(minimo() < valor < maximo());
+                console.log(18 <= valor < 65);
+                console.log(a === b === c);
+            };
+        "#,
+    );
+}

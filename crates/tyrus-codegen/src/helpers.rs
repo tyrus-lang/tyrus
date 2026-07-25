@@ -49,6 +49,11 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(left, names);
                 expression(right, names);
             }
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    expression(term, names);
+                }
+            }
             ExprKind::Pipeline { left, right } => {
                 expression(left, names);
                 expression(right, names);

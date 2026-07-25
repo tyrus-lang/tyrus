@@ -1663,3 +1663,68 @@ fn when_remains_reserved_but_cannot_prefix_a_match_arm() {
     .parse_program()
     .unwrap_err();
 }
+
+fn var_decl_value(program: &Program) -> &Expr {
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected variable declaration");
+    };
+    value.as_ref().expect("expected an initializer")
+}
+
+#[test]
+fn two_term_relational_comparison_stays_a_plain_binop() {
+    // Chained-comparison sugar only kicks in at 3+ terms; two terms must
+    // produce the exact same node a bare `a < b` always did.
+    let program = parse("const value = 1 < 2;");
+    assert!(matches!(
+        var_decl_value(&program).kind(),
+        ExprKind::BinOp { op: BinOp::Lt, .. }
+    ));
+}
+
+#[test]
+fn three_term_relational_chain_parses_as_chained_comparison() {
+    let program = parse("const value = 1 < 2 < 3;");
+    let ExprKind::ChainedComparison { terms, ops } = var_decl_value(&program).kind() else {
+        panic!("expected a chained comparison");
+    };
+    assert_eq!(ops, &[BinOp::Lt, BinOp::Lt]);
+    assert_eq!(terms.len(), 3);
+    assert!(matches!(terms[0].kind(), ExprKind::IntLit(1)));
+    assert!(matches!(terms[1].kind(), ExprKind::IntLit(2)));
+    assert!(matches!(terms[2].kind(), ExprKind::IntLit(3)));
+}
+
+#[test]
+fn chained_comparison_mixes_relational_and_strict_equality_operators() {
+    let program = parse("const value = 18 <= idade === 65;");
+    let ExprKind::ChainedComparison { ops, .. } = var_decl_value(&program).kind() else {
+        panic!("expected a chained comparison");
+    };
+    assert_eq!(ops, &[BinOp::Lte, BinOp::Eq]);
+}
+
+#[test]
+fn loose_inequality_never_chains() {
+    // `!=` has no algebraic reading for a chain (`a != b != c`), so it stays
+    // a plain two-term operator even next to a relational comparison.
+    let program = parse("const value = (1 < 2) !== (2 < 3);");
+    assert!(matches!(
+        var_decl_value(&program).kind(),
+        ExprKind::BinOp { op: BinOp::Neq, .. }
+    ));
+}
+
+#[test]
+fn four_term_chain_parses_as_one_chained_comparison() {
+    let program = parse("const value = a < b <= c < d;");
+    let ExprKind::ChainedComparison { terms, ops } = var_decl_value(&program).kind() else {
+        panic!("expected a chained comparison");
+    };
+    assert_eq!(terms.len(), 4);
+    assert_eq!(ops, &[BinOp::Lt, BinOp::Lte, BinOp::Lt]);
+}

@@ -1115,6 +1115,11 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(left, defs, diags);
             normalize_expr(right, defs, diags);
         }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                normalize_expr(term, defs, diags);
+            }
+        }
         ExprKind::Ternary {
             cond,
             then_expr,

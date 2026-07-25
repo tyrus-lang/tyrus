@@ -631,3 +631,21 @@ fn native_promise_static_methods_are_not_treated_as_undeclared_variables() {
     );
     assert!(errors.is_empty(), "unexpected errors: {errors:?}");
 }
+
+#[test]
+fn chained_comparison_reads_a_non_copy_middle_term_only_once() {
+    // `b` (a non-Copy `string`) takes part in both `a === b` and `b === c`.
+    // Codegen emits it exactly once and reuses the value for both
+    // comparisons, so the borrow checker must not treat the second use as a
+    // read-after-move just because `b` appears twice in the chain.
+    let errors = errors_for(
+        "const main = (): void => { \
+            const a: string = \"x\"; \
+            const b: string = \"x\"; \
+            const c: string = \"x\"; \
+            console.log(a === b === c); \
+            console.log(b); \
+        };",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}

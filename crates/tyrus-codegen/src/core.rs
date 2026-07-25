@@ -15022,6 +15022,11 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             validate_codegen_expr(left)?;
             validate_codegen_expr(right)?;
         }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                validate_codegen_expr(term)?;
+            }
+        }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr) = part {
@@ -15306,6 +15311,11 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         } => {
             assign_async_expression_ids(left, outer_index, next);
             assign_async_expression_ids(right, outer_index, next);
+        }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                assign_async_expression_ids(term, outer_index, next);
+            }
         }
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)

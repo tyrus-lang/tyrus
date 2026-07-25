@@ -284,6 +284,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
             key: left,
             object: right,
         } => contains_outer_topic(left) || contains_outer_topic(right),
+        ExprKind::ChainedComparison { terms, .. } => terms.iter().any(contains_outer_topic),
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
         | ExprKind::BitNot(inner)
@@ -747,6 +748,18 @@ pub enum ExprKind {
         op: BinOp,
         left: Box<Expr>,
         right: Box<Expr>,
+    },
+
+    /// Chained comparison sugar: `a < b < c` (`terms.len() == ops.len() + 1`,
+    /// `ops[i]` relates `terms[i]` and `terms[i+1]`). Semantically
+    /// `terms[0] ops[0] terms[1] && terms[1] ops[1] terms[2] && ...`, except
+    /// each term is evaluated exactly once and its value reused by both
+    /// comparisons it takes part in, so a term with a side effect (e.g. a
+    /// function call) never runs twice. Only built for 3+ terms; two terms
+    /// stay a plain `BinOp` so the common case is unaffected.
+    ChainedComparison {
+        terms: Vec<Expr>,
+        ops: Vec<BinOp>,
     },
 
     // Pipeline: left |> right. Pure sugar, desugared to a call by the semantic

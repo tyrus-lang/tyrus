@@ -1513,6 +1513,12 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.expression(left).start;
                 self.expression(right);
             }
+            ExprKind::ChainedComparison { terms, .. } => {
+                start = self.expression(&terms[0]).start;
+                for term in &terms[1..] {
+                    self.expression(term);
+                }
+            }
             ExprKind::Pipeline { left, right } => {
                 let piped = self.expression(left);
                 start = piped.start;
@@ -1699,6 +1705,11 @@ impl<'a> NodeSpanCollector<'a> {
             ExprKind::Pipeline { left, right } => {
                 self.synthetic_expression(left, range);
                 self.synthetic_expression(right, range);
+            }
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    self.synthetic_expression(term, range);
+                }
             }
             ExprKind::Not(inner)
             | ExprKind::Neg(inner)
@@ -4142,6 +4153,11 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         ExprKind::Pipeline { left, right } => {
             collect_expr(left, prototypes);
             collect_expr(right, prototypes);
+        }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                collect_expr(term, prototypes);
+            }
         }
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)

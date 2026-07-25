@@ -435,6 +435,11 @@ impl Analyzer {
                 self.reads(left, assigned, out);
                 self.reads(right, assigned, out);
             }
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    self.reads(term, assigned, out);
+                }
+            }
             ExprKind::Pipeline { left, right } => {
                 self.reads(left, assigned, out);
                 self.reads(right, assigned, out);

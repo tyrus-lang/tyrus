@@ -1258,3 +1258,43 @@ fn a_module_that_is_not_the_entry_needs_no_main() {
         .collect::<Vec<_>>();
     assert!(!codes.contains(&"E0601"), "got: {codes:?}");
 }
+
+#[test]
+fn rejects_a_chained_comparison_mixing_incompatible_types() {
+    let source =
+        "const main = (): void => { const n: i32 = 1; const s: string = \"x\"; const r = 0 < n < s; };";
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0369")
+        .unwrap_or_else(|| panic!("expected E0369, got: {diagnostics:#?}"));
+    // `binary_mismatch` (shared with every plain two-term comparison) anchors
+    // on `subject`, not `span`, so the published range comes from searching
+    // the offending term's own text (`s`), same as any other E0369.
+    assert_eq!(diagnostic.subject.as_deref(), Some("s"));
+}
+
+#[test]
+fn chained_comparison_reports_every_mismatched_pair_independently() {
+    // `n < s` (i32 vs string) and `s < true` (string vs boolean) are two
+    // independently broken pairs once the chain is decomposed -- each gets
+    // its own E0369, the same way the checker never stops at the first
+    // error anywhere else in a file.
+    let source = "const main = (): void => { const n: i32 = 1; const s: string = \"x\"; const r = n < s < true; };";
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let count = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0369"
+        })
+        .count();
+    assert_eq!(count, 2, "expected one E0369 per mismatched pair");
+}

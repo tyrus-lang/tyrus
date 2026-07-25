@@ -64,6 +64,11 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
             collect_await_expressions(left, awaits);
             collect_await_expressions(right, awaits);
         }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                collect_await_expressions(term, awaits);
+            }
+        }
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
         | ExprKind::BitNot(inner)
@@ -151,6 +156,7 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
             key: left,
             object: right,
         } => vec![left, right],
+        ExprKind::ChainedComparison { terms, .. } => terms.iter().collect(),
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
         | ExprKind::BitNot(inner)
@@ -282,6 +288,9 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
             key: left,
             object: right,
         } => first_await_expression(left).or_else(|| first_await_expression(right)),
+        ExprKind::ChainedComparison { terms, .. } => {
+            terms.iter().find_map(|term| first_await_expression(term))
+        }
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
         | ExprKind::BitNot(inner)

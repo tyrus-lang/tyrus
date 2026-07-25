@@ -1231,6 +1231,11 @@ impl Renamer {
                 self.rename_expr(left);
                 self.rename_expr(right);
             }
+            ExprKind::ChainedComparison { terms, .. } => {
+                for term in terms {
+                    self.rename_expr(term);
+                }
+            }
             ExprKind::Pipeline { left, right } => {
                 self.rename_expr(left);
                 self.rename_expr(right);

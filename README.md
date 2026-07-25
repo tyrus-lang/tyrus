@@ -1103,6 +1103,22 @@ const increment = (mut n: i32): i32 => {
 
 `and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
 
+### Chained Comparisons
+
+Three or more of `<`, `<=`, `>`, `>=`, `===` chained directly (`a < b < c`) are sugar for `a < b && b < c`:
+
+```typescript
+const temp: u32 = 25;
+console.log(0 < temp < 100);
+// true
+
+const obterValor = (): i32 => 25;
+console.log(10 < obterValor() <= 50);
+// true -- obterValor() runs once, not twice
+```
+
+Each term is evaluated exactly once, even when it takes part in two comparisons, and the chain short-circuits like `&&`. Two terms (`a < b`) stay a plain comparison; the sugar only applies at three terms or more. `!==` never chains.
+
 ### `console` methods
 
 ```typescript
