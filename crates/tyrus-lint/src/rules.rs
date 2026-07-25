@@ -1111,7 +1111,7 @@ fn walk_expr_assignments(expr: &Expr, names: &mut HashSet<String>) {
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let tyrus_core::ast::TemplatePart::Expr(expr) = part {
+                if let tyrus_core::ast::TemplatePart::Expr(expr, _) = part {
                     walk_expr_assignments(expr, names);
                 }
             }

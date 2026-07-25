@@ -476,7 +476,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expr) = part {
+                if let TemplatePart::Expr(expr, _) = part {
                     collect_expr_names(expr, used);
                 }
             }

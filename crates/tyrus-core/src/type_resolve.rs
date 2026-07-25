@@ -1092,7 +1092,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expr) = part {
+                if let TemplatePart::Expr(expr, _) = part {
                     normalize_expr(expr, defs, diags);
                 }
             }

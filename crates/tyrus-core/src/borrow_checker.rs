@@ -436,7 +436,7 @@ impl BorrowChecker {
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let TemplatePart::Expr(expr) = part {
+                    if let TemplatePart::Expr(expr, _) = part {
                         self.collect_reference_origins(expr, origins);
                     }
                 }
@@ -1288,7 +1288,7 @@ impl BorrowChecker {
 
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let TemplatePart::Expr(expr) = part {
+                    if let TemplatePart::Expr(expr, _) = part {
                         self.check_expr_read(expr);
                     }
                 }
@@ -1782,7 +1782,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let TemplatePart::Expr(e) = part {
+                    if let TemplatePart::Expr(e, _) = part {
                         expr_refs(e, names);
                     }
                 }

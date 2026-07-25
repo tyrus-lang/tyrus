@@ -395,6 +395,45 @@ fn chained_comparison_short_circuits_with_conditional_branches() {
 }
 
 #[test]
+fn template_format_specifiers_call_the_precision_and_padded_runtime_helpers() {
+    // `${pi:.2f}` and `${id:04d}` delegate to dedicated runtime formatters
+    // (`tyrus_format_f64_precision`, `tyrus_format_i128_padded`) instead of
+    // the plain, unformatted `tyrus_format_f64`/`tyrus_format_i128` path
+    // every other interpolated value takes.
+    let source = r#"
+        function main() {
+            const pi: f64 = 3.141592;
+            const id: i32 = 42;
+            console.log(`Valor: ${pi:.2f} | Codigo: ${id:04d}`);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-template-format-specifiers-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "template_format_specifiers",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_format_f64_precision("),
+        "expected a call to tyrus_format_f64_precision:\n{ir}"
+    );
+    assert!(
+        ir.contains("call ptr @tyrus_format_i128_padded("),
+        "expected a call to tyrus_format_i128_padded:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn clones_the_string_element_of_a_returned_owned_tuple() {
     // A function returning `[i32, string]` is claimed by the caller as fully
     // owned, which relies on `emit_async_clone_value_into` actually cloning

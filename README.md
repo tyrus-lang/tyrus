@@ -874,6 +874,18 @@ const message: string = `Hello, ${name}
 welcome to tyrus`;
 ```
 
+An interpolation may carry a format specifier after `:` — `.Nf` fixes a float to exactly `N` decimal places, and `0Nd` zero-pads an integer to a total width of `N` characters:
+
+```typescript
+const pi: f64 = 3.141592;
+const id: i32 = 42;
+const message: string = `Valor: ${pi:.2f} | Codigo: ${id:04d}`;
+
+console.log(message); // Valor: 3.14 | Codigo: 0042
+```
+
+`.Nf` requires a float value and `0Nd` requires an integer value; a mismatch is a compile error (`E0717`) naming the required kind.
+
 ### Comments
 
 tyrus supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.

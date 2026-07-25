@@ -193,6 +193,14 @@ fn rejects_semantically_invalid_programs() {
         ),
         ("missing();", "E0425"),
         (
+            "const id: i32 = 42; const m = `Valor: ${id:.2f}`;",
+            "E0717",
+        ),
+        (
+            "const pi: f64 = 3.14; const m = `Valor: ${pi:04d}`;",
+            "E0717",
+        ),
+        (
             "const pair = (): [i32, string] => [1, \"a\"]; const main = (): void => { const [x, _] = pair(); console.log(_); };",
             "E0425",
         ),

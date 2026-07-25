@@ -81,7 +81,7 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let TemplatePart::Expr(value) = part {
+                    if let TemplatePart::Expr(value, _) = part {
                         expression(value, names);
                     }
                 }

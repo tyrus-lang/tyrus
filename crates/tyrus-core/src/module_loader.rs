@@ -1266,7 +1266,7 @@ impl Renamer {
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let TemplatePart::Expr(expr) = part {
+                    if let TemplatePart::Expr(expr, _) = part {
                         self.rename_expr(expr);
                     }
                 }

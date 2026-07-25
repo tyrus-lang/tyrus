@@ -1,8 +1,8 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BinOp, Expr, Field, Item,
-    MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
+    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BinOp, Expr, Field, FormatSpec,
+    Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
     ValidatorDecorator,
 };
 use crate::async_types::{
@@ -4236,9 +4236,29 @@ impl TypeChecker {
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
                 if let ExprKind::TemplateLit(parts) = expr.kind() {
                     for part in parts {
-                        if let TemplatePart::Expr(expr) = part {
+                        if let TemplatePart::Expr(expr, spec) = part {
                             let ty = self.check_expr(expr);
-                            if !is_template_value(&ty) {
+                            if let Some(spec) = spec {
+                                let matches_spec = matches!(&ty, ValueType::Known(known) if match spec {
+                                    FormatSpec::FixedPoint(_) => is_float_type(transparent_type(known)),
+                                    FormatSpec::ZeroPadded(_) => is_integer_type(transparent_type(known)),
+                                });
+                                if !matches_spec {
+                                    let kind = match spec {
+                                        FormatSpec::FixedPoint(_) => "a float",
+                                        FormatSpec::ZeroPadded(_) => "an integer",
+                                    };
+                                    self.error(
+                                        "E0717",
+                                        format!(
+                                            "format specifier `:{}` requires {kind}, found `{}`",
+                                            spec.as_written(),
+                                            ty.display()
+                                        ),
+                                        expression_subject(expr),
+                                    );
+                                }
+                            } else if !is_template_value(&ty) {
                                 self.error(
                                     "E0277",
                                     format!(
@@ -11100,7 +11120,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         }
         ExprKind::TemplateLit(parts) => parts.iter().find_map(|part| match part {
             crate::ast::TemplatePart::Text(_) => None,
-            crate::ast::TemplatePart::Expr(expression) => first_await_in_expr(expression),
+            crate::ast::TemplatePart::Expr(expression, _) => first_await_in_expr(expression),
         }),
         ExprKind::ObjectLit(fields) => fields
             .iter()
@@ -11181,7 +11201,7 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         }
         ExprKind::TemplateLit(parts) => parts.iter().find_map(|part| match part {
             crate::ast::TemplatePart::Text(_) => None,
-            crate::ast::TemplatePart::Expr(expression) => {
+            crate::ast::TemplatePart::Expr(expression, _) => {
                 first_await_dependency_in_expr(expression)
             }
         }),
@@ -13696,7 +13716,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expr) = part {
+                if let TemplatePart::Expr(expr, _) = part {
                     walk_expr_mutations(expr, names);
                 }
             }

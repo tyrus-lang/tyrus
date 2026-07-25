@@ -1431,7 +1431,7 @@ impl<'a> NodeSpanCollector<'a> {
                 start = self.last_start();
                 let template_range = start..self.last_end();
                 for part in parts {
-                    if let TemplatePart::Expr(expr) = part {
+                    if let TemplatePart::Expr(expr, _) = part {
                         self.synthetic_expression(expr, &template_range);
                     }
                 }
@@ -1745,7 +1745,7 @@ impl<'a> NodeSpanCollector<'a> {
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let TemplatePart::Expr(expr) = part {
+                    if let TemplatePart::Expr(expr, _) = part {
                         self.synthetic_expression(expr, range);
                     }
                 }
@@ -2213,6 +2213,10 @@ fn common_help(code: &str, subject: Option<&str>) -> Option<String> {
             Some(name) => format!("declare `{name}` with `let` to allow assignment"),
             None => "declare the binding with `let` to allow assignment".to_string(),
         }),
+        "E0717" => Some(
+            "use `.Nf` only on a float value and `0Nd` only on an integer value, or remove the format specifier and interpolate the value as-is"
+                .to_string(),
+        ),
         "E0425" => Some(match subject {
             // A namespace member: name the module and the member, never the
             // internal binding the desugaring produced.
@@ -4193,7 +4197,7 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expr) = part {
+                if let TemplatePart::Expr(expr, _) = part {
                     collect_expr(expr, prototypes);
                 }
             }

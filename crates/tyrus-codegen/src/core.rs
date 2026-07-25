@@ -15066,7 +15066,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expr) = part {
+                if let TemplatePart::Expr(expr, _) = part {
                     validate_codegen_expr(expr)?;
                 }
             }
@@ -15312,7 +15312,7 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expression) = part {
+                if let TemplatePart::Expr(expression, _) = part {
                     assign_async_expression_ids(expression, outer_index, next);
                 }
             }

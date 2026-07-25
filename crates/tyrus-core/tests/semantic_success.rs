@@ -134,6 +134,21 @@ fn accepts_wildcard_discard_in_array_and_tuple_destructuring() {
 }
 
 #[test]
+fn accepts_string_format_specifiers_in_template_interpolations() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const pi: f64 = 3.141592;
+                const id: i32 = 42;
+                console.log(`Valor: ${pi:.2f} | Codigo: ${id:04d}`);
+                console.log(`Mistura: ${pi:.1f} e ${id:02d}`);
+                console.log(`Sem spec: ${pi} ${id}`);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_bitwise_operators() {
     assert_well_typed(
         r#"

@@ -1231,6 +1231,99 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value()
     }
 
+    /// Format a float with an exact decimal-place count — the template
+    /// literal `${x:.Nf}` specifier — instead of the shortest round-trip
+    /// rendering `emit_format_f64` produces.
+    pub(super) fn emit_format_f64_precision(
+        &self,
+        float: FloatValue<'ctx>,
+        precision: u32,
+    ) -> PointerValue<'ctx> {
+        let f64_type = self.context.f64_type();
+        let f64_val = if float.get_type() == f64_type {
+            float
+        } else if float.get_type().get_bit_width() < f64_type.get_bit_width() {
+            self.builder
+                .build_float_ext(float, f64_type, "float_fmt_precision_ext")
+                .unwrap()
+        } else {
+            self.builder
+                .build_float_trunc(float, f64_type, "float_fmt_precision_trunc")
+                .unwrap()
+        };
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let format_fn = self.declare_libc_fn(
+            "tyrus_format_f64_precision",
+            &[f64_type.into(), i32_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(
+                format_fn,
+                &[
+                    f64_val.into(),
+                    i32_type.const_int(precision as u64, false).into(),
+                ],
+                "float_fmt_precision",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value()
+    }
+
+    /// Format an integer zero-padded to a total width — the template literal
+    /// `${x:0Nd}` specifier — widening to 128 bits first exactly like the
+    /// plain (unformatted) integer path does, so a narrow or unsigned type
+    /// renders correctly through the same varargs call.
+    pub(super) fn emit_format_int_padded(
+        &self,
+        integer: IntValue<'ctx>,
+        hint: Option<&Type>,
+        width: u32,
+    ) -> PointerValue<'ctx> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i32_type = self.context.i32_type();
+        let i128_type = self.context.i128_type();
+        let unsigned = hint.is_some_and(is_unsigned_int_type);
+        let (widened, formatter) = if unsigned {
+            (
+                self.builder
+                    .build_int_z_extend(integer, i128_type, "format_padded.u128")
+                    .unwrap(),
+                "tyrus_format_u128_padded",
+            )
+        } else {
+            (
+                self.builder
+                    .build_int_s_extend(integer, i128_type, "format_padded.i128")
+                    .unwrap(),
+                "tyrus_format_i128_padded",
+            )
+        };
+        let format_fn = self.declare_libc_fn(
+            formatter,
+            &[i128_type.into(), i32_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(
+                format_fn,
+                &[
+                    widened.into(),
+                    i32_type.const_int(width as u64, false).into(),
+                ],
+                "format_padded",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value()
+    }
+
     /// Render a `char` — a code point in a 32-bit integer — as its UTF-8 text.
     pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> PointerValue<'ctx> {
         let i32_type = self.context.i32_type();

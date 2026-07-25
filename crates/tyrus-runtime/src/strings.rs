@@ -62,6 +62,31 @@ pub extern "C" fn tyrus_format_i128(value: i128) -> *mut c_char {
     alloc_string(&value.to_string())
 }
 
+/// Format a float with an exact decimal-place count (the template literal
+/// `${x:.Nf}` specifier). `precision` is a `u32` widened from the literal
+/// `N`, always small in practice, so `as usize` never truncates in a way a
+/// caller would not have already rejected upstream (the parser only accepts
+/// decimal digits). Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn tyrus_format_f64_precision(value: f64, precision: u32) -> *mut c_char {
+    alloc_string(&format!("{value:.*}", precision as usize))
+}
+
+/// Format a signed 128-bit integer zero-padded to a total width (the
+/// template literal `${x:0Nd}` specifier). A negative value's sign does not
+/// count against the padding width, matching Rust's own `{:0width}`.
+/// Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn tyrus_format_i128_padded(value: i128, width: u32) -> *mut c_char {
+    alloc_string(&format!("{value:0width$}", width = width as usize))
+}
+
+/// The unsigned sibling of [`tyrus_format_i128_padded`].
+#[no_mangle]
+pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> *mut c_char {
+    alloc_string(&format!("{value:0width$}", width = width as usize))
+}
+
 /// Render a `char` — a Unicode scalar value carried as a 32-bit code point — as
 /// its UTF-8 text. The compiler only ever produces valid scalars (the literal is
 /// checked, and `u32 as char` is range-checked), so an invalid one would be a
@@ -1084,6 +1109,37 @@ mod tests {
                 .unwrap();
             assert_eq!(s2, "world");
         }
+    }
+
+    fn owned(ptr: *mut c_char) -> String {
+        let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        unsafe { drop(CString::from_raw(ptr)) };
+        text
+    }
+
+    #[test]
+    fn format_f64_precision_pads_and_truncates_decimal_places() {
+        assert_eq!(owned(tyrus_format_f64_precision(12.34567, 2)), "12.35");
+        assert_eq!(owned(tyrus_format_f64_precision(3.0, 2)), "3.00");
+        assert_eq!(owned(tyrus_format_f64_precision(12.34567, 0)), "12");
+    }
+
+    #[test]
+    fn format_i128_padded_pads_with_leading_zeros() {
+        assert_eq!(owned(tyrus_format_i128_padded(7, 4)), "0007");
+        assert_eq!(owned(tyrus_format_i128_padded(-7, 4)), "-007");
+        assert_eq!(
+            owned(tyrus_format_i128_padded(123456789, 12)),
+            "000123456789"
+        );
+        // Already wider than the requested padding: the value is never truncated.
+        assert_eq!(owned(tyrus_format_i128_padded(12345, 2)), "12345");
+    }
+
+    #[test]
+    fn format_u128_padded_pads_with_leading_zeros() {
+        assert_eq!(owned(tyrus_format_u128_padded(7, 4)), "0007");
+        assert_eq!(owned(tyrus_format_u128_padded(12345, 2)), "12345");
     }
 
     #[test]

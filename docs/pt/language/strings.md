@@ -19,6 +19,8 @@ Use template literals para interpolação e texto multiline.
 
 <!-- @include: ../../.fragments/language/strings/template-literals.md -->
 
+Uma interpolação pode carregar um especificador de formato depois de `:` — `.Nf` fixa um float em exatamente `N` casas decimais, e `0Nd` preenche um inteiro com zeros à esquerda até uma largura total de `N` caracteres. `.Nf` exige um valor float e `0Nd` exige um valor inteiro; uma incompatibilidade é um erro de compilação (`E0717`) que nomeia o tipo exigido.
+
 ## Tipos string literais
 
 String literals podem participar de unions literais e tagged unions.

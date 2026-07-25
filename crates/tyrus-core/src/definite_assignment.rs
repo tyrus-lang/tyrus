@@ -502,7 +502,7 @@ impl Analyzer {
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let crate::ast::TemplatePart::Expr(expr) = part {
+                    if let crate::ast::TemplatePart::Expr(expr, _) = part {
                         self.reads(expr, assigned, out);
                     }
                 }
@@ -676,7 +676,7 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
             }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
-                    if let crate::ast::TemplatePart::Expr(expr) = part {
+                    if let crate::ast::TemplatePart::Expr(expr, _) = part {
                         in_expr(expr, visit);
                     }
                 }

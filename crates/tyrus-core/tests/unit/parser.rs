@@ -480,7 +480,7 @@ fn parses_template_literal_with_interpolation() {
     };
     assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Hello, "));
     assert!(
-        matches!(&parts[1], TemplatePart::Expr(Expr { kind: ExprKind::Ident(name), .. }) if name == "name")
+        matches!(&parts[1], TemplatePart::Expr(Expr { kind: ExprKind::Ident(name), .. }, _) if name == "name")
     );
 }
 
@@ -505,9 +505,68 @@ fn parses_multiline_template_literal_with_unicode_escapes() {
     };
     assert!(matches!(&parts[0], TemplatePart::Text(text) if text == "Olá, "));
     assert!(
-        matches!(&parts[1], TemplatePart::Expr(Expr { kind: ExprKind::Ident(name), .. }) if name == "name")
+        matches!(&parts[1], TemplatePart::Expr(Expr { kind: ExprKind::Ident(name), .. }, _) if name == "name")
     );
     assert!(matches!(&parts[2], TemplatePart::Text(text) if text == "\nwelcome"));
+}
+
+#[test]
+fn parses_fixed_point_format_specifier_on_a_float_interpolation() {
+    let program = parse("const message = `Valor: ${pi:.2f}`;");
+    let value = var_decl_value(&program);
+    let ExprKind::TemplateLit(parts) = value.kind() else {
+        panic!("expected template literal");
+    };
+    let TemplatePart::Expr(expr, spec) = &parts[1] else {
+        panic!("expected an interpolation part");
+    };
+    assert!(matches!(expr.kind(), ExprKind::Ident(name) if name == "pi"));
+    assert_eq!(*spec, Some(FormatSpec::FixedPoint(2)));
+}
+
+#[test]
+fn parses_zero_padded_format_specifier_on_an_integer_interpolation() {
+    let program = parse("const message = `Codigo: ${id:04d}`;");
+    let value = var_decl_value(&program);
+    let ExprKind::TemplateLit(parts) = value.kind() else {
+        panic!("expected template literal");
+    };
+    let TemplatePart::Expr(expr, spec) = &parts[1] else {
+        panic!("expected an interpolation part");
+    };
+    assert!(matches!(expr.kind(), ExprKind::Ident(name) if name == "id"));
+    assert_eq!(*spec, Some(FormatSpec::ZeroPadded(4)));
+}
+
+#[test]
+fn interpolation_without_a_trailing_colon_has_no_format_specifier() {
+    let program = parse("const message = `Valor: ${pi}`;");
+    let value = var_decl_value(&program);
+    let ExprKind::TemplateLit(parts) = value.kind() else {
+        panic!("expected template literal");
+    };
+    let TemplatePart::Expr(_, spec) = &parts[1] else {
+        panic!("expected an interpolation part");
+    };
+    assert_eq!(*spec, None);
+}
+
+#[test]
+fn a_ternarys_own_colon_is_not_mistaken_for_a_format_specifier() {
+    // `:` is not valid trailing expression syntax on its own in tyrus, but a
+    // ternary's `:` sits *inside* the interpolated expression, not at a
+    // position the specifier grammar (`.Nf` / `0Nd`) could ever match, so the
+    // whole ternary must still parse as the interpolated expression.
+    let program = parse("const message = `Valor: ${flag ? 1 : 2}`;");
+    let value = var_decl_value(&program);
+    let ExprKind::TemplateLit(parts) = value.kind() else {
+        panic!("expected template literal");
+    };
+    let TemplatePart::Expr(expr, spec) = &parts[1] else {
+        panic!("expected an interpolation part");
+    };
+    assert!(matches!(expr.kind(), ExprKind::Ternary { .. }));
+    assert_eq!(*spec, None);
 }
 
 #[test]

@@ -1861,9 +1861,13 @@ impl Printer {
         for part in parts {
             match part {
                 TemplatePart::Text(t) => self.push(t),
-                TemplatePart::Expr(e) => {
+                TemplatePart::Expr(e, spec) => {
                     self.push("${");
                     self.print_expr(e);
+                    if let Some(spec) = spec {
+                        self.push(":");
+                        self.push(&spec.as_written());
+                    }
                     self.push("}");
                 }
             }
@@ -2340,7 +2344,9 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 .iter()
                 .map(|p| match p {
                     TemplatePart::Text(t) => t.len(),
-                    TemplatePart::Expr(e) => 2 + expr_inline_len(e),
+                    TemplatePart::Expr(e, spec) => {
+                        2 + expr_inline_len(e) + spec.map_or(0, |spec| 1 + spec.as_written().len())
+                    }
                 })
                 .sum();
             inner + 2
@@ -2643,6 +2649,21 @@ mod tests {
         assert_eq!(
             result,
             "const main = (): void => {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n};\n"
+        );
+    }
+
+    #[test]
+    fn preserves_template_format_specifiers() {
+        // `:spec` is source the parser stripped out of the interpolated
+        // expression into `TemplatePart::Expr`'s second field — the printer
+        // must read it back from there, not from the original source text,
+        // since it rebuilds every node from the AST.
+        let result = fmt(
+            "const main=():void=>{const pi:f64=3.14;const id:i32=42;console.log(`Valor: ${pi:.2f} | Codigo: ${id:04d}`);};",
+        );
+        assert_eq!(
+            result,
+            "const main = (): void => {\n    const pi: f64 = 3.14;\n    const id: i32 = 42;\n    console.log(`Valor: ${pi:.2f} | Codigo: ${id:04d}`);\n};\n"
         );
     }
 

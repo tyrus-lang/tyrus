@@ -3084,7 +3084,8 @@ impl Parser {
                 return Err("Unclosed interpolation in template literal".to_string());
             }
 
-            let expression_source = &source[expr_start..i - 1];
+            let (expression_source, format_spec) =
+                Self::split_template_format_spec(&source[expr_start..i - 1]);
             let tokens = crate::lexer::lex(expression_source)
                 .map_err(|_| "Invalid token in template interpolation".to_string())?;
             let mut parser = Parser::new(tokens);
@@ -3092,7 +3093,7 @@ impl Parser {
             if parser.peek().is_some() {
                 return Err("Unexpected token in template interpolation".to_string());
             }
-            parts.push(TemplatePart::Expr(expression));
+            parts.push(TemplatePart::Expr(expression, format_spec));
             text_start = i;
         }
 
@@ -3102,6 +3103,40 @@ impl Parser {
             )));
         }
         Ok(ExprKind::TemplateLit(parts).spanned(self.finish_span(__start)))
+    }
+
+    /// Splits `${expr:spec}`'s inner source on the format specifier, if the
+    /// text after the last `:` matches the tiny fixed grammar a specifier is
+    /// (`.Nf` or `0Nd`) — `:` is not valid trailing expression syntax in
+    /// tyrus, so this cannot misfire on a real expression, and checking only
+    /// the suffix (not "is there a `:` anywhere") is what keeps a ternary or
+    /// an object literal's own `:` inside the expression untouched.
+    fn split_template_format_spec(source: &str) -> (&str, Option<FormatSpec>) {
+        let Some(colon) = source.rfind(':') else {
+            return (source, None);
+        };
+        let (expr_part, spec_part) = (&source[..colon], &source[colon + 1..]);
+        match Self::parse_format_spec(spec_part) {
+            Some(spec) => (expr_part, Some(spec)),
+            None => (source, None),
+        }
+    }
+
+    fn parse_format_spec(text: &str) -> Option<FormatSpec> {
+        let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        if let Some(digits) = text.strip_prefix('.').and_then(|s| s.strip_suffix('f')) {
+            return is_digits(digits)
+                .then(|| digits.parse().ok())
+                .flatten()
+                .map(FormatSpec::FixedPoint);
+        }
+        if let Some(digits) = text.strip_prefix('0').and_then(|s| s.strip_suffix('d')) {
+            return is_digits(digits)
+                .then(|| format!("0{digits}").parse().ok())
+                .flatten()
+                .map(FormatSpec::ZeroPadded);
+        }
+        None
     }
 
     /// Continues parsing after we already consumed an Ident token.

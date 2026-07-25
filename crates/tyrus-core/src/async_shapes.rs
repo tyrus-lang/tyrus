@@ -27,7 +27,7 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
-                if let TemplatePart::Expr(expression) = part {
+                if let TemplatePart::Expr(expression, _) = part {
                     collect_await_expressions(expression, awaits);
                 }
             }
@@ -138,7 +138,7 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
             .iter()
             .filter_map(|part| match part {
                 TemplatePart::Text(_) => None,
-                TemplatePart::Expr(expression) => Some(expression),
+                TemplatePart::Expr(expression, _) => Some(expression),
             })
             .collect(),
         ExprKind::ObjectLit(fields) => fields.iter().map(|(_, value)| value).collect(),
@@ -265,7 +265,7 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         }
         ExprKind::TemplateLit(parts) => parts.iter().find_map(|part| match part {
             TemplatePart::Text(_) => None,
-            TemplatePart::Expr(expression) => first_await_expression(expression),
+            TemplatePart::Expr(expression, _) => first_await_expression(expression),
         }),
         ExprKind::ObjectLit(fields) => fields
             .iter()

@@ -265,7 +265,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         }
         ExprKind::TemplateLit(parts) => parts.iter().any(|part| match part {
             TemplatePart::Text(_) => false,
-            TemplatePart::Expr(expr) => contains_outer_topic(expr),
+            TemplatePart::Expr(expr, _) => contains_outer_topic(expr),
         }),
         ExprKind::ObjectLit(fields) => fields.iter().any(|(_, value)| contains_outer_topic(value)),
         ExprKind::ObjectUpdate { base, fields } => {
@@ -890,7 +890,30 @@ pub enum ExprKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TemplatePart {
     Text(String),
-    Expr(Expr),
+    Expr(Expr, Option<FormatSpec>),
+}
+
+/// A format specifier on a template interpolation (`${expr:spec}`),
+/// delegating `.toFixed()`/`.padStart()`-style formatting to the compiler
+/// instead of a runtime method call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatSpec {
+    /// `.Nf` — a float rendered with exactly `N` decimal places.
+    FixedPoint(u32),
+    /// `0Nd` — an integer zero-padded to a total width of `N` characters.
+    ZeroPadded(u32),
+}
+
+impl FormatSpec {
+    /// The written form of the specifier, as it appears after `:` in the
+    /// source — used to render it back exactly in `tyrus-fmt` and in
+    /// diagnostics.
+    pub fn as_written(&self) -> String {
+        match self {
+            FormatSpec::FixedPoint(precision) => format!(".{precision}f"),
+            FormatSpec::ZeroPadded(width) => format!("0{width}d"),
+        }
+    }
 }
 
 /// A single binding extracted from a destructuring pattern.

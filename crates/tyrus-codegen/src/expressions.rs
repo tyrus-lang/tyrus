@@ -3940,11 +3940,18 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let mut format = String::new();
         let mut values: Vec<BasicValueEnum<'ctx>> = Vec::new();
+        // Every rendering path below except a plain string interpolation (an
+        // alias of the interpolated value's own memory) and a `boolean`
+        // (spliced from a static `"true"`/`"false"` constant) allocates a
+        // fresh, one-use buffer purely to feed `%s` — freed right after the
+        // final `snprintf` copies it into the template's own buffer, the
+        // only thing actually returned to the caller.
+        let mut disposable_intermediates: Vec<PointerValue<'ctx>> = Vec::new();
 
         for part in parts {
             match part {
                 TemplatePart::Text(text) => format.push_str(&text.replace('%', "%%")),
-                TemplatePart::Expr(expr) => {
+                TemplatePart::Expr(expr, spec) => {
                     // Every interpolated value is rendered to a C string with the
                     // same rules as `console.log`, then spliced in with `%s`. This
                     // keeps 128-bit and unsigned integers, `boolean` and floats
@@ -3952,7 +3959,46 @@ impl<'ctx> Codegen<'ctx> {
                     // corrupt the remaining varargs).
                     let value = self.emit_expr(expr)?;
                     let hint = self.expr_type_hint(expr);
-                    let text = self.emit_template_value_string(value, hint.as_ref())?;
+                    // A format specifier picks a different rendering than the
+                    // plain `console.log` rules above — checked by the type
+                    // checker to actually match the value's kind (float for
+                    // `.Nf`, integer for `0Nd`), so the shape here is assumed,
+                    // not re-validated.
+                    let text = match spec {
+                        Some(FormatSpec::FixedPoint(precision)) => {
+                            let text = self
+                                .emit_format_f64_precision(value.into_float_value(), *precision);
+                            disposable_intermediates.push(text);
+                            text
+                        }
+                        Some(FormatSpec::ZeroPadded(width)) => {
+                            let text = self.emit_format_int_padded(
+                                value.into_int_value(),
+                                hint.as_ref(),
+                                *width,
+                            );
+                            disposable_intermediates.push(text);
+                            text
+                        }
+                        None => {
+                            let text = self.emit_template_value_string(value, hint.as_ref())?;
+                            // A plain string interpolation returns the value's
+                            // own pointer (see `emit_template_value_string`),
+                            // never a fresh allocation; a `boolean` returns a
+                            // static constant. Neither may be freed here.
+                            let is_borrowed_or_static = value.is_pointer_value()
+                                || (value.is_int_value()
+                                    && (matches!(
+                                        hint.as_ref().map(transparent_codegen_type),
+                                        Some(Type::Bool)
+                                    ) || value.into_int_value().get_type().get_bit_width()
+                                        == 1));
+                            if !is_borrowed_or_static {
+                                disposable_intermediates.push(text);
+                            }
+                            text
+                        }
+                    };
                     format.push_str("%s");
                     values.push(text.into());
                 }
@@ -4018,6 +4064,17 @@ impl<'ctx> Codegen<'ctx> {
         ];
         write_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
         self.builder.build_call(snprintf, &write_args, "").unwrap();
+
+        let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
+        for intermediate in disposable_intermediates {
+            self.builder
+                .build_call(free, &[intermediate.into()], "")
+                .unwrap();
+        }
+        // The template's own buffer is a fresh allocation the caller now
+        // owns — the same claim an allocating string method makes for
+        // itself right after its own low-level call.
+        self.record_owned_native_result(buffer.into(), Type::Str);
         Ok(buffer.into())
     }
 
