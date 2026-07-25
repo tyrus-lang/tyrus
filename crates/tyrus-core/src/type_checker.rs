@@ -3586,7 +3586,8 @@ impl TypeChecker {
             | Type::MutRef(inner)
             | Type::Optional(inner)
             | Type::KeyOf(inner)
-            | Type::Set(inner) => self.mark_type_names_used(inner),
+            | Type::Set(inner)
+            | Type::Range(inner) => self.mark_type_names_used(inner),
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
                     self.mark_type_names_used(ty);
@@ -4917,9 +4918,58 @@ impl TypeChecker {
                     }
                 }
             }
-            ExprKind::In { key, object } => {
-                let key_ty = self.check_expr(key);
-                self.check_expr(object);
+            ExprKind::In { key, object } => self.check_in(key, object),
+            ExprKind::Range { start, end, .. } => {
+                let start_ty = self.check_expr(start);
+                let end_ty = self.check_expr(end);
+                match self.numeric_result("..", &start_ty, &end_ty, start, end) {
+                    ValueType::Error => ValueType::Error,
+                    ValueType::Unknown => ValueType::Known(Type::Range(Box::new(Type::Unknown))),
+                    ValueType::Known(elem) => ValueType::Known(Type::Range(Box::new(elem))),
+                    _ => unreachable!("numeric_result only ever returns Known, Unknown or Error"),
+                }
+            }
+        }
+    }
+
+    /// Type-checks `key in object` / `key not in object` (the latter parses as
+    /// `ExprKind::Not(In { .. })`, so no negation is handled here). Dispatches
+    /// on the resolved type of `object`: `Range`/`Array`/`Map`/`Set` check
+    /// element membership, anything else falls back to the original
+    /// structural "does this object have a field named `key`" check.
+    fn check_in(&mut self, key: &Expr, object: &Expr) -> ValueType {
+        let key_ty = self.check_expr(key);
+        let object_ty = self.check_expr(object);
+        let resolved_object_ty = match &object_ty {
+            ValueType::Known(ty) => Some(ty.clone()),
+            _ => None,
+        };
+        match resolved_object_ty.as_ref().map(transparent_type) {
+            Some(Type::Range(elem)) | Some(Type::Array(elem)) | Some(Type::Set(elem)) => {
+                if !matches!(key_ty, ValueType::Unknown) && !self.is_assignable(elem, &key_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "left side of `in` must be `{elem}`, found `{}`",
+                            key_ty.display()
+                        ),
+                        expression_subject(key),
+                    );
+                }
+            }
+            Some(Type::Map(map_key, _)) => {
+                if !matches!(key_ty, ValueType::Unknown) && !self.is_assignable(map_key, &key_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "left side of `in` must be `{map_key}`, found `{}`",
+                            key_ty.display()
+                        ),
+                        expression_subject(key),
+                    );
+                }
+            }
+            Some(Type::Named(_)) | Some(Type::Object(_)) | None => {
                 if !matches!(key_ty, ValueType::Known(Type::Str) | ValueType::Unknown) {
                     self.error(
                         "E0308",
@@ -4930,9 +4980,33 @@ impl TypeChecker {
                         expression_subject(key),
                     );
                 }
-                ValueType::Known(Type::Bool)
+                if let Some(ty) = resolved_object_ty.as_ref() {
+                    if !matches!(
+                        transparent_type(ty),
+                        Type::Named(_) | Type::Object(_) | Type::Unknown
+                    ) {
+                        self.error(
+                            "E0308",
+                            format!(
+                                "right side of `in` must be an object, array, Range, Map or Set, found `{ty}`"
+                            ),
+                            expression_subject(object),
+                        );
+                    }
+                }
+            }
+            Some(_) => {
+                self.error(
+                    "E0308",
+                    format!(
+                        "right side of `in` must be an object, array, Range, Map or Set, found `{}`",
+                        object_ty.display()
+                    ),
+                    expression_subject(object),
+                );
             }
         }
+        ValueType::Known(Type::Bool)
     }
 
     /// Type-checks `new Set<T>()` / `new Set([...])`. The element type comes from
@@ -5673,6 +5747,41 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_range_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if method != "contains" {
+            self.error(
+                "E0599",
+                format!("no method named `{method}` for a Range; use `contains`"),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects 1 argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(Type::Bool)
+    }
+
     fn check_promise_static_method(
         &mut self,
         method: &str,
@@ -6072,6 +6181,11 @@ impl TypeChecker {
         if let ValueType::Known(Type::Set(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_set_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Range(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_range_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let Some(SequenceReceiver {
@@ -11143,6 +11257,9 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
             key: left,
             object: right,
         } => first_await_in_expr(left).or_else(|| first_await_in_expr(right)),
+        ExprKind::Range { start, end, .. } => {
+            first_await_in_expr(start).or_else(|| first_await_in_expr(end))
+        }
         ExprKind::ChainedComparison { terms, .. } => terms.iter().find_map(first_await_in_expr),
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
@@ -11228,6 +11345,9 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
             key: left,
             object: right,
         } => first_await_dependency_in_expr(left).or_else(|| first_await_dependency_in_expr(right)),
+        ExprKind::Range { start, end, .. } => {
+            first_await_dependency_in_expr(start).or_else(|| first_await_dependency_in_expr(end))
+        }
         ExprKind::ChainedComparison { terms, .. } => {
             terms.iter().find_map(first_await_dependency_in_expr)
         }
@@ -13713,6 +13833,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         ExprKind::In { key, object } => {
             walk_expr_mutations(key, names);
             walk_expr_mutations(object, names);
+        }
+        ExprKind::Range { start, end, .. } => {
+            walk_expr_mutations(start, names);
+            walk_expr_mutations(end, names);
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {

@@ -791,6 +791,11 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::Range(element) => {
+                self.push("Range<");
+                self.print_type(element);
+                self.push(">");
+            }
         }
     }
 
@@ -1700,6 +1705,15 @@ impl Printer {
                 self.push(" in ");
                 self.print_expr(object);
             }
+            ExprKind::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                self.print_expr(start);
+                self.push(if *inclusive { "..=" } else { ".." });
+                self.print_expr(end);
+            }
             ExprKind::If {
                 cond,
                 then_block,
@@ -2498,6 +2512,11 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
         ExprKind::ConstAssert(inner) => expr_inline_len(inner) + 9,
         ExprKind::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
+        ExprKind::Range {
+            start,
+            end,
+            inclusive,
+        } => expr_inline_len(start) + expr_inline_len(end) + if *inclusive { 3 } else { 2 },
         ExprKind::ArrowFn { .. } | ExprKind::If { .. } => 30,
     }
 }
@@ -2594,6 +2613,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::InferVar(name) => 6 + name.len(),
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
         Type::Set(value) => 6 + type_inline_len(value),
+        Type::Range(element) => 8 + type_inline_len(element),
     }
 }
 

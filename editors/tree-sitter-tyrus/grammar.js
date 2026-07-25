@@ -17,16 +17,18 @@ const PREC = {
   bit_xor: 8,
   bit_and: 9,
   equality: 10,
-  relational: 11,
-  shift: 12,
-  additive: 13,
-  multiplicative: 14,
-  exponent: 15,
-  as: 16,
-  unary: 17,
-  postfix: 18,
-  call: 19,
-  member: 20,
+  in: 11,
+  relational: 12,
+  range: 13,
+  shift: 14,
+  additive: 15,
+  multiplicative: 16,
+  exponent: 17,
+  as: 18,
+  unary: 19,
+  postfix: 20,
+  call: 21,
+  member: 22,
 };
 
 module.exports = grammar({
@@ -414,6 +416,8 @@ module.exports = grammar({
       choice(
         $.arrow_function,
         $.binary_expression,
+        $.in_expression,
+        $.range_expression,
         $.unary_expression,
         $.borrow_expression,
         $.ternary_expression,
@@ -589,6 +593,30 @@ module.exports = grammar({
         ),
       );
     },
+
+    // `key in object` / `key not in object` — membership/property-existence
+    // check over an array, Range, Map, Set, or (structurally) an object.
+    in_expression: $ =>
+      prec.left(
+        PREC.in,
+        seq(
+          field('left', $._expression),
+          field('operator', choice('in', seq('not', 'in'))),
+          field('right', $._expression),
+        ),
+      ),
+
+    // `start..end` (exclusive) / `start..=end` (inclusive) — a bounded
+    // numeric range.
+    range_expression: $ =>
+      prec.left(
+        PREC.range,
+        seq(
+          field('left', $._expression),
+          field('operator', choice('..', '..=')),
+          field('right', $._expression),
+        ),
+      ),
 
     array_literal: $ => seq('[', commaSep(choice($._expression, $.spread_element)), optional(','), ']'),
 

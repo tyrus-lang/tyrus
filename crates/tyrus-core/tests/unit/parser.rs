@@ -1836,6 +1836,73 @@ fn four_term_chain_parses_as_one_chained_comparison() {
 }
 
 #[test]
+fn exclusive_range_parses_as_range_expr() {
+    let program = parse("const value = 0..10;");
+    let ExprKind::Range {
+        start,
+        end,
+        inclusive,
+    } = var_decl_value(&program).kind()
+    else {
+        panic!("expected a range expression");
+    };
+    assert!(!inclusive);
+    assert!(matches!(start.kind(), ExprKind::IntLit(0)));
+    assert!(matches!(end.kind(), ExprKind::IntLit(10)));
+}
+
+#[test]
+fn inclusive_range_parses_with_inclusive_flag() {
+    let program = parse("const value = 1..=5;");
+    let ExprKind::Range { inclusive, .. } = var_decl_value(&program).kind() else {
+        panic!("expected a range expression");
+    };
+    assert!(inclusive);
+}
+
+#[test]
+fn range_bounds_parse_through_addition_precedence() {
+    let program = parse("const value = a + 1..b * 2;");
+    let ExprKind::Range { start, end, .. } = var_decl_value(&program).kind() else {
+        panic!("expected a range expression");
+    };
+    assert!(matches!(
+        start.kind(),
+        ExprKind::BinOp { op: BinOp::Add, .. }
+    ));
+    assert!(matches!(end.kind(), ExprKind::BinOp { op: BinOp::Mul, .. }));
+}
+
+#[test]
+fn plain_in_still_parses_as_in_expr() {
+    let program = parse(r#"const value = "x" in obj;"#);
+    assert!(matches!(
+        var_decl_value(&program).kind(),
+        ExprKind::In { .. }
+    ));
+}
+
+#[test]
+fn not_in_desugars_to_negated_in_expr() {
+    let program = parse(r#"const value = "x" not in obj;"#);
+    let ExprKind::Not(inner) = var_decl_value(&program).kind() else {
+        panic!("expected `not in` to desugar to ExprKind::Not(In)");
+    };
+    assert!(matches!(inner.kind(), ExprKind::In { .. }));
+}
+
+#[test]
+fn postfix_unwrap_still_parses_when_not_followed_by_in() {
+    // `x!` (unwrap) must still work when it is not immediately followed by
+    // `in` — only `bang` directly before `in` is claimed by `not in`.
+    let program = parse("const value = maybe!;");
+    assert!(matches!(
+        var_decl_value(&program).kind(),
+        ExprKind::Unwrap(_)
+    ));
+}
+
+#[test]
 fn wildcard_in_array_destructure_gets_a_synthesized_name_and_is_marked_discarded() {
     let program = parse("const [dados, _] = pair();");
     let Item::Stmt(Stmt {

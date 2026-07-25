@@ -2270,14 +2270,30 @@ impl Parser {
         let __start = self.start_span();
         let mut left = self.parse_chained_comparison()?;
 
-        while matches!(self.peek(), Some(Token::In)) {
+        loop {
+            // `not in` is `not` (lexed as `Token::Bang`) immediately followed by
+            // `in`; a bare `not` prefixing some other expression is handled much
+            // deeper in the grammar (parse_unary), so this lookahead cannot
+            // collide with it.
+            let negate =
+                matches!(self.peek(), Some(Token::Bang)) && matches!(self.peek2(), Some(Token::In));
+            if negate {
+                self.advance();
+            } else if !matches!(self.peek(), Some(Token::In)) {
+                break;
+            }
             self.advance();
             let right = self.parse_chained_comparison()?;
-            left = ExprKind::In {
+            let in_expr = ExprKind::In {
                 key: Box::new(left),
                 object: Box::new(right),
             }
             .spanned(self.finish_span(__start));
+            left = if negate {
+                ExprKind::Not(Box::new(in_expr)).spanned(self.finish_span(__start))
+            } else {
+                in_expr
+            };
         }
 
         Ok(left)
@@ -2291,7 +2307,7 @@ impl Parser {
     /// `ChainedComparison`.
     fn parse_chained_comparison(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
-        let mut terms = vec![self.parse_addition()?];
+        let mut terms = vec![self.parse_range()?];
         let mut ops = Vec::new();
 
         loop {
@@ -2304,7 +2320,7 @@ impl Parser {
                 _ => break,
             };
             self.advance();
-            terms.push(self.parse_addition()?);
+            terms.push(self.parse_range()?);
             ops.push(op);
         }
 
@@ -2323,6 +2339,29 @@ impl Parser {
             }
             _ => Ok(ExprKind::ChainedComparison { terms, ops }.spanned(self.finish_span(__start))),
         }
+    }
+
+    /// `a..b` (exclusive) / `a..=b` (inclusive): a bounded numeric range,
+    /// sitting between chained comparisons and addition in precedence so that
+    /// `a + 1..b * 2` parses each bound through `parse_addition`.
+    fn parse_range(&mut self) -> Result<Expr, String> {
+        let __start = self.start_span();
+        let start = self.parse_addition()?;
+
+        let inclusive = match self.peek() {
+            Some(Token::DotDot) => false,
+            Some(Token::DotDotEq) => true,
+            _ => return Ok(start),
+        };
+        self.advance();
+        let end = self.parse_addition()?;
+
+        Ok(ExprKind::Range {
+            start: Box::new(start),
+            end: Box::new(end),
+            inclusive,
+        }
+        .spanned(self.finish_span(__start)))
     }
 
     fn parse_addition(&mut self) -> Result<Expr, String> {
@@ -2667,8 +2706,11 @@ impl Parser {
                     }
                     .spanned(self.finish_span(__start));
                 }
-                // expr!  (unwrap nullable)
-                Some(Token::Bang) => {
+                // expr!  (unwrap nullable). `Bang` immediately followed by
+                // `in` is `not in` instead (`not` lexes to the same token as
+                // `!`), handled by `parse_comparison`; postfix unwrap must not
+                // swallow it first.
+                Some(Token::Bang) if !matches!(self.peek2(), Some(Token::In)) => {
                     self.advance();
                     expr = ExprKind::Unwrap(Box::new(expr)).spanned(self.finish_span(__start));
                 }

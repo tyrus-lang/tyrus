@@ -655,6 +655,18 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(result);
         }
 
+        // `Range<T>` is a Copy stack struct, so `.contains(x)` needs no
+        // allocation bookkeeping — the same bounds check `x in a..b` lowers to.
+        if method == "contains" {
+            if let Some(Type::Range(element)) =
+                self.expr_type_hint(object).map(|ty| self.resolve_type(&ty))
+            {
+                let range_value = self.emit_expr(object)?.into_struct_value();
+                let needle = self.emit_expr_as(&args[0], &element)?;
+                return self.emit_range_contains(range_value, needle, &element);
+            }
+        }
+
         // A tuple reaches the array surface through a borrowed view, so it
         // dispatches here too. `transparent_codegen_type` also lets a `readonly`
         // receiver through: readonly is a rule the checker has already enforced,

@@ -514,6 +514,23 @@ fn rejects_semantically_invalid_programs() {
         ("let t: [i32, i32] = [1, 2]; t[5] = 9;", "E2493"),
         // Tuples: a non-literal index is rejected (positions are fixed-typed).
         ("let t: [i32, i32] = [1, 2]; let i: i32 = 0; t[i] = 9;", "E2493"),
+        // `in`/`not in`: left side must match the collection's element type.
+        ("const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);", "E0308"),
+        ("const r = 0..10; console.log(\"x\" in r);", "E0308"),
+        (
+            "const s = new Set<string>([\"a\"]); console.log(1 in s);",
+            "E0308",
+        ),
+        (
+            "const m = new Map<string, i32>(); console.log(1 in m);",
+            "E0308",
+        ),
+        // `in`: right side must be an object/array/Range/Map/Set when the left
+        // side is not a string (the structural field-check fallback only
+        // applies to `Named`/`Object` receivers).
+        ("const n: i32 = 5; console.log(\"x\" in n);", "E0308"),
+        // Range: bounds must be the same numeric type.
+        ("const r = 0..\"x\";", "E0369"),
     ];
 
     for (source, expected) in cases {
@@ -1294,6 +1311,44 @@ fn rejects_a_chained_comparison_mixing_incompatible_types() {
     // on `subject`, not `span`, so the published range comes from searching
     // the offending term's own text (`s`), same as any other E0369.
     assert_eq!(diagnostic.subject.as_deref(), Some("s"));
+}
+
+#[test]
+fn in_element_type_mismatch_anchors_on_the_left_operand() {
+    // The diagnostic must point at `key` (the offending `guest`), not at
+    // `nums` or the whole `in` expression — even though `nums` is referenced
+    // again afterward, which would wrongly satisfy a "last identifier
+    // reference" fallback if one were used by mistake.
+    let source = r#"const main = (): void => { const nums: i32[] = [1, 2, 3]; const guest: string = "x"; console.log(guest in nums); console.log(nums.length); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("expected E0308, got: {diagnostics:#?}"));
+    assert_eq!(diagnostic.subject.as_deref(), Some("guest"));
+}
+
+#[test]
+fn range_bound_type_mismatch_anchors_on_the_offending_bound() {
+    let source = r#"const main = (): void => { const label: string = "x"; const r = 0..label; };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    let diagnostic = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0369")
+        .unwrap_or_else(|| panic!("expected E0369, got: {diagnostics:#?}"));
+    assert_eq!(diagnostic.subject.as_deref(), Some("label"));
 }
 
 #[test]

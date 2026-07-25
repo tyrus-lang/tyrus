@@ -1689,6 +1689,13 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::In));
                 self.expression(object);
             }
+            ExprKind::Range {
+                start: lo, end: hi, ..
+            } => {
+                start = self.expression(lo).start;
+                self.seek(|token| matches!(token, Token::DotDot | Token::DotDotEq));
+                self.expression(hi);
+            }
         }
         let range = start..self.last_end();
         self.record(AstNodeKind::Expression, range.clone());
@@ -1823,6 +1830,10 @@ impl<'a> NodeSpanCollector<'a> {
             ExprKind::In { key, object } => {
                 self.synthetic_expression(key, range);
                 self.synthetic_expression(object, range);
+            }
+            ExprKind::Range { start, end, .. } => {
+                self.synthetic_expression(start, range);
+                self.synthetic_expression(end, range);
             }
             ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
@@ -4266,6 +4277,10 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         ExprKind::In { key, object } => {
             collect_expr(key, prototypes);
             collect_expr(object, prototypes);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr(start, prototypes);
+            collect_expr(end, prototypes);
         }
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }

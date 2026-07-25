@@ -604,6 +604,12 @@ pub enum Token {
     #[token("...")]
     Ellipsis,
 
+    #[token("..=")]
+    DotDotEq,
+
+    #[token("..")]
+    DotDot,
+
     #[token(".")]
     Dot,
 

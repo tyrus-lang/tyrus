@@ -2219,3 +2219,36 @@ fn accepts_chained_relational_and_equality_comparisons() {
         "#,
     );
 }
+
+#[test]
+fn accepts_membership_checks_over_array_range_map_set_and_object() {
+    assert_well_typed(
+        r#"
+            interface Point {
+                x: i32;
+                y: i32;
+            }
+            const main = (): void => {
+                const nums: i32[] = [1, 2, 3];
+                console.log(2 in nums);
+                console.log(5 not in nums);
+
+                const status: i32 = 204;
+                console.log(status in 200..299);
+                console.log(status not in 400..=599);
+
+                const r = 0..10;
+                console.log(r.contains(5));
+
+                const names = new Set<string>(["a", "b"]);
+                console.log("a" in names);
+
+                const scores = new Map<string, i32>();
+                console.log("alice" in scores);
+
+                const point: Point = { x: 1, y: 2 };
+                console.log("x" in point);
+            };
+        "#,
+    );
+}

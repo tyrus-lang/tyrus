@@ -120,6 +120,10 @@ pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<Strin
                 expression(key, names);
                 expression(object, names);
             }
+            ExprKind::Range { start, end, .. } => {
+                expression(start, names);
+                expression(end, names);
+            }
             ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
             | ExprKind::IntLit(_)
@@ -402,6 +406,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Array(inner) => format!("array_{}", mangle_type(inner)),
         Type::Map(key, value) => format!("map_{}_to_{}", mangle_type(key), mangle_type(value)),
         Type::Set(value) => format!("set_{}", mangle_type(value)),
+        Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
             "tuple_{}",
             elements

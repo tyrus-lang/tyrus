@@ -20,6 +20,8 @@ tyrus keeps familiar operators where the semantics can be checked statically and
 | Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `|=` `^=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=` |
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
+| Membership | `in` `not in` |
+| Range | `..` `..=` |
 
 `and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
 
@@ -108,3 +110,13 @@ The spread operator expands arrays and objects into individual elements or field
 Rest parameters collect trailing arguments into an array:
 
 <!-- @include: ../.fragments/language/operators/rest.md -->
+
+## Membership and Ranges
+
+`in` and `not in` check whether a value belongs to an array, a `Range`, a `Map`, or a `Set`, replacing `.includes()`/`!.includes()` and `.has()`/`!.has()` calls. `not in` is the negated form, spelled with the `not` keyword rather than a separate operator.
+
+`a..b` is a `Range` from `a` up to, but excluding, `b`; `a..=b` includes `b`. A `Range` has its own `.contains(x)` method — `x in a..b` and `(a..b).contains(x)` are the same check.
+
+<!-- @include: ../.fragments/language/operators/membership-and-ranges.md -->
+
+`in`/`not in` also keep their original meaning over a plain object or interface value: `"field" in obj` checks whether `obj`'s type declares a field named `"field"`, independent of the array/Range/Map/Set membership check above.

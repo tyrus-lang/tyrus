@@ -39,6 +39,8 @@ pub enum Type {
     MutRef(Box<Type>),
     /// T?  (nullable — equivalent to Option<T>)
     Optional(Box<Type>),
+    /// Range<T> — a bounded numeric range (`a..b`, `a..=b`).
+    Range(Box<Type>),
     /// (T1, T2) => Ret (non-capturing function value)
     Function {
         params: Vec<Type>,
@@ -212,6 +214,7 @@ impl std::fmt::Display for Type {
             Type::InferVar(name) => write!(f, "infer {name}"),
             Type::Map(key, value) => write!(f, "Record<{key}, {value}>"),
             Type::Set(value) => write!(f, "Set<{value}>"),
+            Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }
 }
@@ -284,6 +287,9 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
             key: left,
             object: right,
         } => contains_outer_topic(left) || contains_outer_topic(right),
+        ExprKind::Range { start, end, .. } => {
+            contains_outer_topic(start) || contains_outer_topic(end)
+        }
         ExprKind::ChainedComparison { terms, .. } => terms.iter().any(contains_outer_topic),
         ExprKind::Not(inner)
         | ExprKind::Neg(inner)
@@ -884,6 +890,13 @@ pub enum ExprKind {
     In {
         key: Box<Expr>,
         object: Box<Expr>,
+    },
+
+    /// `start..end` (exclusive) / `start..=end` (inclusive) — a bounded numeric range.
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        inclusive: bool,
     },
 }
 

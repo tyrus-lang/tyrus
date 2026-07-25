@@ -500,6 +500,10 @@ impl Analyzer {
                 self.reads(key, assigned, out);
                 self.reads(object, assigned, out);
             }
+            ExprKind::Range { start, end, .. } => {
+                self.reads(start, assigned, out);
+                self.reads(end, assigned, out);
+            }
             ExprKind::TemplateLit(parts) => {
                 for part in parts {
                     if let crate::ast::TemplatePart::Expr(expr, _) = part {

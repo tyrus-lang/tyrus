@@ -485,6 +485,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
             collect_expr_names(key, used);
             collect_expr_names(object, used);
         }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr_names(start, used);
+            collect_expr_names(end, used);
+        }
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -535,6 +539,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             collect_type_names(value, used);
         }
         Type::Set(value) => collect_type_names(value, used),
+        Type::Range(value) => collect_type_names(value, used),
         Type::Conditional {
             check,
             bound,

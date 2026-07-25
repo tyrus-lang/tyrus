@@ -1112,8 +1112,29 @@ const increment = (mut n: i32): i32 => {
 | Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
+| Membership | `in` `not in` |
+| Range | `..` `..=` |
 
 `and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
+
+### Membership and Ranges
+
+`in`/`not in` check whether a value belongs to an array, a `Range`, a `Map`, or a `Set`, replacing `.includes()`/`.has()` calls (and their negation). `a..b` is a `Range` excluding `b`; `a..=b` includes it, and every `Range` has a `.contains(x)` method:
+
+```typescript
+const permissions: string[] = ["admin", "editor", "dev"];
+console.log("admin" in permissions);        // true
+console.log("guest" not in permissions);    // true
+
+const status: i32 = 204;
+console.log(status in 200..299);            // true
+console.log(status not in 400..=599);       // true
+
+const httpOk = 200..299;
+console.log(httpOk.contains(204));          // true
+```
+
+`in`/`not in` also keep their original meaning over a plain object or interface value: `"field" in obj` checks whether `obj`'s type declares a field named `"field"`.
 
 ### Chained Comparisons
 

@@ -483,6 +483,10 @@ impl BorrowChecker {
                 self.collect_reference_origins(key, origins);
                 self.collect_reference_origins(object, origins);
             }
+            ExprKind::Range { start, end, .. } => {
+                self.collect_reference_origins(start, origins);
+                self.collect_reference_origins(end, origins);
+            }
             ExprKind::Await(inner) => {
                 self.collect_reference_origins(inner, origins);
             }
@@ -1556,6 +1560,11 @@ impl BorrowChecker {
                 self.check_expr_read(object);
             }
 
+            ExprKind::Range { start, end, .. } => {
+                self.check_expr_read(start);
+                self.check_expr_read(end);
+            }
+
             // Literals and null are always fine
             ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
@@ -1821,6 +1830,10 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             ExprKind::In { key, object } => {
                 expr_refs(key, names);
                 expr_refs(object, names);
+            }
+            ExprKind::Range { start, end, .. } => {
+                expr_refs(start, names);
+                expr_refs(end, names);
             }
             ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }

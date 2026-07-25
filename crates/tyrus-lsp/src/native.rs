@@ -377,7 +377,8 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::Conditional { .. }
                 | Type::InferVar(_)
                 | Type::Map(_, _)
-                | Type::Set(_) => param_name,
+                | Type::Set(_)
+                | Type::Range(_) => param_name,
             }
         })
         .collect::<Vec<_>>()

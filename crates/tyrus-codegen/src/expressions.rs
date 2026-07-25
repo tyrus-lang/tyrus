@@ -2552,58 +2552,220 @@ impl<'ctx> Codegen<'ctx> {
             Expr {
                 kind: ExprKind::In { key, object },
                 ..
-            } => {
-                // Resolve field names from the object's compile-time type.
-                let obj_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
-                let field_names: Vec<String> = match &obj_ty {
-                    Some(Type::Named(n)) => self
-                        .interfaces
-                        .get(n.as_str())
-                        .map(|f| f.iter().map(|field| field.name.clone()).collect())
-                        .unwrap_or_default(),
-                    Some(Type::Object(fields)) => fields.iter().map(|f| f.name.clone()).collect(),
-                    _ => vec![],
-                };
+            } => self.emit_in(key, object),
 
-                let i1_ty = self.context.bool_type();
-                let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
-                let key_val = self.emit_expr(key)?.into_pointer_value();
-                let strcmp = self.declare_libc_fn(
-                    "strcmp",
-                    &[ptr_ty.into(), ptr_ty.into()],
-                    Some(self.context.i32_type().into()),
-                );
-
-                // Result = OR of strcmp(key, fieldName) == 0 for each field.
-                let mut result = i1_ty.const_zero();
-                for field in &field_names {
-                    let field_ptr = self
-                        .builder
-                        .build_global_string_ptr(field, "in.field")
-                        .unwrap()
-                        .as_pointer_value();
-                    let cmp = self
-                        .builder
-                        .build_call(strcmp, &[key_val.into(), field_ptr.into()], "in.cmp")
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_int_value();
-                    let is_eq = self
-                        .builder
-                        .build_int_compare(
-                            IntPredicate::EQ,
-                            cmp,
-                            self.context.i32_type().const_zero(),
-                            "in.eq",
-                        )
-                        .unwrap();
-                    result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
-                }
-                Ok(result.into())
-            }
+            Expr {
+                kind:
+                    ExprKind::Range {
+                        start,
+                        end,
+                        inclusive,
+                    },
+                ..
+            } => self.emit_range_literal(start, end, *inclusive),
         }
+    }
+
+    /// `key in object` / (via `ExprKind::Not`) `key not in object`. Dispatches
+    /// on the resolved type of `object`, all but the last arm delegating to
+    /// codegen already exercised by `.includes()`/`.has()`/`.contains()`:
+    /// - `Range<T>` → the same bounds check `.contains()` uses.
+    /// - `Array`/`Tuple` → `emit_array_method(.., "includes", ..)`.
+    /// - `Map`/`Set` → `emit_map_method`/`emit_set_method(.., "has", ..)`.
+    /// - anything else → the original structural "does this object have a
+    ///   field named `key`" `strcmp` check.
+    fn emit_in(&mut self, key: &Expr, object: &Expr) -> Result<BasicValueEnum<'ctx>, String> {
+        let object_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
+        match object_ty.as_ref().map(transparent_codegen_type) {
+            Some(Type::Range(element)) => {
+                let element = element.as_ref().clone();
+                let range_value = self.emit_expr(object)?.into_struct_value();
+                let needle = self.emit_expr_as(key, &element)?;
+                self.emit_range_contains(range_value, needle, &element)
+            }
+            Some(Type::Array(_)) | Some(Type::Tuple(_)) => {
+                self.emit_array_method(object, "includes", std::slice::from_ref(key))
+            }
+            Some(Type::Map(map_key, map_value)) => {
+                let map_key = map_key.as_ref().clone();
+                let map_value = map_value.as_ref().clone();
+                self.emit_map_method(
+                    object,
+                    &map_key,
+                    &map_value,
+                    "has",
+                    std::slice::from_ref(key),
+                )
+            }
+            Some(Type::Set(element)) => {
+                let element = element.as_ref().clone();
+                self.emit_set_method(object, &element, "has", std::slice::from_ref(key))
+            }
+            _ => self.emit_in_object_field_check(key, object),
+        }
+    }
+
+    /// The original `in` semantics: "does `object`'s compile-time type have a
+    /// field named `key`", resolved via `strcmp` against the field names
+    /// known statically from `object`'s `Named`/`Object` type.
+    fn emit_in_object_field_check(
+        &mut self,
+        key: &Expr,
+        object: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let obj_ty = self.expr_type_hint(object).map(|t| self.resolve_type(&t));
+        let field_names: Vec<String> = match &obj_ty {
+            Some(Type::Named(n)) => self
+                .interfaces
+                .get(n.as_str())
+                .map(|f| f.iter().map(|field| field.name.clone()).collect())
+                .unwrap_or_default(),
+            Some(Type::Object(fields)) => fields.iter().map(|f| f.name.clone()).collect(),
+            _ => vec![],
+        };
+
+        let i1_ty = self.context.bool_type();
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let key_val = self.emit_expr(key)?.into_pointer_value();
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[ptr_ty.into(), ptr_ty.into()],
+            Some(self.context.i32_type().into()),
+        );
+
+        // Result = OR of strcmp(key, fieldName) == 0 for each field.
+        let mut result = i1_ty.const_zero();
+        for field in &field_names {
+            let field_ptr = self
+                .builder
+                .build_global_string_ptr(field, "in.field")
+                .unwrap()
+                .as_pointer_value();
+            let cmp = self
+                .builder
+                .build_call(strcmp, &[key_val.into(), field_ptr.into()], "in.cmp")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            let is_eq = self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    cmp,
+                    self.context.i32_type().const_zero(),
+                    "in.eq",
+                )
+                .unwrap();
+            result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
+        }
+        Ok(result.into())
+    }
+
+    /// Builds the `{ start, end, inclusive }` struct value for `start..end` /
+    /// `start..=end`. Numeric-only and Copy, so this never registers an owned
+    /// result.
+    fn emit_range_literal(
+        &mut self,
+        start: &Expr,
+        end: &Expr,
+        inclusive: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let element = self
+            .expr_type_hint(start)
+            .or_else(|| self.expr_type_hint(end))
+            .ok_or_else(|| "error: cannot infer the element type of a range".to_string())?;
+        let start_val = self.emit_expr_as(start, &element)?;
+        let end_val = self.emit_expr_as(end, &element)?;
+        let struct_ty = self
+            .llvm_type(&Type::Range(Box::new(element)))
+            .into_struct_type();
+        let value = struct_ty.get_undef();
+        let value = self
+            .builder
+            .build_insert_value(value, start_val, 0, "range.start")
+            .unwrap()
+            .into_struct_value();
+        let value = self
+            .builder
+            .build_insert_value(value, end_val, 1, "range.end")
+            .unwrap()
+            .into_struct_value();
+        let inclusive_val = self.context.bool_type().const_int(inclusive as u64, false);
+        let value = self
+            .builder
+            .build_insert_value(value, inclusive_val, 2, "range.inclusive")
+            .unwrap()
+            .into_struct_value();
+        Ok(value.into())
+    }
+
+    /// `range.contains(needle)` — `needle >= start && (inclusive ? needle <=
+    /// end : needle < end)`, matching numeric vs. integer signedness the same
+    /// way `emit_comparison` does for `>`/`<`.
+    pub(super) fn emit_range_contains(
+        &mut self,
+        range_value: inkwell::values::StructValue<'ctx>,
+        needle: BasicValueEnum<'ctx>,
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let start = self
+            .builder
+            .build_extract_value(range_value, 0, "range.start")
+            .unwrap();
+        let end = self
+            .builder
+            .build_extract_value(range_value, 1, "range.end")
+            .unwrap();
+        let inclusive = self
+            .builder
+            .build_extract_value(range_value, 2, "range.inclusive")
+            .unwrap()
+            .into_int_value();
+        let unsigned = is_unsigned_int_type(transparent_codegen_type(element));
+        let (ge_int, le_int, lt_int) = if unsigned {
+            (IntPredicate::UGE, IntPredicate::ULE, IntPredicate::ULT)
+        } else {
+            (IntPredicate::SGE, IntPredicate::SLE, IntPredicate::SLT)
+        };
+        let ge = self
+            .emit_comparison(
+                needle,
+                start,
+                ge_int,
+                inkwell::FloatPredicate::OGE,
+                "range.ge",
+            )?
+            .into_int_value();
+        let le = self
+            .emit_comparison(
+                needle,
+                end,
+                le_int,
+                inkwell::FloatPredicate::OLE,
+                "range.le",
+            )?
+            .into_int_value();
+        let lt = self
+            .emit_comparison(
+                needle,
+                end,
+                lt_int,
+                inkwell::FloatPredicate::OLT,
+                "range.lt",
+            )?
+            .into_int_value();
+        let end_ok = self
+            .builder
+            .build_select(inclusive, le, lt, "range.end_ok")
+            .unwrap()
+            .into_int_value();
+        Ok(self
+            .builder
+            .build_and(ge, end_ok, "range.contains")
+            .unwrap()
+            .into())
     }
 
     fn emit_object_update(
@@ -6407,6 +6569,12 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     };
                 }
+                if let Type::Range(_) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "contains" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
                 if let Type::Char = transparent_codegen_type(&object_type) {
                     return match method.as_str() {
                         "toUpperCase" | "toLowerCase" => Some(Type::Char),
@@ -6630,6 +6798,12 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
             ExprKind::In { .. } => Some(Type::Bool),
+            ExprKind::Range { start, end, .. } => {
+                let element = self
+                    .expr_type_hint(start)
+                    .or_else(|| self.expr_type_hint(end))?;
+                Some(Type::Range(Box::new(element)))
+            }
             ExprKind::ChainedComparison { .. } => Some(Type::Bool),
         }
     }

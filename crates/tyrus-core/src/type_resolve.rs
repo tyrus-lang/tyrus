@@ -1144,6 +1144,10 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(key, defs, diags);
             normalize_expr(object, defs, diags);
         }
+        ExprKind::Range { start, end, .. } => {
+            normalize_expr(start, defs, diags);
+            normalize_expr(end, defs, diags);
+        }
         ExprKind::NewRegex { pattern, flags } => {
             normalize_expr(pattern, defs, diags);
             if let Some(flags) = flags {

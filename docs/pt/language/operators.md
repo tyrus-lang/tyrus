@@ -20,6 +20,8 @@ tyrus mantém operadores familiares quando a semântica pode ser checada estatic
 | Atribuição | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `|=` `^=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=` |
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
+| Pertencimento | `in` `not in` |
+| Range | `..` `..=` |
 
 `and`, `or` e `not` são equivalentes escritos exatos de `&&`, `||` e `!` — o lexer mapeia cada par para o mesmo token, então as duas grafias podem se misturar livremente na mesma expressão: `active and not suspended or isAdmin` e `active && !suspended || isAdmin` compilam de forma idêntica.
 
@@ -108,3 +110,13 @@ O operador spread expande arrays e objetos em elementos ou campos individuais:
 Parâmetros rest coletam argumentos finais em um array:
 
 <!-- @include: ../../.fragments/language/operators/rest.md -->
+
+## Pertencimento e Ranges
+
+`in` e `not in` checam se um valor pertence a um array, um `Range`, um `Map` ou um `Set`, substituindo chamadas a `.includes()`/`!.includes()` e `.has()`/`!.has()`. `not in` é a forma negada, escrita com a palavra-chave `not` em vez de um operador separado.
+
+`a..b` é um `Range` de `a` até `b`, excluindo `b`; `a..=b` inclui `b`. Um `Range` tem seu próprio método `.contains(x)` — `x in a..b` e `(a..b).contains(x)` são a mesma checagem.
+
+<!-- @include: ../../.fragments/language/operators/membership-and-ranges.md -->
+
+`in`/`not in` também mantêm seu significado original sobre um objeto simples ou valor de interface: `"campo" in obj` checa se o tipo de `obj` declara um campo chamado `"campo"`, independente da checagem de pertencimento em array/Range/Map/Set acima.

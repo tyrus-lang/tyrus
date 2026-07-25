@@ -300,6 +300,7 @@
         { "name": "storage.type.function.arrow.tyr", "match": "=>" },
         { "name": "keyword.operator.pipeline.tyr", "match": "\\|>" },
         { "name": "keyword.operator.spread.tyr", "match": "\\.\\.\\." },
+        { "name": "keyword.operator.range.tyr", "match": "\\.\\.=|\\.\\." },
         { "name": "keyword.operator.increment.tyr", "match": "\\+\\+|--" },
         { "name": "keyword.operator.assignment.compound.tyr", "match": ">>>=|<<=|>>=|&&=|\\|\\|=|\\?\\?=|\\*\\*=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=" },
         { "name": "keyword.operator.comparison.tyr", "match": "===|!==|>=|<=" },

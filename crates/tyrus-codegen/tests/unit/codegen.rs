@@ -434,6 +434,129 @@ fn template_format_specifiers_call_the_precision_and_padded_runtime_helpers() {
 }
 
 #[test]
+fn array_element_in_dispatches_to_the_same_helper_as_includes() {
+    // `x in arr` must reuse `tyrus_array_index_of` (the `.includes()` path),
+    // not a bespoke array-membership implementation.
+    let source = r#"
+        function main() {
+            const nums: i32[] = [1, 2, 3];
+            console.log(2 in nums);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-in-array-{}", std::process::id()));
+    compile(&program, "in_array", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call i64 @tyrus_array_index_of("),
+        "expected a call to tyrus_array_index_of:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn range_in_emits_a_bounds_check_with_no_allocation() {
+    // `n in a..b` is a stack-only bounds check (`Range<T>` is Copy) — the IR
+    // must not call any allocator for it.
+    let source = r#"
+        function main() {
+            const status: i32 = 204;
+            console.log(status in 200..299);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-in-range-{}", std::process::id()));
+    compile(&program, "in_range", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("range.ge") && ir.contains("range.end_ok"),
+        "expected the range bounds-check instructions:\n{ir}"
+    );
+    assert!(
+        !ir.contains("@malloc("),
+        "a Range membership check must not allocate:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn range_contains_method_reuses_the_same_bounds_check_as_in() {
+    let source = r#"
+        function main() {
+            const r = 0..10;
+            console.log(r.contains(5));
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-range-contains-{}", std::process::id()));
+    compile(&program, "range_contains", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("range.ge") && ir.contains("range.end_ok"),
+        "expected the shared range bounds-check instructions:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn not_in_negates_the_membership_check_like_a_plain_not() {
+    let source = r#"
+        function main() {
+            const nums: i32[] = [1, 2, 3];
+            console.log(5 not in nums);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-not-in-{}", std::process::id()));
+    compile(&program, "not_in", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call i64 @tyrus_array_index_of("),
+        "expected `not in` to still dispatch through the array membership check:\n{ir}"
+    );
+    assert!(
+        ir.contains("= xor i1"),
+        "expected the shared boolean-negation codegen (same as a plain `!`):\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn structural_in_over_an_object_still_uses_strcmp() {
+    // The original "does this object have a field named `key`" behaviour must
+    // survive untouched for `Named`/`Object` receivers.
+    let source = r#"
+        interface Point {
+            x: i32,
+            y: i32,
+        }
+        function main() {
+            const p: Point = { x: 1, y: 2 };
+            console.log("x" in p);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-in-object-{}", std::process::id()));
+    compile(&program, "in_object", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call i32 @strcmp("),
+        "expected the structural field-name strcmp check:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn clones_the_string_element_of_a_returned_owned_tuple() {
     // A function returning `[i32, string]` is claimed by the caller as fully
     // owned, which relies on `emit_async_clone_value_into` actually cloning

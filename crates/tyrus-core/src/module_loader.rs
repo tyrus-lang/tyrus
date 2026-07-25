@@ -1362,6 +1362,10 @@ impl Renamer {
                 self.rename_expr(key);
                 self.rename_expr(object);
             }
+            ExprKind::Range { start, end, .. } => {
+                self.rename_expr(start);
+                self.rename_expr(end);
+            }
             ExprKind::Await(inner) => {
                 self.rename_expr(inner);
             }
@@ -1385,7 +1389,8 @@ impl Renamer {
             | Type::MutRef(inner)
             | Type::Optional(inner)
             | Type::KeyOf(inner)
-            | Type::Set(inner) => self.rename_type(inner),
+            | Type::Set(inner)
+            | Type::Range(inner) => self.rename_type(inner),
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
                     self.rename_type(element);

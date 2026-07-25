@@ -2216,6 +2216,14 @@ impl<'ctx> Codegen<'ctx> {
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
+            // A Range is a Copy, stack-only `{ start, end, inclusive }` struct —
+            // no heap, no ownership, no runtime handle.
+            Type::Range(element) => {
+                let element = self.llvm_type(element);
+                self.context
+                    .struct_type(&[element, element, self.context.bool_type().into()], false)
+                    .into()
+            }
             Type::Object(fields) => self
                 .context
                 .struct_type(
@@ -2296,6 +2304,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::F64 => (8, 8),
             Type::Map(_, _) | Type::Set(_) => (8, 8),
+            Type::Range(element) => {
+                let element = element.as_ref().clone();
+                self.aggregate_layout([element.clone(), element, Type::Bool].iter())
+            }
             Type::Array(_) | Type::Function { .. } | Type::GenericFunction { .. } => (24, 8),
             Type::Ref(_) | Type::MutRef(_) => (8, 8),
             Type::Readonly(inner) => self.type_layout(inner),
@@ -15298,6 +15310,10 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
             validate_codegen_expr(key)?;
             validate_codegen_expr(object)?;
         }
+        ExprKind::Range { start, end, .. } => {
+            validate_codegen_expr(start)?;
+            validate_codegen_expr(end)?;
+        }
         ExprKind::Ident(_)
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
@@ -15329,6 +15345,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::Ref(inner)
         | Type::MutRef(inner)
         | Type::Readonly(inner)
+        | Type::Range(inner)
         | Type::KeyOf(inner) => validate_codegen_type(inner),
         Type::Tuple(elements) | Type::Union(elements) => {
             for element in elements {
@@ -15492,6 +15509,10 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         } => {
             assign_async_expression_ids(left, outer_index, next);
             assign_async_expression_ids(right, outer_index, next);
+        }
+        ExprKind::Range { start, end, .. } => {
+            assign_async_expression_ids(start, outer_index, next);
+            assign_async_expression_ids(end, outer_index, next);
         }
         ExprKind::ChainedComparison { terms, .. } => {
             for term in terms {
