@@ -767,16 +767,15 @@ impl BorrowChecker {
                     Some(actual)
                 } else if matches!(ty, Type::Infer) {
                     match value {
-                        // Aliasing a function value (`const g = namedFn`) without an
-                        // annotation carries the source's function type, so the alias
-                        // stays callable.
+                        // Aliasing another binding (`const alias = source`) without an
+                        // annotation carries the source's own registered type, so the
+                        // alias keeps the source's Copy-vs-move semantics and
+                        // callability (e.g. `const g = namedFn`) instead of falling
+                        // back to `Type::Infer`, which `is_copy()` treats as a move.
                         Expr {
                             kind: ExprKind::Ident(src),
                             ..
-                        } => self
-                            .lookup(src)
-                            .map(|var| var.ty.clone())
-                            .filter(|ty| matches!(ty, Type::Function { .. })),
+                        } => self.lookup(src).map(|var| var.ty.clone()),
                         // A call that returns a function (`const add5 = makeAdder(5)`)
                         // carries the callee's return type, so the result stays callable
                         // without an explicit annotation.
@@ -790,6 +789,28 @@ impl BorrowChecker {
                                 _ => None,
                             })
                             .filter(|ty| matches!(ty, Type::Function { .. })),
+                        // Literals have an unambiguous Copy type even without an
+                        // annotation. These defaults mirror the type checker's own
+                        // literal defaults (`value_type_to_type` in type_checker.rs),
+                        // so an unannotated `const n = 40;` is tracked as `i32`
+                        // instead of `Type::Infer`, which `is_copy()` treats as a
+                        // move and wrongly flags later reads as use-after-move.
+                        Expr {
+                            kind: ExprKind::IntLit(_),
+                            ..
+                        } => Some(Type::I32),
+                        Expr {
+                            kind: ExprKind::UIntLit(_),
+                            ..
+                        } => Some(Type::Usize),
+                        Expr {
+                            kind: ExprKind::FloatLit(_),
+                            ..
+                        } => Some(Type::F64),
+                        Expr {
+                            kind: ExprKind::BoolLit(_),
+                            ..
+                        } => Some(Type::Bool),
                         _ => None,
                     }
                 } else {

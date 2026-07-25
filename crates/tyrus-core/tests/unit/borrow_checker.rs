@@ -31,6 +31,25 @@ fn accepts_copy_capture_in_arrow_function_value() {
 }
 
 #[test]
+fn accepts_reading_an_inferred_copy_binding_after_aliasing_it() {
+    let errors = errors_for(
+        "const main = (): void => { const number = 40; const copyNumber = number; console.log(number); console.log(copyNumber); };",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
+fn accepts_reading_inferred_copy_bindings_of_every_literal_kind_after_aliasing_them() {
+    let errors = errors_for(
+        "const main = (): void => { \
+            const flag = true; const copyFlag = flag; console.log(flag); console.log(copyFlag); \
+            const ratio = 3.14; const copyRatio = ratio; console.log(ratio); console.log(copyRatio); \
+        };",
+    );
+    assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+}
+
+#[test]
 fn rejects_mismatched_arrow_function_type() {
     let errors = errors_for(
         "const main = (): void => { const convert: (i32) => boolean = (value: i32): i32 => value; };",
