@@ -49,7 +49,7 @@ The build links against LLVM 17 through `llvm-sys`. If LLVM 17 is not on the def
 ### Build from Source
 
 ```bash
-git clone https://github.com/your-org/tyrus
+git clone https://github.com/titenq/tyrus
 cd tyrus
 cargo build --release
 sudo cp target/release/tyrus /usr/local/bin/tyrus
