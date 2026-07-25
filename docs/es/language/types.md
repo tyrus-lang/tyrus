@@ -75,6 +75,18 @@ Un `char` guarda exactamente un carácter Unicode y nunca se infiere: llega por 
 
 Las comillas no tienen significado — lo que hace que un valor sea un `char` es la anotación —, pero `tyrus fmt` escribe un `char` con comillas simples y un `string` con el estilo de comillas configurado, así que ambos se distinguen a simple vista.
 
+"Un carácter Unicode" significa un único valor escalar Unicode — un único punto de código —, no un grafema, que es lo que el lector percibe como un símbolo. Algunos emoji son un único valor escalar y caben en un `char`; muchos se escriben con varios puntos de código y deben ser `string`:
+
+| Emoji | Puntos de código | Cantidad | `char` |
+|-------|------------------|----------|--------|
+| 😀 | `U+1F600` | 1 | ✅ |
+| 🇧🇷 | dos indicadores regionales (`U+1F1E7` `U+1F1F7`) | 2 | ❌ |
+| ❤️ | corazón más selector de variación (`U+2764` `U+FE0F`) | 2 | ❌ |
+| 👍🏽 | pulgar más modificador de tono de piel | 2 | ❌ |
+| 👨‍👩‍👧‍👦 | familia, una secuencia ZWJ | 7 | ❌ |
+
+Así `const emoji: char = '😀';` se acepta, mientras que un emoji compuesto como `'🇧🇷'` falla en tiempo de compilación — `a char holds exactly one character, but 🇧🇷 has 2` — y el diagnóstico apunta a `string`.
+
 `char` ofrece `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` y `toString`. Mayúsculas y clasificación siguen las reglas de Unicode, no las de ASCII, así que `'ç'.toUpperCase()` es `'Ç'`. Convertir un entero en `char` está comprobado: un valor que no es un carácter Unicode aborta, y `as char?` devuelve ausencia.
 
 ## Tipos opcionales

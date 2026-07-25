@@ -75,6 +75,18 @@ A `char` holds exactly one Unicode character and is never inferred: it arrives t
 
 The quotes carry no meaning — the annotation is what makes a value a `char` — but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
 
+"One Unicode character" means one Unicode scalar value — a single code point — not a grapheme cluster, which is what a reader perceives as one symbol. Some emoji are a single scalar value and fit in a `char`; many are written with several code points and must be a `string`:
+
+| Emoji | Code points | Count | `char` |
+|-------|-------------|-------|--------|
+| 😀 | `U+1F600` | 1 | ✅ |
+| 🇧🇷 | two regional indicators (`U+1F1E7` `U+1F1F7`) | 2 | ❌ |
+| ❤️ | heart plus variation selector (`U+2764` `U+FE0F`) | 2 | ❌ |
+| 👍🏽 | thumbs up plus skin-tone modifier | 2 | ❌ |
+| 👨‍👩‍👧‍👦 | family, a ZWJ sequence | 7 | ❌ |
+
+So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'🇧🇷'` fails at compile time — `a char holds exactly one character, but 🇧🇷 has 2` — and the diagnostic points you to `string`.
+
 `char` carries `toUpperCase`, `toLowerCase`, `isDigit`, `isAlphabetic`, `isAlphanumeric`, `isWhitespace` and `toString`. Case and classification follow Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode character aborts, and `as char?` yields absence instead.
 
 ## Optional Types

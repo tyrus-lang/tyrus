@@ -708,6 +708,18 @@ const letters: char[] = "héllo".chars();      // 5 characters, not 6 bytes
 
 The quotes carry no meaning — the annotation is what makes a value a `char` — but `tyrus fmt` writes a `char` with single quotes and a `string` with the configured quote style, so the two read differently at a glance.
 
+"One Unicode character" means one Unicode scalar value — a single code point — not a grapheme cluster, which is what a reader perceives as one symbol. Some emoji are a single scalar value and fit in a `char`; many are written with several code points and must be a `string`:
+
+| Emoji | Code points | Count | `char` |
+|-------|-------------|-------|--------|
+| 😀 | `U+1F600` | 1 | ✅ |
+| 🇧🇷 | two regional indicators (`U+1F1E7` `U+1F1F7`) | 2 | ❌ |
+| ❤️ | heart plus variation selector (`U+2764` `U+FE0F`) | 2 | ❌ |
+| 👍🏽 | thumbs up plus skin-tone modifier | 2 | ❌ |
+| 👨‍👩‍👧‍👦 | family, a ZWJ sequence | 7 | ❌ |
+
+So `const emoji: char = '😀';` is accepted, while a composed emoji such as `'🇧🇷'` fails at compile time — `a char holds exactly one character, but 🇧🇷 has 2` — and the diagnostic points you to `string`.
+
 `char` also carries `toLowerCase`, `isDigit`, `isAlphanumeric`, `isWhitespace` and `toString`. The case and classification methods answer with Unicode's rules, not ASCII's, so `'ç'.toUpperCase()` is `'Ç'`. Converting an integer into a `char` is checked: a value that is not a Unicode scalar aborts, and `as char?` yields absence instead.
 
 An integer literal must fit the type it is written against. `const byte: u8 = 300;` is a compile error (`E0706`) pointing at the literal, not a value that silently wraps; the editor offers a quick fix that widens the annotation to the narrowest type holding the value.
