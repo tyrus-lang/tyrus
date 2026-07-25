@@ -781,6 +781,15 @@ impl LanguageServer for Backend {
             }
             hints.push(inferred_type_inlay_hint(&source, offset, &ty));
         }
+
+        // Return-type hints for `function`/`async function` declarations
+        // whose return type was omitted.
+        for (offset, ty) in fn_return_type_hints(&source, &analysis) {
+            if offset < visible_start || offset > visible_end {
+                continue;
+            }
+            hints.push(inferred_type_inlay_hint(&source, offset, &ty));
+        }
         Ok(Some(hints))
     }
 

@@ -535,6 +535,38 @@ fn inferred_type_hints_only_for_omitted_annotations() {
 }
 
 #[test]
+fn fn_return_type_hints_show_the_inferred_return_type_including_void() {
+    let source = concat!(
+        "function hello() {\n",
+        "    console.log(\"hi\");\n",
+        "}\n",
+        "function double(x: i32) {\n",
+        "    return x * 2;\n",
+        "}\n",
+        "function annotated(): string {\n",
+        "    return \"x\";\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let hints = fn_return_type_hints(source, &analysis);
+    let types: Vec<&str> = hints.iter().map(|(_, ty)| ty.as_str()).collect();
+    // Unlike `inferred_type_hints`, `void` is not filtered out here -- seeing
+    // it confirms the omitted return type actually resolved, instead of the
+    // author having to run the compiler to find out.
+    assert_eq!(types, vec!["void", "i32"]);
+    // Each hint is anchored just after the parameter list's closing `)`.
+    let hello_paren = source.find("hello()").unwrap() + "hello(".len() + 1;
+    assert!(hints
+        .iter()
+        .any(|(offset, ty)| *offset == hello_paren && ty == "void"));
+    // A function with an explicit return type gets no hint.
+    assert!(!hints.iter().any(|(offset, _)| {
+        let prefix = &source[..*offset];
+        prefix.ends_with("annotated()")
+    }));
+}
+
+#[test]
 fn inferred_type_hints_use_pipeline_initializer_types() {
     let source = concat!(
         "const double = (value: i32): i32 => value * 2;\n",

@@ -285,6 +285,37 @@ fn automatically_drops_digest_streams_stored_across_async_suspension() {
 }
 
 #[test]
+fn infers_void_return_type_for_a_concise_arrow_body_that_logs() {
+    // A concise arrow body (`() => expr`) implicitly returns `expr`'s value.
+    // When `expr` is a `console.log`/`error`/`warn` call -- a common
+    // "one-liner" shape -- that value is `void`, but nothing about the call
+    // itself carries a value type to infer from, so `resolved_fn_ret_type`
+    // used to fail with "cannot infer the return type" even though the
+    // shared type checker (and the LSP) already resolved it to `void`.
+    for method in ["log", "error", "warn"] {
+        let source = format!(
+            r#"
+            const hello = () => console.{method}("hi");
+
+            function main() {{
+                hello();
+            }}
+        "#
+        );
+        let tokens = tyrus_core::lexer::lex(&source).unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!(
+            "tyrus-arrow-console-{method}-{}",
+            std::process::id()
+        ));
+        compile(&program, "arrow_console", output.to_str().unwrap(), false)
+            .unwrap_or_else(|error| panic!("console.{method} case must compile: {error}"));
+        let _ = std::fs::remove_file(output.with_extension("ll"));
+        let _ = std::fs::remove_file(output);
+    }
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

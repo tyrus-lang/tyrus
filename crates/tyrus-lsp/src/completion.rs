@@ -978,6 +978,79 @@ fn validator_completion_item(info: ValidatorInfo) -> CompletionItem {
     }
 }
 
+/// Collect return-type inlay hints for `function`/`async function`
+/// declarations whose return type was omitted (`function f() { ... }`, not
+/// `function f(): T { ... }`). Returns the byte offset to place each hint
+/// (just after the parameter list's closing `)`) together with the resolved
+/// return type string. Unlike `inferred_type_hints`, `void` is not filtered
+/// out here: confirming an omitted return type actually resolved to `void`
+/// (rather than erroring) is exactly the point of this hint.
+pub(super) fn fn_return_type_hints(
+    source: &str,
+    analysis: &DocumentAnalysis,
+) -> Vec<(usize, String)> {
+    let tokens = tyrus_core::lexer::lex_spanned(source).unwrap_or_default();
+    let mut hints = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if !matches!(tokens[index].0, Token::Function) {
+            index += 1;
+            continue;
+        }
+        let name_index = index + 1;
+        let Some((Token::Ident(_), name_range)) = tokens.get(name_index) else {
+            index += 1;
+            continue;
+        };
+        if !matches!(
+            tokens.get(name_index + 1).map(|t| &t.0),
+            Some(Token::LParen)
+        ) {
+            index += 1;
+            continue;
+        }
+        let mut depth = 0i32;
+        let mut cursor = name_index + 1;
+        let close_index = loop {
+            match tokens.get(cursor).map(|t| &t.0) {
+                Some(Token::LParen) => depth += 1,
+                Some(Token::RParen) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break Some(cursor);
+                    }
+                }
+                Some(_) => {}
+                None => break None,
+            }
+            cursor += 1;
+        };
+        let Some(close_index) = close_index else {
+            break;
+        };
+        // A return type is already written (`): T {`), so there is nothing to
+        // infer or hint.
+        if matches!(
+            tokens.get(close_index + 1).map(|t| &t.0),
+            Some(Token::Colon)
+        ) {
+            index = close_index + 1;
+            continue;
+        }
+        let close_range = tokens[close_index].1.clone();
+        let symbol = analysis.symbols.iter().find(|symbol| {
+            matches!(symbol.kind, SymbolKind::Function) && symbol.declaration == *name_range
+        });
+        if let Some(Type::Function { ret, .. }) =
+            symbol.and_then(|symbol| symbol.semantic_type.as_ref())
+        {
+            hints.push((close_range.end, ret.to_string()));
+        }
+        index = close_index + 1;
+    }
+    hints
+}
+
 /// Collect type inlay hints for `const`/`let` declarations whose type annotation
 /// was omitted (`const x = …`, not `const x: T = …`). Returns the byte offset to
 /// place each hint (just after the binding name) together with the resolved type

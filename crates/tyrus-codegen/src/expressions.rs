@@ -5853,6 +5853,15 @@ impl<'ctx> Codegen<'ctx> {
                     _ => {}
                 }
             }
+            // `console.log`/`error`/`warn` return `void`, so a concise arrow
+            // body like `() => console.log(x)` has an inferable return type
+            // even though the call itself produces no value to type-hint from.
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "console")
+                && self.load_var("console").is_none()
+                && matches!(method.as_str(), "log" | "error" | "warn")
+            {
+                return Some(Type::Void);
+            }
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,
