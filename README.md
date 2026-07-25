@@ -643,7 +643,7 @@ For extension development, open `editors/vscode` in VS Code and press `F5`. The 
 
 ```json
 "[tyrus]": {
-    "editor.defaultFormatter": "tyrus.tyr-language-support",
+    "editor.defaultFormatter": "tyrus.tyrus-language-support",
     "editor.formatOnSave": true
 }
 ```

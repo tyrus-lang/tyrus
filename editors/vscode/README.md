@@ -40,7 +40,7 @@ For `.tyr` files, the extension automatically provides these defaults without wr
 
 ```json
 "[tyrus]": {
-  "editor.defaultFormatter": "tyrus.tyr-language-support",
+  "editor.defaultFormatter": "tyrus.tyrus-language-support",
   "editor.formatOnSave": true
 }
 ```

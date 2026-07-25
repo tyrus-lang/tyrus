@@ -142,13 +142,13 @@
     "parameters": {
       "patterns": [
         {
-          "comment": "The `(` opening this list must be a parameter list, not a call's argument list: either it directly follows `function name` (a declaration), or it is not itself preceded by an identifier/`)`/`]` (an arrow's own param list, never a call, which is always `callee(`). Without this, `console.log(x, y)` highlighted `x` as a parameter.",
-          "match": "(?:(?<=\\bfunction\\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]*>)?\\()|(?<=(?<![A-Za-z0-9_\\)\\]])\\())\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,))",
+          "comment": "A parameter-list `(` is never immediately preceded by an identifier, `)` or `]` — those spell a call or index (`callee(`, `)(`, `](`). Consuming that `(` here (without scoping it) rejects call arguments like `console.log(x, y)` while still coloring an arrow-function parameter. The lookbehind is a single fixed-width negative class, which Oniguruma (VS Code's engine) accepts; a variable-length lookbehind would silently invalidate the whole grammar. Only the first parameter is colored by TextMate; the LSP semantic tokens color every parameter (including named-function ones) precisely once attached.",
+          "match": "(?<![A-Za-z0-9_)\\]])\\(\\s*(?:\\.\\.\\.\\s*)?([A-Za-z_][A-Za-z0-9_]*)(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.tyr" } }
         },
         {
-          "comment": "Destructured parameters contain bare identifiers; a value array/object argument (e.g. styleText([\"a\"], ...)) must not match. Same declaration-vs-call guard as above.",
-          "match": "(?:(?<=\\bfunction\\s+[A-Za-z_][A-Za-z0-9_]*(?:<[^>]*>)?\\()|(?<=(?<![A-Za-z0-9_\\)\\]])\\())\\s*(?:\\.\\.\\.\\s*)?(\\{\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\}|\\[\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\])(?:\\?)?(?=\\s*(?::|=|,))",
+          "comment": "Destructured parameter (`{ a, b }` / `[a, b]`) in the same non-call `(` position; a value array/object argument (e.g. styleText([\"a\"], ...)) is a call and is rejected by the same fixed-width guard.",
+          "match": "(?<![A-Za-z0-9_)\\]])\\(\\s*(?:\\.\\.\\.\\s*)?(\\{\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\}|\\[\\s*(?:[A-Za-z_][A-Za-z0-9_,\\s]*)?\\])(?:\\?)?(?=\\s*(?::|=|,))",
           "captures": { "1": { "name": "variable.parameter.destructured.tyr" } }
         }
       ]

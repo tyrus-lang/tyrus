@@ -27,7 +27,7 @@
   ],
   "main": "./dist/extension.js",
   "scripts": {
-    "check": "tsc --noEmit && node scripts/check-tyrus-fmt-schema.mjs && node scripts/check-tyrus-lint-schema.mjs",
+    "check": "tsc --noEmit && node scripts/check-tyrus-fmt-schema.mjs && node scripts/check-tyrus-lint-schema.mjs && node scripts/check-grammar.mjs",
     "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --tree-shaking=true --legal-comments=none --outfile=dist/extension.js",
     "watch": "npm run build -- --watch",
     "package": "npm run check && npm run build && vsce package --no-dependencies"
@@ -131,8 +131,12 @@
       {
         "language": "tyrus",
         "scopes": {
-          "parameter": ["variable.parameter.tyr"],
-          "keyword": ["keyword.other.reserved.tyr"]
+          "parameter": [
+            "variable.parameter.tyr"
+          ],
+          "keyword": [
+            "keyword.other.reserved.tyr"
+          ]
         }
       }
     ]
@@ -145,6 +149,8 @@
     "@types/vscode": "1.91.0",
     "@vscode/vsce": "^3.9.2",
     "esbuild": "^0.28.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.3.2"
   }
 }

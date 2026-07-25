@@ -1,0 +1,116 @@
+// Loads the TextMate grammar through the same Oniguruma engine VS Code uses and
+// tokenizes a handful of lines, asserting the scopes that matter. This exists
+// because an invalid regex (e.g. a variable-length lookbehind, which Oniguruma
+// rejects but many other engines accept) makes VS Code silently drop the whole
+// grammar — every token renders unstyled — with no error anywhere. A JSON-valid
+// grammar is not enough; the regexes must actually compile in Oniguruma.
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+// Loaded through CommonJS `require`, not `import`: both packages ship a CJS
+// entry whose named exports (loadWASM, Registry, ...) sit on the module object
+// itself, not under an ESM `default`.
+const oniguruma = require("vscode-oniguruma");
+const vsctm = require("vscode-textmate");
+const here = dirname(fileURLToPath(import.meta.url));
+const GRAMMAR = join(here, "../syntaxes/tyrus.tmLanguage.json");
+
+const onigWasm = readFileSync(
+  join(dirname(require.resolve("vscode-oniguruma")), "onig.wasm")
+).buffer;
+
+const onigLib = oniguruma.loadWASM(onigWasm).then(() => ({
+  createOnigScanner: (patterns) => new oniguruma.OnigScanner(patterns),
+  createOnigString: (s) => new oniguruma.OnigString(s),
+}));
+
+const registry = new vsctm.Registry({
+  onigLib,
+  loadGrammar: () =>
+    Promise.resolve(
+      vsctm.parseRawGrammar(readFileSync(GRAMMAR, "utf8"), GRAMMAR)
+    ),
+});
+
+// Each case: a line, then substrings that MUST carry a scope containing the
+// given fragment (`want`), and substrings that MUST NOT be scoped as that
+// fragment (`reject`). Kept small and behavioral, not a full snapshot.
+const cases = [
+  {
+    line: 'const charac: char = "A";',
+    want: [["char", "storage.type"]],
+  },
+  {
+    line: "const nu8: u8 = 2;",
+    want: [["u8", "storage.type"]],
+  },
+  {
+    line: "const ni16: i16 = 2;",
+    want: [["i16", "storage.type"]],
+  },
+  {
+    line: "console.log(charac, nu8);",
+    // A call argument must never be colored as a function parameter.
+    reject: [["charac", "variable.parameter"]],
+  },
+  {
+    line: "const add = (x: i32): i32 => x;",
+    want: [["x", "variable.parameter"]],
+  },
+];
+
+registry.loadGrammar("source.tyr").then((grammar) => {
+  if (!grammar) {
+    console.error(
+      "tyrus grammar failed to load — an invalid regex likely broke it in Oniguruma"
+    );
+    process.exit(1);
+  }
+
+  const tokensFor = (line) => {
+    const { tokens } = grammar.tokenizeLine(line, vsctm.INITIAL);
+    return tokens.map((t) => ({
+      text: line.substring(t.startIndex, t.endIndex),
+      scopes: t.scopes,
+    }));
+  };
+
+  const scopeOf = (tokens, fragment) =>
+    tokens.filter((t) => t.text.includes(fragment));
+
+  const failures = [];
+  for (const { line, want = [], reject = [] } of cases) {
+    const tokens = tokensFor(line);
+    for (const [fragment, scope] of want) {
+      const matched = scopeOf(tokens, fragment).some((t) =>
+        t.scopes.some((s) => s.includes(scope))
+      );
+      if (!matched) {
+        failures.push(`"${line}": expected "${fragment}" to have scope *${scope}*`);
+      }
+    }
+    for (const [fragment, scope] of reject) {
+      const matched = scopeOf(tokens, fragment).some((t) =>
+        t.scopes.some((s) => s.includes(scope))
+      );
+      if (matched) {
+        failures.push(`"${line}": "${fragment}" must NOT have scope *${scope}*`);
+      }
+    }
+  }
+
+  if (failures.length > 0) {
+    console.error("tyrus grammar tokenization check failed:");
+    for (const f of failures) console.error(`  - ${f}`);
+    process.exit(1);
+  }
+
+  console.log("tyrus grammar loads in Oniguruma and tokenizes as expected");
+}).catch((error) => {
+  console.error("tyrus grammar check errored:", error.message);
+  process.exit(1);
+});
