@@ -1,22 +1,44 @@
 use tyrus_core::ast::*;
+use tyrus_core::span::Span;
 
 use crate::config::{Config, PipelineChainLayout};
 
 pub struct Printer {
     pub config: Config,
+    /// The original source text, kept only to let `print_item` tell whether a
+    /// `Item::FnDecl` was written as `function name() {}` or as `const name =
+    /// () => {}` -- the parser normalizes both into the same AST node, so that
+    /// distinction has to be recovered from the source itself, at the item's
+    /// span, rather than from the AST.
+    source: String,
     buf: String,
     indent: usize,
     line_len: usize,
 }
 
 impl Printer {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config, source: &str) -> Self {
         Self {
             config,
+            source: source.to_string(),
             buf: String::new(),
             indent: 0,
             line_len: 0,
         }
+    }
+
+    /// Whether the `Item::FnDecl` at `span` was written with the `function`
+    /// keyword (`function name() {}`, `async function name() {}`) rather than
+    /// as a `const`/`let` bound to an arrow function. Falls back to `false`
+    /// for a synthesized span, which has no source text to inspect.
+    fn fn_decl_written_as_function_keyword(&self, span: Span) -> bool {
+        if span == Span::DUMMY {
+            return false;
+        }
+        self.source
+            .get(span.start..)
+            .map(str::trim_start)
+            .is_some_and(|rest| rest.starts_with("function") || rest.starts_with("async"))
     }
 
     pub fn into_string(self) -> String {
@@ -426,9 +448,16 @@ impl Printer {
                 ret_type,
                 throws,
                 body,
-                ..
+                span,
             } => {
-                if self.config.prefer_arrow_function {
+                // `prefer_arrow_function: false` (the default) leaves each
+                // declaration in whichever form it was written, so a file
+                // can freely mix `function` declarations and arrow-bound
+                // `const`s -- `true` forces every declaration to the arrow
+                // form regardless of how it was written.
+                let as_arrow = self.config.prefer_arrow_function
+                    || !self.fn_decl_written_as_function_keyword(*span);
+                if as_arrow {
                     self.push("const ");
                     self.push(name);
                     self.push(" = ");
@@ -2536,15 +2565,12 @@ mod tests {
 
     use super::*;
     use crate::config::{Config, PipelineChainLayout};
-    use logos::Logos;
-    use tyrus_core::lexer::Token;
 
     fn fmt(source: &str) -> String {
         let config = Config::default();
-        let tokens: Vec<_> = Token::lexer(source).filter_map(|r| r.ok()).collect();
-        let mut parser = tyrus_core::parser::Parser::new(tokens);
+        let mut parser = tyrus_core::parser::Parser::from_source(source).unwrap();
         let program = parser.parse_program().unwrap();
-        let mut p = Printer::new(config);
+        let mut p = Printer::new(config, source);
         p.print_program(&program);
         p.into_string()
     }
@@ -2557,14 +2583,14 @@ mod tests {
         let result = fmt("const main=():void=>{const letter:char=\"A\";const text:string='A';};");
         assert_eq!(
             result,
-            "function main(): void {\n    const letter: char = \'A\';\n    const text: string = \"A\";\n}\n"
+            "const main = (): void => {\n    const letter: char = \'A\';\n    const text: string = \"A\";\n};\n"
         );
     }
 
     #[test]
     fn formats_a_char_parameter_default_with_single_quotes() {
         let result = fmt("const pad=(fill:char=\"-\"):void=>{};");
-        assert_eq!(result, "function pad(fill: char = \'-\'): void {}\n");
+        assert_eq!(result, "const pad = (fill: char = \'-\'): void => {};\n");
     }
 
     #[test]
@@ -2573,22 +2599,29 @@ mod tests {
             fmt("const main=():void=>{const a:i8=1;const b:i16=2;const c:u8=3;const d:u16=4;};");
         assert_eq!(
             result,
-            "function main(): void {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n}\n"
+            "const main = (): void => {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n};\n"
         );
     }
 
     #[test]
-    fn formats_fn_decl() {
-        // `prefer_arrow_function` defaults to `false`, so an unannotated
-        // function declaration -- either written as `function` or as an arrow
-        // assigned to a `const`, which the parser normalizes to the same AST
-        // node -- prints back out with the `function` keyword.
-        let result = fmt("const main=():void=>{return 1;};");
+    fn formats_fn_decl_written_as_function_keyword() {
+        // `prefer_arrow_function` defaults to `false`: each declaration keeps
+        // whichever form it was written in, so a file can freely mix
+        // `function` declarations and arrow-bound `const`s.
+        let result = fmt("function main(): void { return 1; }");
         assert_eq!(result, "function main(): void {\n    return 1;\n}\n");
     }
 
     #[test]
+    fn formats_fn_decl_written_as_arrow_const() {
+        let result = fmt("const main=():void=>{return 1;};");
+        assert_eq!(result, "const main = (): void => {\n    return 1;\n};\n");
+    }
+
+    #[test]
     fn formats_fn_decl_as_arrow_function_when_configured() {
+        // `prefer_arrow_function: true` forces every declaration to the arrow
+        // form, regardless of how it was originally written.
         let config = Config {
             prefer_arrow_function: true,
             ..Config::default()
@@ -2599,7 +2632,7 @@ mod tests {
 
     #[test]
     fn formats_async_fn_decl() {
-        let result = fmt("const load=async():Promise<i32> =>{return 1;};");
+        let result = fmt("async function load(): Promise<i32> { return 1; }");
         assert_eq!(
             result,
             "async function load(): Promise<i32> {\n    return 1;\n}\n"
@@ -2609,7 +2642,7 @@ mod tests {
     #[test]
     fn formats_await_expression() {
         let result =
-            fmt("const load=async(value:Promise<i32>):Promise<i32> =>{return await value;};");
+            fmt("async function load(value: Promise<i32>): Promise<i32> { return await value; }");
         assert_eq!(
             result,
             "async function load(value: Promise<i32>): Promise<i32> {\n    return await value;\n}\n"
@@ -2639,7 +2672,7 @@ mod tests {
             "interface UserInput{@minLength(3)@isTrimmed()name:string;}const divide=(a:f64,@notEqual(0)b:f64):f64=>a/b;",
         );
         assert!(result.contains("    @minLength(3)\n    @isTrimmed()\n    name: string;"));
-        assert!(result.contains("function divide(a: f64, @notEqual(0) b: f64): f64"));
+        assert!(result.contains("const divide = (a: f64, @notEqual(0) b: f64): f64 =>"));
     }
 
     #[test]
@@ -2647,10 +2680,10 @@ mod tests {
         let result = fmt("import{x}from\"mod\";const main=():void=>{};");
         assert_eq!(
             result,
-            "import { x } from \"mod\";\n\nfunction main(): void {}\n"
+            "import { x } from \"mod\";\n\nconst main = (): void => {};\n"
         );
         let result2 = fmt("const main=():void=>{return 1;};");
-        assert_eq!(result2, "function main(): void {\n    return 1;\n}\n");
+        assert_eq!(result2, "const main = (): void => {\n    return 1;\n};\n");
     }
 
     #[test]
@@ -2733,10 +2766,9 @@ mod tests {
     }
 
     fn fmt_with_config(source: &str, config: Config) -> String {
-        let tokens: Vec<_> = Token::lexer(source).filter_map(|r| r.ok()).collect();
-        let mut parser = tyrus_core::parser::Parser::new(tokens);
+        let mut parser = tyrus_core::parser::Parser::from_source(source).unwrap();
         let program = parser.parse_program().unwrap();
-        let mut p = Printer::new(config);
+        let mut p = Printer::new(config, source);
         p.print_program(&program);
         p.into_string()
     }
@@ -2816,7 +2848,7 @@ mod tests {
         );
         assert_eq!(
             result,
-            "function f(): void\n\
+            "const f = (): void =>\n\
              {\n\
              \x20   if (x)\n\
              \x20   {\n\
@@ -2830,7 +2862,7 @@ mod tests {
              \x20   {\n\
              \x20       c();\n\
              \x20   }\n\
-             }\n"
+             };\n"
         );
     }
 
@@ -2840,7 +2872,7 @@ mod tests {
         let result = fmt("const f=():void=>{if(x){a();}else{b();}};");
         assert_eq!(
             result,
-            "function f(): void {\n    if (x) {\n        a();\n    } else {\n        b();\n    }\n}\n"
+            "const f = (): void => {\n    if (x) {\n        a();\n    } else {\n        b();\n    }\n};\n"
         );
     }
 
@@ -2980,7 +3012,7 @@ const printUser = (user: User): void => {
         );
         assert_eq!(
             result,
-            "import { User } from \"models\";\n\nfunction printUser(user: User): void {\n    console.log(user);\n}\n"
+            "import { User } from \"models\";\n\nconst printUser = (user: User): void => {\n    console.log(user);\n};\n"
         );
     }
 
@@ -3065,7 +3097,7 @@ const main = (): void => {
             result,
             r#"import { clamp, double, increment, range } from "./pipe/examples";
 
-function main(): void {
+const main = (): void => {
     const result = 5
         |> double
         |> increment
@@ -3081,7 +3113,7 @@ function main(): void {
     42
         |> double
         |> console.log;  // 84
-}
+};
 "#
         );
         assert!(!result.contains("\n\n\n"));
@@ -3135,14 +3167,14 @@ function main(): void {
 "#;
         assert_eq!(
             crate::format_source(source, &config),
-            r#"function main(): void {
+            r#"const main = (): void => {
     // Pipe chains can mix implicit and topic-token steps.
     const mixed: i64 = 5 |> double |> clamp(0, %, 20) |> increment;
     console.log(mixed);
 
     // Piping straight into console.log.
     42 |> double |> console.log;
-}
+};
 "#
         );
     }

@@ -81,7 +81,7 @@
     "prefer_arrow_function": {
       "type": "boolean",
       "default": false,
-      "description": "Print a top-level function declaration with the function keyword (false) or as a const bound to an arrow function (true)."
+      "description": "Force a top-level function declaration to a const bound to an arrow function (true), or leave each declaration in whichever form it was written, mixing function and arrow freely (false)."
     },
     "quote_style": {
       "type": "string",

@@ -70,7 +70,7 @@ pub fn format_source(source: &str, config: &Config) -> String {
         sort_imports(&mut program);
     }
 
-    let mut p = Printer::new(config.clone());
+    let mut p = Printer::new(config.clone(), source);
     p.print_program(&program);
     let formatted = p.into_string();
 
@@ -1185,7 +1185,7 @@ mod utility_type_fmt_tests {
     fn preserves_test_decorator() {
         let out = fmt("@test\nconst testFoo = (): void => {\nassert(1 === 1);\n};\n");
         assert!(out.contains("@test"), "formatter must keep `@test`");
-        assert!(out.contains("function testFoo"));
+        assert!(out.contains("const testFoo"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 

@@ -231,24 +231,32 @@ Controls how pipeline chains with more than one `|>` are printed.
 
 ## `prefer_arrow_function`
 
-Controls whether a top-level function declaration is printed with the `function` keyword or rewritten as a `const` bound to an arrow function. Both spellings parse to the same declaration, so this is a printing preference, not a semantic one — the formatter always normalizes to one of the two, regardless of which form was written.
+Controls whether a top-level function declaration is forced to a `const` bound to an arrow function. `function name() {}` and `const name = () => {}` parse to the same declaration, so the formatter has to pick one when it needs to normalize at all.
 
 | Default | Values          |
 |---------|-----------------|
 | `false` | `true`, `false` |
 
-- `false` — print as a `function` declaration:
+- `false` — leave each declaration in whichever form it was written, so a file can freely mix `function` declarations and arrow-bound `const`s:
 
   ```typescript
   function main(): void {
-      console.log("hello");
+      hello();
   }
+
+  const hello = (): void => {
+      console.log("hello");
+  };
   ```
 
-- `true` — print as a `const` bound to an arrow function:
+- `true` — force every declaration to the arrow form, regardless of how it was written:
 
   ```typescript
   const main = (): void => {
+      hello();
+  };
+
+  const hello = (): void => {
       console.log("hello");
   };
   ```
