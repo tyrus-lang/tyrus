@@ -1728,3 +1728,53 @@ fn four_term_chain_parses_as_one_chained_comparison() {
     assert_eq!(terms.len(), 4);
     assert_eq!(ops, &[BinOp::Lt, BinOp::Lte, BinOp::Lt]);
 }
+
+#[test]
+fn wildcard_in_array_destructure_gets_a_synthesized_name_and_is_marked_discarded() {
+    let program = parse("const [dados, _] = pair();");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::ArrayDestructure { bindings, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected an array destructure");
+    };
+    assert_eq!(bindings.len(), 2);
+    assert_eq!(bindings[0].name, "dados");
+    assert!(!bindings[0].discarded);
+    assert!(bindings[1].name.starts_with("__tyrus_discard_"));
+    assert!(bindings[1].discarded);
+}
+
+#[test]
+fn two_wildcards_in_the_same_array_destructure_get_distinct_synthesized_names() {
+    let program = parse("const [_, _] = pair();");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::ArrayDestructure { bindings, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected an array destructure");
+    };
+    assert_eq!(bindings.len(), 2);
+    assert!(bindings[0].discarded);
+    assert!(bindings[1].discarded);
+    assert_ne!(bindings[0].name, bindings[1].name);
+}
+
+#[test]
+fn object_destructure_never_discards_even_a_field_bound_to_underscore() {
+    // Wildcard discard is array/tuple-only; `_` as an object destructure
+    // binding name is an ordinary (if unusually named) variable.
+    let program = parse("const { _ } = pair();");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::ObjectDestructure { bindings, .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected an object destructure");
+    };
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].name, "_");
+    assert!(!bindings[0].discarded);
+}

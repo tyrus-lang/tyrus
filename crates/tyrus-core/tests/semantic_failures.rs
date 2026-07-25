@@ -193,6 +193,10 @@ fn rejects_semantically_invalid_programs() {
         ),
         ("missing();", "E0425"),
         (
+            "const pair = (): [i32, string] => [1, \"a\"]; const main = (): void => { const [x, _] = pair(); console.log(_); };",
+            "E0425",
+        ),
+        (
             "const main = (): void => { if (true) { const hidden: i32 = 1; } console.log(hidden); };",
             "E0425",
         ),

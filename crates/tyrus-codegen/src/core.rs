@@ -13820,6 +13820,43 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_async_clone_value_into(field_destination, field_value, &field_type)?;
                 }
             }
+            // Same shape as `Named`/`Object` just above, positional rather than
+            // named: without this, a tuple carrying an owned element (a
+            // `string`) fell through to the catch-all below, which stores the
+            // struct as-is — the literal/borrowed pointer inside it, never
+            // cloned. The caller then believes it owns a fresh allocation
+            // (this function's whole point) and frees that pointer at scope
+            // exit, which is a `free` on a `@str`-style global constant, not a
+            // heap chunk: `munmap_chunk(): invalid pointer`.
+            Type::Tuple(elements) => {
+                let tuple_type = self.llvm_type(&ty).into_struct_type();
+                let tuple = value.into_struct_value();
+                for (index, element_type) in elements.iter().enumerate() {
+                    let element_type = self.resolve_type(element_type);
+                    let element_value = self
+                        .builder
+                        .build_extract_value(
+                            tuple,
+                            index as u32,
+                            &format!("async.payload.tuple.{index}.value"),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    let element_destination = self
+                        .builder
+                        .build_struct_gep(
+                            tuple_type,
+                            destination,
+                            index as u32,
+                            &format!("async.payload.tuple.{index}.slot"),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    self.emit_async_clone_value_into(
+                        element_destination,
+                        element_value,
+                        &element_type,
+                    )?;
+                }
+            }
             _ => {
                 self.builder.build_store(destination, value).unwrap();
             }

@@ -899,6 +899,14 @@ pub struct DestructureBinding {
     pub name: String,
     pub mutable: bool,
     pub ty: Type,
+    /// `_` in an array-destructure position (`const [a, _] = pair;`): the
+    /// element is still extracted, stored, and released like any other local
+    /// when its scope exits (an owned value at that slot is never leaked),
+    /// but under a synthesized name the surface syntax cannot spell, so `_`
+    /// itself declares nothing a later `_` in the same scope could collide
+    /// with, and reading `_` afterward is the same "undeclared identifier"
+    /// error as any other name that was never declared.
+    pub discarded: bool,
 }
 
 /// A statement: what it is, and where it came from.

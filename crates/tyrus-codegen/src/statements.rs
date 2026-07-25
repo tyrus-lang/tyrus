@@ -937,7 +937,26 @@ impl<'ctx> Codegen<'ctx> {
                     .expr_type_hint(value)
                     .ok_or_else(|| "error: cannot infer array type for destructure".to_string())?;
                 if let Type::Tuple(elements) = transparent_codegen_type(&array_type) {
-                    let tuple = self.emit_expr(value)?.into_struct_value();
+                    let tuple = self.emit_expr(value)?;
+                    // A direct call's tuple return registers itself wholesale
+                    // (`record_owned_native_result`) so *something* frees its
+                    // owned elements; nothing here used to claim that
+                    // registration, so it stayed pending past this statement.
+                    // Whatever next called `discard_owned_native_result` —
+                    // possibly, if this destructure was the last statement in
+                    // an imported function, code emitted for an entirely
+                    // different function afterward — froze a stale LLVM value
+                    // reference into an unrelated free, an invalid
+                    // cross-function reference the verifier rejects outright
+                    // (a bound local read from a plain variable, never
+                    // registered here, never took this path). Taking the plan
+                    // now and redistributing it per element is what a field
+                    // extracted from an object literal already does; each
+                    // non-`Copy` element becomes its own owner, released at
+                    // its own binding's scope exit instead of through a
+                    // dangling reference to the whole tuple.
+                    let tuple_owned = self.take_owned_native_result(tuple).is_some();
+                    let tuple = tuple.into_struct_value();
                     for (index, binding) in bindings.iter().enumerate() {
                         let Some(element_ty) = elements.get(index) else {
                             return Err("error: tuple destructure index out of bounds".to_string());
@@ -952,7 +971,10 @@ impl<'ctx> Codegen<'ctx> {
                             .build_alloca(self.llvm_type(&resolved_ty), &binding.name)
                             .unwrap();
                         self.builder.build_store(slot, value).unwrap();
-                        self.store_var(&binding.name, slot, resolved_ty);
+                        self.store_var(&binding.name, slot, resolved_ty.clone());
+                        if tuple_owned && self.async_owned_value_supported(&resolved_ty) {
+                            self.mark_owned_synchronous_value(&binding.name);
+                        }
                     }
                     return Ok(());
                 }

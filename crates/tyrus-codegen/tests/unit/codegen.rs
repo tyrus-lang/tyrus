@@ -395,6 +395,102 @@ fn chained_comparison_short_circuits_with_conditional_branches() {
 }
 
 #[test]
+fn clones_the_string_element_of_a_returned_owned_tuple() {
+    // A function returning `[i32, string]` is claimed by the caller as fully
+    // owned, which relies on `emit_async_clone_value_into` actually cloning
+    // the string element rather than copying its raw pointer. `Type::Tuple`
+    // had no arm there (only the sibling drop function did, added for
+    // `Map.entries()`), so it fell to the catch-all plain `store`: a tuple
+    // literal's string field — a pointer to a static constant, never
+    // allocated — was copied as-is, and the caller then freed it believing
+    // it owned a fresh clone. `munmap_chunk(): invalid pointer` at runtime,
+    // not a leak. This asserts the fix at the IR level: a `strdup` call
+    // feeding the tuple's second field.
+    let source = r#"
+        function pair(): [i32, string] {
+            return [42, "erro"];
+        }
+
+        function main() {
+            const par = pair();
+            console.log(par[0]);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-tuple-owned-return-clone-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "tuple_owned_return_clone",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call ptr @strdup("),
+        "expected the tuple's string element to be cloned with strdup:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_result() {
+    // `ArrayDestructure`'s tuple branch only ever copied fields out with
+    // `build_extract_value`; it never claimed, transferred, or discarded the
+    // ownership `pair()`'s call site registered for its own return
+    // (`record_owned_native_result`). The entry stayed pending past this
+    // statement until whatever *next* called `discard_owned_native_result`
+    // — here, `helper()` as a bare expression statement in a second,
+    // separately-compiled function — froze a stale LLVM value reference
+    // from the first function's already-finished IR into a `store` emitted
+    // while compiling the second: "Instruction does not dominate all uses",
+    // a build failure, not a runtime crash. `compile` returning `Ok` is
+    // itself the regression guard; the `strdup` assertion confirms the
+    // element was additionally redistributed to its own binding correctly
+    // rather than merely not crashing.
+    let source = r#"
+        function pair(): [i32, string] {
+            return [42, "erro"];
+        }
+
+        function main() {
+            const [code, message] = pair();
+            console.log(code);
+            helper();
+        }
+
+        function helper(): void {
+            console.log("hi");
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-tuple-destructure-dangling-pending-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "tuple_destructure_dangling_pending",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call ptr @strdup("),
+        "expected the destructured string element to still be cloned:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

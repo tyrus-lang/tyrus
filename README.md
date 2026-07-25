@@ -2465,6 +2465,19 @@ const lengthSquared = (point: [f64, f64]): f64 => {
 
 Tuple indexes must be integer literals so the compiler can prove the access is within bounds at compile time; an out-of-range index is a compile error (`E2493`), and a non-literal index is rejected because each position has its own type.
 
+A wildcard `_` in an array or tuple destructuring position discards that element: it is still extracted and released like any other local, but declares no name the rest of the scope can read back, so a later `_` in the same pattern or scope never collides with an earlier one. Reading `_` afterward is an ordinary undeclared-identifier error (`E0425`), the same as any other name that was never declared:
+
+```typescript
+const parseStatus = (): [i32, string] => [200, "ok"];
+const [statusCode, _] = parseStatus();
+console.log(statusCode); // 200
+
+const [_, statusMessage] = parseStatus();
+console.log(statusMessage); // "ok"
+
+const [_, _] = parseStatus(); // both elements discarded, no collision
+```
+
 `console.log` prints a tuple as `[1, "one"]`:
 
 ```typescript

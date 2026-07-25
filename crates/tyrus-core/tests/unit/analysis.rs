@@ -279,6 +279,30 @@ fn tuple_destructuring_bindings_get_positional_types() {
 }
 
 #[test]
+fn undeclared_wildcard_read_points_at_the_read_not_the_discard_site() {
+    // The wildcard binding's synthesized name (`__tyrus_discard_N`) never
+    // appears literally in the source, so `NodeSpanCollector` must seek the
+    // `_` token itself when recording its `Binding` node — seeking the
+    // synthesized name instead used to stall the cursor, leave the `_` in
+    // `const [count, _] = pair;` unmarked as a declaration, and had it turn
+    // up as a spurious `Reference`. The borrow checker's "undeclared
+    // variable" diagnostic then picked that spurious reference — the first
+    // one named `_` in program order — over the real, later misuse in
+    // `console.log(_)`, so the caret landed on the destructuring line
+    // instead of the actual bad read.
+    let source =
+        "const pair: [i32, string] = [1, \"one\"];\nconst [count, _] = pair;\nconsole.log(_);\n";
+    let analysis = analyze(source);
+    let read = source.rfind('_').unwrap();
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0500")
+        .expect("expected an undeclared-variable diagnostic from the borrow checker");
+    assert_eq!(diagnostic.range, read..read + 1);
+}
+
+#[test]
 fn expression_hover_stays_aligned_after_console_log() {
     // The `console` receiver is not type-checked but the analyzer records a node
     // for it; a `console.log` statement must not shift the type of every later

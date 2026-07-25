@@ -1252,7 +1252,17 @@ impl<'a> NodeSpanCollector<'a> {
             } => {
                 self.seek(|token| matches!(token, Token::LBracket));
                 for binding in bindings {
-                    self.seek(|token| matches!(token, Token::Ident(n) if n == &binding.name));
+                    // A discarded binding (`_`) carries a synthesized name the
+                    // source cannot spell (`__tyrus_discard_N`), so seeking for
+                    // it by that name never matches: the cursor stalls and
+                    // `record` below stamps the *previous* binding's stale
+                    // range on it instead. The `_` token itself is what the
+                    // source actually wrote, so that is what is sought.
+                    if binding.discarded {
+                        self.seek(|token| matches!(token, Token::Ident(n) if n == "_"));
+                    } else {
+                        self.seek(|token| matches!(token, Token::Ident(n) if n == &binding.name));
+                    }
                     self.record(AstNodeKind::Binding, self.last_start()..self.last_end());
                 }
                 self.expression(value);

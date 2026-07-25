@@ -116,6 +116,24 @@ fn accepts_tuple_operations() {
 }
 
 #[test]
+fn accepts_wildcard_discard_in_array_and_tuple_destructuring() {
+    assert_well_typed(
+        r#"
+            const pair = (): [i32, string] => [1, "a"];
+            const main = (): void => {
+                const [code, _] = pair();
+                console.log(code);
+                const [_, message] = pair();
+                console.log(message);
+                const [_, _] = pair();
+                const [first, _] = [10, 20];
+                console.log(first);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_bitwise_operators() {
     assert_well_typed(
         r#"

@@ -32,6 +32,31 @@ const main = (): void => {
 }
 
 #[test]
+fn no_unused_vars_does_not_fire_for_wildcard_discard_bindings() {
+    // `_` in an array destructure position gets a synthesized,
+    // source-unspellable name (`__tyrus_discard_N`), which already starts
+    // with `_` — the existing convention `no-unused-vars` uses to recognize
+    // an intentionally-unused binding — so the discard needs no rule change
+    // of its own to be exempt.
+    let source = r#"
+const pair = (): [i32, string] => [1, "a"];
+const main = (): void => {
+    const [code, _] = pair();
+    console.log(code);
+    const [_, _] = pair();
+};
+"#;
+    let config = LintConfig::default();
+    let diagnostics = lint_source(source, &config);
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {}: {:?}",
+        diagnostics.len(),
+        diagnostics
+    );
+}
+
+#[test]
 fn project_lint_resolves_native_imports_before_reporting_compiler_diagnostics() {
     let root =
         std::env::temp_dir().join(format!("tyrus-lint-native-imports-{}", std::process::id()));

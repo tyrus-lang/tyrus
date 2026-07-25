@@ -3251,9 +3251,26 @@ impl Parser {
         self.advance(); // consume [
         let mut bindings = Vec::new();
         while !matches!(self.peek(), Some(Token::RBracket) | None) {
-            let name = self.expect_binding_ident(BindingKind::Variable)?;
+            // `_` discards the element: extracted and released like any
+            // other local at scope exit, but under a synthesized name `_`
+            // itself cannot spell, so it declares nothing a later `_` in the
+            // same pattern could collide with and reading `_` afterward is
+            // an ordinary "undeclared identifier" error. `self.pos` is
+            // already used the same way for `for...of` destructure's
+            // synthetic item name.
+            let (name, discarded) = if matches!(self.peek(), Some(Token::Ident(s)) if s == "_") {
+                self.advance();
+                (format!("__tyrus_discard_{}", self.pos), true)
+            } else {
+                (self.expect_binding_ident(BindingKind::Variable)?, false)
+            };
             let ty = Type::Infer;
-            bindings.push(DestructureBinding { name, mutable, ty });
+            bindings.push(DestructureBinding {
+                name,
+                mutable,
+                ty,
+                discarded,
+            });
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
             } else {
@@ -3273,7 +3290,12 @@ impl Parser {
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
             let name = self.expect_binding_ident(BindingKind::Variable)?;
             let ty = Type::Infer;
-            bindings.push(DestructureBinding { name, mutable, ty });
+            bindings.push(DestructureBinding {
+                name,
+                mutable,
+                ty,
+                discarded: false,
+            });
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
             } else {
