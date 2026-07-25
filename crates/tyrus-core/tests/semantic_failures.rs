@@ -1223,6 +1223,29 @@ fn accepts_both_supported_main_signatures() {
 }
 
 #[test]
+fn accepts_an_omitted_main_return_type_that_infers_to_void() {
+    // An omitted return type is implicitly `void`, same as any other
+    // function without an annotation -- `function main() { ... }` must not
+    // need `: void` spelled out any more than a helper function would.
+    for source in [
+        "function main() { console.log(1); }",
+        "async function main() { console.log(1); }",
+    ] {
+        let codes = entry_error_codes(source);
+        assert!(
+            !codes.contains(&"E0580") && !codes.contains(&"E0601"),
+            "`{source}` must be accepted, got: {codes:?}"
+        );
+    }
+}
+
+#[test]
+fn rejects_an_omitted_main_return_type_that_infers_to_a_value() {
+    let codes = entry_error_codes("function main() { return 1; }");
+    assert!(codes.contains(&"E0580"), "got: {codes:?}");
+}
+
+#[test]
 fn a_module_that_is_not_the_entry_needs_no_main() {
     // Only the entry module carries the rule; every other module is a library.
     let tokens = tyrus_core::lexer::lex("export const helper = (): void => {};").unwrap();

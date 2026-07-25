@@ -939,49 +939,15 @@ fn cmd_check(dir: &Path) {
         None => None,
     };
 
-    // `load_program` resolves, parses and semantically analyzes every module,
-    // exiting non-zero with rendered diagnostics on the first error.
-    let program = module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+    // `load_program` resolves, parses and semantically analyzes every module
+    // -- including the entry point's `main` signature (E0580/E0601) -- exiting
+    // non-zero with rendered diagnostics on the first error.
+    module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
         eprintln!("{e}");
         process::exit(1);
     });
-    require_main_function(&program);
 
     println!("  Finished — no errors");
-}
-
-fn require_main_function(program: &tyrus_core::ast::Program) {
-    use tyrus_core::ast::Item;
-
-    let main = program.items.iter().find_map(|item| match item {
-        Item::FnDecl {
-            name,
-            is_async,
-            params,
-            ret_type,
-            ..
-        } if name == "main" => Some((*is_async, params, ret_type)),
-        _ => None,
-    });
-    let Some((is_async, params, ret_type)) = main else {
-        eprintln!("error: `src/main.tyr` must declare `const main = (): void => {{ ... }};`");
-        process::exit(1);
-    };
-    if !main_signature_is_supported(is_async, params.is_empty(), ret_type) {
-        eprintln!("error: `main` must have the signature `(): void` or `async (): Promise<void>`");
-        process::exit(1);
-    }
-}
-
-fn main_signature_is_supported(
-    is_async: bool,
-    params_empty: bool,
-    ret_type: &tyrus_core::ast::Type,
-) -> bool {
-    use tyrus_core::ast::Type;
-    params_empty
-        && (matches!(ret_type, Type::Void) && !is_async
-            || matches!(ret_type, Type::Apply { name, args } if is_async && name == "Promise" && args.as_slice() == [Type::Void]))
 }
 
 /// Replaces the program entry point with a generated `main` that runs each
@@ -1095,13 +1061,14 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
         process::exit(1);
     }
 
-    // 3. Resolve, parse and bundle the entry point and all of its modules.
+    // 3. Resolve, parse and bundle the entry point and all of its modules --
+    //    `load_program` already checks the entry point's `main` signature
+    //    (E0580/E0601) as part of its semantic analysis.
     let mut program =
         module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         });
-    require_main_function(&program);
 
     // In test mode, replace the entry point with a harness that runs every
     // `@test` function, isolating failures with try/catch.
@@ -1375,19 +1342,5 @@ mod tests {
         assert_eq!(value["service-no-reply"], "error");
         assert_eq!(value["api-no-verb-in-path"], "warn");
         tyrus_lint::config::LintConfig::from_json(&config).unwrap();
-    }
-
-    #[test]
-    fn main_accepts_sync_void_and_the_first_async_void_slice() {
-        use tyrus_core::ast::Type;
-        let promise_void = Type::Apply {
-            name: "Promise".to_string(),
-            args: vec![Type::Void],
-        };
-        assert!(main_signature_is_supported(false, true, &Type::Void));
-        assert!(main_signature_is_supported(true, true, &promise_void));
-        assert!(!main_signature_is_supported(true, true, &Type::Void));
-        assert!(!main_signature_is_supported(false, true, &promise_void));
-        assert!(!main_signature_is_supported(true, false, &promise_void));
     }
 }

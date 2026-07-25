@@ -232,6 +232,11 @@ pub struct TypeChecker {
     import_targets: HashMap<String, String>,
     /// Whether the program being checked is the entry module.
     entry_point: bool,
+    /// Set by `check_entry_point` when `main`'s return type is omitted
+    /// (`Type::Infer`): the annotation alone can't say yet whether it will
+    /// resolve to `void`/`Promise<void>`, so the check is deferred until
+    /// `main`'s body has actually been inferred. Holds `(is_async, span)`.
+    pending_entry_point_return_check: Option<(bool, Span)>,
     /// Namespace prefixes (`import * as m`) whose member list is not known,
     /// because this file is being checked on its own without module
     /// resolution. A member under such a prefix cannot be proven missing, so
@@ -306,6 +311,7 @@ impl TypeChecker {
             declaration_depths: vec![HashMap::new()],
             import_targets: HashMap::new(),
             entry_point: false,
+            pending_entry_point_return_check: None,
             unresolved_namespaces: Vec::new(),
             validator_facts: vec![HashMap::new()],
             diagnostics: Vec::new(),
@@ -382,20 +388,72 @@ impl TypeChecker {
             }
             return;
         };
+        if !params.is_empty() {
+            self.error_at_with_help(
+                "E0580",
+                "`main` has an unsupported signature: it takes no parameters; read the command line with `process.argv`".to_string(),
+                span,
+                vec![
+                    "write `const main = (): void => { ... };` or `const main = async (): Promise<void> => { ... };`"
+                        .to_string(),
+                ],
+            );
+            return;
+        }
+        // An omitted return type (`function main() { ... }`) is implicitly
+        // `void`, same as any other function without an annotation — but that
+        // is only known once `main`'s body has actually been inferred, which
+        // hasn't happened yet at this point in the pass. Defer to
+        // `check_entry_point_inferred_return`, run after the whole program
+        // has been checked.
+        if matches!(ret_type, Type::Infer) {
+            self.pending_entry_point_return_check = Some((is_async, span));
+            return;
+        }
         let returns_void = matches!(ret_type, Type::Void) && !is_async;
         let returns_promise_void = is_async
             && matches!(ret_type, Type::Apply { name, args } if name == "Promise" && args.as_slice() == [Type::Void]);
-        if params.is_empty() && (returns_void || returns_promise_void) {
+        if returns_void || returns_promise_void {
             return;
         }
-        let reason = if params.is_empty() {
-            "it must return `void`, or `Promise<void>` when declared `async`"
-        } else {
-            "it takes no parameters; read the command line with `process.argv`"
-        };
         self.error_at_with_help(
             "E0580",
-            format!("`main` has an unsupported signature: {reason}"),
+            "`main` has an unsupported signature: it must return `void`, or `Promise<void>` when declared `async`".to_string(),
+            span,
+            vec![
+                "write `const main = (): void => { ... };` or `const main = async (): Promise<void> => { ... };`"
+                    .to_string(),
+            ],
+        );
+    }
+
+    /// Resolves the `main` return-type check `check_entry_point` deferred
+    /// because the annotation was omitted. Run after the whole program has
+    /// been checked, so `main`'s symbol carries its actually-inferred return
+    /// type instead of the placeholder `Type::Infer` the AST still has.
+    fn check_entry_point_inferred_return(&mut self) {
+        let Some((is_async, span)) = self.pending_entry_point_return_check.take() else {
+            return;
+        };
+        let ret = self
+            .scopes
+            .first()
+            .and_then(|scope| match scope.get("main") {
+                Some(Symbol {
+                    ty: ValueType::Known(Type::Function { ret, .. }),
+                    ..
+                }) => Some(ret.as_ref().clone()),
+                _ => None,
+            });
+        let returns_void = matches!(ret, Some(Type::Void)) && !is_async;
+        let returns_promise_void = is_async
+            && matches!(&ret, Some(Type::Apply { name, args }) if name == "Promise" && args.as_slice() == [Type::Void]);
+        if returns_void || returns_promise_void {
+            return;
+        }
+        self.error_at_with_help(
+            "E0580",
+            "`main` has an unsupported signature: it must return `void`, or `Promise<void>` when declared `async`".to_string(),
             span,
             vec![
                 "write `const main = (): void => { ... };` or `const main = async (): Promise<void> => { ... };`"
@@ -923,6 +981,7 @@ impl TypeChecker {
             self.item_span = Some(item.span());
             self.check_item(item);
         }
+        self.check_entry_point_inferred_return();
         self.report_unused_imports();
         // Deferred `let x: T;` declarations must be assigned before they are read.
         self.diagnostics
