@@ -809,13 +809,13 @@ counter += 1;
 tyrus reserves its language keywords: they cannot be used as an identifier — the name of a `const`/`let` binding, function, parameter, type, interface, enum, import binding, loop variable, or catch binding. Using one as a name is a compile error (`E0003`):
 
 ```typescript
-const and = 1;
-//    ^^^ error[E0003]: `and` is reserved for future use in tyrus and cannot be used as an identifier
+const class = 1;
+//    ^^^^^ error[E0003]: `class` is reserved for future use in tyrus and cannot be used as an identifier
 ```
 
-Two groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
+Two groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
 
-`abstract`, `and`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `or`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
+`abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
@@ -1079,14 +1079,16 @@ const increment = (mut n: i32): i32 => {
 | Category | Operators |
 |----------|-----------|
 | Arithmetic | `+` `-` `*` `/` `%` `**` |
-| Unary | `-` `+` `++` `--` `!` `~` |
+| Unary | `-` `+` `++` `--` `!` `not` `~` |
 | Bitwise | `&` `\|` `^` `~` `<<` `>>` `>>>` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
-| Logical | `&&` `\|\|` |
+| Logical | `&&` `and` `\|\|` `or` |
 | Ternary | `? :` |
 | Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `\|=` `^=` `<<=` `>>=` `>>>=` `&&=` `\|\|=` `??=` |
 | Null safety | `??` `?.` `!` (postfix unwrap) |
 | Borrow | `&` `&mut` |
+
+`and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
 
 ### `console` methods
 

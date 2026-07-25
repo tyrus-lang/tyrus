@@ -283,7 +283,7 @@
         { "name": "storage.modifier.tyr", "match": "\\b(?:extends|readonly)\\b" },
         { "name": "storage.modifier.borrow.tyr", "match": "(?<=&)\\bmut\\b" },
         { "name": "keyword.operator.expression.tyr", "match": "\\b(?:new|typeof)\\b" },
-        { "comment": "GENERATED from RESERVED_FUTURE in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — do not edit the `match` by hand. Words reserved for future language features; not usable as identifiers but valid as member/property names, so the `(?<!\\.)` skips member access after `.`.", "name": "keyword.other.reserved.tyr", "match": "(?<!\\.)\\b(?:abstract|and|asserts|class|constructor|debugger|declare|delete|get|implements|infer|instanceof|intrinsic|is|keyof|module|namespace|or|out|override|package|private|protected|public|require|satisfies|set|static|super|this|unique|var|when|with|yield)\\b" }
+        { "comment": "GENERATED from RESERVED_FUTURE in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — do not edit the `match` by hand. Words reserved for future language features; not usable as identifiers but valid as member/property names, so the `(?<!\\.)` skips member access after `.`.", "name": "keyword.other.reserved.tyr", "match": "(?<!\\.)\\b(?:abstract|asserts|class|constructor|debugger|declare|delete|get|implements|infer|instanceof|intrinsic|is|keyof|module|namespace|out|override|package|private|protected|public|require|satisfies|set|static|super|this|unique|var|when|with|yield)\\b" }
       ]
     },
     "constants": {
@@ -300,7 +300,7 @@
         { "name": "keyword.operator.increment.tyr", "match": "\\+\\+|--" },
         { "name": "keyword.operator.assignment.compound.tyr", "match": ">>>=|<<=|>>=|&&=|\\|\\|=|\\?\\?=|\\*\\*=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=" },
         { "name": "keyword.operator.comparison.tyr", "match": "===|!==|>=|<=" },
-        { "name": "keyword.operator.logical.tyr", "match": "&&|\\|\\||\\?\\?|\\?\\." },
+        { "name": "keyword.operator.logical.tyr", "match": "&&|\\|\\||\\?\\?|\\?\\.|\\b(?:and|or|not)\\b" },
         { "name": "keyword.operator.bitwise.tyr", "match": ">>>|<<|>>|[&|^~]" },
         { "name": "keyword.control.loop.tyr", "match": "\\*\\*|[+\\-*/%]" },
         { "name": "keyword.operator.tyr", "match": "[=!<>?:]" }

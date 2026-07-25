@@ -12,14 +12,16 @@ tyrus keeps familiar operators where the semantics can be checked statically and
 | Category | Operators |
 | --- | --- |
 | Arithmetic | `+` `-` `*` `/` `%` `**` |
-| Unary | `-` `+` `++` `--` `!` `~` |
+| Unary | `-` `+` `++` `--` `!` `not` `~` |
 | Bitwise | `&` `|` `^` `~` `<<` `>>` `>>>` |
 | Comparison | `>` `<` `>=` `<=` `===` `!==` |
-| Logical | `&&` `||` |
+| Logical | `&&` `and` `||` `or` |
 | Ternary | `? :` |
 | Assignment | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `|=` `^=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=` |
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
+
+`and`, `or`, and `not` are exact written equivalents of `&&`, `||`, and `!` — the lexer maps each pair to the same token, so both spellings can be mixed freely in the same expression: `active and not suspended or isAdmin` and `active && !suspended || isAdmin` compile identically.
 
 ## Pipeline
 

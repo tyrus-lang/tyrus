@@ -184,6 +184,12 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::New => "new",
         Token::True => "true",
         Token::False => "false",
+        Token::And => "and",
+        Token::Or => "or",
+        // `!` never reaches this position (it is not a valid start of a
+        // declaration name), so `not` is the only spelling of `Bang` that can
+        // actually land here.
+        Token::Bang => "not",
         _ => return None,
     })
 }

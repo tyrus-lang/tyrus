@@ -1980,24 +1980,54 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
 
 #[test]
 fn future_reserved_keyword_as_binding_name_is_rejected() {
-    // `and` is reserved for a future feature; using it as a binding name is an
-    // E0003 error anchored to the keyword, even with a later reference.
-    let source = "const and = 1;\nconsole.log(and);\n";
+    // `class` is reserved for a future feature; using it as a binding name is
+    // an E0003 error anchored to the keyword, even with a later reference.
+    let source = "const class = 1;\nconsole.log(class);\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.code == "E0003")
         .expect("expected a reserved-keyword diagnostic");
-    let start = source.find("and").unwrap();
-    assert_eq!(diagnostic.range, start..start + "and".len());
+    let start = source.find("class").unwrap();
+    assert_eq!(diagnostic.range, start..start + "class".len());
     assert!(diagnostic.message.contains("reserved for future use"));
     // The help must name the offending identifier, not say a generic "it".
     assert!(
-        diagnostic.help.iter().any(|line| line.contains("`and`")),
+        diagnostic.help.iter().any(|line| line.contains("`class`")),
         "help should cite the name: {:?}",
         diagnostic.help
     );
+}
+
+#[test]
+fn and_or_not_as_binding_names_are_rejected_as_active_keywords() {
+    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` and lex to
+    // the same active tokens, so using one as a binding name is the same
+    // E0003 an already-active keyword like `interface` produces — not the
+    // "reserved for future use" wording, since these are implemented now.
+    for word in ["and", "or", "not"] {
+        let source = format!("const {word} = 1;\n");
+        let analysis = analyze(&source);
+        let diagnostic = analysis
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "E0003")
+            .unwrap_or_else(|| panic!("expected a reserved-keyword diagnostic for `{word}`"));
+        assert!(
+            diagnostic.message.contains("reserved keyword"),
+            "`{word}` should be reported as an active keyword, got: {}",
+            diagnostic.message
+        );
+        assert!(
+            diagnostic
+                .help
+                .iter()
+                .any(|line| line.contains(&format!("`{word}`"))),
+            "help should cite the name for `{word}`: {:?}",
+            diagnostic.help
+        );
+    }
 }
 
 #[test]
@@ -2080,15 +2110,15 @@ fn non_reserved_type_names_are_ordinary_identifiers() {
 fn reserved_word_in_reference_position_is_rejected() {
     // A future-reserved word used as a value is E0003 (not a generic
     // "cannot find name"), anchored to the word, even with a later reference.
-    let source = "const run = (): void => { console.log(and); console.log(and); };\n";
+    let source = "const run = (): void => { console.log(class); console.log(class); };\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.code == "E0003")
         .expect("expected a reserved-keyword diagnostic");
-    let start = source.find("and").unwrap();
-    assert_eq!(diagnostic.range, start..start + "and".len());
+    let start = source.find("class").unwrap();
+    assert_eq!(diagnostic.range, start..start + "class".len());
     assert!(diagnostic.message.contains("reserved for future use"));
 }
 
@@ -2096,7 +2126,10 @@ fn reserved_word_in_reference_position_is_rejected() {
 fn reserved_word_as_arrow_parameter_is_rejected() {
     // Parenthesized and shorthand arrow parameters both reject reserved words
     // via the reference-position check after backtracking.
-    for source in ["const f = (and): void => {};\n", "const f = and => and;\n"] {
+    for source in [
+        "const f = (class): void => {};\n",
+        "const f = class => class;\n",
+    ] {
         let analysis = analyze(source);
         assert!(
             analysis

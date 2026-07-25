@@ -525,7 +525,10 @@ module.exports = grammar({
     as_expression: $ => prec.left(PREC.as, seq($._expression, 'as', choice('const', $._type))),
 
     unary_expression: $ =>
-      prec.right(PREC.unary, seq(field('operator', choice('!', '-', '+', '~', 'typeof')), $._expression)),
+      prec.right(
+        PREC.unary,
+        seq(field('operator', choice('!', 'not', '-', '+', '~', 'typeof')), $._expression),
+      ),
 
     unary_postfix_expression: $ =>
       prec.left(PREC.postfix, seq($._expression, field('operator', choice('++', '--', '!')))),
@@ -551,7 +554,9 @@ module.exports = grammar({
         ['|>', PREC.pipeline],
         ['??', PREC.nullish],
         ['||', PREC.or],
+        ['or', PREC.or],
         ['&&', PREC.and],
+        ['and', PREC.and],
         ['|', PREC.bit_or],
         ['^', PREC.bit_xor],
         ['&', PREC.bit_and],

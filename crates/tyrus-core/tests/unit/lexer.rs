@@ -50,6 +50,20 @@ fn tokenizes_logical_assignment_operators() {
 }
 
 #[test]
+fn written_logical_operators_lex_to_the_same_tokens_as_symbols() {
+    // `and`/`or`/`not` are the written equivalents of `&&`/`||`/`!` — same
+    // token, so the parser needs no awareness of which spelling was used.
+    let symbolic = Token::lexer("&& || !")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let written = Token::lexer("and or not")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(symbolic, vec![Token::And, Token::Or, Token::Bang]);
+    assert_eq!(written, symbolic);
+}
+
+#[test]
 fn tokenizes_array_delimiters() {
     let tokens = Token::lexer("string[] [\"GET\"]")
         .collect::<Result<Vec<_>, _>>()

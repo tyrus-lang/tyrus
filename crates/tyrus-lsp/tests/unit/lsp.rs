@@ -2525,11 +2525,11 @@ fn format_document_edits_is_noop_when_already_formatted() {
 
 #[test]
 fn reserved_keyword_ranges_marks_reserved_words_outside_member_position() {
-    // `and` used as a name is reserved and highlighted.
-    let source = "const and = 1;\n";
+    // `class` used as a name is reserved and highlighted.
+    let source = "const class = 1;\n";
     let ranges = crate::positions::reserved_keyword_ranges(source);
-    let start = source.find("and").unwrap();
-    assert_eq!(ranges, vec![start..start + "and".len()]);
+    let start = source.find("class").unwrap();
+    assert_eq!(ranges, vec![start..start + "class".len()]);
 
     // A plain identifier is not reserved.
     assert!(crate::positions::reserved_keyword_ranges("const value = 1;\n").is_empty());

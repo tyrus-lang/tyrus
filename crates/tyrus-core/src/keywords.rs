@@ -8,8 +8,8 @@
 //! - [`ReservedKind::Active`]: a keyword already implemented and lexed to a
 //!   dedicated token (for example `const`, `interface`, `type`).
 //! - [`ReservedKind::Future`]: a word reserved for a future language feature
-//!   that currently lexes as a plain identifier (for example `and`, `or`,
-//!   `class`, `public`).
+//!   that currently lexes as a plain identifier (for example `class`,
+//!   `public`).
 //!
 //! See `__roadmap__/keywords.md` for the full plan.
 
@@ -28,6 +28,7 @@ pub enum ReservedKind {
 /// use the correct wording. Kept in alphabetical order; the `active_keywords_lex_to_tokens`
 /// test guards against drift from the lexer.
 pub const ACTIVE_KEYWORDS: &[&str] = &[
+    "and",
     "as",
     "async",
     "await",
@@ -66,8 +67,10 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "match",
     "never",
     "new",
+    "not",
     "null",
     "of",
+    "or",
     "readonly",
     "return",
     "string",
@@ -113,7 +116,6 @@ pub const LITERAL_KEYWORDS: &[&str] = &["false", "null", "true"];
 /// so those words are ordinary identifiers here.
 pub const RESERVED_FUTURE: &[&str] = &[
     "abstract",
-    "and",
     "asserts",
     "class",
     "constructor",
@@ -129,7 +131,6 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "keyof",
     "module",
     "namespace",
-    "or",
     "out",
     "override",
     "package",
@@ -235,10 +236,11 @@ mod tests {
     #[test]
     fn classification_matches_lists() {
         assert_eq!(reserved_kind("const"), Some(ReservedKind::Active));
-        assert_eq!(reserved_kind("and"), Some(ReservedKind::Future));
+        assert_eq!(reserved_kind("and"), Some(ReservedKind::Active));
         assert_eq!(reserved_kind("class"), Some(ReservedKind::Future));
         assert_eq!(reserved_kind("myVariable"), None);
-        assert!(is_reserved_future("or"));
+        assert!(is_reserved_future("class"));
         assert!(!is_reserved_future("const"));
+        assert!(!is_reserved_future("and"));
     }
 }

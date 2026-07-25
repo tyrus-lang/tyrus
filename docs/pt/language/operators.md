@@ -12,14 +12,16 @@ tyrus mantém operadores familiares quando a semântica pode ser checada estatic
 | Categoria | Operadores |
 | --- | --- |
 | Aritméticos | `+` `-` `*` `/` `%` `**` |
-| Unários | `-` `+` `++` `--` `!` `~` |
+| Unários | `-` `+` `++` `--` `!` `not` `~` |
 | Bitwise | `&` `|` `^` `~` `<<` `>>` `>>>` |
 | Comparação | `>` `<` `>=` `<=` `===` `!==` |
-| Lógicos | `&&` `||` |
+| Lógicos | `&&` `and` `||` `or` |
 | Ternário | `? :` |
 | Atribuição | `=` `+=` `-=` `*=` `/=` `%=` `**=` `&=` `|=` `^=` `<<=` `>>=` `>>>=` `&&=` `||=` `??=` |
 | Null safety | `??` `?.` |
 | Borrow | `&` `&mut` |
+
+`and`, `or` e `not` são equivalentes escritos exatos de `&&`, `||` e `!` — o lexer mapeia cada par para o mesmo token, então as duas grafias podem se misturar livremente na mesma expressão: `active and not suspended or isAdmin` e `active && !suspended || isAdmin` compilam de forma idêntica.
 
 ## Pipeline
 

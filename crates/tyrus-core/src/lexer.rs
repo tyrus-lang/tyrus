@@ -566,12 +566,15 @@ pub enum Token {
     Lt,
 
     #[token("&&")]
+    #[token("and")]
     And,
 
     #[token("||")]
+    #[token("or")]
     Or,
 
     #[token("!")]
+    #[token("not")]
     Bang,
 
     // ── Borrow / reference ───────────────────────────────────────────────────
