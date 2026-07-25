@@ -78,6 +78,11 @@
       "enum": ["line-by-line", "inline"],
       "description": "How to print pipeline chains with more than one |>."
     },
+    "prefer_arrow_function": {
+      "type": "boolean",
+      "default": false,
+      "description": "Print a top-level function declaration with the function keyword (false) or as a const bound to an arrow function (true)."
+    },
     "quote_style": {
       "type": "string",
       "default": "double",

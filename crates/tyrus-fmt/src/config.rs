@@ -88,6 +88,8 @@ pub struct Config {
     #[serde(default)]
     pub pipeline_chain_layout: PipelineChainLayout,
     #[serde(default)]
+    pub prefer_arrow_function: bool,
+    #[serde(default)]
     pub quote_style: QuoteStyle,
     #[serde(default = "default_true")]
     pub remove_unused_imports: bool,
@@ -123,6 +125,7 @@ impl Default for Config {
             line_width: 80,
             object_expand: LiteralExpand::Simple,
             pipeline_chain_layout: PipelineChainLayout::LineByLine,
+            prefer_arrow_function: false,
             quote_style: QuoteStyle::Double,
             remove_unused_imports: true,
             trailing_comma: TrailingComma::Es5,
@@ -199,6 +202,7 @@ mod tests {
     "line_width": 80,
     "object_expand": "simple",
     "pipeline_chain_layout": "line-by-line",
+    "prefer_arrow_function": false,
     "quote_style": "double",
     "remove_unused_imports": true,
     "trailing_comma": "es5"

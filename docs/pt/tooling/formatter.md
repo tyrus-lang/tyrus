@@ -34,6 +34,7 @@ description: Referência completa dos comandos e da configuração do tyrus-fmt.
 | `line_width` | `80` | inteiro `>= 0` | Expande arrays, objetos, argumentos de chamada e ternários que excedem a largura configurada. |
 | `object_expand` | `"simple"` | `"simple"`, `"expand-all"` | Controla quando objetos literais são expandidos para múltiplas linhas. |
 | `pipeline_chain_layout` | `"line-by-line"` | `"line-by-line"`, `"inline"` | Controla o layout de chains com mais de um `|>`. |
+| `prefer_arrow_function` | `false` | `true`, `false` | Imprime uma declaração de função de nível superior com a palavra-chave `function` (`false`) ou como um `const` vinculado a uma arrow function (`true`). |
 | `quote_style` | `"double"` | `"double"`, `"single"` | Seleciona aspas preferidas para strings. |
 | `remove_unused_imports` | `true` | `true`, `false` | Remove specifiers de import não usados ou declarações inteiras de import não usado. |
 | `trailing_comma` | `"es5"` | `"es5"`, `"all"`, `"none"` | Controla vírgulas finais em arrays e objetos multi-line. |

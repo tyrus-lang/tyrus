@@ -428,26 +428,46 @@ impl Printer {
                 body,
                 ..
             } => {
-                self.push("const ");
-                self.push(name);
-                self.push(" = ");
-                if *is_async {
-                    self.push("async ");
+                if self.config.prefer_arrow_function {
+                    self.push("const ");
+                    self.push(name);
+                    self.push(" = ");
+                    if *is_async {
+                        self.push("async ");
+                    }
+                    self.print_type_params(type_params);
+                    self.push("(");
+                    self.print_params(params);
+                    self.push(")");
+                    self.print_type_annotation(ret_type);
+                    self.print_throws_clause(throws);
+                    self.push(" =>");
+                    self.open_block();
+                    if !body.is_empty() {
+                        self.print_body(body);
+                        self.newline();
+                    }
+                    self.push("}");
+                    self.push(";");
+                } else {
+                    if *is_async {
+                        self.push("async ");
+                    }
+                    self.push("function ");
+                    self.push(name);
+                    self.print_type_params(type_params);
+                    self.push("(");
+                    self.print_params(params);
+                    self.push(")");
+                    self.print_type_annotation(ret_type);
+                    self.print_throws_clause(throws);
+                    self.open_block();
+                    if !body.is_empty() {
+                        self.print_body(body);
+                        self.newline();
+                    }
+                    self.push("}");
                 }
-                self.print_type_params(type_params);
-                self.push("(");
-                self.print_params(params);
-                self.push(")");
-                self.print_type_annotation(ret_type);
-                self.print_throws_clause(throws);
-                self.push(" =>");
-                self.open_block();
-                if !body.is_empty() {
-                    self.print_body(body);
-                    self.newline();
-                }
-                self.push("}");
-                self.push(";");
             }
             Item::TypeAlias {
                 name,
@@ -2537,14 +2557,14 @@ mod tests {
         let result = fmt("const main=():void=>{const letter:char=\"A\";const text:string='A';};");
         assert_eq!(
             result,
-            "const main = (): void => {\n    const letter: char = \'A\';\n    const text: string = \"A\";\n};\n"
+            "function main(): void {\n    const letter: char = \'A\';\n    const text: string = \"A\";\n}\n"
         );
     }
 
     #[test]
     fn formats_a_char_parameter_default_with_single_quotes() {
         let result = fmt("const pad=(fill:char=\"-\"):void=>{};");
-        assert_eq!(result, "const pad = (fill: char = \'-\'): void => {};\n");
+        assert_eq!(result, "function pad(fill: char = \'-\'): void {}\n");
     }
 
     #[test]
@@ -2553,13 +2573,27 @@ mod tests {
             fmt("const main=():void=>{const a:i8=1;const b:i16=2;const c:u8=3;const d:u16=4;};");
         assert_eq!(
             result,
-            "const main = (): void => {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n};\n"
+            "function main(): void {\n    const a: i8 = 1;\n    const b: i16 = 2;\n    const c: u8 = 3;\n    const d: u16 = 4;\n}\n"
         );
     }
 
     #[test]
     fn formats_fn_decl() {
+        // `prefer_arrow_function` defaults to `false`, so an unannotated
+        // function declaration -- either written as `function` or as an arrow
+        // assigned to a `const`, which the parser normalizes to the same AST
+        // node -- prints back out with the `function` keyword.
         let result = fmt("const main=():void=>{return 1;};");
+        assert_eq!(result, "function main(): void {\n    return 1;\n}\n");
+    }
+
+    #[test]
+    fn formats_fn_decl_as_arrow_function_when_configured() {
+        let config = Config {
+            prefer_arrow_function: true,
+            ..Config::default()
+        };
+        let result = fmt_with_config("function main(): void { return 1; }", config);
         assert_eq!(result, "const main = (): void => {\n    return 1;\n};\n");
     }
 
@@ -2568,7 +2602,7 @@ mod tests {
         let result = fmt("const load=async():Promise<i32> =>{return 1;};");
         assert_eq!(
             result,
-            "const load = async (): Promise<i32> => {\n    return 1;\n};\n"
+            "async function load(): Promise<i32> {\n    return 1;\n}\n"
         );
     }
 
@@ -2578,7 +2612,7 @@ mod tests {
             fmt("const load=async(value:Promise<i32>):Promise<i32> =>{return await value;};");
         assert_eq!(
             result,
-            "const load = async (value: Promise<i32>): Promise<i32> => {\n    return await value;\n};\n"
+            "async function load(value: Promise<i32>): Promise<i32> {\n    return await value;\n}\n"
         );
     }
 
@@ -2605,7 +2639,7 @@ mod tests {
             "interface UserInput{@minLength(3)@isTrimmed()name:string;}const divide=(a:f64,@notEqual(0)b:f64):f64=>a/b;",
         );
         assert!(result.contains("    @minLength(3)\n    @isTrimmed()\n    name: string;"));
-        assert!(result.contains("const divide = (a: f64, @notEqual(0) b: f64): f64 =>"));
+        assert!(result.contains("function divide(a: f64, @notEqual(0) b: f64): f64"));
     }
 
     #[test]
@@ -2613,10 +2647,10 @@ mod tests {
         let result = fmt("import{x}from\"mod\";const main=():void=>{};");
         assert_eq!(
             result,
-            "import { x } from \"mod\";\n\nconst main = (): void => {};\n"
+            "import { x } from \"mod\";\n\nfunction main(): void {}\n"
         );
         let result2 = fmt("const main=():void=>{return 1;};");
-        assert_eq!(result2, "const main = (): void => {\n    return 1;\n};\n");
+        assert_eq!(result2, "function main(): void {\n    return 1;\n}\n");
     }
 
     #[test]
@@ -2782,7 +2816,7 @@ mod tests {
         );
         assert_eq!(
             result,
-            "const f = (): void =>\n\
+            "function f(): void\n\
              {\n\
              \x20   if (x)\n\
              \x20   {\n\
@@ -2796,7 +2830,7 @@ mod tests {
              \x20   {\n\
              \x20       c();\n\
              \x20   }\n\
-             };\n"
+             }\n"
         );
     }
 
@@ -2806,7 +2840,7 @@ mod tests {
         let result = fmt("const f=():void=>{if(x){a();}else{b();}};");
         assert_eq!(
             result,
-            "const f = (): void => {\n    if (x) {\n        a();\n    } else {\n        b();\n    }\n};\n"
+            "function f(): void {\n    if (x) {\n        a();\n    } else {\n        b();\n    }\n}\n"
         );
     }
 
@@ -2946,7 +2980,7 @@ const printUser = (user: User): void => {
         );
         assert_eq!(
             result,
-            "import { User } from \"models\";\n\nconst printUser = (user: User): void => {\n    console.log(user);\n};\n"
+            "import { User } from \"models\";\n\nfunction printUser(user: User): void {\n    console.log(user);\n}\n"
         );
     }
 
@@ -3031,7 +3065,7 @@ const main = (): void => {
             result,
             r#"import { clamp, double, increment, range } from "./pipe/examples";
 
-const main = (): void => {
+function main(): void {
     const result = 5
         |> double
         |> increment
@@ -3047,7 +3081,7 @@ const main = (): void => {
     42
         |> double
         |> console.log;  // 84
-};
+}
 "#
         );
         assert!(!result.contains("\n\n\n"));
@@ -3101,14 +3135,14 @@ const main = (): void => {
 "#;
         assert_eq!(
             crate::format_source(source, &config),
-            r#"const main = (): void => {
+            r#"function main(): void {
     // Pipe chains can mix implicit and topic-token steps.
     const mixed: i64 = 5 |> double |> clamp(0, %, 20) |> increment;
     console.log(mixed);
 
     // Piping straight into console.log.
     42 |> double |> console.log;
-};
+}
 "#
         );
     }

@@ -15,6 +15,7 @@ The formatter reads `tyrus-fmt.json` from the project root. All keys are optiona
 - [`line_width`](#line_width)
 - [`object_expand`](#object_expand)
 - [`pipeline_chain_layout`](#pipeline_chain_layout)
+- [`prefer_arrow_function`](#prefer_arrow_function)
 - [`quote_style`](#quote_style)
 - [`remove_unused_imports`](#remove_unused_imports)
 - [`trailing_comma`](#trailing_comma)
@@ -224,6 +225,32 @@ Controls how pipeline chains with more than one `|>` are printed.
 
   ```typescript
   const result = value |> first |> second(%);
+  ```
+
+---
+
+## `prefer_arrow_function`
+
+Controls whether a top-level function declaration is printed with the `function` keyword or rewritten as a `const` bound to an arrow function. Both spellings parse to the same declaration, so this is a printing preference, not a semantic one — the formatter always normalizes to one of the two, regardless of which form was written.
+
+| Default | Values          |
+|---------|-----------------|
+| `false` | `true`, `false` |
+
+- `false` — print as a `function` declaration:
+
+  ```typescript
+  function main(): void {
+      console.log("hello");
+  }
+  ```
+
+- `true` — print as a `const` bound to an arrow function:
+
+  ```typescript
+  const main = (): void => {
+      console.log("hello");
+  };
   ```
 
 ---

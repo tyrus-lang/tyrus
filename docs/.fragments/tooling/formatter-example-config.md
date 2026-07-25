@@ -13,6 +13,7 @@
   "line_width": 80,
   "object_expand": "simple",
   "pipeline_chain_layout": "line-by-line",
+  "prefer_arrow_function": false,
   "quote_style": "double",
   "remove_unused_imports": true,
   "trailing_comma": "es5"

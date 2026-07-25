@@ -1185,7 +1185,7 @@ mod utility_type_fmt_tests {
     fn preserves_test_decorator() {
         let out = fmt("@test\nconst testFoo = (): void => {\nassert(1 === 1);\n};\n");
         assert!(out.contains("@test"), "formatter must keep `@test`");
-        assert!(out.contains("const testFoo"));
+        assert!(out.contains("function testFoo"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 

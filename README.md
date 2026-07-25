@@ -283,6 +283,7 @@ The formatter parses the source into an AST and then prints every node back with
 - Trailing commas
 - Array and object expansion thresholds
 - Blank line collapse
+- Function declaration style (`function` keyword or arrow `const`)
 
 **Output:** Formatted `.tyr` source text (overwrites the file or prints to stdout in check mode).
 

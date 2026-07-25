@@ -61,6 +61,10 @@ const expected = {
     default: "line-by-line",
     enum: ["line-by-line", "inline"],
   },
+  prefer_arrow_function: {
+    type: "boolean",
+    default: false,
+  },
   quote_style: {
     type: "string",
     default: "double",
