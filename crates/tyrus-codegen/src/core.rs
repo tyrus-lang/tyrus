@@ -14246,8 +14246,20 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[data.into()], "").unwrap();
             }
             Type::Named(_) | Type::Object(_) => {
-                let ExprKind::ObjectLit(values) = expression.kind() else {
-                    return Ok(());
+                // An `ObjectUpdate` (`{ ...base, field: value }`) only owns
+                // its *overridden* fields — the base's own fields are
+                // aliased through it, not owned by this expression — which
+                // `values.iter().find` below already expresses correctly: a
+                // field absent from `values` finds nothing and is skipped.
+                // Recognizing the shape at all is what was missing: this
+                // walk only ever matched `ObjectLit`, so an update's own
+                // override — most commonly a `T?` field boxed here, since
+                // `emit_optional_box` never registers its own release —
+                // reached no recursive cleanup and leaked.
+                let values = match expression.kind() {
+                    ExprKind::ObjectLit(values) => values,
+                    ExprKind::ObjectUpdate { fields, .. } => fields,
+                    _ => return Ok(()),
                 };
                 let fields = self
                     .async_object_fields(&ty)

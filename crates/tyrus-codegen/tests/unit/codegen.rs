@@ -615,6 +615,152 @@ fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
 }
 
 #[test]
+fn object_literal_registers_a_boxed_optional_field_as_owned() {
+    // A `T?` field coerced from a bare literal in an object literal passes
+    // through `emit_optional_box`, which never registers its own release —
+    // `emit_object_literal_fields` had no equivalent of `VarDecl`'s
+    // registration at its own call site, so the box leaked: one
+    // pointer-sized allocation per field, per construction. Closed by
+    // registering it (`ReleasePlan::Value`) right where `VarDecl` does,
+    // gated identically. This asserts the fix reaches codegen: without it,
+    // nothing ever registers the object's own `Fields` release plan at all
+    // (there is no *other* owned field here to trigger it), so no
+    // `native.cleanup.field` extraction is ever emitted.
+    let source = r#"
+        interface Widget {
+            name: string;
+            label?: string;
+        }
+
+        function main() {
+            const w: Widget = { name: "Neo", label: "value" };
+            console.log(w.name);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-object-literal-boxed-optional-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "object_literal_boxed_optional",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("native.cleanup.field"),
+        "expected the object's Fields release plan to extract and release the boxed field:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn object_update_registers_a_boxed_optional_field_as_owned() {
+    // The `emit_object_update` (`{ ...base, field: value }`) sibling of the
+    // object-literal fix above: an update never built its own `Fields`
+    // release plan at all (the base's own, un-overridden fields are
+    // aliased through it, not owned by this result, so walking all of them
+    // would double-free whatever the base itself already owns), so its own
+    // boxed field never had anywhere to register. A first attempt
+    // registered the box but left it for the caller's general "nested
+    // pending result" fallback to also pick up — which corrupted memory by
+    // freeing the same box twice, since this exact literal shape never
+    // triggered that fallback before and nothing forgot the registration
+    // once the fallback (also fixed, for the allocating-override shape
+    // below) started reaching it. Closed by making the registration
+    // self-contained: taken back immediately via `take_owned_native_result`
+    // into this update's own scoped `Fields` plan, exactly like the object
+    // literal already does.
+    let source = r#"
+        interface Widget {
+            name: string;
+            label?: string;
+        }
+
+        function main() {
+            const base: Widget = { name: "Ada" };
+            const updated: Widget = { ...base, label: "value" };
+            console.log(updated.name);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-object-update-boxed-optional-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "object_update_boxed_optional",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("native.cleanup.field"),
+        "expected the update's own Fields release plan to extract and release the boxed field:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn object_update_with_an_already_allocating_optional_override_leaves_the_general_fallback_to_claim_it(
+) {
+    // `{ ...base, label: "value".toUpperCase() }`: the override's own value
+    // is already a pending owned result (the raw string `.toUpperCase()`
+    // registered), so this update's `boxed_here` gate declines — nothing
+    // else claims the *box* directly. What frees it is
+    // `emit_async_cleanup_source_expression`'s `Type::Named`/`Type::Object`
+    // arm recognizing `ExprKind::ObjectUpdate` (previously it only ever
+    // matched `ExprKind::ObjectLit`, so an update's own override reached no
+    // recursive cleanup and its box leaked) — reached through the general
+    // "nested pending result" fallback the whole aggregate still triggers
+    // since the raw string stays pending. This asserts the fix reaches
+    // codegen: the recursive `Type::Optional` cleanup this shape needs
+    // frees through a dedicated block, distinct from the `Fields`-plan path
+    // the sibling test above exercises.
+    let source = r#"
+        interface Widget {
+            name: string;
+            label?: string;
+        }
+
+        function main() {
+            const base: Widget = { name: "Ada" };
+            const updated: Widget = { ...base, label: "value".toUpperCase() };
+            console.log(updated.name);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-object-update-boxed-allocating-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "object_update_boxed_allocating",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("async.argument.optional.release"),
+        "expected the recursive Optional-box cleanup to fire for the update's override:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_parameterless_named_async_void_function() {
     let source = r#"
         async function load(): Promise<void> {

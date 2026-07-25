@@ -2623,6 +2623,14 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
             .ok_or_else(|| format!("error: unknown interface `{name}`"))?;
         let mut result = self.emit_expr(base)?.into_struct_value();
+        // Which *overridden* fields this update will have to release, and
+        // how — never the base's own, un-overridden fields, which are
+        // aliased through this result rather than owned by it, so walking
+        // all of them here would double-free whatever the base itself
+        // already owns. Symmetric to `emit_object_literal_fields`'s own
+        // `field_plans`, just scoped to the indices this update actually
+        // touches.
+        let mut field_plans: Vec<(usize, crate::ReleasePlan)> = Vec::new();
         for (field_name, expression) in values {
             let index = fields
                 .iter()
@@ -2633,13 +2641,52 @@ impl<'ctx> Codegen<'ctx> {
             let emitted = self.emit_expr_as(expression, &storage_type);
             self.validation_target_path.pop();
             let value = emitted?;
+            // A `T?` field coerced from a bare value here passes through
+            // `emit_optional_box`, which never registers its own release —
+            // see the identical gate in `emit_object_literal_fields` for the
+            // full reasoning. Registering it here, then immediately taking
+            // it back via `take_owned_native_result` below (exactly like
+            // that function), keeps the claim self-contained: the pending
+            // entry never survives past this field, so it can never also
+            // be picked up a second time by the caller's own "does this
+            // value have a nested pending result" fallback (`VarDecl`'s
+            // `has_nested_owned_native_results`) — which is what happened
+            // when this used to register the box but leave it dangling for
+            // that fallback to find: both it and this function's own
+            // discard freed the same pointer.
+            let boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
+                && !matches!(expression.kind(), ExprKind::Null)
+                && !self
+                    .expr_type_hint(expression)
+                    .map(|hint| self.resolve_type(&hint))
+                    .is_some_and(|hint| {
+                        matches!(transparent_codegen_type(&hint), Type::Optional(_))
+                    })
+                && self.pending_owned_native_results.is_empty();
+            if boxed_here {
+                self.record_owned_native_result_with(
+                    value,
+                    storage_type.clone(),
+                    crate::ReleasePlan::Value,
+                );
+            }
+            if let Some(plan) = self.take_owned_native_result(value) {
+                field_plans.push((index, plan));
+            }
             result = self
                 .builder
                 .build_insert_value(result, value, index as u32, field_name)
                 .map_err(|error| error.to_string())?
                 .into_struct_value();
         }
-        let value = result.into();
+        let value: BasicValueEnum<'ctx> = result.into();
+        if !field_plans.is_empty() {
+            self.record_owned_native_result_with(
+                value,
+                object_type.clone(),
+                crate::ReleasePlan::Fields(field_plans),
+            );
+        }
         self.emit_named_object_validator_call(name, value)?;
         Ok(value)
     }

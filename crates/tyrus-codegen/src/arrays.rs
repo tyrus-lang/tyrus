@@ -75,6 +75,7 @@ impl<'ctx> Codegen<'ctx> {
         let mut field_plans: Vec<(usize, crate::ReleasePlan)> = Vec::new();
         for (index, field) in fields.iter().enumerate() {
             let storage_type = field_storage_type(field);
+            let mut boxed_here = false;
             let value = if let Some((_, expression)) = values
                 .iter()
                 .find(|(candidate, _)| candidate == &field.name)
@@ -82,10 +83,41 @@ impl<'ctx> Codegen<'ctx> {
                 self.validation_target_path.push(field.name.clone());
                 let emitted = self.emit_expr_as(expression, &storage_type);
                 self.validation_target_path.pop();
-                emitted?
+                let emitted = emitted?;
+                // A `T?` field coerced from a bare value — a literal, a
+                // numeric cast, anything whose own type is not already
+                // `Optional` — passes through `emit_optional_box`, which
+                // never registers its own release (see `VarDecl`'s identical
+                // gate for the full reasoning: some of its callers use the
+                // box inside a branch a caller later merges into a phi, so
+                // registering *inside* the boxing helper broke IR snapshot
+                // tests twice). Registering here, right after `emit_expr_as`
+                // returns, is sound regardless of what branching happened
+                // inside it — `emitted` is what it returned, and a callee's
+                // return value always dominates its own call site — and
+                // this is the one shape the object-literal path never
+                // reached: every other field claim below starts from a
+                // value some *other* call already registered.
+                boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
+                    && !matches!(expression.kind(), ExprKind::Null)
+                    && !self
+                        .expr_type_hint(expression)
+                        .map(|hint| self.resolve_type(&hint))
+                        .is_some_and(|hint| {
+                            matches!(transparent_codegen_type(&hint), Type::Optional(_))
+                        })
+                    && self.pending_owned_native_results.is_empty();
+                emitted
             } else {
                 self.emit_zero(&storage_type)?
             };
+            if boxed_here {
+                self.record_owned_native_result_with(
+                    value,
+                    storage_type.clone(),
+                    crate::ReleasePlan::Value,
+                );
+            }
             // Each field is checked as soon as it is built, so the issues come
             // out in the order the fields are written. Checking them all at the
             // end instead put a nested object's issues — raised while its field
