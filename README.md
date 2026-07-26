@@ -1176,6 +1176,8 @@ console.log(message);
 
 `writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
 
+Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

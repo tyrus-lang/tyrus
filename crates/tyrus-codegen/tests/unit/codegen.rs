@@ -4437,6 +4437,61 @@ fn emits_native_file_operations_for_node_compatible_fs_methods() {
     assert!(ir.contains("@fwrite"));
     assert!(ir.contains("@fread"));
     assert!(ir.contains("@fclose"));
+    // Every path reaching a syscall must first pass through the
+    // cross-platform resolver, not the user's raw string.
+    assert!(ir.contains("@tyrus_fs_resolve_path"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_after() {
+    let source = r#"
+        __tyrus_fs_readFileSync("message.txt", "utf8");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-fs-resolve-read-{}", std::process::id()));
+    compile(&program, "fs_resolve_read", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_fs_resolve_path("),
+        "expected the path to be resolved before use:\n{ir}"
+    );
+    let resolve_index = ir.find("call ptr @tyrus_fs_resolve_path(").unwrap();
+    let fopen_index = ir.find("call ptr @fopen(").unwrap();
+    assert!(
+        resolve_index < fopen_index,
+        "the path must be resolved before fopen is called"
+    );
+    assert!(
+        ir.contains("call void @free("),
+        "expected the resolved path buffer to be freed:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_read_file_sync_return_value_is_registered_as_owned() {
+    // `readFileSync`'s returned buffer is a fresh `calloc`, but nothing
+    // registered it for cleanup — a leak on every call. Asserted here at the
+    // IR level; the actual leak is guarded by `tests/leaks/clean/`.
+    let source = r#"
+        function main() {
+            const message: string = __tyrus_fs_readFileSync("message.txt", "utf8");
+            console.log(message);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-fs-owned-{}", std::process::id()));
+    compile(&program, "fs_owned", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected readFileSync's result to be released at scope exit:\n{ir}"
+    );
     std::fs::remove_file(ir_path).unwrap();
 }
 

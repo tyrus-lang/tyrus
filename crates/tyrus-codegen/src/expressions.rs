@@ -2081,7 +2081,11 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 match callee.as_str() {
-                    "__tyrus_fs_readFileSync" => return self.emit_read_file_sync(args),
+                    "__tyrus_fs_readFileSync" => {
+                        let result = self.emit_read_file_sync(args)?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
                     "__tyrus_fs_writeFileSync" => return self.emit_write_file_sync(args),
                     "__tyrus_tasks_cancel" => {
                         if args.len() != 2 {
@@ -6428,6 +6432,7 @@ impl<'ctx> Codegen<'ctx> {
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
+                        "__tyrus_fs_readFileSync" => Some(Type::Str),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
                         tyrus_core::crypto::ENCODE_UTF8_TARGET => {
                             Some(Type::Array(Box::new(Type::U8)))

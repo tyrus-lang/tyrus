@@ -4,6 +4,43 @@ use super::*;
 use tyrus_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
+    /// Normalizes `path` (separators, `.`/`..` against the cwd) through
+    /// `tyrus_fs_resolve_path` before it reaches a syscall — see
+    /// `tyrus-runtime/src/path.rs` for why this is a lexical resolution and
+    /// not `std::fs::canonicalize`. The caller owns the returned pointer and
+    /// must free it once done (right after the `fopen` call that consumes
+    /// it: it never becomes a tyrus-level value, so it does not go through
+    /// the owned-native-result tracker).
+    fn emit_resolve_path(
+        &mut self,
+        path: PointerValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let resolve_path = self.declare_libc_fn(
+            "tyrus_fs_resolve_path",
+            &[ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let resolved = self
+            .builder
+            .build_call(resolve_path, &[path.into()], "resolved_path")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_abort_if_null(resolved, path, "path.resolve")?;
+        Ok(resolved)
+    }
+
+    fn emit_free_path(&self, resolved_path: PointerValue<'ctx>) {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
+        self.builder
+            .build_call(free, &[resolved_path.into()], "")
+            .unwrap();
+    }
+
     pub(super) fn emit_read_file_sync(
         &mut self,
         args: &[Expr],
@@ -32,6 +69,7 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.readFileSync` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
+        let resolved_path = self.emit_resolve_path(path)?;
         let mode = self
             .builder
             .build_global_string_ptr("rb", "file_mode")
@@ -45,7 +83,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 fopen,
-                &[path.into(), mode.as_pointer_value().into()],
+                &[resolved_path.into(), mode.as_pointer_value().into()],
                 "file",
             )
             .unwrap()
@@ -53,7 +91,8 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        self.emit_abort_if_null(file, path, "file.open")?;
+        self.emit_abort_if_null(file, resolved_path, "file.open")?;
+        self.emit_free_path(resolved_path);
 
         let fseek = self.declare_libc_fn(
             "fseek",
@@ -164,6 +203,7 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.writeFileSync` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
+        let resolved_path = self.emit_resolve_path(path)?;
         let data_value = self.emit_expr(&args[1])?;
         if !data_value.is_pointer_value() {
             return Err("error: `fs.writeFileSync` data must be a string".to_string());
@@ -182,7 +222,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 fopen,
-                &[path.into(), mode.as_pointer_value().into()],
+                &[resolved_path.into(), mode.as_pointer_value().into()],
                 "file",
             )
             .unwrap()
@@ -190,7 +230,8 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        self.emit_abort_if_null(file, path, "file.open")?;
+        self.emit_abort_if_null(file, resolved_path, "file.open")?;
+        self.emit_free_path(resolved_path);
 
         let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
         let size = self
