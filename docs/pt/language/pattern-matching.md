@@ -21,6 +21,14 @@ Compare diretamente contra valores constantes como strings, números ou booleano
 
 <!-- @include: ../../.fragments/language/pattern-matching/literal-match.md -->
 
+## Padrões de Range
+
+Compare um valor numérico ou `char` contra um intervalo limitado: `a..b` exclui `b`, `a..=b` inclui, e qualquer um dos limites pode ser omitido para um range aberto (`..b`, `a..`). Um limite do range deve ser atribuível ao próprio tipo do sujeito — comparar uma `string` contra um range numérico é erro de compilação.
+
+<!-- @include: ../../.fragments/language/pattern-matching/range-pattern.md -->
+
+Um range vazio ou invertido (`10..5`) é um warning, não um erro — ele simplesmente nunca dá match. Detectar arms sobrepostas e verificar exaustividade para um tipo numérico finito (`u8`, por exemplo) ainda não estão implementados.
+
 ## Padrões de Binding
 
 Capture valores correspondidos em variáveis para usar no corpo da arm.

@@ -2281,3 +2281,45 @@ fn accepts_for_of_over_a_range_and_array_slicing() {
         "#,
     );
 }
+
+#[test]
+fn accepts_range_patterns_in_match_over_signed_unsigned_and_float_subjects() {
+    assert_well_typed(
+        r#"
+            const letterGrade = (score: i32): string => {
+                match (score) {
+                    90..=100 => { return "A"; }
+                    80..89   => { return "B"; }
+                    70..79   => { return "C"; }
+                    60..69   => { return "D"; }
+                    ..60     => { return "F"; }
+                    100..    => { return "F"; }
+                }
+                return "?";
+            };
+            const ageCategory = (age: u8): string => {
+                match (age) {
+                    0..2   => { return "infant"; }
+                    3..12  => { return "child"; }
+                    13..17 => { return "teenager"; }
+                    18..64 => { return "adult"; }
+                    65..   => { return "senior"; }
+                }
+                return "?";
+            };
+            const tempState = (celsius: f64): string => {
+                match (celsius) {
+                    ..0.0       => { return "freezing"; }
+                    0.0..=100.0 => { return "liquid"; }
+                    100.0..     => { return "boiling"; }
+                }
+                return "?";
+            };
+            const main = (): void => {
+                console.log(letterGrade(95));
+                console.log(ageCategory(30));
+                console.log(tempState(50.0));
+            };
+        "#,
+    );
+}

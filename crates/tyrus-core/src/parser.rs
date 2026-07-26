@@ -4004,9 +4004,52 @@ impl Parser {
                 self.expect(&Token::RBracket)?;
                 Ok(MatchPattern::Array(elements))
             }
-            // Literal expressions
+            // `..b` / `..=b` — open-start range. `parse_expr` cannot parse this
+            // (it has no left operand to hang the range off of), so it is
+            // handled here, before falling through to a literal pattern.
+            Some(Token::DotDot) | Some(Token::DotDotEq) => {
+                let inclusive = matches!(self.peek(), Some(Token::DotDotEq));
+                self.advance();
+                let end = self.parse_addition()?;
+                Ok(MatchPattern::Range {
+                    start: None,
+                    end: Some(end),
+                    inclusive,
+                })
+            }
+            // Literal expressions, and `a..b` / `a..=b` / `a..` range patterns.
+            // A range bound is parsed at `parse_addition` precedence, not
+            // through `parse_expr`/`parse_range` — the latter would try to
+            // consume an end for `a..` and fail on the `=>`/`if` that follows
+            // an open-end range, the same reasoning as index-slicing's
+            // `try_parse_slice_spec`.
             _ => {
-                let expr = self.parse_expr()?;
+                let expr = self.parse_addition()?;
+                match self.peek() {
+                    Some(Token::DotDot) => {
+                        self.advance();
+                        let end = if matches!(self.peek(), Some(Token::Arrow) | Some(Token::If)) {
+                            None
+                        } else {
+                            Some(self.parse_addition()?)
+                        };
+                        return Ok(MatchPattern::Range {
+                            start: Some(expr),
+                            end,
+                            inclusive: false,
+                        });
+                    }
+                    Some(Token::DotDotEq) => {
+                        self.advance();
+                        let end = self.parse_addition()?;
+                        return Ok(MatchPattern::Range {
+                            start: Some(expr),
+                            end: Some(end),
+                            inclusive: true,
+                        });
+                    }
+                    _ => {}
+                }
                 match &expr.kind() {
                     ExprKind::IntLit(_)
                     | ExprKind::FloatLit(_)
@@ -4014,7 +4057,7 @@ impl Parser {
                     | ExprKind::BoolLit(_)
                     | ExprKind::Null => Ok(MatchPattern::Lit(expr)),
                     _ => Err(
-                        "Expected pattern (wildcard _, binding, destructure, or literal)"
+                        "Expected pattern (wildcard _, binding, destructure, literal, or range)"
                             .to_string(),
                     ),
                 }

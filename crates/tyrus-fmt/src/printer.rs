@@ -1834,6 +1834,19 @@ impl Printer {
                     self.print_match_pattern(p);
                 }
             }
+            MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                if let Some(start) = start {
+                    self.print_expr(start);
+                }
+                self.push(if *inclusive { "..=" } else { ".." });
+                if let Some(end) = end {
+                    self.print_expr(end);
+                }
+            }
         }
     }
 

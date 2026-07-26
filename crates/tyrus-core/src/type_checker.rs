@@ -3417,7 +3417,7 @@ impl TypeChecker {
                 self.control_stack.push(ControlContext::Branch("match"));
                 for arm in arms {
                     self.push_scope();
-                    self.check_match_pattern_support(&arm.pattern);
+                    self.check_match_pattern_support(&arm.pattern, &expr_ty);
                     self.declare_match_bindings(&arm.pattern, &expr_ty);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(guard);
@@ -10085,7 +10085,7 @@ impl TypeChecker {
         }
     }
 
-    fn check_match_pattern_support(&mut self, pattern: &MatchPattern) {
+    fn check_match_pattern_support(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
         match pattern {
             MatchPattern::Array(_) => self.error(
                 "E0658",
@@ -10109,6 +10109,62 @@ impl TypeChecker {
                         }
                     }
                 }
+            }
+            MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let subject = subject_ty.clone();
+                let bound_ty = |this: &mut Self, bound: &Expr| -> ValueType {
+                    let actual = this.check_expr(bound);
+                    if !is_numeric(&actual) {
+                        this.error_at(
+                            "E0308",
+                            format!(
+                                "range pattern bound must be numeric, found `{}`",
+                                actual.display()
+                            ),
+                            bound.span,
+                        );
+                    } else if let ValueType::Known(expected) = &subject {
+                        if !this.is_assignable(expected, &actual) {
+                            this.error_at(
+                                "E0308",
+                                format!(
+                                    "range pattern bound must be `{expected}`, found `{}`",
+                                    actual.display()
+                                ),
+                                bound.span,
+                            );
+                        }
+                    }
+                    actual
+                };
+                let start_ty = start.as_ref().map(|bound| bound_ty(self, bound));
+                let end_ty = end.as_ref().map(|bound| bound_ty(self, bound));
+                // A warning, not an error, matching the roadmap's own wording
+                // ("Warning ou erro") — only when both bounds are literals we
+                // can compare at compile time.
+                if let (Some(start), Some(end)) = (start, end) {
+                    if let (Some(start_value), Some(end_value)) =
+                        (numeric_literal_value(start), numeric_literal_value(end))
+                    {
+                        let empty = if *inclusive {
+                            start_value > end_value
+                        } else {
+                            start_value >= end_value
+                        };
+                        if empty {
+                            self.warning_at(
+                                "W0003",
+                                "range pattern is empty or inverted: the start is not before the end".to_string(),
+                                start.span,
+                            );
+                        }
+                    }
+                }
+                let _ = (start_ty, end_ty);
             }
             MatchPattern::Lit(_) | MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
         }
@@ -14136,7 +14192,7 @@ fn match_pattern_variant_indices(pattern: &MatchPattern, variants: &[Type]) -> V
             }
             indices
         }
-        MatchPattern::Array(_) => Vec::new(),
+        MatchPattern::Array(_) | MatchPattern::Range { .. } => Vec::new(),
     }
 }
 
@@ -14221,6 +14277,22 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
         MatchPattern::Wildcard => Some("_".to_string()),
         MatchPattern::Array(_) | MatchPattern::Or(_) => None,
         MatchPattern::Lit(_) => None,
+        MatchPattern::Range {
+            start,
+            end,
+            inclusive,
+        } => {
+            let start = start
+                .as_ref()
+                .map(crate::ast::expr_display)
+                .unwrap_or_default();
+            let op = if *inclusive { "..=" } else { ".." };
+            let end = end
+                .as_ref()
+                .map(crate::ast::expr_display)
+                .unwrap_or_default();
+            Some(format!("{start}{op}{end}"))
+        }
     }
 }
 

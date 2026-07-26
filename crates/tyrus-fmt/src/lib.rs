@@ -600,6 +600,14 @@ fn collect_match_pattern_names(pattern: &MatchPattern, used: &mut BTreeSet<Strin
             }
         }
         MatchPattern::Wildcard | MatchPattern::Binding(_) => {}
+        MatchPattern::Range { start, end, .. } => {
+            if let Some(start) = start {
+                collect_expr_names(start, used);
+            }
+            if let Some(end) = end {
+                collect_expr_names(end, used);
+            }
+        }
     }
 }
 

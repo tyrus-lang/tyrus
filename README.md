@@ -3055,8 +3055,26 @@ Parentheses around the pattern are always optional. For example, `"ready" =>` an
 - `<pattern> if (<cond>) =>` — guarded arm (both pattern and guard must match)
 - `({ key: "literal", key2 }) =>` — object destructure with literal field matching and bindings
 - `[a, b, ...rest] =>` — parsed, but currently rejected with a semantic diagnostic until array-pattern codegen is implemented
+- `a..b =>` / `a..=b =>` / `..b =>` / `a.. =>` — range pattern over a numeric or `char` subject; `a..b` excludes `b`, `a..=b` includes it, and either bound may be omitted for an open range
 
 The compiler narrows the matched variant and exposes only the fields present in that variant as typed bindings in the arm body and guard. For union subjects, `match` must cover every variant unless it has a wildcard or default arm. Arms that cannot be reached are reported as warnings.
+
+A range pattern's bounds must be assignable to the subject's own type, and an empty or inverted range (`10..5`) is a warning, not an error — it simply never matches:
+
+```typescript
+const letterGrade = (score: i32): string => {
+    match (score) {
+        90..=100 => { return "A"; }
+        80..89   => { return "B"; }
+        ..60     => { return "F"; }
+        100..    => { return "F"; }
+    }
+    return "?";
+};
+
+console.log(letterGrade(95)); // "A"
+console.log(letterGrade(150)); // "F"
+```
 
 ### Type Assertions (`as`)
 

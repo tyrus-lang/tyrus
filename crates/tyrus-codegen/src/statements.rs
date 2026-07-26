@@ -2883,6 +2883,68 @@ impl<'ctx> Codegen<'ctx> {
             MatchPattern::Or(_) => {
                 Err("error: match OR pattern not yet supported in codegen".to_string())
             }
+            MatchPattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
+                    "error: cannot infer type for match range pattern".to_string()
+                })?;
+                let resolved = self.resolve_type(&subject_type);
+                let unsigned = is_unsigned_int_type(transparent_codegen_type(&resolved));
+                let (ge_pred, le_pred, lt_pred) = if unsigned {
+                    (IntPredicate::UGE, IntPredicate::ULE, IntPredicate::ULT)
+                } else {
+                    (IntPredicate::SGE, IntPredicate::SLE, IntPredicate::SLT)
+                };
+                let ge = match start {
+                    Some(start) => {
+                        let start_val = self.emit_expr_as(start, &resolved)?;
+                        self.emit_comparison(
+                            subject,
+                            start_val,
+                            ge_pred,
+                            inkwell::FloatPredicate::OGE,
+                            &format!("match.range.ge.{index}"),
+                        )?
+                        .into_int_value()
+                    }
+                    None => self.context.bool_type().const_all_ones(),
+                };
+                let end_ok = match end {
+                    Some(end) => {
+                        let end_val = self.emit_expr_as(end, &resolved)?;
+                        let (int_pred, float_pred) = if *inclusive {
+                            (le_pred, inkwell::FloatPredicate::OLE)
+                        } else {
+                            (lt_pred, inkwell::FloatPredicate::OLT)
+                        };
+                        self.emit_comparison(
+                            subject,
+                            end_val,
+                            int_pred,
+                            float_pred,
+                            &format!("match.range.end.{index}"),
+                        )?
+                        .into_int_value()
+                    }
+                    None => self.context.bool_type().const_all_ones(),
+                };
+                let range_ok = self
+                    .builder
+                    .build_and(ge, end_ok, &format!("match.range.{index}"))
+                    .unwrap();
+                if let Some(guard_expr) = guard {
+                    let guard_val = self.emit_expr(guard_expr)?.into_int_value();
+                    Ok(self
+                        .builder
+                        .build_and(range_ok, guard_val, &format!("match.guard.{index}"))
+                        .unwrap())
+                } else {
+                    Ok(range_ok)
+                }
+            }
             MatchPattern::Object(fields) => {
                 let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
                     "error: cannot infer type for match object pattern".to_string()

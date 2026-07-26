@@ -1142,6 +1142,13 @@ pub enum MatchPattern {
     Array(Vec<MatchArrayElement>),
     /// OR pattern: pattern1 | pattern2
     Or(Vec<MatchPattern>),
+    /// Range: `a..b` (exclusive), `a..=b` (inclusive), `..b`, `a..` — either
+    /// bound may be absent for an open range.
+    Range {
+        start: Option<Expr>,
+        end: Option<Expr>,
+        inclusive: bool,
+    },
 }
 
 /// Element in an array match pattern.

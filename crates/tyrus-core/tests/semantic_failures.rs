@@ -536,6 +536,11 @@ fn rejects_semantically_invalid_programs() {
             "const main = (): void => { const n: i32 = 5; for (const x of n) { console.log(x); } };",
             "E0308",
         ),
+        // match range pattern: bound type must match the subject type.
+        (
+            "const main = (): void => { const x: string = \"hello\"; match (x) { 0..10 => { console.log(1); } _ => { console.log(2); } } };",
+            "E0308",
+        ),
     ];
 
     for (source, expected) in cases {
@@ -1354,6 +1359,57 @@ fn range_bound_type_mismatch_anchors_on_the_offending_bound() {
         .find(|diagnostic| diagnostic.code == "E0369")
         .unwrap_or_else(|| panic!("expected E0369, got: {diagnostics:#?}"));
     assert_eq!(diagnostic.subject.as_deref(), Some("label"));
+}
+
+#[test]
+fn match_range_pattern_type_mismatch_anchors_on_each_offending_bound() {
+    // Anchored with `error_at`/a real `Span`, not the subject-name lookup
+    // (which only ever finds a bare identifier) — both `0` and `10` must be
+    // reported independently, each pointing at its own literal, not at the
+    // whole `match` statement.
+    let source = r#"const main = (): void => { const x: string = "hello"; match (x) { 0..10 => { console.log(1); } _ => { console.log(2); } } };"#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 2, "got: {diagnostics:#?}");
+    let spans = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let span = diagnostic
+                .span
+                .expect("range pattern bound must have a real span");
+            &source[span.to_range()]
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(spans, vec!["0", "10"]);
+}
+
+#[test]
+fn inverted_range_pattern_warns_without_erroring() {
+    let source = r#"const main = (): void => { const n: i32 = 5; match (n) { 10..5 => { console.log(1); } _ => { console.log(2); } } };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new().check_program(&program);
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == CheckSeverity::Error),
+        "got: {diagnostics:#?}"
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "W0003"),
+        "expected W0003, got: {diagnostics:#?}"
+    );
 }
 
 #[test]

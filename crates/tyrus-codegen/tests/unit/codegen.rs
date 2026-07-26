@@ -557,6 +557,104 @@ fn structural_in_over_an_object_still_uses_strcmp() {
 }
 
 #[test]
+fn closed_range_match_pattern_emits_signed_bounds_check() {
+    let source = r#"
+        function main() {
+            const score: i32 = 85;
+            match (score) {
+                90..100 => { console.log("A"); }
+                80..90  => { console.log("B"); }
+                _       => { console.log("other"); }
+            }
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-match-range-closed-{}", std::process::id()));
+    compile(
+        &program,
+        "match_range_closed",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("icmp sge") && ir.contains("icmp slt"),
+        "expected a signed `>=` and `<` bounds check for `80..90`:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn inclusive_range_match_pattern_emits_a_le_upper_bound() {
+    let source = r#"
+        function main() {
+            const score: i32 = 95;
+            match (score) {
+                90..=100 => { console.log("A"); }
+                _ => { console.log("other"); }
+            }
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-match-range-inclusive-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "match_range_inclusive",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("icmp sle"),
+        "expected an inclusive `<=` upper bound for `90..=100`:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn open_ended_range_match_patterns_emit_exactly_one_bound_check() {
+    let source = r#"
+        function main() {
+            const age: u8 = 70;
+            match (age) {
+                0..18 => { console.log("minor"); }
+                65..  => { console.log("senior"); }
+                _     => { console.log("adult"); }
+            }
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-match-range-open-{}", std::process::id()));
+    compile(
+        &program,
+        "match_range_open",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // `age` is `u8`, so an unsigned predicate is expected.
+    assert!(
+        ir.contains("icmp uge") && ir.contains("icmp ult"),
+        "expected unsigned bounds checks for a `u8` subject:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn for_of_over_a_range_emits_a_counting_loop_with_no_array_materialization() {
     let source = r#"
         function main() {

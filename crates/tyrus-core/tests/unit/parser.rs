@@ -1757,6 +1757,100 @@ fn parses_match_arms_without_when() {
     assert!(matches!(arms[1].pattern, MatchPattern::Wildcard));
 }
 
+fn match_arm_patterns(program: &Program) -> Vec<MatchPattern> {
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    let StmtKind::Match { arms, .. } = body[0].kind() else {
+        panic!("expected match statement");
+    };
+    arms.iter().map(|arm| arm.pattern.clone()).collect()
+}
+
+#[test]
+fn closed_range_pattern_parses_with_both_bounds() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { 0..10 => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    let MatchPattern::Range {
+        start,
+        end,
+        inclusive,
+    } = &patterns[0]
+    else {
+        panic!("expected a range pattern");
+    };
+    assert!(!inclusive);
+    assert!(matches!(
+        start.as_ref().unwrap().kind(),
+        ExprKind::IntLit(0)
+    ));
+    assert!(matches!(end.as_ref().unwrap().kind(), ExprKind::IntLit(10)));
+}
+
+#[test]
+fn inclusive_range_pattern_sets_the_inclusive_flag() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { 90..=100 => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    let MatchPattern::Range { inclusive, .. } = &patterns[0] else {
+        panic!("expected a range pattern");
+    };
+    assert!(inclusive);
+}
+
+#[test]
+fn open_start_range_pattern_has_no_start_bound() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { ..60 => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    let MatchPattern::Range { start, end, .. } = &patterns[0] else {
+        panic!("expected a range pattern");
+    };
+    assert!(start.is_none());
+    assert!(matches!(end.as_ref().unwrap().kind(), ExprKind::IntLit(60)));
+}
+
+#[test]
+fn open_end_range_pattern_has_no_end_bound() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { 100.. => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    let MatchPattern::Range { start, end, .. } = &patterns[0] else {
+        panic!("expected a range pattern");
+    };
+    assert!(matches!(
+        start.as_ref().unwrap().kind(),
+        ExprKind::IntLit(100)
+    ));
+    assert!(end.is_none());
+}
+
+#[test]
+fn open_end_range_pattern_with_a_guard_still_finds_the_arrow() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { 100.. if (value < 200) => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    let MatchPattern::Range { end, .. } = &patterns[0] else {
+        panic!("expected a range pattern");
+    };
+    assert!(end.is_none());
+}
+
+#[test]
+fn plain_literal_pattern_still_parses_as_lit() {
+    let program = parse(
+        "const main = (value: i32): void => { match (value) { 5 => { return; } _ => { return; } } };",
+    );
+    let patterns = match_arm_patterns(&program);
+    assert!(matches!(patterns[0], MatchPattern::Lit(_)));
+}
+
 #[test]
 fn when_remains_reserved_but_cannot_prefix_a_match_arm() {
     let tokens = Token::lexer("when").collect::<Result<Vec<_>, _>>().unwrap();
