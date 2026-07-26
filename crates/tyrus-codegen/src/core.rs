@@ -1686,6 +1686,23 @@ impl<'ctx> Codegen<'ctx> {
         Some(substitute_type(&definition.ret_type, &substitutions))
     }
 
+    /// Whether `expression` is a call to an array method proven to build a
+    /// fresh, independently-owned allocation (`array_method_allocates`) — the
+    /// array-receiver sibling of `owned_user_function_call`. Needed so a
+    /// chained allocating call (`arr.slice(a, b).slice(c, d)`,
+    /// `arr.splitAt(i)[j].splitAt(k)`) is recognized as an owned source too:
+    /// without this, `VarDecl`'s "nested owned" path (taken whenever the
+    /// receiver's own call result is *also* still separately pending) cloned
+    /// the bound value correctly but never freed the original it cloned
+    /// from, because nothing here recognized a `MethodCall` as a provable
+    /// allocation — only a plain user function call was.
+    pub(super) fn owned_array_method_call(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::MethodCall { method, .. } if crate::methods::array_method_allocates(method)
+        )
+    }
+
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
@@ -14122,7 +14139,8 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            _ if self.owned_user_function_call(expression)
+            _ if (self.owned_user_function_call(expression)
+                || self.owned_array_method_call(expression))
                 && self.async_owned_value_supported(&ty) =>
             {
                 self.emit_owned_native_value_free(value, &ty);

@@ -902,6 +902,52 @@ fn split_at_registers_its_tuple_result_as_owned() {
 }
 
 #[test]
+fn binding_a_chained_allocating_method_call_frees_the_original_before_the_clone() {
+    // `VarDecl`'s "nested owned" path (taken because the inner call's own
+    // result is still separately pending) deep-clones the bound value into
+    // its slot, then must also free the pre-clone original — which requires
+    // recognizing a `MethodCall` as a provable allocation, not just a plain
+    // user function call. Before the fix, neither `splitAt` chained through
+    // a `Tuple` nor a plain `.slice().slice()` chain was recognized, so the
+    // original silently leaked. Three full `[string[], string[]]` releases
+    // are expected (two `tyrus_array_drop_string_contents` calls each, one
+    // per tuple field): the inner call's own left-over pending entry (swept
+    // by the following statement, unrelated to this fix), the freed
+    // pre-clone original (this fix), and the bound clone's own scope-exit
+    // release.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c"];
+            const nested = words.splitAt(1)[1].splitAt(1);
+            console.log(nested[0]);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-chained-split-at-{}", std::process::id()));
+    compile(
+        &program,
+        "chained_split_at_ir",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let drops = ir
+        .matches("call void @tyrus_array_drop_string_contents(")
+        .count();
+    assert!(
+        drops >= 6,
+        "expected three full tuple releases (6 field drops): the inner \
+         call's left-over entry, the freed original, and the bound clone; \
+         found {drops}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn clones_the_string_element_of_a_returned_owned_tuple() {
     // A function returning `[i32, string]` is claimed by the caller as fully
     // owned, which relies on `emit_async_clone_value_into` actually cloning
