@@ -7,7 +7,7 @@ description: Expresiones match, arms con guard, wildcard, narrowing de unions y 
 
 `match` es una forma nativa de flujo de control de tyrus. Es intencionalmente diferente de TypeScript, que no tiene sintaxis nativa de pattern matching.
 
-Los arms usan directamente `pattern => body`. Los paréntesis alrededor de un patrón son opcionales para todos los patrones soportados, por lo que `"ready" =>` y `("ready") =>` son equivalentes. `when` no tiene sintaxis activa, pero permanece reservado y no puede usarse como identificador.
+Los arms usan directamente `pattern => body`. Los paréntesis alrededor de un patrón son opcionales para todos los patrones soportados, por lo que `"ready" =>` y `("ready") =>` son equivalentes.
 
 ## Match en Unions
 
