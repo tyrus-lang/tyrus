@@ -2316,7 +2316,16 @@ Both `T[]` and `Array<T>` are accepted. Elements are checked against the declare
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+
+`splitAt(index)` splits an array into `[T[], T[]]` at `index`: the roadmap describes it in terms of a fixed-size `[T; N]` array type, which tyrus does not have, so it always returns two ordinary, dynamically-sized arrays instead. `index` may equal the array's length (yielding an empty second half), but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
+
+```typescript
+const letters: string[] = ["a", "b", "c", "d", "e"];
+const parts: [string[], string[]] = letters.splitAt(2);
+console.log(parts[0]); // ["a", "b"]
+console.log(parts[1]); // ["c", "d", "e"]
+```
 
 `at`, `keys`, `values`, and `entries` complete the read/iteration surface: `at` supports negative indices and returns `T?`; `keys()` yields the `usize` indices; `values()` copies the elements; and `entries()` yields `[usize, T]` index/value pairs (all as arrays, iterable with `for...of`).
 
@@ -2348,7 +2357,7 @@ console.log(sum); // 10 -- 0..5 excludes 5
 |----------|-----------|-------------------------|
 | Access | `at`, indexing (bounds-checked), `length`, `capacity` | — |
 | Mutation | `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | — |
-| Copying | `slice`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | — |
+| Copying | `slice`, `splitAt`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | `splitAt` returns `[T[], T[]]`, never a fixed-size `[T; N]` pair |
 | Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex` | — |
 | Iteration | `keys`, `values`, `entries`, `forEach`, `map`, `filter`, `some`, `every`, `reduce`, `reduceRight`, `flat`, `flatMap` | `flat` depth is a literal (static result type) |
 | Joining | `join` (string arrays) | — |

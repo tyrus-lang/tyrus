@@ -2323,3 +2323,30 @@ fn accepts_range_patterns_in_match_over_signed_unsigned_and_float_subjects() {
         "#,
     );
 }
+
+#[test]
+fn accepts_split_at_with_a_statically_known_index_and_an_unknown_one() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const nums: i32[] = [1, 2, 3, 4, 5];
+                const parts: [i32[], i32[]] = nums.splitAt(2);
+                console.log(parts[0]);
+                console.log(parts[1]);
+
+                const whole = nums.splitAt(nums.length);
+                console.log(whole[0]);
+
+                let index: usize = 2;
+                index = index + 1;
+                const dynamic = nums.splitAt(index);
+                console.log(dynamic[0]);
+
+                const words: string[] = ["a", "b", "c"];
+                const wordParts = words.splitAt(1);
+                console.log(wordParts[0]);
+                console.log(wordParts[1]);
+            };
+        "#,
+    );
+}

@@ -805,6 +805,103 @@ fn values_registers_its_result_as_owned_like_every_other_allocating_array_method
 }
 
 #[test]
+fn split_at_emits_two_slice_calls_and_a_runtime_bounds_check() {
+    let source = r#"
+        function main() {
+            const nums: i32[] = [1, 2, 3, 4, 5];
+            let index: usize = 2;
+            index = index + 1;
+            const parts: [i32[], i32[]] = nums.splitAt(index);
+            console.log(parts[0]);
+            console.log(parts[1]);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-split-at-{}", std::process::id()));
+    compile(&program, "split_at_ir", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let slice_calls = ir.matches("call i32 @tyrus_array_slice(").count();
+    assert!(
+        slice_calls >= 2,
+        "expected two tyrus_array_slice calls (one per half), found {slice_calls}:\n{ir}"
+    );
+    assert!(
+        ir.contains("splitat_too_large"),
+        "expected a dedicated splitAt bounds check block:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn split_at_clones_string_elements_into_both_halves() {
+    // Shares codegen with `.slice()`: a raw byte copy would only duplicate
+    // each `string` pointer, corrupting memory once both halves and their
+    // shared source try to free the same allocation.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c", "d"];
+            const parts = words.splitAt(2);
+            console.log(parts[0]);
+            console.log(parts[1]);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-split-at-strings-{}", std::process::id()));
+    compile(
+        &program,
+        "split_at_strings_ir",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let owned_slice_calls = ir
+        .matches("call i32 @tyrus_array_slice_owned_strings(")
+        .count();
+    assert!(
+        owned_slice_calls >= 2,
+        "expected both halves to clone through tyrus_array_slice_owned_strings, found {owned_slice_calls}:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call i32 @tyrus_array_slice("),
+        "a string[] receiver must never take the raw byte-copy path:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn split_at_registers_its_tuple_result_as_owned() {
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c"];
+            console.log(words.splitAt(1));
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-split-at-owned-{}", std::process::id()));
+    compile(
+        &program,
+        "split_at_owned_ir",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected the discarded splitAt result to be released:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn clones_the_string_element_of_a_returned_owned_tuple() {
     // A function returning `[i32, string]` is claimed by the caller as fully
     // owned, which relies on `emit_async_clone_value_into` actually cloning

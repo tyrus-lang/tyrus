@@ -1421,6 +1421,11 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
             &["target", "start", "end"][..],
         ),
         ("toReversed", "() => T[]", &[][..]),
+        (
+            "splitAt",
+            "(index: usize) => [T[], T[]]",
+            &["index"][..],
+        ),
         ("at", "(index: i64) => T?", &["index"][..]),
         ("keys", "() => usize[]", &[][..]),
         ("values", "() => T[]", &[][..]),

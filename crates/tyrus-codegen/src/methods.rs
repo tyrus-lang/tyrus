@@ -693,7 +693,12 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(ty) = self
                     .expr_type_hint(&call)
                     .map(|ty| self.resolve_type(&ty))
-                    .filter(|ty| matches!(transparent_codegen_type(ty), Type::Array(_)))
+                    .filter(|ty| {
+                        matches!(
+                            transparent_codegen_type(ty),
+                            Type::Array(_) | Type::Tuple(_)
+                        )
+                    })
                 {
                     self.record_owned_native_result(result, ty);
                 }
@@ -2436,5 +2441,6 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "with"
             | "splice"
             | "values"
+            | "splitAt"
     )
 }

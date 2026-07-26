@@ -1413,6 +1413,44 @@ fn inverted_range_pattern_warns_without_erroring() {
 }
 
 #[test]
+fn split_at_constant_index_out_of_bounds_anchors_on_the_literal() {
+    // The upper bound is inclusive (`index == length` is valid for
+    // `splitAt`, unlike element indexing), so `5` on a 3-element array is the
+    // first index that must fail, and the diagnostic must point at the `5`
+    // literal itself, not at the whole call or the array's declaration.
+    let source = r#"const main = (): void => { const xs: i32[] = [1, 2, 3]; const parts = xs.splitAt(5); };"#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0606"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+    let span = diagnostics[0]
+        .span
+        .expect("splitAt out-of-bounds index must have a real span");
+    assert_eq!(&source[span.to_range()], "5");
+}
+
+#[test]
+fn split_at_accepts_an_index_equal_to_the_known_length() {
+    let source = r#"const main = (): void => { const xs: i32[] = [1, 2, 3]; const parts = xs.splitAt(3); console.log(parts[0]); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let errors = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
 fn chained_comparison_reports_every_mismatched_pair_independently() {
     // `n < s` (i32 vs string) and `s < true` (string vs boolean) are two
     // independently broken pairs once the chain is decomposed -- each gets

@@ -98,6 +98,12 @@ Indexar com um `Range` é açúcar para `.slice()`: `arr[a..b]` é `arr.slice(a,
 
 <!-- @include: ../../.fragments/language/collections/range-slicing.md -->
 
+### splitAt
+
+<!-- @include: ../../.fragments/language/collections/functional-splitAt.md -->
+
+`splitAt` sempre retorna dois arrays comuns de tamanho dinâmico (`[T[], T[]]`), nunca um par de tamanho fixo `[T; N]` — tyrus não tem esse tipo. `index` pode ser igual ao comprimento do array, produzindo uma segunda metade vazia, mas um índice maior é erro de compilação quando o comprimento do array é conhecido estaticamente, e abort em tempo de execução caso contrário.
+
 ### concat
 
 <!-- @include: ../../.fragments/language/collections/functional-concat.md -->

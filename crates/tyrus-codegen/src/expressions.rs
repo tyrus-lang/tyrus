@@ -6752,6 +6752,10 @@ impl<'ctx> Codegen<'ctx> {
                     "includes" => Some(Type::Bool),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
                     | "with" | "values" => Some(Type::Array(element)),
+                    "splitAt" => Some(Type::Tuple(vec![
+                        Type::Array(element.clone()),
+                        Type::Array(element),
+                    ])),
                     "at" => Some(Type::Optional(element)),
                     "keys" => Some(Type::Array(Box::new(Type::Usize))),
                     "entries" => Some(Type::Array(Box::new(Type::Tuple(vec![

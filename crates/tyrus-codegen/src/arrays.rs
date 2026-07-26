@@ -619,6 +619,123 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// Like [`emit_array_bounds_check`], but for `splitAt`: `index == length`
+    /// is valid there (it yields an empty second half), so only a strictly
+    /// larger index aborts.
+    fn emit_split_at_bounds_check(
+        &self,
+        index: IntValue<'ctx>,
+        length: IntValue<'ctx>,
+    ) -> Result<(), String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array access outside function")?;
+        let error = self
+            .context
+            .append_basic_block(function, "array.splitat.error");
+        let valid = self
+            .context
+            .append_basic_block(function, "array.splitat.valid");
+        let too_large = self
+            .builder
+            .build_int_compare(IntPredicate::UGT, index, length, "splitat_too_large")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(too_large, error, valid)
+            .unwrap();
+
+        self.builder.position_at_end(error);
+        let message = self
+            .builder
+            .build_global_string_ptr(
+                "error: splitAt index out of bounds: tried to split at index %lld, but the array has %lld element(s)\n",
+                "array_splitat_message",
+            )
+            .unwrap();
+        let dprintf = self.declare_dprintf();
+        self.builder
+            .build_call(
+                dprintf,
+                &[
+                    self.context.i32_type().const_int(2, false).into(),
+                    message.as_pointer_value().into(),
+                    index.into(),
+                    length.into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_exit_failure();
+        self.builder.position_at_end(valid);
+        Ok(())
+    }
+
+    /// Emits a `tyrus_array_slice[_owned_strings]` call copying `[start, end)`
+    /// from `array_slot` into `output`. Shared by `.slice()` and `.splitAt()`,
+    /// which both need the exact same clone-vs-byte-copy dispatch on element
+    /// type (see the comment on the `"slice"` arm of `emit_array_method`).
+    fn emit_array_slice_into(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        output: PointerValue<'ctx>,
+        start: IntValue<'ctx>,
+        end: IntValue<'ctx>,
+        element_size: IntValue<'ctx>,
+        owned_string: bool,
+    ) -> Result<IntValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let i32_type = self.context.i32_type();
+        let result = if owned_string {
+            let function = self.declare_libc_fn(
+                "tyrus_array_slice_owned_strings",
+                &[
+                    pointer.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    pointer.into(),
+                ],
+                Some(i32_type.into()),
+            );
+            self.builder.build_call(
+                function,
+                &[array_slot.into(), start.into(), end.into(), output.into()],
+                "array_copy",
+            )
+        } else {
+            let function = self.declare_libc_fn(
+                "tyrus_array_slice",
+                &[
+                    pointer.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    pointer.into(),
+                ],
+                Some(i32_type.into()),
+            );
+            self.builder.build_call(
+                function,
+                &[
+                    array_slot.into(),
+                    start.into(),
+                    end.into(),
+                    element_size.into(),
+                    output.into(),
+                ],
+                "array_copy",
+            )
+        };
+        Ok(result
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value())
+    }
+
     pub(super) fn emit_array_method(
         &mut self,
         object: &Expr,
@@ -1255,6 +1372,58 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder
                     .build_load(llvm_array_type, output, "array_result")
                     .map_err(|error| error.to_string())
+            }
+            "splitAt" => {
+                let length = self.array_length_from_slot(array_slot, llvm_array_type);
+                let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
+                self.emit_split_at_bounds_check(index, length)?;
+                let owned_string = matches!(transparent_codegen_type(element), Type::Str);
+                let left_output = self
+                    .builder
+                    .build_alloca(llvm_array_type, "array_split_left")
+                    .unwrap();
+                let left_result = self.emit_array_slice_into(
+                    array_slot,
+                    left_output,
+                    i64_type.const_zero(),
+                    index,
+                    element_size,
+                    owned_string,
+                )?;
+                self.emit_abort_if_negative(left_result, method, "array.method")?;
+                let right_output = self
+                    .builder
+                    .build_alloca(llvm_array_type, "array_split_right")
+                    .unwrap();
+                let right_result = self.emit_array_slice_into(
+                    array_slot,
+                    right_output,
+                    index,
+                    length,
+                    element_size,
+                    owned_string,
+                )?;
+                self.emit_abort_if_negative(right_result, method, "array.method")?;
+                let left_value = self
+                    .builder
+                    .build_load(llvm_array_type, left_output, "array_split_left_value")
+                    .unwrap();
+                let right_value = self
+                    .builder
+                    .build_load(llvm_array_type, right_output, "array_split_right_value")
+                    .unwrap();
+                let tuple_ty = Type::Tuple(vec![array_type.clone(), array_type.clone()]);
+                let tuple_llvm = self.llvm_type(&tuple_ty).into_struct_type();
+                let tuple = tuple_llvm.get_undef();
+                let tuple = self
+                    .builder
+                    .build_insert_value(tuple, left_value, 0, "array_split_tuple")
+                    .map_err(|error| error.to_string())?;
+                let tuple = self
+                    .builder
+                    .build_insert_value(tuple, right_value, 1, "array_split_tuple")
+                    .map_err(|error| error.to_string())?;
+                Ok(tuple.into_struct_value().into())
             }
             "join" => {
                 let separator = if args.is_empty() {

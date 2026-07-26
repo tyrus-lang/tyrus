@@ -6253,6 +6253,12 @@ impl TypeChecker {
                 "copyWithin" => (2, 3, Type::Array(Box::new(element.clone())), true),
                 "toReversed" => (0, 0, Type::Array(Box::new(element.clone())), false),
                 "with" => (2, 2, Type::Array(Box::new(element.clone())), false),
+                "splitAt" => (
+                    1,
+                    1,
+                    Type::Tuple(vec![Type::Array(Box::new(element.clone())); 2]),
+                    false,
+                ),
                 "join" if matches!(element, Type::Str) => (0, 1, Type::Str, false),
                 "join" => {
                     self.error(
@@ -6333,6 +6339,11 @@ impl TypeChecker {
                     self.require_assignable(&expected, &actual, method, "E0308");
                 } else {
                     self.require_assignable(&Type::Usize, &actual, method, "E0308");
+                }
+            }
+            if method == "splitAt" {
+                if let Some(len) = self.known_array_len(object, &object_ty) {
+                    self.check_split_at_bounds(&args[0], len);
                 }
             }
             return optional_value_type(ValueType::Known(return_type), optional_receiver);
@@ -7832,6 +7843,31 @@ impl TypeChecker {
             "E0606",
             format!("array index {value} is out of bounds: {detail} (length {len})"),
             subject.as_deref(),
+        );
+    }
+
+    /// Report a constant `splitAt` index outside `0..=len`. Unlike element
+    /// indexing, `index == len` is valid here (it yields an empty second
+    /// half), so the upper bound is inclusive.
+    fn check_split_at_bounds(&mut self, index: &Expr, len: usize) {
+        let value = match index.kind() {
+            ExprKind::IntLit(value) => *value,
+            ExprKind::Neg(inner) => match inner.as_ref() {
+                Expr {
+                    kind: ExprKind::IntLit(value),
+                    ..
+                } => -value,
+                _ => return,
+            },
+            _ => return,
+        };
+        if value >= 0 && (value as usize) <= len {
+            return;
+        }
+        self.error_at(
+            "E0606",
+            format!("splitAt index {value} is out of bounds: valid indices are 0 to {len} (length {len})"),
+            index.span,
         );
     }
 
