@@ -27,7 +27,7 @@ Match a numeric or `char` value against a bounded interval: `a..b` excludes `b`,
 
 <!-- @include: ../.fragments/language/pattern-matching/range-pattern.md -->
 
-An empty or inverted range (`10..5`) is a warning, not an error — it simply never matches. Detecting overlapping arms and verifying exhaustiveness for a finite numeric type (`u8`, for example) are not implemented yet.
+An empty or inverted range (`10..5`) is a warning, not an error — it simply never matches, the same as any other unreachable arm. Detecting overlapping arms and verifying exhaustiveness for a finite numeric type (`u8`, for example) are deliberate scope decisions, not gaps: both remain open, tracked refinements rather than required behavior.
 
 ## Binding Patterns
 

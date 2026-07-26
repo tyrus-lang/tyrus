@@ -27,7 +27,7 @@ Compare um valor numérico ou `char` contra um intervalo limitado: `a..b` exclui
 
 <!-- @include: ../../.fragments/language/pattern-matching/range-pattern.md -->
 
-Um range vazio ou invertido (`10..5`) é um warning, não um erro — ele simplesmente nunca dá match. Detectar arms sobrepostas e verificar exaustividade para um tipo numérico finito (`u8`, por exemplo) ainda não estão implementados.
+Um range vazio ou invertido (`10..5`) é um warning, não um erro — ele simplesmente nunca dá match, igual a qualquer outra arm inalcançável. Detectar arms sobrepostas e verificar exaustividade para um tipo numérico finito (`u8`, por exemplo) são decisões deliberadas de escopo, não lacunas: os dois continuam em aberto, como refinamentos rastreados, não comportamento obrigatório.
 
 ## Padrões de Binding
 
