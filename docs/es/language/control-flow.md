@@ -41,6 +41,10 @@ Usa `for...of` para arrays y valores iterables de runtime. El binding puede dese
 
 <!-- @include: ../../.fragments/language/control-flow/for-of-destructuring.md -->
 
+`for...of` también itera un `Range` directamente, asociando cada uno de sus valores numéricos por turno — `a..b` excluye `b`, `a..=b` incluye.
+
+<!-- @include: ../../.fragments/language/control-flow/for-of-range.md -->
+
 
 ## for...in
 

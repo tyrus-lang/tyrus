@@ -2252,3 +2252,32 @@ fn accepts_membership_checks_over_array_range_map_set_and_object() {
         "#,
     );
 }
+
+#[test]
+fn accepts_for_of_over_a_range_and_array_slicing() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                let sum: i32 = 0;
+                for (const i of 0..5) {
+                    sum += i;
+                }
+                console.log(sum);
+
+                const nums: i32[] = [10, 20, 30, 40, 50];
+                const middle: i32[] = nums[1..4];
+                const fromTwo: i32[] = nums[2..];
+                const upToThree: i32[] = nums[..3];
+                const upToThreeInclusive: i32[] = nums[..=3];
+                const whole: i32[] = nums[..];
+                const single: i32 = nums[2];
+                console.log(middle);
+                console.log(fromTwo);
+                console.log(upToThree);
+                console.log(upToThreeInclusive);
+                console.log(whole);
+                console.log(single);
+            };
+        "#,
+    );
+}

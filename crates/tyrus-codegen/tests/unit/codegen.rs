@@ -557,6 +557,156 @@ fn structural_in_over_an_object_still_uses_strcmp() {
 }
 
 #[test]
+fn for_of_over_a_range_emits_a_counting_loop_with_no_array_materialization() {
+    let source = r#"
+        function main() {
+            let sum: i32 = 0;
+            for (const i of 0..5) {
+                sum += i;
+            }
+            console.log(sum);
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-forof-range-{}", std::process::id()));
+    compile(&program, "forof_range", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("forof_range.cond") && ir.contains("forof_range.body"),
+        "expected the range counting-loop blocks:\n{ir}"
+    );
+    assert!(
+        !ir.contains("forof_data") && !ir.contains("@malloc("),
+        "a for...of over a Range must not materialize an array:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn slice_via_index_syntax_emits_the_same_slice_call_as_calling_slice_by_hand() {
+    // `arr[a..b]` desugars entirely in the parser to `arr.slice(a, b)` — the
+    // same `tyrus_array_slice` call with the same arguments `.slice()` itself
+    // emits. The two compiles are not byte-identical modules: cleanup order
+    // for the scope's owned locals comes from a `HashMap` (`owned_native_vars`,
+    // pre-existing and unrelated to slicing), whose iteration order varies
+    // between separate `Codegen` instances — harmless (each buffer is still
+    // freed exactly once either way), but it rules out a whole-module
+    // equality assertion.
+    let via_index = r#"
+        function main() {
+            const nums: i32[] = [10, 20, 30, 40, 50];
+            const middle: i32[] = nums[1..4];
+            console.log(middle);
+        }
+    "#;
+    let via_method = r#"
+        function main() {
+            const nums: i32[] = [10, 20, 30, 40, 50];
+            const middle: i32[] = nums.slice(1, 4);
+            console.log(middle);
+        }
+    "#;
+    let slice_call_line = |source: &str, tag: &str| -> String {
+        let tokens = tyrus_core::lexer::lex(source).unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!("tyrus-slice-{tag}-{}", std::process::id()));
+        compile(&program, "slice_ir", output.to_str().unwrap(), false).unwrap();
+        let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+        let _ = std::fs::remove_file(output.with_extension("ll"));
+        let _ = std::fs::remove_file(output);
+        ir.lines()
+            .find(|line| line.contains("call i32 @tyrus_array_slice("))
+            .unwrap_or_else(|| panic!("expected a tyrus_array_slice call:\n{ir}"))
+            .to_string()
+    };
+    let index_call = slice_call_line(via_index, "index");
+    let method_call = slice_call_line(via_method, "method");
+    assert_eq!(
+        index_call, method_call,
+        "arr[1..4] must emit the exact same tyrus_array_slice call as arr.slice(1, 4)"
+    );
+}
+
+#[test]
+fn string_array_slice_concat_toreversed_with_and_values_clone_their_elements() {
+    // A raw byte copy only duplicates each `string` pointer, never the string
+    // it points to — the destination array still frees its own elements at
+    // scope exit, corrupting memory (confirmed under valgrind: an invalid
+    // free pointing at a `.rodata` segment for a literal source). Each of
+    // these five methods must instead call the owned-string runtime variant,
+    // which `strdup`s every element.
+    let source = r#"
+        function main() {
+            const letters: string[] = ["a", "b", "c", "d", "e"];
+            console.log(letters[1..4]);
+            console.log(letters.toReversed());
+            console.log(letters.values());
+            console.log(letters.concat(["f", "g"]));
+            console.log(letters.with(0, "z"));
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-string-array-owned-{}", std::process::id()));
+    compile(
+        &program,
+        "string_array_owned",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for expected in [
+        "call i32 @tyrus_array_slice_owned_strings(",
+        "call i32 @tyrus_array_concat_owned_strings(",
+        "call i32 @tyrus_array_with_owned_strings(",
+    ] {
+        assert!(
+            ir.contains(expected),
+            "expected a call to {expected}:\n{ir}"
+        );
+    }
+    assert!(
+        !ir.contains("call i32 @tyrus_array_slice(")
+            && !ir.contains("call i32 @tyrus_array_concat(")
+            && !ir.contains("call i32 @tyrus_array_with("),
+        "a string[] receiver must never take the raw byte-copy path:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn values_registers_its_result_as_owned_like_every_other_allocating_array_method() {
+    // `values()` allocates a fresh array through the exact same codegen as
+    // `slice`/`toReversed`, but was missing from `array_method_allocates`, so
+    // its result was never registered for cleanup at all — a leak for any
+    // element type, and (after the fix above) unreachable code for owned
+    // strings specifically, since nothing ever released the cloned elements
+    // either.
+    let source = r#"
+        function main() {
+            const nums: i32[] = [1, 2, 3];
+            console.log(nums.values());
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-values-owned-{}", std::process::id()));
+    compile(&program, "values_owned", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected the result of .values() to be released:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn clones_the_string_element_of_a_returned_owned_tuple() {
     // A function returning `[i32, string]` is claimed by the caller as fully
     // owned, which relies on `emit_async_clone_value_into` actually cloning

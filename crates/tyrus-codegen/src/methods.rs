@@ -2435,5 +2435,6 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "toSorted"
             | "with"
             | "splice"
+            | "values"
     )
 }

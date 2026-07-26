@@ -1087,6 +1087,13 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_alloca(llvm_array_type, "array_output")
                     .unwrap();
+                // A raw byte copy only duplicates each `string` pointer, never
+                // the string it points to — the destination array still frees
+                // its own elements at scope exit, so an aliased pointer (or,
+                // for a literal source, a `.rodata` constant) gets freed
+                // wrongly. Every element must be `strdup`ed instead; see
+                // `tyrus_array_slice_owned_strings` in tyrus-runtime.
+                let owned_string = matches!(transparent_codegen_type(element), Type::Str);
                 let result = if method == "concat" {
                     let right_value = self.emit_expr_as(&args[0], &array_type)?;
                     let right = self
@@ -1094,51 +1101,83 @@ impl<'ctx> Codegen<'ctx> {
                         .build_alloca(llvm_array_type, "array_concat_right")
                         .unwrap();
                     self.builder.build_store(right, right_value).unwrap();
-                    let function = self.declare_libc_fn(
-                        "tyrus_array_concat",
-                        &[
-                            pointer.into(),
-                            pointer.into(),
-                            i64_type.into(),
-                            pointer.into(),
-                        ],
-                        Some(i32_type.into()),
-                    );
-                    self.builder.build_call(
-                        function,
-                        &[
-                            array_slot.into(),
-                            right.into(),
-                            element_size.into(),
-                            output.into(),
-                        ],
-                        "array_copy",
-                    )
+                    if owned_string {
+                        let function = self.declare_libc_fn(
+                            "tyrus_array_concat_owned_strings",
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            Some(i32_type.into()),
+                        );
+                        self.builder.build_call(
+                            function,
+                            &[array_slot.into(), right.into(), output.into()],
+                            "array_copy",
+                        )
+                    } else {
+                        let function = self.declare_libc_fn(
+                            "tyrus_array_concat",
+                            &[
+                                pointer.into(),
+                                pointer.into(),
+                                i64_type.into(),
+                                pointer.into(),
+                            ],
+                            Some(i32_type.into()),
+                        );
+                        self.builder.build_call(
+                            function,
+                            &[
+                                array_slot.into(),
+                                right.into(),
+                                element_size.into(),
+                                output.into(),
+                            ],
+                            "array_copy",
+                        )
+                    }
                 } else if method == "with" {
                     let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
-                    let value = value_pointer(self, &args[1])?;
-                    let function = self.declare_libc_fn(
-                        "tyrus_array_with",
-                        &[
-                            pointer.into(),
-                            i64_type.into(),
-                            pointer.into(),
-                            i64_type.into(),
-                            pointer.into(),
-                        ],
-                        Some(i32_type.into()),
-                    );
-                    self.builder.build_call(
-                        function,
-                        &[
-                            array_slot.into(),
-                            index.into(),
-                            value.into(),
-                            element_size.into(),
-                            output.into(),
-                        ],
-                        "array_copy",
-                    )
+                    if owned_string {
+                        let value = self.emit_expr_as(&args[1], element)?.into_pointer_value();
+                        let function = self.declare_libc_fn(
+                            "tyrus_array_with_owned_strings",
+                            &[
+                                pointer.into(),
+                                i64_type.into(),
+                                pointer.into(),
+                                pointer.into(),
+                            ],
+                            Some(i32_type.into()),
+                        );
+                        self.builder.build_call(
+                            function,
+                            &[array_slot.into(), index.into(), value.into(), output.into()],
+                            "array_copy",
+                        )
+                    } else {
+                        let value = value_pointer(self, &args[1])?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_array_with",
+                            &[
+                                pointer.into(),
+                                i64_type.into(),
+                                pointer.into(),
+                                i64_type.into(),
+                                pointer.into(),
+                            ],
+                            Some(i32_type.into()),
+                        );
+                        self.builder.build_call(
+                            function,
+                            &[
+                                array_slot.into(),
+                                index.into(),
+                                value.into(),
+                                element_size.into(),
+                                output.into(),
+                            ],
+                            "array_copy",
+                        )
+                    }
                 } else {
                     let length = self.array_length_from_slot(array_slot, llvm_array_type);
                     let start = if method == "toReversed" || args.is_empty() {
@@ -1151,28 +1190,46 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         self.emit_expr_as(&args[1], &Type::I64)?.into_int_value()
                     };
-                    let function = self.declare_libc_fn(
-                        "tyrus_array_slice",
-                        &[
-                            pointer.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                            i64_type.into(),
-                            pointer.into(),
-                        ],
-                        Some(i32_type.into()),
-                    );
-                    self.builder.build_call(
-                        function,
-                        &[
-                            array_slot.into(),
-                            start.into(),
-                            end.into(),
-                            element_size.into(),
-                            output.into(),
-                        ],
-                        "array_copy",
-                    )
+                    if owned_string {
+                        let function = self.declare_libc_fn(
+                            "tyrus_array_slice_owned_strings",
+                            &[
+                                pointer.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                pointer.into(),
+                            ],
+                            Some(i32_type.into()),
+                        );
+                        self.builder.build_call(
+                            function,
+                            &[array_slot.into(), start.into(), end.into(), output.into()],
+                            "array_copy",
+                        )
+                    } else {
+                        let function = self.declare_libc_fn(
+                            "tyrus_array_slice",
+                            &[
+                                pointer.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                i64_type.into(),
+                                pointer.into(),
+                            ],
+                            Some(i32_type.into()),
+                        );
+                        self.builder.build_call(
+                            function,
+                            &[
+                                array_slot.into(),
+                                start.into(),
+                                end.into(),
+                                element_size.into(),
+                                output.into(),
+                            ],
+                            "array_copy",
+                        )
+                    }
                 };
                 let result = result
                     .unwrap()

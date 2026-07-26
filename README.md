@@ -2314,6 +2314,8 @@ console.log(words.join(" "));
 
 Both `T[]` and `Array<T>` are accepted. Elements are checked against the declared type, empty literals require contextual typing, and every indexed read or write performs a runtime bounds check. Element writes require a `let` array.
 
+Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
+
 The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
 `at`, `keys`, `values`, and `entries` complete the read/iteration surface: `at` supports negative indices and returns `T?`; `keys()` yields the `usize` indices; `values()` copies the elements; and `entries()` yields `[usize, T]` index/value pairs (all as arrays, iterable with `for...of`).
@@ -2328,6 +2330,16 @@ for (const entry of a.entries()) {
 }
 const built: i32[] = Array.of(1, 2, 3); // [1, 2, 3]
 const copy: i32[] = Array.from(a);      // shallow copy
+```
+
+`for...of` also iterates a `Range` directly, binding each of its numeric values — no array is materialized:
+
+```typescript
+let sum: i32 = 0;
+for (const i of 0..5) {
+    sum += i; // 0 + 1 + 2 + 3 + 4
+}
+console.log(sum); // 10 -- 0..5 excludes 5
 ```
 
 **Array compatibility matrix** (relative to JavaScript):

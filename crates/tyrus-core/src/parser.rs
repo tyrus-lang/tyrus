@@ -121,6 +121,34 @@ fn is_i128_min_magnitude(value: &str) -> bool {
         .is_ok_and(|magnitude| magnitude == i128::MAX as u128 + 1)
 }
 
+/// `.slice(start, end)` has an exclusive end, so an inclusive slice bound
+/// (`arr[a..=b]`) needs `end + 1` — synthesized here since there is no source
+/// token for it. A literal end is folded directly (`3` becomes `4`) rather
+/// than wrapped in a `BinOp::Add`: two untyped integer literals added
+/// together commit early to `i32` (`numeric_result`'s rule for
+/// `IntegerLiteral op IntegerLiteral`), which would reject `.slice`'s
+/// `usize` parameter — folding keeps the same untyped-literal flexibility a
+/// bare `4` written by hand would have.
+fn slice_end(end: Expr, inclusive: bool) -> Expr {
+    if !inclusive {
+        return end;
+    }
+    match end.kind() {
+        ExprKind::IntLit(value) => {
+            return Expr::synthetic(ExprKind::IntLit(value.saturating_add(1)))
+        }
+        ExprKind::UIntLit(value) => {
+            return Expr::synthetic(ExprKind::UIntLit(value.saturating_add(1)))
+        }
+        _ => {}
+    }
+    Expr::synthetic(ExprKind::BinOp {
+        op: BinOp::Add,
+        left: Box::new(end),
+        right: Box::new(Expr::synthetic(ExprKind::IntLit(1))),
+    })
+}
+
 /// A reserved word usable as an object-literal property name. TypeScript allows
 /// any keyword there (`{ default: 1, type: "x" }`); this maps the keyword token
 /// back to its lexeme so such names parse.
@@ -2588,6 +2616,54 @@ impl Parser {
         Ok(args.into_iter().next().map(Box::new))
     }
 
+    /// Speculatively parses a slice spec `start? ('..' | '..=') end?` right
+    /// after the `[` of an index access, backtracking to `mark` and returning
+    /// `None` when no `..`/`..=` is found — the bracket then holds a plain
+    /// index expression instead, parsed by the caller through the full
+    /// `parse_expr` grammar (a slice bound only ever needs addition-level
+    /// precedence, so `parse_addition` is enough here and never swallows a
+    /// `..` that belongs to a nested `ExprKind::Range`, unlike `parse_expr`
+    /// would for an open-ended bound). Does not consume the closing `]`.
+    fn try_parse_slice_spec(&mut self) -> Option<(Option<Expr>, Option<Expr>, bool)> {
+        let mark = self.mark();
+        let start = if matches!(self.peek(), Some(Token::DotDot) | Some(Token::DotDotEq)) {
+            None
+        } else {
+            match self.parse_addition() {
+                Ok(expr) => Some(expr),
+                Err(_) => {
+                    self.reset(mark);
+                    return None;
+                }
+            }
+        };
+        let inclusive = match self.peek() {
+            Some(Token::DotDot) => false,
+            Some(Token::DotDotEq) => true,
+            _ => {
+                self.reset(mark);
+                return None;
+            }
+        };
+        self.advance();
+        let end = if matches!(self.peek(), Some(Token::RBracket)) {
+            None
+        } else {
+            match self.parse_addition() {
+                Ok(expr) => Some(expr),
+                Err(_) => {
+                    self.reset(mark);
+                    return None;
+                }
+            }
+        };
+        if !matches!(self.peek(), Some(Token::RBracket)) {
+            self.reset(mark);
+            return None;
+        }
+        Some((start, end, inclusive))
+    }
+
     fn parse_postfix(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
         let mut expr = self.parse_primary()?;
@@ -2685,6 +2761,34 @@ impl Parser {
                 }
                 Some(Token::LBracket) => {
                     self.advance();
+                    if let Some((start, end, inclusive)) = self.try_parse_slice_spec() {
+                        self.advance(); // consume `]`
+                                        // `arr[a..b]` desugars to `arr.slice(a, b)` (and its
+                                        // open-ended/inclusive variants) — the exact same AST
+                                        // `.slice()` written by hand already produces, so type
+                                        // checking, ownership and codegen need no changes at
+                                        // all for slicing.
+                        let args = match (start, end) {
+                            (None, None) => Vec::new(),
+                            (Some(start), None) => vec![start],
+                            (None, Some(end)) => {
+                                vec![
+                                    Expr::synthetic(ExprKind::IntLit(0)),
+                                    slice_end(end, inclusive),
+                                ]
+                            }
+                            (Some(start), Some(end)) => vec![start, slice_end(end, inclusive)],
+                        };
+                        expr = ExprKind::MethodCall {
+                            object: Box::new(expr),
+                            method: "slice".to_string(),
+                            method_span: self.finish_span(__start),
+                            type_args: Vec::new(),
+                            args,
+                        }
+                        .spanned(self.finish_span(__start));
+                        continue;
+                    }
                     let index = self.parse_expr()?;
                     self.expect(&Token::RBracket)?;
                     expr = ExprKind::IndexAccess {

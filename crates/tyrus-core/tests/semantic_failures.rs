@@ -531,6 +531,11 @@ fn rejects_semantically_invalid_programs() {
         ("const n: i32 = 5; console.log(\"x\" in n);", "E0308"),
         // Range: bounds must be the same numeric type.
         ("const r = 0..\"x\";", "E0369"),
+        // for...of over a non-iterable, non-Range value.
+        (
+            "const main = (): void => { const n: i32 = 5; for (const x of n) { console.log(x); } };",
+            "E0308",
+        ),
     ];
 
     for (source, expected) in cases {

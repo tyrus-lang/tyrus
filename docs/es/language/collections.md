@@ -94,6 +94,10 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 
 <!-- @include: ../../.fragments/language/collections/functional-slice.md -->
 
+Indexar con un `Range` es azúcar para `.slice()`: `arr[a..b]` es `arr.slice(a, b)`, y toda forma abierta también funciona — `arr[a..]`, `arr[..b]`, `arr[..=b]` y el rango completo `arr[..]`. Igual que `.slice()`, esto siempre copia a un array nuevo; los arrays de tyrus todavía no tienen representación de slice prestado sin copia.
+
+<!-- @include: ../../.fragments/language/collections/range-slicing.md -->
+
 ### concat
 
 <!-- @include: ../../.fragments/language/collections/functional-concat.md -->

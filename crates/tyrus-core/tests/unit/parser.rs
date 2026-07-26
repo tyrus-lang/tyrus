@@ -1902,6 +1902,84 @@ fn postfix_unwrap_still_parses_when_not_followed_by_in() {
     ));
 }
 
+fn slice_call(expr: &Expr) -> (&str, &[Expr]) {
+    let ExprKind::MethodCall { method, args, .. } = expr.kind() else {
+        panic!("expected a MethodCall, got {expr:?}");
+    };
+    (method.as_str(), args.as_slice())
+}
+
+#[test]
+fn plain_index_still_parses_as_index_access() {
+    let program = parse("const value = xs[0];");
+    assert!(matches!(
+        var_decl_value(&program).kind(),
+        ExprKind::IndexAccess { .. }
+    ));
+}
+
+#[test]
+fn exclusive_slice_desugars_to_slice_call_with_both_bounds() {
+    let program = parse("const value = xs[1..4];");
+    let (method, args) = slice_call(var_decl_value(&program));
+    assert_eq!(method, "slice");
+    assert_eq!(args.len(), 2);
+    assert!(matches!(args[0].kind(), ExprKind::IntLit(1)));
+    assert!(matches!(args[1].kind(), ExprKind::IntLit(4)));
+}
+
+#[test]
+fn inclusive_slice_folds_a_literal_end_instead_of_adding_at_runtime() {
+    // `numeric_result` commits two untyped integer literals added together to
+    // `i32`, which would reject `.slice`'s `usize` parameter — folding `3 + 1`
+    // into the literal `4` at parse time keeps it untyped, like a bare `4`.
+    let program = parse("const value = xs[1..=3];");
+    let (method, args) = slice_call(var_decl_value(&program));
+    assert_eq!(method, "slice");
+    assert_eq!(args.len(), 2);
+    assert!(matches!(args[0].kind(), ExprKind::IntLit(1)));
+    assert!(matches!(args[1].kind(), ExprKind::IntLit(4)));
+}
+
+#[test]
+fn inclusive_slice_with_a_non_literal_end_adds_one_at_runtime() {
+    let program = parse("const value = xs[1..=n];");
+    let (method, args) = slice_call(var_decl_value(&program));
+    assert_eq!(method, "slice");
+    assert_eq!(args.len(), 2);
+    assert!(matches!(
+        args[1].kind(),
+        ExprKind::BinOp { op: BinOp::Add, .. }
+    ));
+}
+
+#[test]
+fn open_ended_start_slice_desugars_to_a_single_argument_slice_call() {
+    let program = parse("const value = xs[2..];");
+    let (method, args) = slice_call(var_decl_value(&program));
+    assert_eq!(method, "slice");
+    assert_eq!(args.len(), 1);
+    assert!(matches!(args[0].kind(), ExprKind::IntLit(2)));
+}
+
+#[test]
+fn open_ended_end_slice_synthesizes_a_zero_start() {
+    let program = parse("const value = xs[..3];");
+    let (method, args) = slice_call(var_decl_value(&program));
+    assert_eq!(method, "slice");
+    assert_eq!(args.len(), 2);
+    assert!(matches!(args[0].kind(), ExprKind::IntLit(0)));
+    assert!(matches!(args[1].kind(), ExprKind::IntLit(3)));
+}
+
+#[test]
+fn full_range_slice_desugars_to_a_zero_argument_slice_call() {
+    let program = parse("const value = xs[..];");
+    let (method, args) = slice_call(var_decl_value(&program));
+    assert_eq!(method, "slice");
+    assert!(args.is_empty());
+}
+
 #[test]
 fn wildcard_in_array_destructure_gets_a_synthesized_name_and_is_marked_discarded() {
     let program = parse("const [dados, _] = pair();");

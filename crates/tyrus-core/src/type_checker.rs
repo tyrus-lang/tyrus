@@ -3285,6 +3285,8 @@ impl TypeChecker {
                         key.as_ref().clone(),
                         value.as_ref().clone(),
                     ])),
+                    // A `Range<T>` iterates its numeric values.
+                    ValueType::Known(Type::Range(element)) => Some(element.as_ref().clone()),
                     ValueType::Error | ValueType::Unknown => Some(Type::Unknown),
                     _ => None,
                 };
@@ -3293,7 +3295,7 @@ impl TypeChecker {
                     self.error(
                         "E0308",
                         format!(
-                            "for...of requires an array, tuple, set or map, found `{}`",
+                            "for...of requires an array, tuple, set, map or Range, found `{}`",
                             iterable_ty.display()
                         ),
                         expression_subject(iterable),

@@ -1809,6 +1809,13 @@ impl<'ctx> Codegen<'ctx> {
         let array_type = self
             .expr_type_hint(iterable)
             .ok_or_else(|| "error: cannot infer array type for for...of".to_string())?;
+        // A Range is a Copy stack value: iterating it is a plain counting
+        // loop, never an array to materialize or a pointer to walk.
+        if let Type::Range(element) = transparent_codegen_type(&array_type) {
+            let element = element.as_ref().clone();
+            let range_value = self.emit_expr(iterable)?.into_struct_value();
+            return self.emit_for_of_range(name, range_value, element, body, fn_val);
+        }
         // A tuple has no heap buffer: it is a fixed inline struct, so it is walked
         // in place through its slice view instead of being copied into an array.
         if let Some(slice) = self.tuple_slice(iterable, "forof_tuple")? {
@@ -1951,6 +1958,105 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_add(index, i64_type.const_int(1, false), "forof_next_index")
             .unwrap();
+        self.builder.build_store(index_slot, next).unwrap();
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(end_bb);
+        Ok(())
+    }
+
+    /// `for (const i of a..b)` / `for (const i of a..=b)`: a Copy counting
+    /// loop over a Range's own element type — no array, pointer or
+    /// allocation of any kind. The loop condition reuses `emit_range_contains`
+    /// (the same bounds check `.contains()`/`in` use), so `inclusive` never
+    /// needs handling here directly.
+    fn emit_for_of_range(
+        &mut self,
+        name: &str,
+        range_value: inkwell::values::StructValue<'ctx>,
+        element: Type,
+        body: &[Stmt],
+        fn_val: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let element_llvm = self.llvm_type(&element);
+        let start = self
+            .builder
+            .build_extract_value(range_value, 0, "forof_range_start")
+            .unwrap();
+
+        let index_slot = self
+            .builder
+            .build_alloca(element_llvm, "forof_range_index")
+            .unwrap();
+        self.builder.build_store(index_slot, start).unwrap();
+
+        let cond_bb = self.context.append_basic_block(fn_val, "forof_range.cond");
+        let body_bb = self.context.append_basic_block(fn_val, "forof_range.body");
+        let update_bb = self
+            .context
+            .append_basic_block(fn_val, "forof_range.update");
+        let end_bb = self.context.append_basic_block(fn_val, "forof_range.end");
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+
+        self.builder.position_at_end(cond_bb);
+        let current = self
+            .builder
+            .build_load(element_llvm, index_slot, "forof_range_current")
+            .map_err(|error| error.to_string())?;
+        let has_next = self
+            .emit_range_contains(range_value, current, &element)?
+            .into_int_value();
+        self.builder
+            .build_conditional_branch(has_next, body_bb, end_bb)
+            .unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        let current_value = self
+            .builder
+            .build_load(element_llvm, index_slot, name)
+            .map_err(|error| error.to_string())?;
+        let local = self.builder.build_alloca(element_llvm, name).unwrap();
+        self.builder.build_store(local, current_value).unwrap();
+        self.store_var(name, local, element.clone());
+        self.push_loop_control(update_bb, end_bb);
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, fn_val)?;
+        }
+        self.pop_loop_control();
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(update_bb).unwrap();
+        }
+
+        self.builder.position_at_end(update_bb);
+        let current = self
+            .builder
+            .build_load(element_llvm, index_slot, "forof_range_update")
+            .map_err(|error| error.to_string())?;
+        let next: BasicValueEnum<'ctx> = if current.is_float_value() {
+            self.builder
+                .build_float_add(
+                    current.into_float_value(),
+                    element_llvm.into_float_type().const_float(1.0),
+                    "forof_range_next",
+                )
+                .unwrap()
+                .into()
+        } else {
+            self.builder
+                .build_int_add(
+                    current.into_int_value(),
+                    element_llvm.into_int_type().const_int(1, false),
+                    "forof_range_next",
+                )
+                .unwrap()
+                .into()
+        };
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(cond_bb).unwrap();
 

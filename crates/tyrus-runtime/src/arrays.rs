@@ -541,6 +541,41 @@ pub unsafe extern "C" fn tyrus_array_slice(
     copy_array_range(array, start, end, element_size, output)
 }
 
+/// `array.slice(start, end)` (and the shared `toReversed`/`values` path) for a
+/// `string[]` receiver — a plain byte copy (`copy_array_range`) would only
+/// duplicate the pointers, leaving the source and the result aliasing the
+/// same heap (or, for a literal array, `.rodata`) strings; the destination
+/// array unconditionally frees its own elements at scope exit, so an aliased
+/// pointer gets freed twice, or a static one gets freed at all. Each element
+/// is `strdup`ed instead, via the same `TyrusArray`-view trick as
+/// `tyrus_array_clone_strings`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_slice_owned_strings(
+    array: *const TyrusArray,
+    start: i64,
+    end: i64,
+    output: *mut TyrusArray,
+) -> i32 {
+    let Some(source) = array.as_ref() else {
+        return -1;
+    };
+    if validate_array(source, std::mem::size_of::<*mut c_char>()).is_err() {
+        return -1;
+    }
+    let start = normalize_index(start, source.length);
+    let end = normalize_index(end, source.length).max(start);
+    let view = TyrusArray {
+        data: if source.data.is_null() {
+            source.data
+        } else {
+            source.data.add(start * std::mem::size_of::<*mut c_char>())
+        },
+        length: end - start,
+        capacity: end - start,
+    };
+    tyrus_array_clone_strings(&view, output)
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_concat(
     left: *const TyrusArray,
@@ -577,6 +612,69 @@ pub unsafe extern "C" fn tyrus_array_concat(
     }
     *output = TyrusArray {
         data,
+        length,
+        capacity: length,
+    };
+    0
+}
+
+/// `array.concat(other)` for a `string[]` receiver — see
+/// `tyrus_array_slice_owned_strings` for why a raw byte copy is unsafe here.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_concat_owned_strings(
+    left: *const TyrusArray,
+    right: *const TyrusArray,
+    output: *mut TyrusArray,
+) -> i32 {
+    let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
+        return -1;
+    };
+    if validate_array(left, std::mem::size_of::<*mut c_char>()).is_err()
+        || validate_array(right, std::mem::size_of::<*mut c_char>()).is_err()
+    {
+        return -1;
+    }
+    let length = left.length + right.length;
+    let data = if length == 0 {
+        std::ptr::null_mut()
+    } else {
+        realloc(
+            std::ptr::null_mut(),
+            length * std::mem::size_of::<*mut c_char>(),
+        )
+        .cast::<*mut c_char>()
+    };
+    if length > 0 && data.is_null() {
+        return -1;
+    }
+    let mut written = 0;
+    for source in [left, right] {
+        let source_strings =
+            std::slice::from_raw_parts(source.data.cast::<*const c_char>(), source.length);
+        for source_string in source_strings {
+            let cloned = if source_string.is_null() {
+                std::ptr::null_mut()
+            } else {
+                strdup(*source_string)
+            };
+            if !source_string.is_null() && cloned.is_null() {
+                let initialized = std::slice::from_raw_parts_mut(data, written);
+                for string in initialized {
+                    if !string.is_null() {
+                        free((*string).cast());
+                    }
+                }
+                if !data.is_null() {
+                    free(data.cast());
+                }
+                return -1;
+            }
+            data.add(written).write(cloned);
+            written += 1;
+        }
+    }
+    *output = TyrusArray {
+        data: data.cast(),
         length,
         capacity: length,
     };
@@ -935,6 +1033,53 @@ pub unsafe extern "C" fn tyrus_array_with(
         output.data.add(normalized * element_size),
         element_size,
     );
+    0
+}
+
+/// `array.with(index, value)` for a `string[]` receiver — see
+/// `tyrus_array_slice_owned_strings` for why a raw byte copy is unsafe here.
+/// Every element is cloned via `tyrus_array_clone_strings`, then the clone at
+/// `index` is freed and replaced with a fresh `strdup` of `value`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_with_owned_strings(
+    array: *const TyrusArray,
+    index: i64,
+    value: *const c_char,
+    output: *mut TyrusArray,
+) -> i32 {
+    let Some(array_ref) = array.as_ref() else {
+        return -1;
+    };
+    let length = array_ref.length;
+    let normalized = if index < 0 {
+        (length as i64 + index) as usize
+    } else {
+        index as usize
+    };
+    if (index < 0 && length as i64 + index < 0)
+        || normalized >= length
+        || tyrus_array_clone_strings(array, output) != 0
+    {
+        return -1;
+    }
+    let Some(output) = output.as_mut() else {
+        return -1;
+    };
+    let cloned_value = if value.is_null() {
+        std::ptr::null_mut()
+    } else {
+        strdup(value)
+    };
+    if !value.is_null() && cloned_value.is_null() {
+        drop_string_elements(output);
+        return -1;
+    }
+    let elements = output.data.cast::<*mut c_char>();
+    let previous = elements.add(normalized).read();
+    if !previous.is_null() {
+        free(previous.cast());
+    }
+    elements.add(normalized).write(cloned_value);
     0
 }
 
