@@ -25,7 +25,7 @@ Member access and destructuring are typed from the `.env` declaration. Indexed a
 
 ## Command-line Arguments
 
-`process.argv` is the process arguments as a `string[]`. A tyrus program is the executable, so index `0` is the program's own path and the user's arguments start at index `1`.
+`process.argv` is the process arguments as a `string[]`. A Tyrus program is the executable, so index `0` is the program's own path and the user's arguments start at index `1`.
 
 <!-- @include: ../.fragments/docs/environment/argv.md -->
 
@@ -51,4 +51,4 @@ Set `security.envSealed` to `true` to encrypt the env source into `target/.env.s
 
 ## .env.example
 
-tyrus keeps a safe `<envFile>.example` mirror next to the env file, preserving order and decorators while clearing values after `=`. This file is intended to be committed.
+Tyrus automatically maintains a safe `<envFile>.example` mirror next to the env file. Whenever you add, remove, or rename a variable in `.env`, Tyrus mirrors the change in `.env.example` — keeping order and decorators while clearing values after `=`. This file is intended to be committed so the team knows which variables are required without exposing their values.

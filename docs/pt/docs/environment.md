@@ -25,7 +25,7 @@ Member access e destructuring são tipados a partir da declaração do `.env`. A
 
 ## Argumentos de Linha de Comando
 
-`process.argv` são os argumentos do processo como um `string[]`. Um programa tyrus é o próprio executável, então o índice `0` é o caminho do próprio programa e os argumentos do usuário começam no índice `1`.
+`process.argv` são os argumentos do processo como um `string[]`. Um programa Tyrus é o próprio executável, então o índice `0` é o caminho do próprio programa e os argumentos do usuário começam no índice `1`.
 
 <!-- @include: ../../.fragments/docs/environment/argv.md -->
 
@@ -51,4 +51,4 @@ Defina `security.envSealed` como `true` para criptografar a origem do env em `ta
 
 ## .env.example
 
-tyrus mantém um espelho seguro `<envFile>.example` ao lado do arquivo de env, preservando ordem e decorators enquanto limpa valores após `=`. Esse arquivo deve ser commitado.
+Tyrus mantém automaticamente um espelho seguro `<envFile>.example` ao lado do arquivo de env. Sempre que você adiciona, remove ou renomeia uma variável no `.env`, Tyrus espelha a mudança no `.env.example` — preservando ordem e decorators enquanto limpa valores após `=`. Esse arquivo deve ser commitado para que a equipe saiba quais variáveis são necessárias sem expor seus valores.
