@@ -166,7 +166,7 @@ Passar um valor não-string para métodos de string é erro de compilação:
 
 :::
 
-::: warning Literais de string não são `char`
+::: danger Literais de string não são `char`
 Um literal de string com múltiplos caracteres não pode ser atribuído a `char`:
 
 <!-- @include: ../../.fragments/language/strings/error-char.md -->

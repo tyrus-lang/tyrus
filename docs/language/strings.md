@@ -166,7 +166,7 @@ Passing a non-string to string methods is a compile error:
 
 :::
 
-::: warning String literals are not `char`
+::: danger String literals are not `char`
 A multi-character string literal cannot be assigned to `char`:
 
 <!-- @include: ../.fragments/language/strings/error-char.md -->

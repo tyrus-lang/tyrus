@@ -166,7 +166,7 @@ Pasar un valor que no es string a métodos de cadena es un error de compilación
 
 :::
 
-::: warning Los literales de cadena no son `char`
+::: danger Los literales de cadena no son `char`
 Un literal de cadena de múltiples caracteres no puede asignarse a `char`:
 
 <!-- @include: ../../.fragments/language/strings/error-char.md -->
