@@ -2,7 +2,7 @@
 
 **TypeScript syntax. Rust semantics.**
 
-Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM. The current compiler does not claim the complete memory-safety guarantees of Rust.
+Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM.
 
 ---
 
@@ -321,7 +321,9 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank) and `BinaryHeap<T>` (min-heap priority queue) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
+
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
 The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
@@ -2114,9 +2116,148 @@ Enums are validated for safety:
 `console.log` prints an enum directly by its underlying value, just like TypeScript, so no cast is needed for output:
 
 ```typescript
-console.log(Role.Admin); // prints: admin
+console.log(Role.Admin); // admin
 const name: string = Role.Admin as string; // explicit cast to use as a string
 ```
+
+### Algorithms
+
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Both types are generic and must be explicitly freed with `dispose()` or via automatic scope cleanup.
+
+```typescript
+import { UnionFind, BinaryHeap } from "tyrus:algorithm";
+```
+
+#### UnionFind
+
+`UnionFind<T>` implements a disjoint set (union-find) with path compression and union by rank. The type parameter `T` must be an unsigned integer (`u8`, `u16`, `u32`, or `u64`).
+
+```typescript
+const uf: UnionFind<u32> = UnionFind<u32>(10);
+uf.union(0, 1);
+uf.union(2, 3);
+uf.union(0, 2);
+console.log(uf.connected(0, 3)); // true
+console.log(uf.setCount());      // 7
+uf.dispose();
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `UnionFind<u32>(n)` | Create a new disjoint set with `n` elements indexed from `0` to `n - 1` |
+| `UnionFind<u8>(n)` | Same, with `u8` element type |
+| `UnionFind<u16>(n)` | Same, with `u16` element type |
+| `UnionFind<u64>(n)` | Same, with `u64` element type |
+
+Only unsigned integer types are allowed as the element type. The size argument is truncated to the element type's range.
+
+##### Methods — UnionFind
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `find` | `(T) => T` | `T` | Root representative of the set containing `x` |
+| `union` | `(T, T) => boolean` | `boolean` | Merge sets; returns `true` if a merge occurred |
+| `connected` | `(T, T) => boolean` | `boolean` | Whether `x` and `y` belong to the same set |
+| `setCount` | `() => T` | `T` | Number of disjoint sets |
+| `dispose` | `() => void` | `void` | Free the native handle |
+
+```typescript
+const uf: UnionFind<u32> = UnionFind<u32>(5);
+
+// Merge consecutive pairs
+uf.union(0, 1);
+uf.union(2, 3);
+uf.union(3, 4);
+
+// Union returns false when already connected
+console.log(uf.union(2, 4)); // false
+console.log(uf.connected(0, 2)); // false
+console.log(uf.connected(2, 3)); // true
+
+console.log(uf.setCount()); // 3
+uf.dispose();
+```
+
+##### Complexity — UnionFind
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `find` | Amortized O(α(n)) — nearly constant |
+| `union` | Amortized O(α(n)) — nearly constant |
+| `connected` | Amortized O(α(n)) — nearly constant |
+| `setCount` | O(1) |
+
+Where α is the inverse Ackermann function, which is effectively constant for all practical inputs.
+
+#### BinaryHeap
+
+`BinaryHeap<T>` implements a binary **max-heap** priority queue. Elements are ordered by value using a native comparator generated per element type; the largest element is always at the top.
+
+```typescript
+const bh: BinaryHeap<i32> = BinaryHeap<i32>();
+bh.push(3);
+bh.push(1);
+bh.push(4);
+console.log(bh.peek()); // 4
+console.log(bh.pop());  // 4
+console.log(bh.pop());  // 3
+console.log(bh.len());  // 1
+bh.dispose();
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `BinaryHeap<T>()` | Create a new empty heap with default capacity |
+
+The type parameter `T` determines the element type. `T` can be any comparable integer, float, or string type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, `string`).
+
+##### Methods — BinaryHeap
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `push` | `(T) => void` | `void` | Insert an element |
+| `pop` | `() => T?` | `T?` | Remove and return the largest element, or empty if empty |
+| `peek` | `() => T?` | `T?` | Return the largest element without removing it, or empty if empty |
+| `len` | `() => usize` | `usize` | Number of elements |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the heap has no elements |
+| `clear` | `() => void` | `void` | Remove all elements |
+| `dispose` | `() => void` | `void` | Free the native handle |
+
+`pop()` and `peek()` return `T?` — call with a presence check or default value:
+
+```typescript
+const bh: BinaryHeap<i32> = BinaryHeap<i32>();
+bh.push(10);
+bh.push(20);
+
+const top: i32? = bh.peek();
+if (top) {
+    console.log(top); // 20
+}
+
+const val: i32? = bh.pop();
+if (val) {
+    console.log(val); // 20
+}
+
+console.log(bh.pop()); // empty (null)
+bh.dispose();
+```
+
+##### Complexity — BinaryHeap
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `push` | O(log n) |
+| `pop` | O(log n) |
+| `peek` | O(1) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(n) |
 
 ### RegExp
 
@@ -2809,6 +2950,7 @@ if (x > 10) {
 
 // while
 let i: i32 = 0;
+
 while (i < 10) {
     i += 1;
 }

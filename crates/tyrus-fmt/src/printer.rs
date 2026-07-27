@@ -791,6 +791,16 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::BinaryHeap(value) => {
+                self.push("BinaryHeap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::UnionFind(value) => {
+                self.push("UnionFind<");
+                self.print_type(value);
+                self.push(">");
+            }
             Type::Range(element) => {
                 self.push("Range<");
                 self.print_type(element);
@@ -2626,6 +2636,8 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::InferVar(name) => 6 + name.len(),
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
         Type::Set(value) => 6 + type_inline_len(value),
+        Type::BinaryHeap(value) => 13 + type_inline_len(value),
+        Type::UnionFind(value) => 11 + type_inline_len(value),
         Type::Range(element) => 8 + type_inline_len(element),
     }
 }

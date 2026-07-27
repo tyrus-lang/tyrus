@@ -498,7 +498,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
             other => member_completion_items_for_type(other),
         },
         Type::Map(_, _) => Some(map_completion_items()),
-        Type::Set(_) => Some(set_completion_items()),
+        Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_) => Some(set_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -636,6 +636,20 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::Set(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("BinaryHeap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::BinaryHeap(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("UnionFind<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::UnionFind(Box::new(element)));
     }
     if let Some(inner) = source
         .strip_prefix("Promise<")

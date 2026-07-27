@@ -23,6 +23,7 @@ use std::path::Path;
 use tyrus_core::ast::*;
 use tyrus_core::env::EnvSchema;
 
+mod algorithm;
 mod arrays;
 mod cli;
 mod core;

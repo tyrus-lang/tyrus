@@ -230,6 +230,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
         _ => None,
     }
 }
@@ -1390,6 +1391,8 @@ impl Renamer {
             | Type::Optional(inner)
             | Type::KeyOf(inner)
             | Type::Set(inner)
+            | Type::BinaryHeap(inner)
+            | Type::UnionFind(inner)
             | Type::Range(inner) => self.rename_type(inner),
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {

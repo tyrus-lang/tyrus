@@ -747,6 +747,26 @@ impl<'ctx> Codegen<'ctx> {
 
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
+        // Algorithm module types — `uf.find(x)`, `bh.push(x)`, etc.
+        // For parameterized types the method is dispatched directly; for
+        // non-generic `UnionFind(10)` / `BinaryHeap()` the type is
+        // `Named("UnionFind")` and also needs to go through the algorithm
+        // runtime path.
+        if let Some(ty) = self.expr_type_hint(object) {
+            let is_algorithm = matches!(
+                transparent_codegen_type(&ty),
+                Type::BinaryHeap(_) | Type::UnionFind(_)
+            ) || matches!(
+                &ty,
+                Type::Named(n) if n == "BinaryHeap" || n == "UnionFind"
+            );
+            if is_algorithm {
+                if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+                    return result;
+                }
+            }
+        }
+
         if let Some((params, ret)) = self.method_field_signature(object, method) {
             let closure = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
                 object: Box::new(object.clone()),
@@ -837,6 +857,11 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+
+        // Algorithm module types — `uf.find(x)`, `uf.union(x, y)`, etc.
+        if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+            return Some(result);
         }
 
         None

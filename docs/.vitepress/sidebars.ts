@@ -61,7 +61,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sleep: 'sleep',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
-    runtimeApiExamples: 'Runtime API Examples'
+    runtimeApiExamples: 'Runtime API Examples',
+    unionFind: 'UnionFind',
+    binaryHeap: 'BinaryHeap'
   },
   pt: {
     docs: 'Docs',
@@ -121,7 +123,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sleep: 'sleep',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
-    runtimeApiExamples: 'Exemplos da API de Runtime'
+    runtimeApiExamples: 'Exemplos da API de Runtime',
+    unionFind: 'UnionFind',
+    binaryHeap: 'BinaryHeap'
   },
   es: {
     docs: 'Docs',
@@ -181,7 +185,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sleep: 'sleep',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
-    runtimeApiExamples: 'Ejemplos de la API de Runtime'
+    runtimeApiExamples: 'Ejemplos de la API de Runtime',
+    unionFind: 'UnionFind',
+    binaryHeap: 'BinaryHeap'
   }
 }
 
@@ -294,6 +300,15 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/tasks/') },
             { text: t.cancel, link: withLocale('/modules/tasks/cancel') },
             { text: t.sleep, link: withLocale('/modules/tasks/sleep') }
+          ]
+        },
+        {
+          text: 'tyrus:algorithm',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/algorithm/') },
+            { text: t.unionFind, link: withLocale('/modules/algorithm/union-find') },
+            { text: t.binaryHeap, link: withLocale('/modules/algorithm/binary-heap') }
           ]
         }
       ]

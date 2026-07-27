@@ -659,6 +659,12 @@ fn expand_local_type(ty: &Type, program: &Program, visiting: &mut HashSet<String
             Box::new(expand_local_type(value, program, visiting)),
         ),
         Type::Set(inner) => Type::Set(Box::new(expand_local_type(inner, program, visiting))),
+        Type::BinaryHeap(inner) => {
+            Type::BinaryHeap(Box::new(expand_local_type(inner, program, visiting)))
+        }
+        Type::UnionFind(inner) => {
+            Type::UnionFind(Box::new(expand_local_type(inner, program, visiting)))
+        }
         _ => ty.clone(),
     }
 }

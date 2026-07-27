@@ -40,6 +40,14 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .map(tyrus_core::cli::prompt_type),
         ("tyrus:tasks", "cancel") => Some(tyrus_core::tasks::cancel_type()),
         ("tyrus:tasks", "sleep") => Some(tyrus_core::tasks::sleep_type()),
+        ("tyrus:algorithm", "UnionFind") => Some(Type::Function {
+            params: vec![Type::Usize],
+            ret: Box::new(Type::Named("UnionFind".to_string())),
+        }),
+        ("tyrus:algorithm", "BinaryHeap") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("BinaryHeap".to_string())),
+        }),
         _ => None,
     }
 }
@@ -80,6 +88,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
         ("tyrus:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks"),
         ("tyrus:crypto", "jwt") => Some("namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims"),
+        ("tyrus:algorithm", "UnionFind") => Some("<T: unsigned>(n: T) => UnionFind<T> — disjoint set with path compression and union by rank"),
+        ("tyrus:algorithm", "BinaryHeap") => Some("<T>() => BinaryHeap<T> — binary max-heap priority queue"),
         _ => None,
     }
 }
@@ -104,6 +114,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
+        ("tyrus:algorithm", "UnionFind") => &["n"][..],
+        ("tyrus:algorithm", "BinaryHeap") => &[][..],
         _ => return None,
     };
     Some(
@@ -162,6 +174,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:cli", "integer") => Some(format!(
             "const port: i64 = {local}({{ message: \"Port?\", default: 3000, min: 1, max: 65535 }});"
+        )),
+        ("tyrus:algorithm", "UnionFind") => Some(format!(
+            "const uf: {local}<u32> = {local}<u32>(10);"
+        )),
+        ("tyrus:algorithm", "BinaryHeap") => Some(format!(
+            "const bh: {local}<i32> = {local}<i32>();"
         )),
         _ => None,
     }
@@ -378,6 +396,8 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::InferVar(_)
                 | Type::Map(_, _)
                 | Type::Set(_)
+                | Type::BinaryHeap(_)
+                | Type::UnionFind(_)
                 | Type::Range(_) => param_name,
             }
         })
@@ -474,6 +494,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "rand"),
         ("tyrus:crypto", "argon2"),
         ("tyrus:crypto", "jwt"),
+        ("tyrus:algorithm", "UnionFind"),
+        ("tyrus:algorithm", "BinaryHeap"),
     ]
     .into_iter()
     .map(|(module, name)| {

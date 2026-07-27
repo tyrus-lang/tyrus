@@ -23,6 +23,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 
 mod arrays;
 mod async_payload;
+mod binary_heap;
 mod cli;
 mod closure;
 mod cors;
@@ -48,9 +49,11 @@ mod set;
 mod strings;
 mod style;
 mod types;
+mod union_find;
 mod validation;
 
 pub use arrays::*;
+pub use binary_heap::*;
 pub use cli::*;
 pub use cors::*;
 pub use crypto::*;
@@ -67,6 +70,7 @@ pub use set::*;
 pub use strings::*;
 pub use style::*;
 pub use types::*;
+pub use union_find::*;
 pub use validation::*;
 
 use types::text;

@@ -1669,7 +1669,10 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return self.emit_map_size(object);
                 }
-                if matches!(transparent_codegen_type(&object_type), Type::Set(_)) && field == "size"
+                if matches!(
+                    transparent_codegen_type(&object_type),
+                    Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_)
+                ) && field == "size"
                 {
                     return self.emit_set_size(object);
                 }
@@ -2152,6 +2155,28 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
                         return self.emit_crypto_runtime_call(callee, args);
                     }
+                    tyrus_core::algorithm::UNION_FIND_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let uf_ty = match &elem_ty {
+                            Some(t) => Type::UnionFind(Box::new(t.clone())),
+                            None => Type::Named("UnionFind".to_string()),
+                        };
+                        self.record_owned_native_result(result, uf_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let heap_ty = match &elem_ty {
+                            Some(t) => Type::BinaryHeap(Box::new(t.clone())),
+                            None => Type::Named("BinaryHeap".to_string()),
+                        };
+                        self.record_owned_native_result(result, heap_ty);
+                        return Ok(result);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -2391,7 +2416,10 @@ impl<'ctx> Codegen<'ctx> {
                                 || ((owned_container || conditionally_owned_container)
                                     && matches!(
                                         transparent_codegen_type(ty),
-                                        Type::Map(_, _) | Type::Set(_)
+                                        Type::Map(_, _)
+                                            | Type::Set(_)
+                                            | Type::BinaryHeap(_)
+                                            | Type::UnionFind(_)
                                     ))
                         })
                     {
@@ -2602,6 +2630,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
             }
             Some(Type::Set(element)) => {
+                let element = element.as_ref().clone();
+                self.emit_set_method(object, &element, "has", std::slice::from_ref(key))
+            }
+            Some(Type::UnionFind(element)) => {
                 let element = element.as_ref().clone();
                 self.emit_set_method(object, &element, "has", std::slice::from_ref(key))
             }
@@ -3091,6 +3123,16 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 expected,
             ) if is_functional_array_method(method) => {
+                if let Some(obj_ty) = self.expr_type_hint(object) {
+                    if matches!(obj_ty, Type::BinaryHeap(_) | Type::UnionFind(_))
+                        || matches!(obj_ty, Type::Named(ref n) if n == "UnionFind" || n == "BinaryHeap")
+                    {
+                        if let Some(result) = self.emit_algorithm_method_call(object, method, args)
+                        {
+                            return result;
+                        }
+                    }
+                }
                 let result =
                     self.emit_functional_array_method(object, method, args, Some(expected))?;
                 // A call with an expected type comes through here instead of
@@ -6287,6 +6329,54 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return Some(Type::Void);
             }
+            // Algorithm module method return types for `console.log` type hints.
+            if let Some(obj_ty) = self.expr_type_hint(object) {
+                match (&obj_ty, method.as_str()) {
+                    (Type::UnionFind(element), "find" | "setCount") => {
+                        return Some(element.as_ref().clone());
+                    }
+                    (Type::UnionFind(_), "union" | "connected") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::BinaryHeap(_), "pop" | "peek") => {
+                        let inner = match &obj_ty {
+                            Type::BinaryHeap(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::BinaryHeap(_), "push") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::BinaryHeap(_), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::BinaryHeap(_), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    // Non-generic fallback.
+                    (Type::Named(name), method_name)
+                        if name == "UnionFind" || name == "BinaryHeap" =>
+                    {
+                        if name == "UnionFind" {
+                            return match method_name {
+                                "union" | "connected" => Some(Type::Bool),
+                                "find" | "setCount" => Some(Type::Usize),
+                                _ => None,
+                            };
+                        } else {
+                            return match method_name {
+                                "push" => Some(Type::Void),
+                                "pop" | "peek" => Some(Type::Optional(Box::new(Type::Unknown))),
+                                "len" => Some(Type::Usize),
+                                "isEmpty" => Some(Type::Bool),
+                                _ => None,
+                            };
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,
@@ -6405,7 +6495,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),
-            ExprKind::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
+            ExprKind::FnCall {
+                callee, type_args, ..
+            } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
                 .or_else(|| {
                     (callee == tyrus_core::tasks::SLEEP_TARGET).then_some(Type::Apply {
@@ -6438,6 +6530,16 @@ impl<'ctx> Codegen<'ctx> {
                             Some(Type::Array(Box::new(Type::U8)))
                         }
                         tyrus_core::crypto::DECODE_UTF8_TARGET => Some(Type::Str),
+                        tyrus_core::algorithm::UNION_FIND_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::UnionFind(Box::new(t)))
+                            .or_else(|| Some(Type::Named("UnionFind".to_string()))),
+                        tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::BinaryHeap(Box::new(t)))
+                            .or_else(|| Some(Type::Named("BinaryHeap".to_string()))),
                         _ => None,
                     }
                 }),
@@ -6571,6 +6673,24 @@ impl<'ctx> Codegen<'ctx> {
                         "add" => Some(Type::Set(Box::new(element))),
                         "has" | "delete" => Some(Type::Bool),
                         "values" => Some(Type::Array(Box::new(element))),
+                        _ => None,
+                    };
+                }
+                if let Type::BinaryHeap(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pop" | "peek" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "push" | "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::UnionFind(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "find" | "setCount" => Some(element),
+                        "union" | "connected" => Some(Type::Bool),
                         _ => None,
                     };
                 }
@@ -6826,7 +6946,7 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn field_type_on(&self, object_type: &Type, field: &str) -> Option<Type> {
         if matches!(
             transparent_codegen_type(object_type),
-            Type::Map(_, _) | Type::Set(_)
+            Type::Map(_, _) | Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_)
         ) && field == "size"
         {
             return Some(Type::Usize);

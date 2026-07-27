@@ -749,6 +749,9 @@ impl TypeChecker {
         for (ns_name, fields) in crate::crypto::crypto_namespace_interface_fields() {
             self.interfaces.entry(ns_name).or_insert(fields);
         }
+        for (ns_name, fields) in crate::algorithm::algorithm_interface_fields() {
+            self.interfaces.entry(ns_name).or_insert(fields);
+        }
         for interface in crate::cli::option_interfaces() {
             self.interfaces
                 .insert(interface.name.to_string(), interface.fields);
@@ -3280,7 +3283,9 @@ impl TypeChecker {
                     ValueType::Array(values) => infer_array_element_type(values),
                     // A `Set<T>` iterates its values; a `Map<K, V>` iterates its
                     // `[K, V]` entries (matching JavaScript).
-                    ValueType::Known(Type::Set(element)) => Some(element.as_ref().clone()),
+                    ValueType::Known(Type::Set(element))
+                    | ValueType::Known(Type::BinaryHeap(element))
+                    | ValueType::Known(Type::UnionFind(element)) => Some(element.as_ref().clone()),
                     ValueType::Known(Type::Map(key, value)) => Some(Type::Tuple(vec![
                         key.as_ref().clone(),
                         value.as_ref().clone(),
@@ -3589,6 +3594,8 @@ impl TypeChecker {
             | Type::Optional(inner)
             | Type::KeyOf(inner)
             | Type::Set(inner)
+            | Type::BinaryHeap(inner)
+            | Type::UnionFind(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
@@ -4947,7 +4954,11 @@ impl TypeChecker {
             _ => None,
         };
         match resolved_object_ty.as_ref().map(transparent_type) {
-            Some(Type::Range(elem)) | Some(Type::Array(elem)) | Some(Type::Set(elem)) => {
+            Some(Type::Range(elem))
+            | Some(Type::Array(elem))
+            | Some(Type::Set(elem))
+            | Some(Type::BinaryHeap(elem))
+            | Some(Type::UnionFind(elem)) => {
                 if !matches!(key_ty, ValueType::Unknown) && !self.is_assignable(elem, &key_ty) {
                     self.error(
                         "E0308",
@@ -5547,6 +5558,31 @@ impl TypeChecker {
                 }
             }
         }
+        // BinaryHeap<T> is generic: thread the type argument through the return type.
+        if callee == "BinaryHeap" && !type_args.is_empty() {
+            return ValueType::Known(Type::BinaryHeap(Box::new(type_args[0].clone())));
+        }
+        // UnionFind<T> is generic: thread the type argument and validate unsigned integer.
+        if callee == "UnionFind" && !type_args.is_empty() {
+            let element = &type_args[0];
+            if !matches!(
+                element,
+                Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+            ) {
+                self.error(
+                    "union-find-invalid-element",
+                    format!(
+                        "`UnionFind` element type must be an unsigned integer (u8, u16, u32, u64, u128, usize), found `{element}`"
+                    ),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            return ValueType::Known(Type::UnionFind(Box::new(element.clone())));
+        }
+        // UnionFind without type argument is an error if type_args were provided but empty
+        // at the call site with explicit angle brackets (handled elsewhere).
+        // Without any type args the old non-generic path applies.
         ValueType::Known(*ret)
     }
 
@@ -5723,6 +5759,50 @@ impl TypeChecker {
                     "E0599",
                     format!(
                         "no method named `{method}` for a set; use `add`, `has`, `delete` or `values`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    /// Type-checks a method call on a `UnionFind<T>`: `find`, `union`,
+    /// `connected`, and `setCount`.
+    fn check_union_find_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "find" => (1, 1, element.clone()),
+            "union" | "connected" => (2, 2, Type::Bool),
+            "setCount" => (0, 0, element.clone()),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `UnionFind<{element}>`; use `find`, `union`, `connected`, or `setCount`"
                     ),
                     Some(method),
                 );
@@ -6183,6 +6263,11 @@ impl TypeChecker {
         if let ValueType::Known(Type::Set(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_set_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::UnionFind(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_union_find_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
@@ -6656,6 +6741,16 @@ impl TypeChecker {
             ValueType::Known(Type::Named(name)) => self
                 .interfaces
                 .get(name)
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BinaryHeap(_)) => self
+                .interfaces
+                .get("BinaryHeap")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::UnionFind(_)) => self
+                .interfaces
+                .get("UnionFind")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::Object(fields)) => fields
@@ -8545,7 +8640,7 @@ impl TypeChecker {
         }
         if matches!(
             transparent_value_type(&object_ty),
-            Some(Type::Map(_, _) | Type::Set(_))
+            Some(Type::Map(_, _) | Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_))
         ) && field == "size"
         {
             return ValueType::Known(Type::Usize);
@@ -8560,7 +8655,9 @@ impl TypeChecker {
                 );
             return ValueType::Error;
         }
-        if let Some(Type::Set(_)) = transparent_value_type(&object_ty) {
+        if let Some(Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_)) =
+            transparent_value_type(&object_ty)
+        {
             self.error(
                     "E0609",
                     format!(
@@ -11660,7 +11757,9 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::Tuple(_)
         | Type::Object(_)
         | Type::Map(_, _)
-        | Type::Set(_) => Type::Readonly(Box::new(ty)),
+        | Type::Set(_)
+        | Type::BinaryHeap(_)
+        | Type::UnionFind(_) => Type::Readonly(Box::new(ty)),
         other => other,
     }
 }

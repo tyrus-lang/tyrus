@@ -796,6 +796,34 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::BinaryHeap(_) => {
+                let free = self.declare_libc_fn("tyrus_binary_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "binary_heap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::UnionFind(_) => {
+                let free = self.declare_libc_fn("tyrus_union_find_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "union_find.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Named(name) if name == "UnionFind" => {
+                let free = self.declare_libc_fn("tyrus_union_find_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "uf.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Named(name) if name == "BinaryHeap" => {
+                let free = self.declare_libc_fn("tyrus_binary_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bh.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -2185,7 +2213,11 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" {
+                if name == "HttpRouter"
+                    || name == "DigestStream"
+                    || name == "UnionFind"
+                    || name == "BinaryHeap"
+                {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -2229,7 +2261,7 @@ impl<'ctx> Codegen<'ctx> {
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
             // A dynamic map or set is an opaque runtime handle (a single pointer).
-            Type::Map(_, _) | Type::Set(_) => self
+            Type::Map(_, _) | Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2320,7 +2352,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Generic(_) => (8, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::F64 => (8, 8),
-            Type::Map(_, _) | Type::Set(_) => (8, 8),
+            Type::Map(_, _) | Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -15406,6 +15438,8 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
             validate_codegen_type(value)
         }
         Type::Set(value) => validate_codegen_type(value),
+        Type::BinaryHeap(value) => validate_codegen_type(value),
+        Type::UnionFind(value) => validate_codegen_type(value),
         Type::Infer
         | Type::Char
         | Type::I8

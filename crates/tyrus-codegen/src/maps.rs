@@ -12,7 +12,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Byte size of `ty`'s native representation.
-    fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
+    pub(super) fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
         self.llvm_type(ty)
             .size_of()
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
@@ -29,7 +29,11 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Stores a key/value into a fresh stack slot and returns the slot pointer,
     /// which is how the runtime receives keys and values.
-    fn emit_value_slot(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) -> PointerValue<'ctx> {
+    pub(super) fn emit_value_slot(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> PointerValue<'ctx> {
         let slot = self
             .builder
             .build_alloca(self.llvm_type(ty), "collection_slot")
@@ -533,7 +537,7 @@ impl<'ctx> Codegen<'ctx> {
         collection_ty: &Type,
     ) -> Result<Option<(BasicValueEnum<'ctx>, Type)>, String> {
         match transparent_codegen_type(collection_ty) {
-            Type::Set(element) => {
+            Type::Set(element) | Type::BinaryHeap(element) | Type::UnionFind(element) => {
                 let element = element.as_ref().clone();
                 let handle = self.emit_expr(object)?.into_pointer_value();
                 let array = self.emit_collection_array(handle, "tyrus_set_values", &element);

@@ -140,6 +140,8 @@ impl GenericDefs {
                 Type::Map(Box::new(recur(key, diags)), Box::new(recur(value, diags)))
             }
             Type::Set(value) => Type::Set(Box::new(recur(value, diags))),
+            Type::BinaryHeap(value) => Type::BinaryHeap(Box::new(recur(value, diags))),
+            Type::UnionFind(value) => Type::UnionFind(Box::new(recur(value, diags))),
             Type::Readonly(inner) => Type::Readonly(Box::new(recur(inner, diags))),
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
@@ -248,6 +250,12 @@ impl GenericDefs {
             // Runtime collections written with generic syntax.
             "Set" if args.len() == 1 => {
                 return Type::Set(Box::new(args.into_iter().next().unwrap()))
+            }
+            "BinaryHeap" if args.len() == 1 => {
+                return Type::BinaryHeap(Box::new(args.into_iter().next().unwrap()))
+            }
+            "UnionFind" if args.len() == 1 => {
+                return Type::UnionFind(Box::new(args.into_iter().next().unwrap()))
             }
             "Map" if args.len() == 2 => {
                 let mut args = args.into_iter();
@@ -797,6 +805,8 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             Box::new(substitute(value, map)),
         ),
         Type::Set(value) => Type::Set(Box::new(substitute(value, map))),
+        Type::BinaryHeap(value) => Type::BinaryHeap(Box::new(substitute(value, map))),
+        Type::UnionFind(value) => Type::UnionFind(Box::new(substitute(value, map))),
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),
