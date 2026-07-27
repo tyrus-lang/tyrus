@@ -1393,6 +1393,8 @@ impl Renamer {
             | Type::Set(inner)
             | Type::BinaryHeap(inner)
             | Type::UnionFind(inner)
+            | Type::Counter(inner)
+            | Type::Deque(inner)
             | Type::Range(inner) => self.rename_type(inner),
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {

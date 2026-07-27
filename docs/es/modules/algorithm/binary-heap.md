@@ -13,7 +13,7 @@ description: "Cola de prioridad max-heap binaria de tyrus:algorithm."
 |----------|-------------|
 | `BinaryHeap<T>()` | Crea una nueva cola vacía con capacidad predeterminada |
 
-El parámetro de tipo `T` determina el tipo de elemento. `T` puede ser cualquier tipo de entero, punto flutuante o cadena comparable (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, `string`).
+El parámetro de tipo `T` determina el tipo de elemento. `T` debe ser un tipo numérico ordenable (`i8`–`i128`, `u8`–`u128`, `f32`, `f64` o `f128`).
 
 ## Métodos
 

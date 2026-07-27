@@ -541,6 +541,8 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         Type::Set(value) => collect_type_names(value, used),
         Type::BinaryHeap(value) => collect_type_names(value, used),
         Type::UnionFind(value) => collect_type_names(value, used),
+        Type::Counter(value) => collect_type_names(value, used),
+        Type::Deque(value) => collect_type_names(value, used),
         Type::Range(value) => collect_type_names(value, used),
         Type::Conditional {
             check,

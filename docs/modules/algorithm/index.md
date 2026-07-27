@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Native algorithm primitives: disjoint sets and priority queues."
+description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, and double-ended queues."
 ---
 
 # Algorithm
@@ -11,3 +11,5 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 |-----------|-------------|------|
 | `UnionFind<T>` | Disjoint set (union-find) with path compression and union by rank | [UnionFind](./union-find) |
 | `BinaryHeap<T>` | Binary max-heap priority queue | [BinaryHeap](./binary-heap) |
+| `Counter<T>` | Frequency counter with insertion-order preservation | [Counter](./counter) |
+| `Deque<T>` | Double-ended queue | [Deque](./deque) |

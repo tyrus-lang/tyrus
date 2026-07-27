@@ -13,7 +13,7 @@ description: "Fila de prioridade max-heap binária de tyrus:algorithm."
 |---------|-----------|
 | `BinaryHeap<T>()` | Cria uma nova fila vazia com capacidade padrão |
 
-O parâmetro de tipo `T` determina o tipo do elemento. `T` pode ser qualquer tipo de inteiro, ponto flutuante ou string comparável (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, `string`).
+O parâmetro de tipo `T` determina o tipo do elemento. `T` deve ser um tipo numérico ordenável (`i8`–`i128`, `u8`–`u128`, `f32`, `f64` ou `f128`).
 
 ## Métodos
 

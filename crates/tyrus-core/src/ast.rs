@@ -88,6 +88,10 @@ pub enum Type {
     BinaryHeap(Box<Type>),
     /// `UnionFind<T>` — a runtime disjoint-set (union-find) data structure.
     UnionFind(Box<Type>),
+    /// `Counter<T>` — a runtime frequency counter (hash map T → i32).
+    Counter(Box<Type>),
+    /// `Deque<T>` — a runtime double-ended queue.
+    Deque(Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +224,8 @@ impl std::fmt::Display for Type {
             Type::Set(value) => write!(f, "Set<{value}>"),
             Type::BinaryHeap(value) => write!(f, "BinaryHeap<{value}>"),
             Type::UnionFind(value) => write!(f, "UnionFind<{value}>"),
+            Type::Counter(value) => write!(f, "Counter<{value}>"),
+            Type::Deque(value) => write!(f, "Deque<{value}>"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

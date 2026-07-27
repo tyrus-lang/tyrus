@@ -498,7 +498,11 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
             other => member_completion_items_for_type(other),
         },
         Type::Map(_, _) => Some(map_completion_items()),
-        Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_) => Some(set_completion_items()),
+        Type::Set(_) => Some(set_completion_items()),
+        Type::BinaryHeap(_) => Some(binary_heap_completion_items()),
+        Type::UnionFind(_) => Some(union_find_completion_items()),
+        Type::Counter(_) => Some(counter_completion_items()),
+        Type::Deque(_) => Some(deque_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -650,6 +654,20 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::UnionFind(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Counter<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Counter(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Deque<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Deque(Box::new(element)));
     }
     if let Some(inner) = source
         .strip_prefix("Promise<")
@@ -1581,6 +1599,80 @@ pub(super) fn set_completion_items() -> Vec<CompletionItem> {
         ..CompletionItem::default()
     });
     items
+}
+
+fn algorithm_completion_items(methods: &[(&str, &str, &[&str])]) -> Vec<CompletionItem> {
+    methods
+        .iter()
+        .map(|(name, detail, parameters)| {
+            let mut item = CompletionItem {
+                label: (*name).to_string(),
+                kind: Some(CompletionItemKind::METHOD),
+                detail: Some((*detail).to_string()),
+                ..CompletionItem::default()
+            };
+            apply_function_snippet(
+                &mut item,
+                name,
+                &parameters
+                    .iter()
+                    .map(|value| (*value).to_string())
+                    .collect::<Vec<_>>(),
+            );
+            item
+        })
+        .collect()
+}
+
+pub(super) fn binary_heap_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("push", "(item: T) => void", &["item"]),
+        ("pop", "() => T?", &[]),
+        ("peek", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn union_find_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("find", "(x: T) => T", &["x"]),
+        ("union", "(x: T, y: T) => boolean", &["x", "y"]),
+        ("connected", "(x: T, y: T) => boolean", &["x", "y"]),
+        ("setCount", "() => usize", &[]),
+    ])
+}
+
+pub(super) fn counter_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("add", "(item: T, count?: i32) => void", &["item", "count"]),
+        (
+            "remove",
+            "(item: T, count?: i32) => void",
+            &["item", "count"],
+        ),
+        ("count", "(item: T) => i32", &["item"]),
+        ("mostCommon", "(k: usize) => [T, i32][]", &["k"]),
+        ("total", "() => i32", &[]),
+        ("unique", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn deque_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("pushFront", "(item: T) => void", &["item"]),
+        ("pushBack", "(item: T) => void", &["item"]),
+        ("popFront", "() => T?", &[]),
+        ("popBack", "() => T?", &[]),
+        ("peekFront", "() => T?", &[]),
+        ("peekBack", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
 }
 
 pub(super) fn char_completion_items() -> Vec<CompletionItem> {

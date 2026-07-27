@@ -13,7 +13,7 @@ description: "Binary max-heap priority queue from tyrus:algorithm."
 |--------|-------------|
 | `BinaryHeap<T>()` | Create a new empty heap with default capacity |
 
-The type parameter `T` determines the element type. `T` can be any comparable integer, float, or string type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, `string`).
+The type parameter `T` determines the element type. `T` must be an ordered numeric type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, or `f128`).
 
 ## Methods
 

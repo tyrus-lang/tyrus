@@ -579,6 +579,53 @@ impl<'ctx> Codegen<'ctx> {
                     element,
                 )))
             }
+            Type::Counter(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let ptr = self.collection_ptr_type();
+                let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+                let output = self
+                    .builder
+                    .build_alloca(array_type, "counter_keys")
+                    .unwrap();
+                let function =
+                    self.declare_libc_fn("tyrus_counter_keys", &[ptr.into(), ptr.into()], None);
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), output.into()],
+                        "tyrus_counter_keys",
+                    )
+                    .unwrap();
+                Ok(Some((
+                    self.builder
+                        .build_load(array_type, output, "counter_keys_result")
+                        .unwrap(),
+                    element,
+                )))
+            }
+            Type::Deque(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let ptr = self.collection_ptr_type();
+                let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+                let output = self.builder.build_alloca(array_type, "deque_keys").unwrap();
+                let function =
+                    self.declare_libc_fn("tyrus_deque_keys", &[ptr.into(), ptr.into()], None);
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), output.into()],
+                        "tyrus_deque_keys",
+                    )
+                    .unwrap();
+                Ok(Some((
+                    self.builder
+                        .build_load(array_type, output, "deque_keys_result")
+                        .unwrap(),
+                    element,
+                )))
+            }
             Type::Map(key, value) => {
                 let key = key.as_ref().clone();
                 let value = value.as_ref().clone();

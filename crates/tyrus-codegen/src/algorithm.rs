@@ -13,7 +13,14 @@ impl<'ctx> Codegen<'ctx> {
         let (ty_name, element_ty) = match &obj_ty {
             Type::BinaryHeap(element) => ("BinaryHeap".to_string(), Some(element.as_ref().clone())),
             Type::UnionFind(element) => ("UnionFind".to_string(), Some(element.as_ref().clone())),
-            Type::Named(name) if name == "BinaryHeap" || name == "UnionFind" => {
+            Type::Counter(element) => ("Counter".to_string(), Some(element.as_ref().clone())),
+            Type::Deque(element) => ("Deque".to_string(), Some(element.as_ref().clone())),
+            Type::Named(name)
+                if name == "BinaryHeap"
+                    || name == "UnionFind"
+                    || name == "Counter"
+                    || name == "Deque" =>
+            {
                 (name.clone(), None)
             }
             _ => return None,
@@ -291,6 +298,442 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
+            // Counter.new() -> *mut TyrusCounter
+            tyrus_core::algorithm::COUNTER_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: `Counter` requires a type argument like `Counter<string>()`".to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_new",
+                    &[self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[element_size.into()], "counter.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Counter.add(item, count) -> void
+            tyrus_core::algorithm::COUNTER_ADD_TARGET => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("error: `add` expects 1 or 2 arguments".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `add`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let count = if args.len() > 2 {
+                    self.emit_expr_as(&args[2], &Type::I32)?
+                } else {
+                    self.context.i32_type().const_int(1, true).into()
+                };
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_add",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        self.context.i32_type().into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[counter.into(), slot.into(), count.into()],
+                        "counter.add",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // Counter.remove(item, count) -> void
+            tyrus_core::algorithm::COUNTER_REMOVE_TARGET => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("error: `remove` expects 1 or 2 arguments".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `remove`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let count = if args.len() > 2 {
+                    self.emit_expr_as(&args[2], &Type::I32)?
+                } else {
+                    self.context.i32_type().const_int(1, true).into()
+                };
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_remove",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        self.context.i32_type().into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[counter.into(), slot.into(), count.into()],
+                        "counter.remove",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // Counter.count(item) -> i32
+            tyrus_core::algorithm::COUNTER_COUNT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `count` expects 1 argument".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `count`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_count",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[counter.into(), slot.into()], "counter.count")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Counter.mostCommon(k) -> Array<[T, i32]>
+            tyrus_core::algorithm::COUNTER_MOST_COMMON_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `mostCommon` expects 1 argument".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let k = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `mostCommon`".to_string()
+                })?;
+                let (element_size, element_align) = self.type_layout(elem_ty);
+                let count_align = std::mem::align_of::<i32>();
+                let count_offset = (element_size + count_align - 1) & !(count_align - 1);
+                let pair_align = element_align.max(count_align);
+                let pair_stride = (count_offset + std::mem::size_of::<i32>() + pair_align - 1)
+                    & !(pair_align - 1);
+                let array_type = self.llvm_type(&Type::Array(Box::new(Type::Tuple(vec![
+                    elem_ty.clone(),
+                    Type::I32,
+                ]))));
+                let output = self
+                    .builder
+                    .build_alloca(array_type, "counter.most_common.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_most_common",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    None,
+                );
+                let pair_stride = self.usize_type().const_int(pair_stride as u64, false);
+                let count_offset = self.usize_type().const_int(count_offset as u64, false);
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            counter.into(),
+                            k.into(),
+                            pair_stride.into(),
+                            count_offset.into(),
+                            output.into(),
+                        ],
+                        "counter.most_common",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_load(array_type, output, "counter.most_common.result")
+                    .map_err(|e| e.to_string())?
+            }
+            // Counter.total() -> i32
+            tyrus_core::algorithm::COUNTER_TOTAL_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `total` expects 0 arguments".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_total",
+                    &[pointer.into()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[counter.into()], "counter.total")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Counter.unique() -> usize
+            tyrus_core::algorithm::COUNTER_UNIQUE_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `unique` expects 0 arguments".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_unique",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[counter.into()], "counter.unique")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Counter.isEmpty() -> bool
+            tyrus_core::algorithm::COUNTER_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_counter_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[counter.into()], "counter.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Counter.clear() -> void
+            tyrus_core::algorithm::COUNTER_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let counter = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn("tyrus_counter_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[counter.into()], "counter.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            tyrus_core::algorithm::DEQUE_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: `Deque` requires a type argument like `Deque<string>()`".to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_new",
+                    &[self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[element_size.into()], "deque.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_new did not return a value")?
+            }
+            tyrus_core::algorithm::DEQUE_PUSH_FRONT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `pushFront` expects 1 argument".into());
+                }
+                let deque = self.emit_expr(&args[0])?;
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `pushFront`".to_string()
+                })?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_push_front",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[deque.into(), slot.into()], "deque.push_front")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            tyrus_core::algorithm::DEQUE_PUSH_BACK_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `pushBack` expects 1 argument".into());
+                }
+                let deque = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `pushBack`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_push_back",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[deque.into(), slot.into()], "deque.push_back")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            tyrus_core::algorithm::DEQUE_POP_FRONT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `popFront` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `popFront`".to_string())?;
+                let deque = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "deque.pop_front.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_pop_front",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[deque.into(), output.into()], "deque.pop_front")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_pop_front did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "deque.pop_front")?
+            }
+            tyrus_core::algorithm::DEQUE_POP_BACK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `popBack` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `popBack`".to_string())?;
+                let deque = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "deque.pop_back.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_pop_back",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[deque.into(), output.into()], "deque.pop_back")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_pop_back did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "deque.pop_back")?
+            }
+            tyrus_core::algorithm::DEQUE_PEEK_FRONT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `peekFront` expects 0 arguments".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `peekFront`".to_string()
+                })?;
+                let deque = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "deque.peek_front.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_peek_front",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[deque.into(), output.into()], "deque.peek_front")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_peek_front did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "deque.peek_front")?
+            }
+            tyrus_core::algorithm::DEQUE_PEEK_BACK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `peekBack` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `peekBack`".to_string())?;
+                let deque = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "deque.peek_back.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_peek_back",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[deque.into(), output.into()], "deque.peek_back")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_peek_back did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "deque.peek_back")?
+            }
+            tyrus_core::algorithm::DEQUE_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let deque = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_len",
+                    &[pointer.into()],
+                    Some(self.context.i64_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[deque.into()], "deque.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_len did not return a value")?
+            }
+            tyrus_core::algorithm::DEQUE_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let deque = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_deque_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[deque.into()], "deque.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: deque_is_empty did not return a value")?
+            }
+            tyrus_core::algorithm::DEQUE_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let deque = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn("tyrus_deque_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[deque.into()], "deque.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
             _ => {
                 return Err(format!(
                     "error: unknown algorithm runtime target `{target}`"
@@ -357,7 +800,13 @@ impl<'ctx> Codegen<'ctx> {
             )
             .map_err(|e| e.to_string())?;
         phi.add_incoming(&[(&null, no_end), (&boxed, yes_end)]);
-        Ok(phi.as_basic_value())
+        let result = phi.as_basic_value();
+        self.record_owned_native_result_with(
+            result,
+            Type::Optional(Box::new(element_type.clone())),
+            crate::ReleasePlan::Value,
+        );
+        Ok(result)
     }
 
     /// Emits an `extern "C"` comparator function for a BinaryHeap element type.

@@ -48,6 +48,14 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![],
             ret: Box::new(Type::Named("BinaryHeap".to_string())),
         }),
+        ("tyrus:algorithm", "Counter") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("Counter".to_string())),
+        }),
+        ("tyrus:algorithm", "Deque") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("Deque".to_string())),
+        }),
         _ => None,
     }
 }
@@ -90,6 +98,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:crypto", "jwt") => Some("namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims"),
         ("tyrus:algorithm", "UnionFind") => Some("<T: unsigned>(n: T) => UnionFind<T> — disjoint set with path compression and union by rank"),
         ("tyrus:algorithm", "BinaryHeap") => Some("<T>() => BinaryHeap<T> — binary max-heap priority queue"),
+        ("tyrus:algorithm", "Counter") => Some("<T>() => Counter<T> — frequency counter (hash map T → i32)"),
+        ("tyrus:algorithm", "Deque") => Some("<T>() => Deque<T> — double-ended queue (pushFront, pushBack, popFront, popBack)"),
         _ => None,
     }
 }
@@ -116,6 +126,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
         ("tyrus:algorithm", "UnionFind") => &["n"][..],
         ("tyrus:algorithm", "BinaryHeap") => &[][..],
+        ("tyrus:algorithm", "Counter") => &[][..],
+        ("tyrus:algorithm", "Deque") => &[][..],
         _ => return None,
     };
     Some(
@@ -180,6 +192,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:algorithm", "BinaryHeap") => Some(format!(
             "const bh: {local}<i32> = {local}<i32>();"
+        )),
+        ("tyrus:algorithm", "Counter") => Some(format!(
+            "const counter: {local}<string> = {local}<string>();"
+        )),
+        ("tyrus:algorithm", "Deque") => Some(format!(
+            "const dq: {local}<i32> = {local}<i32>();"
         )),
         _ => None,
     }
@@ -398,6 +416,8 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::Set(_)
                 | Type::BinaryHeap(_)
                 | Type::UnionFind(_)
+                | Type::Counter(_)
+                | Type::Deque(_)
                 | Type::Range(_) => param_name,
             }
         })
@@ -496,6 +516,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "jwt"),
         ("tyrus:algorithm", "UnionFind"),
         ("tyrus:algorithm", "BinaryHeap"),
+        ("tyrus:algorithm", "Counter"),
     ]
     .into_iter()
     .map(|(module, name)| {

@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos e filas de prioridade."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência e filas de duas pontas."
 ---
 
 # Algorithm
@@ -11,3 +11,5 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 |-----------|-----------|--------|
 | `UnionFind<T>` | Conjunto disjunto (union-find) com compressão de caminho e união por rank | [UnionFind](./union-find) |
 | `BinaryHeap<T>` | Fila de prioridade max-heap binária | [BinaryHeap](./binary-heap) |
+| `Counter<T>` | Contador de frequência com preservação de ordem de inserção | [Counter](./counter) |
+| `Deque<T>` | Fila de duas pontas | [Deque](./deque) |

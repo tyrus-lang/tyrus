@@ -801,6 +801,16 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::Counter(value) => {
+                self.push("Counter<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Deque(value) => {
+                self.push("Deque<");
+                self.print_type(value);
+                self.push(">");
+            }
             Type::Range(element) => {
                 self.push("Range<");
                 self.print_type(element);
@@ -2638,6 +2648,8 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Set(value) => 6 + type_inline_len(value),
         Type::BinaryHeap(value) => 13 + type_inline_len(value),
         Type::UnionFind(value) => 11 + type_inline_len(value),
+        Type::Counter(value) => 9 + type_inline_len(value),
+        Type::Deque(value) => 7 + type_inline_len(value),
         Type::Range(element) => 8 + type_inline_len(element),
     }
 }

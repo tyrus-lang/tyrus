@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos y colas de prioridad."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, colas de prioridad, contadores de frecuencia y colas de doble extremo."
 ---
 
 # Algorithm
@@ -11,3 +11,5 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 |-----------|-------------|--------|
 | `UnionFind<T>` | Conjunto disjunto (union-find) con compresión de camino y unión por rango | [UnionFind](./union-find) |
 | `BinaryHeap<T>` | Cola de prioridad max-heap binaria | [BinaryHeap](./binary-heap) |
+| `Counter<T>` | Contador de frecuencia con preservación de orden de inserción | [Counter](./counter) |
+| `Deque<T>` | Cola de doble extremo | [Deque](./deque) |

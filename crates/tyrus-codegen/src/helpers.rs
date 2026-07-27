@@ -295,6 +295,8 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
             Type::BinaryHeap(Box::new(substitute_type(value, substitutions)))
         }
         Type::UnionFind(value) => Type::UnionFind(Box::new(substitute_type(value, substitutions))),
+        Type::Counter(value) => Type::Counter(Box::new(substitute_type(value, substitutions))),
+        Type::Deque(value) => Type::Deque(Box::new(substitute_type(value, substitutions))),
         Type::Tuple(elements) => Type::Tuple(
             elements
                 .iter()
@@ -412,6 +414,8 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Set(value) => format!("set_{}", mangle_type(value)),
         Type::BinaryHeap(value) => format!("binary_heap_{}", mangle_type(value)),
         Type::UnionFind(value) => format!("union_find_{}", mangle_type(value)),
+        Type::Counter(value) => format!("counter_{}", mangle_type(value)),
+        Type::Deque(value) => format!("deque_{}", mangle_type(value)),
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
             "tuple_{}",

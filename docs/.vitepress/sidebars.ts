@@ -63,7 +63,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples',
     unionFind: 'UnionFind',
-    binaryHeap: 'BinaryHeap'
+    binaryHeap: 'BinaryHeap',
+    counter: 'Counter',
+    deque: 'Deque'
   },
   pt: {
     docs: 'Docs',
@@ -125,7 +127,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime',
     unionFind: 'UnionFind',
-    binaryHeap: 'BinaryHeap'
+    binaryHeap: 'BinaryHeap',
+    counter: 'Counter',
+    deque: 'Deque'
   },
   es: {
     docs: 'Docs',
@@ -187,7 +191,9 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     markdownExamples: 'Ejemplos de Markdown',
     runtimeApiExamples: 'Ejemplos de la API de Runtime',
     unionFind: 'UnionFind',
-    binaryHeap: 'BinaryHeap'
+    binaryHeap: 'BinaryHeap',
+    counter: 'Counter',
+    deque: 'Deque'
   }
 }
 
@@ -308,7 +314,9 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           items: [
             { text: t.guideOverview, link: withLocale('/modules/algorithm/') },
             { text: t.unionFind, link: withLocale('/modules/algorithm/union-find') },
-            { text: t.binaryHeap, link: withLocale('/modules/algorithm/binary-heap') }
+            { text: t.binaryHeap, link: withLocale('/modules/algorithm/binary-heap') },
+            { text: t.counter, link: withLocale('/modules/algorithm/counter') },
+            { text: t.deque, link: withLocale('/modules/algorithm/deque') }
           ]
         }
       ]

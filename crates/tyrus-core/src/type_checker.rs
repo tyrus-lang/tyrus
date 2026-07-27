@@ -3285,7 +3285,9 @@ impl TypeChecker {
                     // `[K, V]` entries (matching JavaScript).
                     ValueType::Known(Type::Set(element))
                     | ValueType::Known(Type::BinaryHeap(element))
-                    | ValueType::Known(Type::UnionFind(element)) => Some(element.as_ref().clone()),
+                    | ValueType::Known(Type::UnionFind(element))
+                    | ValueType::Known(Type::Counter(element))
+                    | ValueType::Known(Type::Deque(element)) => Some(element.as_ref().clone()),
                     ValueType::Known(Type::Map(key, value)) => Some(Type::Tuple(vec![
                         key.as_ref().clone(),
                         value.as_ref().clone(),
@@ -3596,6 +3598,8 @@ impl TypeChecker {
             | Type::Set(inner)
             | Type::BinaryHeap(inner)
             | Type::UnionFind(inner)
+            | Type::Counter(inner)
+            | Type::Deque(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
@@ -4958,7 +4962,9 @@ impl TypeChecker {
             | Some(Type::Array(elem))
             | Some(Type::Set(elem))
             | Some(Type::BinaryHeap(elem))
-            | Some(Type::UnionFind(elem)) => {
+            | Some(Type::UnionFind(elem))
+            | Some(Type::Counter(elem))
+            | Some(Type::Deque(elem)) => {
                 if !matches!(key_ty, ValueType::Unknown) && !self.is_assignable(elem, &key_ty) {
                     self.error(
                         "E0308",
@@ -5559,30 +5565,151 @@ impl TypeChecker {
             }
         }
         // BinaryHeap<T> is generic: thread the type argument through the return type.
-        if callee == "BinaryHeap" && !type_args.is_empty() {
-            return ValueType::Known(Type::BinaryHeap(Box::new(type_args[0].clone())));
-        }
-        // UnionFind<T> is generic: thread the type argument and validate unsigned integer.
-        if callee == "UnionFind" && !type_args.is_empty() {
-            let element = &type_args[0];
+        if callee == "BinaryHeap" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`BinaryHeap` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
             if !matches!(
-                element,
-                Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+                &element,
+                Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
             ) {
                 self.error(
-                    "union-find-invalid-element",
+                    "E0277",
+                    format!("`BinaryHeap` element type must be an ordered numeric type, found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            return ValueType::Known(Type::BinaryHeap(Box::new(element)));
+        }
+        // UnionFind<T> is generic: thread the type argument and validate unsigned integer.
+        if callee == "UnionFind" {
+            let element = if type_args.is_empty() {
+                Type::Usize
+            } else {
+                let element = &type_args[0];
+                if !matches!(
+                    element,
+                    Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+                ) {
+                    self.error(
+                        "union-find-invalid-element",
+                        format!(
+                            "`UnionFind` element type must be an unsigned integer (u8, u16, u32, u64, u128, usize), found `{element}`"
+                        ),
+                        Some(callee),
+                    );
+                    return ValueType::Error;
+                }
+                element.clone()
+            };
+            return ValueType::Known(Type::UnionFind(Box::new(element)));
+        }
+        // Counter<T> is generic: thread the type argument.
+        if callee == "Counter" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`Counter` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
                     format!(
-                        "`UnionFind` element type must be an unsigned integer (u8, u16, u32, u64, u128, usize), found `{element}`"
+                        "`Counter` element type must be a scalar value type, found `{element}`"
                     ),
                     Some(callee),
                 );
                 return ValueType::Error;
             }
-            return ValueType::Known(Type::UnionFind(Box::new(element.clone())));
+            return ValueType::Known(Type::Counter(Box::new(element)));
         }
-        // UnionFind without type argument is an error if type_args were provided but empty
-        // at the call site with explicit angle brackets (handled elsewhere).
-        // Without any type args the old non-generic path applies.
+        // Deque<T> is generic: thread the type argument.
+        if callee == "Deque" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`Deque` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!("`Deque` element type must be a scalar value type, found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            return ValueType::Known(Type::Deque(Box::new(element)));
+        }
         ValueType::Known(*ret)
     }
 
@@ -5797,7 +5924,7 @@ impl TypeChecker {
         let (minimum, maximum, return_type) = match method {
             "find" => (1, 1, element.clone()),
             "union" | "connected" => (2, 2, Type::Bool),
-            "setCount" => (0, 0, element.clone()),
+            "setCount" => (0, 0, Type::Usize),
             _ => {
                 self.error(
                     "E0599",
@@ -5867,6 +5994,129 @@ impl TypeChecker {
         for arg in args {
             let actual = self.check_expr_as(arg, element);
             self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_counter_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let i32_ty = Type::I32;
+        let (minimum, maximum, return_type) = match method {
+            "add" => (1, 2, Type::Void),
+            "remove" => (1, 2, Type::Void),
+            "count" => (1, 1, Type::I32),
+            "mostCommon" => (
+                1,
+                1,
+                Type::Array(Box::new(Type::Tuple(vec![element.clone(), Type::I32]))),
+            ),
+            "total" => (0, 0, Type::I32),
+            "unique" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Counter<{element}>`; use `add`, `remove`, `count`, `mostCommon`, `total`, `unique`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "add" | "remove" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+                if let Some(count_arg) = args.get(1) {
+                    let actual = self.check_expr_as(count_arg, &i32_ty);
+                    self.require_assignable(&i32_ty, &actual, method, "E0308");
+                }
+            }
+            "count" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            "mostCommon" => {
+                if let Some(k_arg) = args.first() {
+                    let actual = self.check_expr_as(k_arg, &Type::Usize);
+                    self.require_assignable(&Type::Usize, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_deque_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "pushFront" | "pushBack" => (1, 1, Type::Void),
+            "popFront" | "popBack" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "peekFront" | "peekBack" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Deque<{element}>`; use `pushFront`, `pushBack`, `popFront`, `popBack`, `peekFront`, `peekBack`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "pushFront" | "pushBack" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
         }
         ValueType::Known(return_type)
     }
@@ -6315,6 +6565,16 @@ impl TypeChecker {
         if let ValueType::Known(Type::UnionFind(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_union_find_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Counter(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_counter_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Deque(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_deque_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
@@ -6798,6 +7058,16 @@ impl TypeChecker {
             ValueType::Known(Type::UnionFind(_)) => self
                 .interfaces
                 .get("UnionFind")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Counter(_)) => self
+                .interfaces
+                .get("Counter")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Deque(_)) => self
+                .interfaces
+                .get("Deque")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::Object(fields)) => fields
@@ -8687,7 +8957,14 @@ impl TypeChecker {
         }
         if matches!(
             transparent_value_type(&object_ty),
-            Some(Type::Map(_, _) | Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_))
+            Some(
+                Type::Map(_, _)
+                    | Type::Set(_)
+                    | Type::BinaryHeap(_)
+                    | Type::UnionFind(_)
+                    | Type::Counter(_)
+                    | Type::Deque(_)
+            )
         ) && field == "size"
         {
             return ValueType::Known(Type::Usize);
@@ -8702,8 +8979,13 @@ impl TypeChecker {
                 );
             return ValueType::Error;
         }
-        if let Some(Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_)) =
-            transparent_value_type(&object_ty)
+        if let Some(
+            Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_),
+        ) = transparent_value_type(&object_ty)
         {
             self.error(
                     "E0609",
@@ -11806,7 +12088,9 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::Map(_, _)
         | Type::Set(_)
         | Type::BinaryHeap(_)
-        | Type::UnionFind(_) => Type::Readonly(Box::new(ty)),
+        | Type::UnionFind(_)
+        | Type::Counter(_)
+        | Type::Deque(_) => Type::Readonly(Box::new(ty)),
         other => other,
     }
 }

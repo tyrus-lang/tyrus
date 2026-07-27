@@ -2159,10 +2159,7 @@ impl<'ctx> Codegen<'ctx> {
                         let elem_ty = type_args.first().cloned();
                         let result =
                             self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
-                        let uf_ty = match &elem_ty {
-                            Some(t) => Type::UnionFind(Box::new(t.clone())),
-                            None => Type::Named("UnionFind".to_string()),
-                        };
+                        let uf_ty = Type::UnionFind(Box::new(elem_ty.unwrap_or(Type::Usize)));
                         self.record_owned_native_result(result, uf_ty);
                         return Ok(result);
                     }
@@ -2170,11 +2167,24 @@ impl<'ctx> Codegen<'ctx> {
                         let elem_ty = type_args.first().cloned();
                         let result =
                             self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
-                        let heap_ty = match &elem_ty {
-                            Some(t) => Type::BinaryHeap(Box::new(t.clone())),
-                            None => Type::Named("BinaryHeap".to_string()),
-                        };
+                        let heap_ty = Type::BinaryHeap(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, heap_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::COUNTER_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let counter_ty = Type::Counter(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, counter_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::DEQUE_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let deque_ty = Type::Deque(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, deque_ty);
                         return Ok(result);
                     }
                     _ => {}
@@ -3124,9 +3134,7 @@ impl<'ctx> Codegen<'ctx> {
                 expected,
             ) if is_functional_array_method(method) => {
                 if let Some(obj_ty) = self.expr_type_hint(object) {
-                    if matches!(obj_ty, Type::BinaryHeap(_) | Type::UnionFind(_))
-                        || matches!(obj_ty, Type::Named(ref n) if n == "UnionFind" || n == "BinaryHeap")
-                    {
+                    if matches!(obj_ty, Type::BinaryHeap(_) | Type::UnionFind(_)) {
                         if let Some(result) = self.emit_algorithm_method_call(object, method, args)
                         {
                             return result;
@@ -6332,9 +6340,10 @@ impl<'ctx> Codegen<'ctx> {
             // Algorithm module method return types for `console.log` type hints.
             if let Some(obj_ty) = self.expr_type_hint(object) {
                 match (&obj_ty, method.as_str()) {
-                    (Type::UnionFind(element), "find" | "setCount") => {
+                    (Type::UnionFind(element), "find") => {
                         return Some(element.as_ref().clone());
                     }
+                    (Type::UnionFind(_), "setCount") => return Some(Type::Usize),
                     (Type::UnionFind(_), "union" | "connected") => {
                         return Some(Type::Bool);
                     }
@@ -6354,25 +6363,50 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::BinaryHeap(_), "isEmpty") => {
                         return Some(Type::Bool);
                     }
-                    // Non-generic fallback.
-                    (Type::Named(name), method_name)
-                        if name == "UnionFind" || name == "BinaryHeap" =>
-                    {
-                        if name == "UnionFind" {
-                            return match method_name {
-                                "union" | "connected" => Some(Type::Bool),
-                                "find" | "setCount" => Some(Type::Usize),
-                                _ => None,
-                            };
-                        } else {
-                            return match method_name {
-                                "push" => Some(Type::Void),
-                                "pop" | "peek" => Some(Type::Optional(Box::new(Type::Unknown))),
-                                "len" => Some(Type::Usize),
-                                "isEmpty" => Some(Type::Bool),
-                                _ => None,
-                            };
-                        }
+                    (Type::Counter(_), "count" | "total") => {
+                        return Some(Type::I32);
+                    }
+                    (Type::Counter(_), "unique") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::Counter(_), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::Counter(_), "add" | "remove" | "clear") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::Counter(_), "mostCommon") => {
+                        let inner = match &obj_ty {
+                            Type::Counter(element) => element.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Array(Box::new(Type::Tuple(vec![inner, Type::I32]))));
+                    }
+                    (Type::Deque(_), "popFront" | "popBack") => {
+                        let inner = match &obj_ty {
+                            Type::Deque(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::Deque(_), "peekFront" | "peekBack") => {
+                        let inner = match &obj_ty {
+                            Type::Deque(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::Deque(_), "pushFront" | "pushBack") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::Deque(_), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::Deque(_), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::Deque(_), "clear") => {
+                        return Some(Type::Void);
                     }
                     _ => {}
                 }
@@ -6534,12 +6568,22 @@ impl<'ctx> Codegen<'ctx> {
                             .first()
                             .cloned()
                             .map(|t| Type::UnionFind(Box::new(t)))
-                            .or_else(|| Some(Type::Named("UnionFind".to_string()))),
+                            .or_else(|| Some(Type::UnionFind(Box::new(Type::Usize)))),
                         tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => type_args
                             .first()
                             .cloned()
                             .map(|t| Type::BinaryHeap(Box::new(t)))
-                            .or_else(|| Some(Type::Named("BinaryHeap".to_string()))),
+                            .or_else(|| Some(Type::BinaryHeap(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::COUNTER_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::Counter(Box::new(t)))
+                            .or_else(|| Some(Type::Counter(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::DEQUE_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::Deque(Box::new(t)))
+                            .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
                         _ => None,
                     }
                 }),
@@ -6691,6 +6735,31 @@ impl<'ctx> Codegen<'ctx> {
                     return match method.as_str() {
                         "find" | "setCount" => Some(element),
                         "union" | "connected" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::Counter(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "count" => Some(Type::I32),
+                        "total" => Some(Type::I32),
+                        "unique" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "add" | "remove" | "clear" => Some(Type::Void),
+                        "mostCommon" => {
+                            Some(Type::Array(Box::new(Type::Tuple(vec![element, Type::I32]))))
+                        }
+                        _ => None,
+                    };
+                }
+                if let Type::Deque(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pushFront" | "pushBack" | "clear" => Some(Type::Void),
+                        "popFront" | "popBack" => Some(Type::Optional(Box::new(element))),
+                        "peekFront" | "peekBack" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
                         _ => None,
                     };
                 }

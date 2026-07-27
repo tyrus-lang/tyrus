@@ -27,11 +27,13 @@ mod binary_heap;
 mod cli;
 mod closure;
 mod cors;
+mod counter;
 mod crypto;
 #[cfg(feature = "benchmarking")]
 pub mod crypto_bench;
 #[cfg(feature = "fuzzing")]
 pub mod crypto_fuzz;
+mod deque;
 mod env;
 mod executor;
 mod figlet;
@@ -56,7 +58,9 @@ pub use arrays::*;
 pub use binary_heap::*;
 pub use cli::*;
 pub use cors::*;
+pub use counter::*;
 pub use crypto::*;
+pub use deque::*;
 pub use env::*;
 pub use executor::*;
 pub use figlet::*;

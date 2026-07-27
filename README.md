@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank) and `BinaryHeap<T>` (min-heap priority queue) backed by Rust implementations
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), and `Deque<T>` (double-ended queue) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,10 +2122,10 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Both types are generic and must be explicitly freed with `dispose()` or via automatic scope cleanup.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. All types are generic and must be explicitly freed with `dispose()` or via automatic scope cleanup.
 
 ```typescript
-import { UnionFind, BinaryHeap } from "tyrus:algorithm";
+import { UnionFind, BinaryHeap, Counter, Deque } from "tyrus:algorithm";
 ```
 
 #### UnionFind
@@ -2191,6 +2191,144 @@ uf.dispose();
 
 Where α is the inverse Ackermann function, which is effectively constant for all practical inputs.
 
+#### Counter
+
+`Counter<T>` implements a frequency counter (multiset) for scalar values. It counts occurrences, supports positive incremental additions and removals, and preserves first-insertion order when frequencies tie.
+
+```typescript
+const c: Counter<i32> = Counter<i32>();
+c.add("apple");
+c.add("apple");
+c.add("banana");
+console.log(c.count("apple")); // 2
+console.log(c.total());        // 3
+c.dispose();
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `Counter<T>()` | Create a new empty counter |
+
+The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
+
+##### Methods — Counter
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `add` | `(T, i32?) => void` | `void` | Increment the count of an element (default count: 1) |
+| `remove` | `(T, i32?) => void` | `void` | Decrement the count of an element (default count: 1) |
+| `count` | `(T) => i32` | `i32` | Count of the element (0 if not present) |
+| `mostCommon` | `(usize) => [T, i32][]` | `[T, i32][]` | Most frequent items in descending count order, stable on ties |
+| `total` | `() => i32` | `i32` | Sum of all counts |
+| `unique` | `() => usize` | `usize` | Number of distinct elements with count > 0 |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the counter has no entries |
+| `clear` | `() => void` | `void` | Remove all entries |
+| `dispose` | `() => void` | `void` | Free the native handle |
+
+```typescript
+const c: Counter<i32> = Counter<i32>();
+
+c.add(7, 5);
+console.log(c.count(7)); // 5
+
+c.add(7, 3);
+console.log(c.count(7)); // 8
+
+c.remove(7, 2);
+console.log(c.count(7)); // 6
+
+console.log(c.total());  // 6
+console.log(c.unique()); // 1
+c.dispose();
+```
+
+##### Complexity — Counter
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `add` | O(1) average |
+| `remove` | O(1) average |
+| `count` | O(1) average |
+| `total` | O(n) |
+| `unique` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(n) |
+
+#### Deque
+
+`Deque<T>` implements a double-ended queue with amortized O(1) insertion and removal at both ends.
+
+```typescript
+const dq: Deque<i32> = Deque<i32>();
+dq.pushBack(1);
+dq.pushBack(2);
+dq.pushFront(0);
+console.log(dq.popFront()); // 0
+console.log(dq.popBack());  // 2
+console.log(dq.len());      // 1
+dq.dispose();
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `Deque<T>()` | Create a new empty deque |
+
+The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
+
+##### Methods — Deque
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `pushFront` | `(T) => void` | `void` | Add an element to the front |
+| `pushBack` | `(T) => void` | `void` | Add an element to the back |
+| `popFront` | `() => T?` | `T?` | Remove and return the front element, or empty if empty |
+| `popBack` | `() => T?` | `T?` | Remove and return the back element, or empty if empty |
+| `peekFront` | `() => T?` | `T?` | Return the front element without removing, or empty if empty |
+| `peekBack` | `() => T?` | `T?` | Return the back element without removing, or empty if empty |
+| `len` | `() => usize` | `usize` | Number of elements |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the deque has no elements |
+| `clear` | `() => void` | `void` | Remove all elements |
+| `dispose` | `() => void` | `void` | Free the native handle |
+
+`popFront`, `popBack`, `peekFront`, and `peekBack` return `T?` — call with a presence check or default value:
+
+```typescript
+const dq: Deque<i32> = Deque<i32>();
+dq.pushBack(10);
+dq.pushBack(20);
+
+const front: i32? = dq.peekFront();
+if (front) {
+    console.log(front); // 10
+}
+
+const val: i32? = dq.popBack();
+if (val) {
+    console.log(val); // 20
+}
+
+console.log(dq.popBack()); // empty
+dq.dispose();
+```
+
+##### Complexity — Deque
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `pushFront` | O(1) |
+| `pushBack` | Amortized O(1) |
+| `popFront` | O(1) |
+| `popBack` | O(1) |
+| `peekFront` | O(1) |
+| `peekBack` | O(1) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(1) |
+
 #### BinaryHeap
 
 `BinaryHeap<T>` implements a binary **max-heap** priority queue. Elements are ordered by value using a native comparator generated per element type; the largest element is always at the top.
@@ -2213,7 +2351,7 @@ bh.dispose();
 |--------|-------------|
 | `BinaryHeap<T>()` | Create a new empty heap with default capacity |
 
-The type parameter `T` determines the element type. `T` can be any comparable integer, float, or string type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, `string`).
+The type parameter `T` determines the element type. `T` can be an ordered numeric type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, or `f128`).
 
 ##### Methods — BinaryHeap
 
@@ -2244,7 +2382,7 @@ if (val) {
     console.log(val); // 20
 }
 
-console.log(bh.pop()); // empty (null)
+console.log(bh.pop()); // empty
 bh.dispose();
 ```
 

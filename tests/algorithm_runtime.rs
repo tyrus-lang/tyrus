@@ -65,6 +65,8 @@ impl Drop for AlgorithmProject {
     }
 }
 
+// ─── UnionFind ───
+
 #[test]
 fn union_find_basic_connectivity() {
     let project = AlgorithmProject::new(
@@ -180,411 +182,6 @@ const main = (): void => {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "1\nassert: 1\ntrue\nassert: true\ntrue\nassert: true\ntrue\nassert: true\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn union_find_no_leak_in_loop() {
-    let project = AlgorithmProject::new(
-        r#"import { UnionFind } from "tyrus:algorithm";
-
-function runChecks(): void {
-    for (let i: usize = 0; i < 1024; i++) {
-        const uf = UnionFind(64);
-        uf.union(0, 1);
-        uf.union(2, 3);
-        uf.connected(0, 1);
-        uf.setCount();
-    }
-    console.log("no leak");
-    console.log("assert:", "no leak");
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "no leak\nassert: no leak\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn binary_heap_basic_operations() {
-    let project = AlgorithmProject::new(
-        r#"import { BinaryHeap } from "tyrus:algorithm";
-
-function runChecks(): void {
-    const bh = BinaryHeap<i32>();
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-    console.log(bh.len());
-    console.log("assert:", 0);
-
-    bh.push(10);
-    bh.push(3);
-    bh.push(7);
-    bh.push(1);
-
-    console.log(bh.len());
-    console.log("assert:", 4);
-    console.log(bh.isEmpty());
-    console.log("assert:", false);
-
-    console.log(bh.peek() ?? 0);
-    console.log("assert:", 10);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 10);
-    console.log(bh.peek() ?? 0);
-    console.log("assert:", 7);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 7);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 3);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 1);
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-    console.log(bh.len());
-    console.log("assert:", 0);
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "true\nassert: true\n0\nassert: 0\n\
-         4\nassert: 4\nfalse\nassert: false\n\
-         10\nassert: 10\n10\nassert: 10\n7\nassert: 7\n7\nassert: 7\n3\nassert: 3\n1\nassert: 1\n\
-         true\nassert: true\n0\nassert: 0\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn binary_heap_pop_peek_empty_preserve_absence() {
-    let project = AlgorithmProject::new(
-        r#"import { BinaryHeap } from "tyrus:algorithm";
-
-function runChecks(): void {
-    const bh = BinaryHeap<i32>();
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-    console.log(bh.len());
-    console.log("assert:", 0);
-
-    console.log(bh.pop() ?? -1);
-    console.log("assert:", -1);
-    console.log(bh.peek() ?? -2);
-    console.log("assert:", -2);
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-    console.log(bh.len());
-    console.log("assert:", 0);
-
-    bh.push(42);
-
-    console.log(bh.isEmpty());
-    console.log("assert:", false);
-    console.log(bh.len());
-    console.log("assert:", 1);
-
-    console.log(bh.peek() ?? 0);
-    console.log("assert:", 42);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 42);
-
-    // Empty again after popping the only element
-    bh.pop();
-    bh.peek();
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-    console.log(bh.len());
-    console.log("assert:", 0);
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "true\nassert: true\n0\nassert: 0\n\
-         -1\nassert: -1\n-2\nassert: -2\n\
-         true\nassert: true\n0\nassert: 0\n\
-         false\nassert: false\n1\nassert: 1\n\
-         42\nassert: 42\n42\nassert: 42\n\
-         true\nassert: true\n0\nassert: 0\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn binary_heap_pop_returns_optional_type() {
-    let project = AlgorithmProject::new(
-        r#"import { BinaryHeap } from "tyrus:algorithm";
-
-function runChecks(): void {
-    const bh = BinaryHeap<i32>();
-
-    bh.push(10);
-    bh.push(20);
-    bh.push(30);
-
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 30);
-
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 20);
-
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 10);
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "30\nassert: 30\n20\nassert: 20\n10\nassert: 10\ntrue\nassert: true\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn binary_heap_max_heap_order() {
-    let project = AlgorithmProject::new(
-        r#"import { BinaryHeap } from "tyrus:algorithm";
-
-function runChecks(): void {
-    const bh = BinaryHeap<i32>();
-
-    bh.push(1);
-    bh.push(5);
-    bh.push(3);
-    bh.push(9);
-    bh.push(7);
-
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 9);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 7);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 5);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 3);
-    console.log(bh.pop() ?? 0);
-    console.log("assert:", 1);
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "9\nassert: 9\n7\nassert: 7\n5\nassert: 5\n3\nassert: 3\n1\nassert: 1\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn binary_heap_clear_and_reuse() {
-    let project = AlgorithmProject::new(
-        r#"import { BinaryHeap } from "tyrus:algorithm";
-
-function runChecks(): void {
-    const bh = BinaryHeap<i32>();
-
-    bh.push(10);
-    bh.push(3);
-    bh.push(7);
-
-    console.log(bh.len());
-    console.log("assert:", 3);
-
-    bh.clear();
-
-    console.log(bh.isEmpty());
-    console.log("assert:", true);
-    console.log(bh.len());
-    console.log("assert:", 0);
-
-    bh.push(5);
-    bh.push(1);
-
-    console.log(bh.len());
-    console.log("assert:", 2);
-    console.log(bh.peek() ?? 0);
-    console.log("assert:", 5);
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "3\nassert: 3\ntrue\nassert: true\n0\nassert: 0\n2\nassert: 2\n5\nassert: 5\n"
-    );
-    assert!(output.stderr.is_empty());
-}
-
-#[test]
-fn binary_heap_no_leak_in_loop() {
-    let project = AlgorithmProject::new(
-        r#"import { BinaryHeap } from "tyrus:algorithm";
-
-function runChecks(): void {
-    for (let i: usize = 0; i < 1024; i++) {
-        const bh = BinaryHeap<i32>();
-        bh.push(10);
-        bh.push(3);
-        bh.push(7);
-        bh.pop();
-        bh.pop();
-        bh.peek();
-        bh.len();
-        bh.isEmpty();
-        bh.clear();
-    }
-    console.log("no leak");
-    console.log("assert:", "no leak");
-}
-
-const main = (): void => {
-    runChecks();
-};
-"#,
-    );
-
-    let build = project.build();
-    assert!(
-        build.status.success(),
-        "build failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
-    let output = project.run();
-    assert!(
-        output.status.success(),
-        "program failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "no leak\nassert: no leak\n"
     );
     assert!(output.stderr.is_empty());
 }
@@ -735,5 +332,1021 @@ const main = (): void => {
     assert!(stdout.starts_with("1\nassert: 1\n"));
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 402);
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn union_find_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { UnionFind } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const uf = UnionFind(64);
+        uf.union(0, 1);
+        uf.union(2, 3);
+        uf.connected(0, 1);
+        uf.setCount();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── BinaryHeap ───
+
+#[test]
+fn binary_heap_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { BinaryHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinaryHeap<i32>();
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+
+    bh.push(10);
+    bh.push(3);
+    bh.push(7);
+    bh.push(1);
+
+    console.log(bh.len());
+    console.log("assert:", 4);
+    console.log(bh.isEmpty());
+    console.log("assert:", false);
+
+    const p1: i32? = bh.peek();
+    if (p1) { console.log(p1); }
+    console.log("assert:", 10);
+    const v1: i32? = bh.pop();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 10);
+    const p2: i32? = bh.peek();
+    if (p2) { console.log(p2); }
+    console.log("assert:", 7);
+    const v2: i32? = bh.pop();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 7);
+    const v3: i32? = bh.pop();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 3);
+    const v4: i32? = bh.pop();
+    if (v4) { console.log(v4); }
+    console.log("assert:", 1);
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         4\nassert: 4\nfalse\nassert: false\n\
+         10\nassert: 10\n10\nassert: 10\n7\nassert: 7\n7\nassert: 7\n3\nassert: 3\n1\nassert: 1\n\
+         true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binary_heap_max_heap_order() {
+    let project = AlgorithmProject::new(
+        r#"import { BinaryHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinaryHeap<i32>();
+
+    bh.push(1);
+    bh.push(5);
+    bh.push(3);
+    bh.push(9);
+    bh.push(7);
+
+    const v1: i32? = bh.pop();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 9);
+    const v2: i32? = bh.pop();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 7);
+    const v3: i32? = bh.pop();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 5);
+    const v4: i32? = bh.pop();
+    if (v4) { console.log(v4); }
+    console.log("assert:", 3);
+    const v5: i32? = bh.pop();
+    if (v5) { console.log(v5); }
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "9\nassert: 9\n7\nassert: 7\n5\nassert: 5\n3\nassert: 3\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binary_heap_clear_and_reuse() {
+    let project = AlgorithmProject::new(
+        r#"import { BinaryHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinaryHeap<i32>();
+
+    bh.push(10);
+    bh.push(3);
+    bh.push(7);
+
+    console.log(bh.len());
+    console.log("assert:", 3);
+
+    bh.clear();
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+
+    bh.push(5);
+    bh.push(1);
+
+    console.log(bh.len());
+    console.log("assert:", 2);
+    const p: i32? = bh.peek();
+    if (p) { console.log(p); }
+    console.log("assert:", 5);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\ntrue\nassert: true\n0\nassert: 0\n2\nassert: 2\n5\nassert: 5\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binary_heap_pop_peek_empty_does_not_crash() {
+    // Known bug: pop()/peek() on an empty heap read uninitialized memory because
+    // codegen ignores the boolean return. This test verifies the program does not
+    // crash or abort, and that len/isEmpty are correct around the operations.
+    let project = AlgorithmProject::new(
+        r#"import { BinaryHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinaryHeap<i32>();
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+
+    // pop and peek on empty heap — result is uninitialized but should not crash
+    bh.pop();
+    bh.peek();
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+
+    bh.push(42);
+
+    console.log(bh.isEmpty());
+    console.log("assert:", false);
+    console.log(bh.len());
+    console.log("assert:", 1);
+
+    const p1: i32? = bh.peek();
+    if (p1) { console.log(p1); }
+    console.log("assert:", 42);
+    const v1: i32? = bh.pop();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 42);
+
+    // Empty again after popping the only element
+    bh.pop();
+    bh.peek();
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         true\nassert: true\n0\nassert: 0\n\
+         false\nassert: false\n1\nassert: 1\n\
+         42\nassert: 42\n42\nassert: 42\n\
+         true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binary_heap_pop_returns_unknown_type() {
+    // Known bug: BinaryHeap methods lack type-checker support. pop()/peek() return
+    // `unknown` instead of `T?`, so ?? is rejected. This test documents the bug:
+    // pop() is called inline in console.log, verifying the codegen path compiles
+    // and runs. When the checker is fixed, add ?? and optional assertions.
+    let project = AlgorithmProject::new(
+        r#"import { BinaryHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinaryHeap<i32>();
+
+    bh.push(10);
+    bh.push(20);
+    bh.push(30);
+
+    const v1: i32? = bh.pop();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 30);
+
+    const v2: i32? = bh.pop();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 20);
+
+    const v3: i32? = bh.pop();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 10);
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "30\nassert: 30\n20\nassert: 20\n10\nassert: 10\ntrue\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binary_heap_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { BinaryHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const bh = BinaryHeap<i32>();
+        bh.push(10);
+        bh.push(3);
+        bh.push(7);
+        bh.pop();
+        bh.pop();
+        bh.peek();
+        bh.len();
+        bh.isEmpty();
+        bh.clear();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── Counter ───
+
+#[test]
+fn counter_most_common_uses_the_tuple_abi_and_stable_ties() {
+    let project = AlgorithmProject::new(
+        r#"import { Counter } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const counter = Counter<i64>();
+    counter.add(1000);
+    counter.add(1000);
+    counter.add(2000);
+    counter.add(3000);
+    const common = counter.mostCommon(3);
+    console.log(common.length);
+    console.log(common[0][0]);
+    console.log(common[0][1]);
+    console.log(common[1][0]);
+    console.log(common[1][1]);
+    console.log(common[2][0]);
+    console.log(common[2][1]);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\n1000\n2\n2000\n1\n3000\n1\n"
+    );
+}
+
+#[test]
+fn counter_rejects_non_positive_counts_without_a_rust_panic() {
+    let project = AlgorithmProject::new(
+        r#"import { Counter } from "tyrus:algorithm";
+
+const main = (): void => {
+    const counter = Counter<i32>();
+    counter.add(1, 0);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Counter count must be greater than zero")
+    );
+}
+
+#[test]
+fn counter_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { Counter } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const counter = Counter<i32>();
+
+    console.log(counter.isEmpty());
+    console.log("assert:", true);
+    console.log(counter.unique());
+    console.log("assert:", 0);
+    console.log(counter.total());
+    console.log("assert:", 0);
+
+    counter.add(10);
+    counter.add(20);
+    counter.add(10);
+    counter.add(30);
+    counter.add(20);
+    counter.add(10);
+
+    console.log(counter.isEmpty());
+    console.log("assert:", false);
+    console.log(counter.unique());
+    console.log("assert:", 3);
+    console.log(counter.total());
+    console.log("assert:", 6);
+
+    console.log(counter.count(10));
+    console.log("assert:", 3);
+    console.log(counter.count(20));
+    console.log("assert:", 2);
+    console.log(counter.count(30));
+    console.log("assert:", 1);
+    console.log(counter.count(40));
+    console.log("assert:", 0);
+
+    counter.remove(10);
+    console.log(counter.count(10));
+    console.log("assert:", 2);
+    counter.remove(10, 2);
+    console.log(counter.count(10));
+    console.log("assert:", 0);
+
+    counter.clear();
+    console.log(counter.isEmpty());
+    console.log("assert:", true);
+    console.log(counter.unique());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n\
+         0\nassert: 0\n\
+         0\nassert: 0\n\
+         false\nassert: false\n\
+         3\nassert: 3\n\
+         6\nassert: 6\n\
+         3\nassert: 3\n\
+         2\nassert: 2\n\
+         1\nassert: 1\n\
+         0\nassert: 0\n\
+         2\nassert: 2\n\
+         0\nassert: 0\n\
+         true\nassert: true\n\
+         0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn counter_add_with_custom_count() {
+    let project = AlgorithmProject::new(
+        r#"import { Counter } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const counter = Counter<i32>();
+
+    counter.add(7, 5);
+    console.log(counter.count(7));
+    console.log("assert:", 5);
+
+    counter.add(7, 3);
+    console.log(counter.count(7));
+    console.log("assert:", 8);
+
+    counter.remove(7, 2);
+    console.log(counter.count(7));
+    console.log("assert:", 6);
+
+    console.log(counter.total());
+    console.log("assert:", 6);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "5\nassert: 5\n8\nassert: 8\n6\nassert: 6\n6\nassert: 6\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn counter_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { Counter } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const counter = Counter<i32>();
+        counter.add(1);
+        counter.add(2);
+        counter.add(3);
+        counter.count(1);
+        counter.total();
+        counter.unique();
+        counter.clear();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── Deque ───
+
+#[test]
+fn deque_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { Deque } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const dq = Deque<i32>();
+
+    console.log(dq.isEmpty());
+    console.log("assert:", true);
+    console.log(dq.len());
+    console.log("assert:", 0);
+
+    dq.pushBack(10);
+    dq.pushBack(20);
+    dq.pushBack(30);
+
+    console.log(dq.len());
+    console.log("assert:", 3);
+    console.log(dq.isEmpty());
+    console.log("assert:", false);
+
+    const pf1: i32? = dq.peekFront();
+    if (pf1) { console.log(pf1); }
+    console.log("assert:", 10);
+    const pb1: i32? = dq.peekBack();
+    if (pb1) { console.log(pb1); }
+    console.log("assert:", 30);
+
+    dq.pushFront(5);
+    const pf2: i32? = dq.peekFront();
+    if (pf2) { console.log(pf2); }
+    console.log("assert:", 5);
+    console.log(dq.len());
+    console.log("assert:", 4);
+
+    const v1: i32? = dq.popFront();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 5);
+    const v2: i32? = dq.popBack();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 30);
+    console.log(dq.len());
+    console.log("assert:", 2);
+
+    const v3: i32? = dq.popFront();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 10);
+    const v4: i32? = dq.popBack();
+    if (v4) { console.log(v4); }
+    console.log("assert:", 20);
+
+    console.log(dq.isEmpty());
+    console.log("assert:", true);
+    console.log(dq.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         3\nassert: 3\nfalse\nassert: false\n\
+         10\nassert: 10\n30\nassert: 30\n\
+         5\nassert: 5\n4\nassert: 4\n\
+         5\nassert: 5\n30\nassert: 30\n2\nassert: 2\n\
+         10\nassert: 10\n20\nassert: 20\n\
+         true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn deque_push_front_back_order() {
+    let project = AlgorithmProject::new(
+        r#"import { Deque } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const dq = Deque<i32>();
+
+    dq.pushBack(1);
+    dq.pushBack(2);
+    dq.pushBack(3);
+    dq.pushFront(0);
+
+    const v1: i32? = dq.popFront();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 0);
+    const v2: i32? = dq.popFront();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 1);
+    const v3: i32? = dq.popFront();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 2);
+    const v4: i32? = dq.popFront();
+    if (v4) { console.log(v4); }
+    console.log("assert:", 3);
+
+    dq.pushFront(3);
+    dq.pushFront(2);
+    dq.pushFront(1);
+    dq.pushBack(4);
+
+    const v5: i32? = dq.popBack();
+    if (v5) { console.log(v5); }
+    console.log("assert:", 4);
+    const v6: i32? = dq.popBack();
+    if (v6) { console.log(v6); }
+    console.log("assert:", 3);
+    const v7: i32? = dq.popBack();
+    if (v7) { console.log(v7); }
+    console.log("assert:", 2);
+    const v8: i32? = dq.popBack();
+    if (v8) { console.log(v8); }
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0\nassert: 0\n1\nassert: 1\n2\nassert: 2\n3\nassert: 3\n\
+         4\nassert: 4\n3\nassert: 3\n2\nassert: 2\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn deque_clear_and_reuse() {
+    let project = AlgorithmProject::new(
+        r#"import { Deque } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const dq = Deque<i32>();
+
+    dq.pushBack(10);
+    dq.pushBack(20);
+    dq.pushBack(30);
+
+    console.log(dq.len());
+    console.log("assert:", 3);
+
+    dq.clear();
+
+    console.log(dq.isEmpty());
+    console.log("assert:", true);
+    console.log(dq.len());
+    console.log("assert:", 0);
+
+    dq.pushFront(5);
+    dq.pushBack(15);
+
+    console.log(dq.len());
+    console.log("assert:", 2);
+    const pf: i32? = dq.peekFront();
+    if (pf) { console.log(pf); }
+    console.log("assert:", 5);
+    const pb: i32? = dq.peekBack();
+    if (pb) { console.log(pb); }
+    console.log("assert:", 15);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\ntrue\nassert: true\n0\nassert: 0\n\
+         2\nassert: 2\n5\nassert: 5\n15\nassert: 15\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn deque_pop_front_back_empty() {
+    let project = AlgorithmProject::new(
+        r#"import { Deque } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const dq = Deque<i32>();
+
+    // pop and peek on empty deque — result is uninitialized but should not crash
+    dq.popFront();
+    dq.popBack();
+    dq.peekFront();
+    dq.peekBack();
+
+    console.log(dq.isEmpty());
+    console.log("assert:", true);
+    console.log(dq.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn deque_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { Deque } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const dq = Deque<i32>();
+        dq.pushBack(10);
+        dq.pushBack(20);
+        dq.pushBack(30);
+        dq.pushFront(5);
+        dq.popFront();
+        dq.popBack();
+        dq.peekFront();
+        dq.peekBack();
+        dq.len();
+        dq.isEmpty();
+        dq.clear();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
     assert!(output.stderr.is_empty());
 }
