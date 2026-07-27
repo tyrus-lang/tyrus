@@ -131,16 +131,33 @@ impl<'ctx> Codegen<'ctx> {
                         if is_owned {
                             self.forget_owned_native_result(val);
                         }
+                        // A value whose ownership is only known at runtime
+                        // (`reduce` with a string accumulator, for one) is
+                        // tracked in a separate pending list under its own
+                        // `i1` rather than a plan — reusing that bit directly
+                        // instead of collapsing it to the constant `is_owned`
+                        // above is what makes this correct: the constant
+                        // would either free a borrowed value or leak an owned
+                        // one, depending on which runtime path actually ran.
+                        let conditional_bit = self
+                            .pending_conditionally_owned_results
+                            .iter()
+                            .position(|(pending, _, _)| {
+                                pending.as_value_ref() == val.as_value_ref()
+                            })
+                            .map(|index| {
+                                let (_, _, bit) =
+                                    self.pending_conditionally_owned_results.remove(index);
+                                bit
+                            });
+                        let owned_bit = conditional_bit.unwrap_or_else(|| {
+                            self.context.bool_type().const_int(is_owned as u64, false)
+                        });
                         let bit_slot = self
                             .builder
                             .build_alloca(self.context.bool_type(), &format!("{name}.owned"))
                             .unwrap();
-                        self.builder
-                            .build_store(
-                                bit_slot,
-                                self.context.bool_type().const_int(is_owned as u64, false),
-                            )
-                            .unwrap();
+                        self.builder.build_store(bit_slot, owned_bit).unwrap();
                         self.register_mutable_string_ownership(name, bit_slot);
                         self.store_var(name, alloca, ty);
                         self.discard_owned_native_result();

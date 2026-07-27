@@ -504,6 +504,14 @@ impl<'ctx> Codegen<'ctx> {
 
             "concat" => {
                 let mut result = s;
+                // `result` starts as the receiver, which this call never owns
+                // (freeing it would double-free whatever the receiver binding
+                // itself frees later); every call after the first replaces it
+                // with a fresh allocation this loop alone is responsible for.
+                // With 2+ arguments, each intermediate concatenation was
+                // superseded by the next without ever being freed — only the
+                // final result was claimed by the caller.
+                let mut owns_result = false;
                 for arg in args {
                     let other = self.emit_expr(arg)?.into_pointer_value();
                     let function = self.declare_libc_fn(
@@ -519,7 +527,12 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap()
                         .into_pointer_value();
+                    if owns_result {
+                        let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
+                        self.builder.build_call(free, &[result.into()], "").unwrap();
+                    }
                     result = call_result;
+                    owns_result = true;
                 }
                 Ok(result.into())
             }

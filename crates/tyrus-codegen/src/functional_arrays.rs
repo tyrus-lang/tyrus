@@ -898,6 +898,28 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
+    /// Whether every call to `reduce`'s callback hands back a value this loop
+    /// alone is responsible for freeing.
+    ///
+    /// This does not need to look at the callback's body at all: any arrow
+    /// function is compiled through `emit_arrow_fn`, and every one of its
+    /// `return`s already clones into a fresh, independently-owned value
+    /// whenever the return type is owned-value-supported (`Str` among
+    /// them) — that is the same general rule a plain function's owned return
+    /// already relies on, not something specific to `reduce`. A first
+    /// attempt here tried to prove freshness from the callback's AST shape
+    /// instead (matching `acc.concat(w)`, rejecting a bare `acc`) and got it
+    /// backwards: a bare `(acc, w) => acc` clones just as much as a `concat`
+    /// call does, so restricting to a handful of provable shapes only
+    /// under-counted which calls actually needed freeing — narrowed to
+    /// `Str` here rather than every owned-value-supported type since that is
+    /// what was actually reported leaking; broadening to `Array`/`Optional`/
+    /// object accumulators is a distinct change with its own performance
+    /// shape (a full clone per iteration) worth its own testing.
+    fn reduce_callback_result_is_owned(&self, accumulator_type: &Type) -> bool {
+        matches!(transparent_codegen_type(accumulator_type), Type::Str)
+    }
+
     fn emit_reduce(
         &mut self,
         view: &ArrayView<'ctx>,
@@ -909,6 +931,18 @@ impl<'ctx> Codegen<'ctx> {
             .cloned()
             .or_else(|| args.get(1).and_then(|value| self.codegen_expr_type(value)))
             .unwrap_or_else(|| view.element_type.clone());
+        let callback_builds_fresh_string = self.reduce_callback_result_is_owned(&accumulator_type);
+        // The loop below is compiled exactly once and runs at runtime for
+        // however many elements the array holds, so whether the accumulator
+        // is currently owned cannot be tracked as a plain Rust `bool` — that
+        // would bake a single yes/no decision into the loop body for every
+        // pass through it. It has to be a runtime bit, read and rewritten on
+        // each iteration, the same fix `mutable-string-reassignment-in-loop`
+        // already needed for the identical reason.
+        let owned_slot = self
+            .builder
+            .build_alloca(self.context.bool_type(), "reduce_accumulator_owned")
+            .unwrap();
         let accumulator = self
             .builder
             .build_alloca(self.llvm_type(&accumulator_type), "reduce_accumulator")
@@ -916,6 +950,15 @@ impl<'ctx> Codegen<'ctx> {
         let start = if let Some(initial) = args.get(1) {
             let value = self.emit_expr_as(initial, &accumulator_type)?;
             self.builder.build_store(accumulator, value).unwrap();
+            if callback_builds_fresh_string {
+                let is_owned = self.forget_owned_native_result(value);
+                self.builder
+                    .build_store(
+                        owned_slot,
+                        self.context.bool_type().const_int(is_owned as u64, false),
+                    )
+                    .unwrap();
+            }
             if reverse {
                 self.builder
                     .build_int_sub(
@@ -942,6 +985,13 @@ impl<'ctx> Codegen<'ctx> {
             };
             let value = self.load_array_element(view, initial_index);
             self.builder.build_store(accumulator, value).unwrap();
+            if callback_builds_fresh_string {
+                // An array element is always an alias into the array's own
+                // buffer, never itself owned.
+                self.builder
+                    .build_store(owned_slot, self.context.bool_type().const_zero())
+                    .unwrap();
+            }
             if reverse {
                 self.builder
                     .build_int_sub(
@@ -1025,6 +1075,41 @@ impl<'ctx> Codegen<'ctx> {
                 &callback_args,
             )?
             .unwrap();
+        if callback_builds_fresh_string {
+            // `next` is a brand new allocation on every call this predicate
+            // proved — never the same pointer as `current` — so freeing
+            // whatever `current` held right before it is overwritten can
+            // never double free `next` itself. Whether *this* runtime pass
+            // needs that free depends on the bit, not on anything knowable
+            // while compiling the loop body once.
+            let owned_now = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    owned_slot,
+                    "reduce_accumulator_owned",
+                )
+                .unwrap()
+                .into_int_value();
+            let free_block = self
+                .context
+                .append_basic_block(function, "reduce.accumulator.free");
+            let after_free_block = self
+                .context
+                .append_basic_block(function, "reduce.accumulator.after_free");
+            self.builder
+                .build_conditional_branch(owned_now, free_block, after_free_block)
+                .unwrap();
+            self.builder.position_at_end(free_block);
+            self.emit_owned_native_release(current, &accumulator_type, &ReleasePlan::Deep);
+            self.builder
+                .build_unconditional_branch(after_free_block)
+                .unwrap();
+            self.builder.position_at_end(after_free_block);
+            self.builder
+                .build_store(owned_slot, self.context.bool_type().const_int(1, false))
+                .unwrap();
+        }
         self.builder.build_store(accumulator, next).unwrap();
         let next_index = if reverse {
             self.builder
@@ -1047,13 +1132,33 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(condition).unwrap();
         self.builder.position_at_end(done);
         self.release_synchronous_closure(callback, false)?;
-        self.builder
+        let result = self
+            .builder
             .build_load(
                 self.llvm_type(&accumulator_type),
                 accumulator,
                 "reduce_result",
             )
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        if callback_builds_fresh_string {
+            // Whether the final value is owned depends on how many times the
+            // loop actually ran at runtime (zero iterations returns the seed
+            // unchanged) — exactly the "known only at runtime" shape
+            // `record_conditionally_owned_result` exists for, reusing the
+            // same mechanism a user function's per-path-owned return already
+            // relies on.
+            let owned_bit = self
+                .builder
+                .build_load(
+                    self.context.bool_type(),
+                    owned_slot,
+                    "reduce_accumulator_owned_final",
+                )
+                .unwrap()
+                .into_int_value();
+            self.record_conditionally_owned_result(result, accumulator_type, owned_bit);
+        }
+        Ok(result)
     }
 
     fn emit_sort(

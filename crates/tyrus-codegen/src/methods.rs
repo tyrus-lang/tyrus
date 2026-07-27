@@ -678,8 +678,10 @@ impl<'ctx> Codegen<'ctx> {
             Some(Type::Array(_) | Type::Tuple(_))
         ) {
             let result = self.emit_array_method(object, method, args)?;
-            // A method that builds a fresh array owns its data buffer, the same
-            // way an allocating string method owns its characters.
+            // A method that builds a fresh array (or, for `join`, a fresh
+            // string; or, for `at`/`pop`/`shift`/`find`/`findLast`, a fresh
+            // `T?` box) owns that allocation, the same way an allocating
+            // string method owns its characters.
             if array_method_allocates(method) {
                 // `map` may change the element type, so the result's own type
                 // is what describes the allocation — not the receiver's.
@@ -690,17 +692,70 @@ impl<'ctx> Codegen<'ctx> {
                     type_args: type_args.to_vec(),
                     args: args.to_vec(),
                 });
-                if let Some(ty) = self
-                    .expr_type_hint(&call)
-                    .map(|ty| self.resolve_type(&ty))
-                    .filter(|ty| {
-                        matches!(
-                            transparent_codegen_type(ty),
-                            Type::Array(_) | Type::Tuple(_)
-                        )
-                    })
-                {
-                    self.record_owned_native_result(result, ty);
+                if let Some(ty) = self.expr_type_hint(&call).map(|ty| self.resolve_type(&ty)) {
+                    match transparent_codegen_type(&ty) {
+                        Type::Array(_) | Type::Tuple(_) | Type::Str => {
+                            // `entries()` copies each element's *value* into
+                            // a fresh `[usize, T]` tuple — for a non-`Copy`
+                            // `T` that value is a pointer, so the copy is an
+                            // alias of the receiver's own element, never a
+                            // clone. `Deep` here recurses into that alias and
+                            // frees it: for a static-string receiver that
+                            // frees a `.rodata` address (confirmed, "Invalid
+                            // free()"); for a receiver that already owns its
+                            // own elements, the receiver's own cleanup frees
+                            // the identical pointer again once this array
+                            // goes out of scope (confirmed, a genuine double
+                            // free). Neither depends on the receiver's own
+                            // plan — `entries()` never clones, so `Buffer`
+                            // (claim only the fresh `entries()` array itself)
+                            // is the only release that is ever correct for
+                            // it, receiver plan notwithstanding.
+                            let plan = if method == "entries" {
+                                crate::ReleasePlan::Buffer
+                            } else {
+                                crate::ReleasePlan::Deep
+                            };
+                            self.record_owned_native_result_with(result, ty, plan);
+                        }
+                        Type::Optional(_) => {
+                            // `at`/`find`/`findLast` never remove the
+                            // element — the array still owns it afterward,
+                            // so a `string` inside the box is an alias the
+                            // array will free later, and `Deep` here would
+                            // double free it (confirmed: freed a `.rodata`
+                            // address, "Invalid free()", the exact class of
+                            // bug `range-slicing-owned-strings` closed for
+                            // `.slice()`). Always `Value` for these three:
+                            // free the box, never what it points to.
+                            //
+                            // `pop`/`shift` genuinely remove the element, so
+                            // ownership transfers into the box *when the
+                            // receiver's own elements are themselves owned*
+                            // — a `string[]` literal with no computed element
+                            // (`["a", "b"]`) never `strdup`s its elements at
+                            // all, so popping one and freeing it the same way
+                            // would hit the identical double free. The
+                            // receiver's own registered plan already answers
+                            // this (`Deep`/`Fields` means its elements were
+                            // proven owned at construction; anything else,
+                            // including no plan at all for a receiver this
+                            // function cannot trace, means `Value` is the
+                            // only safe choice).
+                            let plan = if matches!(method, "pop" | "shift")
+                                && matches!(
+                                    tyrus_core::ast::place_root_ident(object)
+                                        .and_then(|name| self.owned_native_plan_for(name)),
+                                    Some(crate::ReleasePlan::Deep | crate::ReleasePlan::Fields(_))
+                                ) {
+                                crate::ReleasePlan::Deep
+                            } else {
+                                crate::ReleasePlan::Value
+                            };
+                            self.record_owned_native_result_with(result, ty, plan);
+                        }
+                        _ => {}
+                    }
                 }
             }
             return Ok(result);
@@ -2406,7 +2461,8 @@ impl<'ctx> Codegen<'ctx> {
 fn string_method_allocates(method: &str) -> bool {
     matches!(
         method,
-        "concat"
+        "charAt"
+            | "concat"
             | "toUpperCase"
             | "toLowerCase"
             | "trim"
@@ -2427,6 +2483,19 @@ fn string_method_allocates(method: &str) -> bool {
 /// buffer the receiver already owns, and freeing that would be a double free.
 /// Methods returning a scalar (`length`, `indexOf`, `includes`) allocate
 /// nothing.
+///
+/// `join` builds a fresh `string`, not an array — its result is `Type::Str`,
+/// not `Type::Array`/`Type::Tuple`, so the call site widens its own type
+/// filter to cover it too; the name only needs to be here.
+///
+/// `at`/`pop`/`shift`/`find`/`findLast` box a fresh `T?` (the compiler's
+/// nullable-pointer representation), for any element type including a
+/// `Copy` one — the call site picks the release plan per method, since
+/// `pop`/`shift` genuinely remove the element (full ownership transfers to
+/// the box) while `at`/`find`/`findLast` leave the array unchanged (the box
+/// is a fresh allocation, but a `string` element inside it is still an alias
+/// the array itself will free later — only the box may be released, never
+/// what it points to).
 pub(super) fn array_method_allocates(method: &str) -> bool {
     matches!(
         method,
@@ -2442,5 +2511,13 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "splice"
             | "values"
             | "splitAt"
+            | "join"
+            | "keys"
+            | "entries"
+            | "at"
+            | "pop"
+            | "shift"
+            | "find"
+            | "findLast"
     )
 }

@@ -312,20 +312,35 @@ impl<'ctx> Codegen<'ctx> {
         //
         // Every element owned  → release buffer and elements (`Deep`).
         // No element owned     → release the buffer alone (`Buffer`).
-        // Some elements owned  → still unclaimed, and still leaked. Releasing
-        //                        it needs a per-element plan; leaking is the
-        //                        safe side, and `tests/leaks/` tracks it.
+        // Some elements owned  → each owned segment's buffer offset is known
+        //                        here (no spread present, so segment index is
+        //                        the final offset) — `ReleasePlan::ArrayElements`
+        //                        names them, the same idea `Fields` gave a
+        //                        mixed object, applied to buffer offsets.
+        //                        A spread's runtime-only length makes offsets
+        //                        past it unknowable here, so a mix alongside
+        //                        a spread still falls back to leaking (rare:
+        //                        a spread source is itself always a whole
+        //                        array, and its own elements were already
+        //                        claimed or not by whoever built it).
+        let has_spread = segments
+            .iter()
+            .any(|segment| matches!(segment, Segment::Spread { .. }));
         let mut owned_elements = 0usize;
         let mut value_elements = 0usize;
-        for segment in &segments {
+        let mut owned_indices = Vec::new();
+        for (index, segment) in segments.iter().enumerate() {
             if let Segment::Value(value) = segment {
                 value_elements += 1;
                 if self.forget_owned_native_result(*value) {
                     owned_elements += 1;
+                    owned_indices.push(index);
                 }
             }
         }
         let claims_elements = value_elements > 0 && owned_elements == value_elements;
+        let claims_mixed_elements =
+            !has_spread && owned_elements > 0 && owned_elements < value_elements;
         // A `Copy` element is not an allocation, but the buffer holding the
         // elements is one. Only a literal bound to a name was being released,
         // so a literal used as a temporary — `[1, 2, 3].map(...)` — leaked its
@@ -396,9 +411,11 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(array, length, 2, "array_capacity_field")
             .unwrap()
             .into_struct_value();
-        if claims_elements || claims_buffer {
+        if claims_elements || claims_buffer || claims_mixed_elements {
             let plan = if claims_elements {
                 crate::ReleasePlan::Deep
+            } else if claims_mixed_elements {
+                crate::ReleasePlan::ArrayElements(owned_indices)
             } else {
                 crate::ReleasePlan::Buffer
             };

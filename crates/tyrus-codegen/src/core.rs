@@ -647,7 +647,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Releases a value under its plan. The single place ownership turns into
     /// `free`, so a plan can never be silently ignored.
-    fn emit_owned_native_release(
+    pub(super) fn emit_owned_native_release(
         &mut self,
         value: BasicValueEnum<'ctx>,
         ty: &Type,
@@ -688,6 +688,36 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.emit_owned_native_release(field_value, &field_type, &field_plan);
                 }
+            }
+            ReleasePlan::ArrayElements(indices) => {
+                let resolved = self.resolve_type(ty);
+                let Type::Array(element) = transparent_codegen_type(&resolved) else {
+                    return;
+                };
+                let element = element.clone();
+                let element_type = self.llvm_type(&element);
+                let usize_type = self.usize_type();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let data = self
+                    .builder
+                    .build_extract_value(value.into_struct_value(), 0, "native.cleanup.array.data")
+                    .unwrap()
+                    .into_pointer_value();
+                for &index in indices {
+                    let offset = usize_type.const_int(index as u64, false);
+                    let slot = unsafe {
+                        self.builder
+                            .build_gep(element_type, data, &[offset], "native.cleanup.array.slot")
+                            .unwrap()
+                    };
+                    let element_value = self
+                        .builder
+                        .build_load(element_type, slot, "native.cleanup.array.element")
+                        .unwrap();
+                    self.emit_owned_native_release(element_value, &element, &ReleasePlan::Deep);
+                }
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[data.into()], "").unwrap();
             }
         }
     }
@@ -1215,6 +1245,20 @@ impl<'ctx> Codegen<'ctx> {
         }
         let (_, _, plan) = self.pending_owned_native_results.remove(pending_index);
         self.owned_native_vars[scope_index].insert(name.to_string(), plan);
+    }
+
+    /// The release plan `name`'s own binding was registered with, if it was
+    /// claimed as owned at all. `Deep`/`Fields` mean its elements were
+    /// individually proven to be allocations at construction (e.g. a
+    /// `string[]` literal with at least one computed element); `Buffer`
+    /// means only the array's own buffer is owned and its elements are
+    /// static — freeing one would be the same class of bug
+    /// `range-slicing-owned-strings` closed for `.slice()`.
+    pub(super) fn owned_native_plan_for(&self, name: &str) -> Option<ReleasePlan> {
+        let scope_index = (0..self.vars.len())
+            .rev()
+            .find(|index| self.vars[*index].contains_key(name))?;
+        self.owned_native_vars[scope_index].get(name).cloned()
     }
 
     /// The runtime-bit sibling of `prepare_owned_native_assignment`: releases

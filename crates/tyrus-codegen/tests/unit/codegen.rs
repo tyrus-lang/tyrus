@@ -8260,3 +8260,357 @@ fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_pa
     .unwrap();
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn string_char_at_registers_its_result_as_owned() {
+    // `charAt` builds a fresh single-character string but was missing from
+    // `string_method_allocates`, so nothing ever claimed it — confirmed via
+    // valgrind to leak 2 bytes per call. This asserts the fix reaches
+    // codegen: the bound result must be released at scope exit.
+    let source = r#"
+        function main() {
+            const ch: string = "hello".charAt(1);
+            console.log(ch);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-string-char-at-owned-{}", std::process::id()));
+    compile(
+        &program,
+        "string_char_at_owned",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected charAt's result to be released at scope exit:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn string_concat_with_three_arguments_frees_every_intermediate_result() {
+    // With N variadic arguments, `concat` built N-1 intermediate buffers
+    // before the final result — only the last was ever claimed. Confirmed
+    // via valgrind to leak exactly N-1 blocks, scaling with argument count.
+    // This asserts the loop frees a superseded intermediate before
+    // overwriting it: three `free` calls total (two intermediates plus the
+    // final result at scope exit).
+    let source = r#"
+        function main() {
+            const name: string = "TYRUS";
+            const s: string = name.concat(" a", " b", " c");
+            console.log(s);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-string-concat-three-args-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "string_concat_three_args",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 3,
+        "expected at least 3 frees (2 intermediates + final result), found {free_calls}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_join_keys_and_entries_register_their_result_as_owned() {
+    // `join` builds a fresh `string` (excluded by the registration call
+    // site's `Type::Array`-only filter until widened) and `keys`/`entries`
+    // build fresh arrays — all three were missing from
+    // `array_method_allocates` and leaked unconditionally.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b"];
+            const joined: string = words.join(",");
+            const idx: usize[] = words.keys();
+            const pairs: [usize, string][] = words.entries();
+            console.log(joined);
+            console.log(idx.length);
+            console.log(pairs.length);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-join-keys-entries-owned-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_join_keys_entries_owned",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 3,
+        "expected join/keys/entries results to each be released at scope exit, found {free_calls} frees:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_entries_never_recurses_into_its_tuples_own_string_element() {
+    // `entries()` copies each element's *value* into a fresh `[usize, T]`
+    // tuple — for a non-`Copy` `T` that value is a pointer, so the copy is
+    // an alias of the receiver's own element, never a clone. Registering
+    // the result as `Deep` (the default every other method here uses)
+    // recurses into that alias and frees it: a segfault freeing a
+    // `.rodata` address for a static-string receiver (`["a", "b"]`), and a
+    // double free for a receiver that already owns its own elements
+    // (`["a".toUpperCase(), "b".toUpperCase()]`) once the receiver's own
+    // cleanup runs — confirmed with both under valgrind before this test
+    // existed. Closed with a plain `Buffer` release for `entries()`
+    // specifically, regardless of the receiver's own plan, since `entries()`
+    // never clones an element either way. This asserts the fix at the IR
+    // level: the tuple-element drop helper must never be called for either
+    // receiver shape.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c"];
+            const pairs: [usize, string][] = words.entries();
+            console.log(pairs.length);
+
+            const computed: string[] = ["a".toUpperCase(), "b".toUpperCase()];
+            const pairs2: [usize, string][] = computed.entries();
+            console.log(pairs2.length);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-entries-no-element-recursion-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_entries_no_element_recursion",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        !ir.contains("drop_owned_contents") && !ir.contains("drop_async_element_tuple"),
+        "expected entries() to never recurse into its tuples' string element:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_pop_on_a_static_string_literal_frees_only_the_box_not_the_element() {
+    // `pop`/`shift` box a fresh `T?`. A first attempt always freed the boxed
+    // element too (`ReleasePlan::Deep`), reasoning that removal transfers
+    // ownership — correct for a dynamically-built array, but a pure
+    // `string[]` literal never `strdup`s its elements at all, so this froze
+    // a `.rodata` address: "Invalid free()" under valgrind, a genuine
+    // double free rather than a leak. Closed by looking up the receiver's
+    // own registered plan and only using `Deep` when it proves the elements
+    // were themselves allocations. This asserts the box alone is freed here
+    // (`ReleasePlan::Value`'s single unconditional `free`, not the branching
+    // `Deep` release a heap string would need).
+    let source = r#"
+        function main() {
+            const words: string[] = ["alpha", "beta", "gamma"];
+            const popped: string? = words.pop();
+            console.log(popped ?? "none");
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-pop-static-literal-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_pop_static_literal",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected the popped box to be freed:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_pop_on_a_dynamically_built_array_still_frees_the_element_deeply() {
+    // The dynamically-owned sibling of the test above: every element here
+    // is a fresh `toUpperCase()` allocation, so the receiver's own plan is
+    // `Deep`, and popping must still fully free the removed element, not
+    // just the box — this is the case the first, unconditional-`Deep`
+    // attempt got right, and the fix must not regress.
+    let source = r#"
+        function main() {
+            const words: string[] = ["alpha".toUpperCase(), "beta".toUpperCase()];
+            const popped: string? = words.pop();
+            console.log(popped ?? "none");
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-array-pop-dynamic-{}", std::process::id()));
+    compile(
+        &program,
+        "array_pop_dynamic",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 2,
+        "expected both the box and the popped element to be freed, found {free_calls}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
+    // A `string[]` literal mixing static and freshly-allocated elements
+    // (`["alpha", "beta".toUpperCase(), "gamma"]`) could previously only be
+    // claimed all-or-nothing: every element owned (`Deep`) or none (`Buffer`).
+    // A mix was left entirely unclaimed — both the buffer and the owned
+    // element leaked, confirmed via valgrind even with zero method calls on
+    // the array. Closed by `ReleasePlan::ArrayElements`, naming the buffer
+    // offsets that are individually owned, mirroring what `Fields` already
+    // does for a mixed object.
+    let source = r#"
+        function main() {
+            const words: string[] = ["alpha", "beta".toUpperCase(), "gamma"];
+            console.log(words.length);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-mixed-array-literal-{}", std::process::id()));
+    compile(
+        &program,
+        "mixed_array_literal",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 2,
+        "expected both the buffer and the one owned element to be freed, found {free_calls}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn reduce_with_a_string_accumulator_frees_every_superseded_intermediate() {
+    // `words.reduce((acc, w) => acc.concat(w), "")` built a fresh string on
+    // every call — even a bare `(acc, w) => acc` clones on return, since
+    // every synchronous closure return already clones whenever the return
+    // type is owned-value-supported — but the loop discarded every
+    // intermediate accumulator except by coincidence, and never claimed the
+    // final result at all. Confirmed via valgrind to leak N allocations for
+    // N array elements. Closed with a runtime ownership bit (the loop body
+    // compiles once but runs N times, so a compile-time bool cannot track
+    // this) freed before each overwrite, and the final value handed to the
+    // caller through the same conditionally-owned mechanism a per-path-owned
+    // user function return already uses.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c"];
+            const joined: string = words.reduce((acc: string, w: string): string => acc.concat(w), "");
+            console.log(joined);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-reduce-string-accumulator-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "reduce_string_accumulator",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("reduce.accumulator.free"),
+        "expected a conditional free block inside the reduce loop body:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_scope_stacks() {
+    // Regression test for a compiler panic (`index out of bounds`), not a
+    // leak: `emit_arrow_fn`/`emit_async_arrow_fn` save and restore several
+    // parallel scope-stack fields while compiling a closure's body in
+    // isolation (`vars`, `owned_native_vars`, `pending_owned_native_results`,
+    // ...) but were missing three — `conditionally_owned_vars`,
+    // `pending_conditionally_owned_results`, `mutable_string_ownership`.
+    // Compiling a second closure in the same outer scope left those three
+    // permanently one scope deeper than `vars`, and the next scope-exit
+    // cleanup indexed into `vars` with that stale, too-large scope index.
+    // Reproduced with no `reduce` involved at all — any two calls compiling
+    // a closure, assigned to a mutable `string` binding and reassigned,
+    // triggered it.
+    let source = r#"
+        function main() {
+            let acc: string = "x".toUpperCase().concat("y".toUpperCase());
+            console.log(acc);
+            const words: string[] = ["a", "b", "c"];
+            acc = words.map((w: string): string => w.toUpperCase()).join(",");
+            console.log(acc);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-mutable-string-closure-scope-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "mutable_string_closure_scope",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}

@@ -3108,11 +3108,25 @@ impl<'ctx> Codegen<'ctx> {
                 // A call with an expected type comes through here instead of
                 // `emit_method_call`, so the ownership recorded there never ran
                 // for it: `const doubled: i32[] = xs.map(...)` leaked its buffer
-                // while the same call used as a temporary did not.
+                // while the same call used as a temporary did not. `find`/
+                // `findLast` share this gap for their boxed `T?` result —
+                // same reasoning as `emit_method_call`'s own registration:
+                // the array is untouched, so a `string` inside the box still
+                // aliases the array's own copy and only the box may be freed.
                 if crate::methods::array_method_allocates(method) {
                     let ty = self.resolve_type(expected);
-                    if matches!(transparent_codegen_type(&ty), Type::Array(_)) {
-                        self.record_owned_native_result(result, ty);
+                    match transparent_codegen_type(&ty) {
+                        Type::Array(_) => {
+                            self.record_owned_native_result(result, ty);
+                        }
+                        Type::Optional(_) if matches!(method.as_str(), "find" | "findLast") => {
+                            self.record_owned_native_result_with(
+                                result,
+                                ty,
+                                crate::ReleasePlan::Value,
+                            );
+                        }
+                        _ => {}
                     }
                 }
                 Ok(result)
@@ -4555,6 +4569,27 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // A closure's own body needs its own conditionally-owned bookkeeping
+        // exactly like every other scope-shaped field above it — without
+        // this, a `.reduce()` callback compiled while the *outer* scope
+        // already held a conditionally-owned binding (from an earlier
+        // `.reduce()` call, say) pushed its own transient scope onto the
+        // shared stack and never popped it back off before this function
+        // returned, since nothing here ever restores it the way `vars` is
+        // restored below. Two such calls in the same scope left
+        // `conditionally_owned_vars` permanently one scope deeper than
+        // `vars`, and the next scope-exit cleanup indexed into `vars` with
+        // that stale, too-large scope index — caught as an index-out-of-
+        // bounds panic before it could touch memory it does not own.
+        let outer_conditionally_owned_vars =
+            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
+        let outer_conditionally_owned_results =
+            std::mem::take(&mut self.pending_conditionally_owned_results);
+        // Same gap, same fix, for a `let`-declared `string` reassigned from
+        // inside this closure's own body: its ownership bit lives in a scope
+        // stack this function never resets either.
+        let outer_mutable_string_ownership =
+            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
@@ -4747,6 +4782,9 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;
         self.pending_owned_native_results = outer_native_results;
+        self.conditionally_owned_vars = outer_conditionally_owned_vars;
+        self.pending_conditionally_owned_results = outer_conditionally_owned_results;
+        self.mutable_string_ownership = outer_mutable_string_ownership;
         self.async_results = outer_async_results;
         self.return_types.pop();
         if let Some(block) = outer_block {
@@ -4922,12 +4960,21 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        let outer_conditionally_owned_vars =
+            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
+        let outer_conditionally_owned_results =
+            std::mem::take(&mut self.pending_conditionally_owned_results);
+        let outer_mutable_string_ownership =
+            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;
         self.pending_owned_native_results = outer_native_results;
+        self.conditionally_owned_vars = outer_conditionally_owned_vars;
+        self.pending_conditionally_owned_results = outer_conditionally_owned_results;
+        self.mutable_string_ownership = outer_mutable_string_ownership;
         emitted?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);

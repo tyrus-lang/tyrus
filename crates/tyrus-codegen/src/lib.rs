@@ -81,6 +81,18 @@ pub(crate) enum ReleasePlan {
     /// the mixed case expressible, and reaches fields the group rule never
     /// looked at, such as an array held by an object.
     Fields(Vec<(usize, ReleasePlan)>),
+    /// Release an array's buffer, plus the elements at the listed buffer
+    /// offsets (each freed `Deep` under the array's own element type).
+    ///
+    /// `Fields` cannot express this: it reaches into an aggregate by
+    /// `extract_value` on a fixed struct index, while an array element lives
+    /// at a runtime `gep` offset into a malloc'd buffer. A literal mixing
+    /// static and freshly-allocated elements (`["a", b.toUpperCase(), "c"]`)
+    /// needed the same "name the parts that disagree" idea `Fields` gave
+    /// objects, applied to buffer offsets instead of struct fields — without
+    /// it, this shape could only be claimed all-or-nothing, and a mix left
+    /// both the buffer and every owned element to leak.
+    ArrayElements(Vec<usize>),
 }
 
 pub struct Codegen<'ctx> {
