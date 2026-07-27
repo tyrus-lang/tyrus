@@ -537,11 +537,47 @@ impl<'ctx> Codegen<'ctx> {
         collection_ty: &Type,
     ) -> Result<Option<(BasicValueEnum<'ctx>, Type)>, String> {
         match transparent_codegen_type(collection_ty) {
-            Type::Set(element) | Type::BinaryHeap(element) | Type::UnionFind(element) => {
+            Type::Set(element) => {
                 let element = element.as_ref().clone();
                 let handle = self.emit_expr(object)?.into_pointer_value();
                 let array = self.emit_collection_array(handle, "tyrus_set_values", &element);
                 Ok(Some((array, element)))
+            }
+            Type::BinaryHeap(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let array =
+                    self.emit_collection_array(handle, "tyrus_binary_heap_values", &element);
+                Ok(Some((array, element)))
+            }
+            Type::UnionFind(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let ptr = self.collection_ptr_type();
+                let array_type = self.llvm_type(&Type::Array(Box::new(element.clone())));
+                let output = self
+                    .builder
+                    .build_alloca(array_type, "union_find_values")
+                    .unwrap();
+                let function = self.declare_libc_fn(
+                    "tyrus_union_find_values",
+                    &[ptr.into(), self.usize_type().into(), ptr.into()],
+                    None,
+                );
+                let size = self.type_size(&element)?;
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), size.into(), output.into()],
+                        "tyrus_union_find_values",
+                    )
+                    .unwrap();
+                Ok(Some((
+                    self.builder
+                        .build_load(array_type, output, "union_find_values_result")
+                        .unwrap(),
+                    element,
+                )))
             }
             Type::Map(key, value) => {
                 let key = key.as_ref().clone();

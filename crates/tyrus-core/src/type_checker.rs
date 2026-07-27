@@ -5829,6 +5829,48 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_binary_heap_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "push" => (1, 1, Type::Void),
+            "pop" | "peek" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `BinaryHeap<{element}>`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_range_method(
         &mut self,
         _object: &Expr,
@@ -6263,6 +6305,11 @@ impl TypeChecker {
         if let ValueType::Known(Type::Set(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_set_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BinaryHeap(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_binary_heap_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::UnionFind(element)) = &object_ty {

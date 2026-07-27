@@ -1831,9 +1831,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A set iterates its values; a map iterates its `[K, V]` entries. Both
         // are materialized into an array and iterated the same way.
-        let (array, element_type) =
+        let (array, element_type, owns_materialized_array) =
             if let Some((array, element)) = self.emit_collection_iterable(iterable, &array_type)? {
-                (array.into_struct_value(), element)
+                (array.into_struct_value(), element, true)
             } else {
                 let Type::Array(element) = transparent_codegen_type(&array_type) else {
                     return Err(format!(
@@ -1841,7 +1841,11 @@ impl<'ctx> Codegen<'ctx> {
                     ));
                 };
                 let element_type = self.resolve_type(element);
-                (self.emit_expr(iterable)?.into_struct_value(), element_type)
+                (
+                    self.emit_expr(iterable)?.into_struct_value(),
+                    element_type,
+                    false,
+                )
             };
         let element_llvm = self.llvm_type(&element_type);
         let data = self
@@ -1854,7 +1858,15 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
-        self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)
+        self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)?;
+        if owns_materialized_array {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder
+                .build_call(free, &[data.into()], "forof.collection.free")
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     /// The single element type a tuple exposes when iterated. The uniform/mixed

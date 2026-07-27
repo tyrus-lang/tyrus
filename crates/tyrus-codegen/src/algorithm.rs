@@ -204,7 +204,7 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into(), pointer.into()],
                     Some(self.context.bool_type().into()),
                 );
-                let _ok = self
+                let ok = self
                     .builder
                     .build_call(fn_val, &[heap.into(), output.into()], "bh.pop")
                     .map_err(|e| e.to_string())?
@@ -212,11 +212,7 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
                     .into_int_value();
-                let loaded = self
-                    .builder
-                    .build_load(llvm_elem_ty, output, "bh.pop.result")
-                    .map_err(|e| e.to_string())?;
-                loaded.into()
+                self.emit_binary_heap_optional(ok, output, elem_ty, "bh.pop")?
             }
             // BinaryHeap.peek() -> T?
             tyrus_core::algorithm::BINARY_HEAP_PEEK_TARGET => {
@@ -236,14 +232,15 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into(), pointer.into()],
                     Some(self.context.bool_type().into()),
                 );
-                self.builder
-                    .build_call(fn_val, &[heap.into(), output.into()], "bh.peek")
-                    .map_err(|e| e.to_string())?;
-                let loaded = self
+                let ok = self
                     .builder
-                    .build_load(llvm_elem_ty, output, "bh.peek.result")
-                    .map_err(|e| e.to_string())?;
-                loaded.into()
+                    .build_call(fn_val, &[heap.into(), output.into()], "bh.peek")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "bh.peek")?
             }
             // BinaryHeap.len() -> usize
             tyrus_core::algorithm::BINARY_HEAP_LEN_TARGET => {
@@ -302,6 +299,65 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         Ok(result)
+    }
+
+    fn emit_binary_heap_optional(
+        &mut self,
+        present: inkwell::values::IntValue<'ctx>,
+        output: inkwell::values::PointerValue<'ctx>,
+        element_type: &Type,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: heap optional outside function")?;
+        let yes = self
+            .context
+            .append_basic_block(function, &format!("{name}.present"));
+        let no = self
+            .context
+            .append_basic_block(function, &format!("{name}.absent"));
+        let merge = self
+            .context
+            .append_basic_block(function, &format!("{name}.merge"));
+        self.builder
+            .build_conditional_branch(present, yes, no)
+            .map_err(|e| e.to_string())?;
+        self.builder.position_at_end(no);
+        let null = self
+            .context
+            .ptr_type(inkwell::AddressSpace::default())
+            .const_null();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let no_end = self.builder.get_insert_block().unwrap();
+        self.builder.position_at_end(yes);
+        let value = self
+            .builder
+            .build_load(
+                self.llvm_type(element_type),
+                output,
+                &format!("{name}.value"),
+            )
+            .map_err(|e| e.to_string())?;
+        let boxed = self.emit_optional_box(value, element_type)?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let yes_end = self.builder.get_insert_block().unwrap();
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(
+                self.context.ptr_type(inkwell::AddressSpace::default()),
+                &format!("{name}.optional"),
+            )
+            .map_err(|e| e.to_string())?;
+        phi.add_incoming(&[(&null, no_end), (&boxed, yes_end)]);
+        Ok(phi.as_basic_value())
     }
 
     /// Emits an `extern "C"` comparator function for a BinaryHeap element type.

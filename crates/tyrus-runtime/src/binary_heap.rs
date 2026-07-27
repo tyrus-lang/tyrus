@@ -5,12 +5,18 @@
 //! All pointers must be non-null and point to valid `TyrusBinaryHeap` allocations.
 //! Element indices must be within `[0, len)`.
 
+use crate::tyrus_panic;
+use crate::TyrusArray;
 use std::ffi::c_void;
 use std::ptr;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
+}
+
+fn allocation_failed() -> ! {
+    unsafe { tyrus_panic(c"tyrus runtime error: BinaryHeap allocation failed".as_ptr()) }
 }
 
 /// Opaque binary heap handle shared with generated code through a raw pointer.
@@ -27,10 +33,17 @@ impl TyrusBinaryHeap {
         let new_cap = if self.capacity == 0 {
             4
         } else {
-            self.capacity * 2
+            self.capacity
+                .checked_mul(2)
+                .unwrap_or_else(|| allocation_failed())
         };
-        let new_size = new_cap * self.element_size;
+        let new_size = new_cap
+            .checked_mul(self.element_size)
+            .unwrap_or_else(|| allocation_failed());
         let new_data = malloc(new_size) as *mut u8;
+        if new_data.is_null() {
+            allocation_failed();
+        }
         if !self.data.is_null() && self.len > 0 {
             std::ptr::copy_nonoverlapping(self.data, new_data, self.len * self.element_size);
             free(self.data as *mut c_void);
@@ -187,6 +200,44 @@ pub unsafe extern "C" fn tyrus_binary_heap_peek(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_binary_heap_clear(heap: *mut TyrusBinaryHeap) {
     (*heap).len = 0;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_binary_heap_values(
+    heap: *const TyrusBinaryHeap,
+    output: *mut TyrusArray,
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let Some(heap) = heap.as_ref() else {
+        *output = TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        return;
+    };
+    let bytes = heap
+        .len
+        .checked_mul(heap.element_size)
+        .unwrap_or_else(|| allocation_failed());
+    let data = if bytes == 0 {
+        ptr::null_mut()
+    } else {
+        malloc(bytes).cast::<u8>()
+    };
+    if bytes != 0 && data.is_null() {
+        allocation_failed();
+    }
+    if bytes != 0 {
+        ptr::copy_nonoverlapping(heap.data, data, bytes);
+    }
+    *output = TyrusArray {
+        data,
+        length: heap.len,
+        capacity: heap.len,
+    };
 }
 
 /// Frees the heap and its internal buffer.
