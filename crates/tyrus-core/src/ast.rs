@@ -1587,6 +1587,270 @@ impl ExprKind {
     }
 }
 
+/// Every identifier name referenced anywhere inside `expr` — a field name in
+/// `FieldAccess`, a method name in `MethodCall`, or a nested `ArrowFn`'s own
+/// parameters are not names it *references*, so none of those are collected;
+/// everything else that reads a variable (including a callee, which is a
+/// name lookup too) is. Shared by `tyrus-codegen`'s closure capture analysis
+/// and by `count`'s free-variable detection (`array.count(number % 2 == 0)`,
+/// where `number` is promoted to an implicit per-element parameter) — both
+/// need exactly "which names does this expression read," just answering a
+/// different question with it afterward.
+pub fn expr_referenced_identifiers(expr: &Expr) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    collect_expr_identifiers(expr, &mut names);
+    names
+}
+
+/// The block-level sibling of [`expr_referenced_identifiers`], for a
+/// statement list rather than a single expression (an `ArrowFn`/`If` body).
+pub fn block_referenced_identifiers(body: &[Stmt]) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    collect_block_identifiers(body, &mut names);
+    names
+}
+
+fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<String>) {
+    match expr.kind() {
+        ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
+            names.insert(name.clone());
+        }
+        ExprKind::FnCall { callee, args, .. } => {
+            names.insert(callee.clone());
+            for arg in args {
+                collect_expr_identifiers(arg, names);
+            }
+        }
+        ExprKind::CallValue { callee, args, .. } => {
+            collect_expr_identifiers(callee, names);
+            for arg in args {
+                collect_expr_identifiers(arg, names);
+            }
+        }
+        ExprKind::ObjectLit(fields) => {
+            for (_, value) in fields {
+                collect_expr_identifiers(value, names);
+            }
+        }
+        ExprKind::ObjectUpdate { base, fields } => {
+            collect_expr_identifiers(base, names);
+            for (_, value) in fields {
+                collect_expr_identifiers(value, names);
+            }
+        }
+        ExprKind::ArrayLit(values) => {
+            for value in values {
+                collect_expr_identifiers(value, names);
+            }
+        }
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+            collect_expr_identifiers(object, names)
+        }
+        ExprKind::IndexAccess { object, index } => {
+            collect_expr_identifiers(object, names);
+            collect_expr_identifiers(index, names);
+        }
+        ExprKind::BinOp { left, right, .. } => {
+            collect_expr_identifiers(left, names);
+            collect_expr_identifiers(right, names);
+        }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                collect_expr_identifiers(term, names);
+            }
+        }
+        ExprKind::Pipeline { left, right } => {
+            collect_expr_identifiers(left, names);
+            collect_expr_identifiers(right, names);
+        }
+        ExprKind::Not(value)
+        | ExprKind::Neg(value)
+        | ExprKind::BitNot(value)
+        | ExprKind::Typeof(value)
+        | ExprKind::Await(value)
+        | ExprKind::Unwrap(value) => collect_expr_identifiers(value, names),
+        ExprKind::TypeAssert { value, .. } => collect_expr_identifiers(value, names),
+        ExprKind::ConstAssert(inner) => collect_expr_identifiers(inner, names),
+        ExprKind::PrefixIncr(value)
+        | ExprKind::PrefixDecr(value)
+        | ExprKind::PostfixIncr(value)
+        | ExprKind::PostfixDecr(value) => collect_expr_identifiers(value, names),
+        ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expr_identifiers(cond, names);
+            collect_expr_identifiers(then_expr, names);
+            collect_expr_identifiers(else_expr, names);
+        }
+        ExprKind::TemplateLit(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(value, _) = part {
+                    collect_expr_identifiers(value, names);
+                }
+            }
+        }
+        ExprKind::MethodCall { object, args, .. }
+        | ExprKind::OptionalMethodCall { object, args, .. } => {
+            collect_expr_identifiers(object, names);
+            for arg in args {
+                collect_expr_identifiers(arg, names);
+            }
+        }
+        ExprKind::NewRegex { pattern, flags } => {
+            collect_expr_identifiers(pattern, names);
+            if let Some(flags) = flags {
+                collect_expr_identifiers(flags, names);
+            }
+        }
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
+            if let Some(initial) = initial {
+                collect_expr_identifiers(initial, names);
+            }
+        }
+        ExprKind::ArrowFn { .. } => {}
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            collect_expr_identifiers(cond, names);
+            collect_block_identifiers(then_block, names);
+            if let Some(block) = else_block {
+                collect_block_identifiers(block, names);
+            }
+        }
+        ExprKind::In { key, object } => {
+            collect_expr_identifiers(key, names);
+            collect_expr_identifiers(object, names);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr_identifiers(start, names);
+            collect_expr_identifiers(end, names);
+        }
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::Topic => {}
+        ExprKind::Spread(inner) => collect_expr_identifiers(inner, names),
+    }
+}
+
+fn collect_block_identifiers(body: &[Stmt], names: &mut std::collections::HashSet<String>) {
+    for statement in body {
+        match statement.kind() {
+            StmtKind::VarDecl { value, .. } => {
+                if let Some(value) = value {
+                    collect_expr_identifiers(value, names);
+                }
+            }
+            StmtKind::Assign { value, .. }
+            | StmtKind::Return(Some(value))
+            | StmtKind::Expr(value) => collect_expr_identifiers(value, names),
+            StmtKind::IndexAssign { name, index, value } => {
+                names.insert(name.clone());
+                collect_expr_identifiers(index, names);
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::FieldAssign { object, value, .. } => {
+                collect_expr_identifiers(object, names);
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::While { cond, body } => {
+                collect_expr_identifiers(cond, names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::DoWhile { body, cond } => {
+                collect_block_identifiers(body, names);
+                collect_expr_identifiers(cond, names);
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                collect_block_identifiers(std::slice::from_ref(init), names);
+                collect_expr_identifiers(cond, names);
+                collect_block_identifiers(std::slice::from_ref(update), names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::ForOf { iterable, body, .. } => {
+                collect_expr_identifiers(iterable, names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::ForIn { object, body, .. } => {
+                collect_expr_identifiers(object, names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::ArrayDestructure {
+                bindings, value, ..
+            }
+            | StmtKind::ObjectDestructure {
+                bindings, value, ..
+            } => {
+                for binding in bindings {
+                    names.insert(binding.name.clone());
+                }
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::Switch {
+                expr,
+                cases,
+                default,
+                ..
+            } => {
+                collect_expr_identifiers(expr, names);
+                for case in cases {
+                    collect_expr_identifiers(&case.value, names);
+                    collect_block_identifiers(&case.body, names);
+                }
+                if let Some(body) = default {
+                    collect_block_identifiers(body, names);
+                }
+            }
+            StmtKind::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                collect_expr_identifiers(expr, names);
+                for arm in arms {
+                    collect_block_identifiers(&arm.body, names);
+                    if let Some(guard) = &arm.guard {
+                        collect_expr_identifiers(guard, names);
+                    }
+                }
+                if let Some(body) = default {
+                    collect_block_identifiers(body, names);
+                }
+            }
+            StmtKind::Throw(expr) => {
+                collect_expr_identifiers(expr, names);
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                collect_block_identifiers(try_body, names);
+                collect_block_identifiers(catch_body, names);
+                if let Some(body) = finally_body {
+                    collect_block_identifiers(body, names);
+                }
+            }
+        }
+    }
+}
+
 impl StmtKind {
     /// Attaches the position this statement was parsed from.
     pub fn spanned(self, span: Span) -> Stmt {

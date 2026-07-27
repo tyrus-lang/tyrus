@@ -1366,6 +1366,32 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
+                // `count`'s implicit condition (`numbers.count(number > 3)`)
+                // never desugars into a real `ArrowFn` node in this AST — the
+                // type checker only synthesizes one transiently for its own
+                // check — so a free identifier here would otherwise report
+                // as an ordinary undeclared variable. Declare every name the
+                // type checker would treat as free (same detection, same
+                // helper) as a synthetic local before reading the argument,
+                // so a genuinely undeclared *second* name still errors, but
+                // the sole free variable — or all of them, when there is more
+                // than one and the type checker's own `E1356` already owns
+                // that diagnostic — does not also get flagged here.
+                if method == "count" {
+                    if let Some(arg) = args.first() {
+                        let free: Vec<String> = expr_referenced_identifiers(arg)
+                            .into_iter()
+                            .filter(|name| self.lookup(name).is_none())
+                            .collect();
+                        self.push_scope();
+                        for name in &free {
+                            self.declare(name, false, Type::Infer);
+                        }
+                        self.check_expr_read(arg);
+                        self.pop_scope();
+                    }
+                    return;
+                }
                 if self.is_http_router_route_call(object, method) {
                     if let Some(path) = args.first() {
                         self.check_expr_read(path);

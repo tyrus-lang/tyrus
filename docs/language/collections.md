@@ -104,6 +104,12 @@ Indexing with a `Range` is sugar for `.slice()`: `arr[a..b]` is `arr.slice(a, b)
 
 `splitAt` always returns two ordinary, dynamically-sized arrays (`[T[], T[]]`), never a fixed-size `[T; N]` pair — tyrus has no such type. `index` may equal the array's length, yielding an empty second half, but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
+### count
+
+<!-- @include: ../.fragments/language/collections/functional-count.md -->
+
+`count()` returns the length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)` with no arrow function to write. An identifier that already resolves in scope is not free, so the expression is checked as an ordinary `count(value)` call instead — comparing its (constant) `boolean` result against the element type is a compile error naming the identifier that shadowed the implicit parameter. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
+
 ### concat
 
 <!-- @include: ../.fragments/language/collections/functional-concat.md -->

@@ -69,6 +69,36 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result.into())
             }
 
+            "count" => {
+                if let Some(sub) = args.first() {
+                    let sub = self.emit_expr(sub)?.into_pointer_value();
+                    let function = self.declare_libc_fn(
+                        "tyrus_string_count_occurrences",
+                        &[ptr_type.into(), ptr_type.into()],
+                        Some(i64_type.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(function, &[s.into(), sub.into()], "string_count")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    Ok(result)
+                } else {
+                    let strlen =
+                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+                    let result = self
+                        .builder
+                        .build_call(strlen, &[s.into()], "string_count_length")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    Ok(result)
+                }
+            }
+
             "includes" | "startsWith" | "endsWith" => {
                 let search = self.emit_expr(&args[0])?.into_pointer_value();
                 let runtime_name = match method {

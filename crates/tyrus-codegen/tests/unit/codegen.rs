@@ -8134,3 +8134,129 @@ fn releases_allocated_strings_and_arrays_at_scope_exit() {
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
+
+#[test]
+fn array_count_with_no_argument_emits_no_runtime_call_at_all() {
+    // Same value already extracted for `.length` — zero allocation, zero loop.
+    let source = r#"
+        function main() {
+            const numbers: i32[] = [1, 2, 3];
+            console.log(numbers.count());
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-count-length-{}", std::process::id()));
+    compile(&program, "count_length", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_array_count_equal") && !ir.contains("array.count"),
+        "expected no runtime call and no loop for a bare `.count()`:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn array_count_with_a_value_emits_tyrus_array_count_equal() {
+    let source = r#"
+        function main() {
+            const numbers: i32[] = [1, 2, 3];
+            console.log(numbers.count(3));
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-count-value-{}", std::process::id()));
+    compile(&program, "count_value", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call i64 @tyrus_array_count_equal("),
+        "expected a call to tyrus_array_count_equal:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exits_early() {
+    let source = r#"
+        function main() {
+            const numbers: i32[] = [1, 2, 3, 4, 5, 6];
+            console.log(numbers.count(number % 2 === 0));
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-count-condition-{}", std::process::id()));
+    compile(&program, "count_condition", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("array.count.condition") || ir.contains("array.count"),
+        "expected the dedicated `array.count` loop:\n{ir}"
+    );
+    // Unlike `.some()`/`.every()`, `.count()` never leaves the loop once a
+    // match is found — every element must still be visited to tally the
+    // rest, so there is no dedicated "terminal" early-exit block.
+    assert!(
+        !ir.contains("predicate.terminal"),
+        "count must not short-circuit like some()/every() do:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn string_count_emits_strlen_or_tyrus_string_count_occurrences() {
+    let source = r#"
+        function main() {
+            const text: string = "banana";
+            console.log(text.count());
+            console.log(text.count("an"));
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-string-count-{}", std::process::id()));
+    compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("@strlen("), "expected a strlen call:\n{ir}");
+    assert!(
+        ir.contains("call i64 @tyrus_string_count_occurrences("),
+        "expected a call to tyrus_string_count_occurrences:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_path() {
+    // Regression test: `emit_expr_as`'s functional-array-method fast path
+    // matched on method name alone (`is_functional_array_method("count")`),
+    // with no check that the receiver was actually an array — so
+    // `const len: usize = text.count();` (an explicit-type binding, which is
+    // exactly what routes through `emit_expr_as`) forced the array-only
+    // `functional_array_view` onto a `string` receiver and failed with
+    // "functional method requires an array, found `string`".
+    let source = r#"
+        function main() {
+            const text: string = "banana";
+            const len: usize = text.count();
+            console.log(len);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-string-count-annotated-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "string_count_annotated",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}

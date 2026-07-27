@@ -3090,7 +3090,19 @@ impl<'ctx> Codegen<'ctx> {
                     ..
                 },
                 expected,
-            ) if is_functional_array_method(method) => {
+            ) if is_functional_array_method(method)
+                // Every other name here is array-only, but `count` also
+                // exists on `string` (a different codegen path entirely) —
+                // without this, `const len: usize = text.count();` forced
+                // the array-only handling below onto a `string` receiver
+                // and failed with "functional method requires an array".
+                && matches!(
+                    self.expr_type_hint(object)
+                        .as_ref()
+                        .map(transparent_codegen_type),
+                    Some(Type::Array(_) | Type::Tuple(_))
+                ) =>
+            {
                 let result =
                     self.emit_functional_array_method(object, method, args, Some(expected))?;
                 // A call with an expected type comes through here instead of
@@ -6608,6 +6620,7 @@ impl<'ctx> Codegen<'ctx> {
                         "replace" => Some(Type::Str),
                         "repeat" => Some(Type::Str),
                         "padStart" | "padEnd" => Some(Type::Str),
+                        "count" => Some(Type::Usize),
                         _ => None,
                     };
                     return result.map(|ty| {
@@ -6755,6 +6768,7 @@ impl<'ctx> Codegen<'ctx> {
                     "splice" => Some(Type::Array(element)),
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
+                    "count" => Some(Type::Usize),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
                     | "with" | "values" => Some(Type::Array(element)),
                     "splitAt" => Some(Type::Tuple(vec![

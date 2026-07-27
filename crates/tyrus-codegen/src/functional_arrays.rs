@@ -63,6 +63,7 @@ impl<'ctx> Codegen<'ctx> {
             "toSorted" => self.emit_sort(&view, args, true),
             "flat" => self.emit_flat(&view, args),
             "flatMap" => self.emit_flat_map(&view, args, expected),
+            "count" => self.emit_count(&view, args),
             _ => Err(format!(
                 "error: unsupported functional array method `{method}`"
             )),
@@ -644,6 +645,136 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_load(self.context.bool_type(), result, "predicate_result")
             .map_err(|error| error.to_string())
+    }
+
+    /// `array.count(...)`: no argument returns the length (`view.length`,
+    /// already extracted — zero allocation, zero loop, same value `.length`
+    /// itself reads); one argument is either a plain value to compare every
+    /// element against (`tyrus_array_count_equal`, the same comparison
+    /// `.includes()`/`.indexOf()` already use, adapted to visit every
+    /// element instead of stopping at the first) or — when it references
+    /// exactly one name not already bound in scope — an implicit per-element
+    /// condition, sugar for `count((implicitParam: T): boolean => condition)`.
+    ///
+    /// The type checker (`type_checker/count.rs`) already decided which
+    /// shape this is and rejected anything invalid (more than one free
+    /// name, a value of the wrong type); this only ever runs on an
+    /// already-valid program, so it re-derives the same "is there a free
+    /// name" answer independently rather than needing a channel from that
+    /// earlier pass — the same pattern `expr_type_hint` already uses
+    /// elsewhere in this crate.
+    fn emit_count(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let i64_type = self.context.i64_type();
+        let Some(arg) = args.first() else {
+            return Ok(view.length.into());
+        };
+        match self.count_free_variable(arg) {
+            None => {
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let i32_type = self.context.i32_type();
+                let value_slot = self
+                    .builder
+                    .build_alloca(self.llvm_type(&view.element_type), "count_value")
+                    .unwrap();
+                let value = self.emit_expr_as(arg, &view.element_type)?;
+                self.builder.build_store(value_slot, value).unwrap();
+                let element_size =
+                    self.llvm_type(&view.element_type)
+                        .size_of()
+                        .ok_or_else(|| {
+                            format!(
+                                "error: array element type `{}` has no native size",
+                                view.element_type
+                            )
+                        })?;
+                let kind = i32_type.const_int(self.array_element_kind(&view.element_type), false);
+                let function = self.declare_libc_fn(
+                    "tyrus_array_count_equal",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        i64_type.into(),
+                        i32_type.into(),
+                    ],
+                    Some(i64_type.into()),
+                );
+                Ok(self
+                    .builder
+                    .build_call(
+                        function,
+                        &[
+                            view.slot.into(),
+                            value_slot.into(),
+                            element_size.into(),
+                            kind.into(),
+                        ],
+                        "array_count_equal",
+                    )
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap())
+            }
+            Some(free_name) => {
+                let available = [
+                    view.element_type.clone(),
+                    Type::Usize,
+                    view.array_type.clone(),
+                ];
+                let synthetic = implicit_count_condition(&free_name, arg.clone());
+                let (callback, callback_params) =
+                    self.emit_callback(&synthetic, &available, &Type::Bool)?;
+                let counter = self.builder.build_alloca(i64_type, "count_result").unwrap();
+                self.builder
+                    .build_store(counter, i64_type.const_zero())
+                    .unwrap();
+                self.emit_forward_loop(view.length, "array.count", |this, index| {
+                    let element = this.load_array_element(view, index);
+                    let arguments =
+                        this.callback_arguments(callback_params.len(), element, index, view.value);
+                    let matched = this
+                        .emit_closure_call(callback, &callback_params, &Type::Bool, &arguments)?
+                        .unwrap()
+                        .into_int_value();
+                    let current = this
+                        .builder
+                        .build_load(i64_type, counter, "count_current")
+                        .unwrap()
+                        .into_int_value();
+                    let incremented = this
+                        .builder
+                        .build_int_add(current, i64_type.const_int(1, false), "count_incremented")
+                        .unwrap();
+                    let next = this
+                        .builder
+                        .build_select(matched, incremented, current, "count_next")
+                        .unwrap()
+                        .into_int_value();
+                    this.builder.build_store(counter, next).unwrap();
+                    Ok(())
+                })?;
+                self.release_synchronous_closure(callback, false)?;
+                self.builder
+                    .build_load(i64_type, counter, "count_result")
+                    .map_err(|error| error.to_string())
+            }
+        }
+    }
+
+    /// The single identifier `arg` references that is not a known local or
+    /// function name in the current codegen scope, if there is exactly one
+    /// (the only shape the type checker ever lets reach codegen).
+    fn count_free_variable(&self, arg: &Expr) -> Option<String> {
+        let mut free: Vec<String> = tyrus_core::ast::expr_referenced_identifiers(arg)
+            .into_iter()
+            .filter(|name| self.load_var(name).is_none() && !self.fn_signatures.contains_key(name))
+            .collect();
+        free.sort();
+        free.into_iter().next()
     }
 
     fn emit_find_variant(
@@ -1334,6 +1465,32 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.push_array_value(output, output_element, value)
     }
+}
+
+/// Builds `(freeName): boolean => body`, mirroring
+/// `type_checker::count::implicit_count_condition` exactly — the type
+/// checker only ever synthesizes this transiently for its own check, so
+/// codegen has to build the identical node again from the same source
+/// expression rather than reading it back from the AST.
+fn implicit_count_condition(free_name: &str, body: Expr) -> Expr {
+    let param = Param {
+        decorators: Vec::new(),
+        pattern: ParamPattern::Name(free_name.to_string()),
+        ty: Type::Infer,
+        mutable: false,
+        optional: false,
+        default_value: None,
+        rest: false,
+        span: tyrus_core::span::Span::DUMMY,
+    };
+    Expr::synthetic(ExprKind::ArrowFn {
+        is_async: false,
+        type_params: Vec::new(),
+        params: vec![param],
+        ret_type: Type::Infer,
+        throws: Vec::new(),
+        body: vec![Stmt::synthetic(StmtKind::Return(Some(body)))],
+    })
 }
 
 fn flatten_array_element(element: &Type, depth: usize) -> Type {

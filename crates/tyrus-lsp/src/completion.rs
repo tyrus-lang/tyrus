@@ -1426,6 +1426,11 @@ pub(super) fn array_completion_items() -> Vec<CompletionItem> {
             "(index: usize) => [T[], T[]]",
             &["index"][..],
         ),
+        (
+            "count",
+            "(condition?: T | ((value: T) => boolean)) => usize",
+            &["condition"][..],
+        ),
         ("at", "(index: i64) => T?", &["index"][..]),
         ("keys", "() => usize[]", &[][..]),
         ("values", "() => T[]", &[][..]),
@@ -1656,6 +1661,7 @@ pub(super) fn string_completion_items() -> Vec<CompletionItem> {
             &["targetLength", "padString"][..],
         ),
         ("concat", "(...values: string[]) => string", &["value"][..]),
+        ("count", "(sub?: string) => usize", &["sub"][..]),
     ]
     .into_iter()
     .map(|(name, detail, parameters)| {

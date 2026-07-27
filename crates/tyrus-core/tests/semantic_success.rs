@@ -2350,3 +2350,36 @@ fn accepts_split_at_with_a_statically_known_index_and_an_unknown_one() {
         "#,
     );
 }
+
+#[test]
+fn accepts_string_and_array_count_in_every_form() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const text: string = "banana";
+                const len: usize = text.count();
+                const an: usize = text.count("an");
+                console.log(len);
+                console.log(an);
+
+                const numbers: i32[] = [1, 2, 3, 4, 5, 6];
+                const total: usize = numbers.count();
+                const threes: usize = numbers.count(3);
+                const evens: usize = numbers.count(number % 2 === 0);
+                const highs: usize = numbers.count(number > 3);
+                console.log(total);
+                console.log(threes);
+                console.log(evens);
+                console.log(highs);
+
+                const empty: i32[] = [];
+                console.log(empty.count());
+                console.log(empty.count(1));
+                console.log(empty.count(x > 0));
+
+                const words: string[] = ["ada", "grace"];
+                console.log(words.count(w.length > 4));
+            };
+        "#,
+    );
+}

@@ -417,6 +417,39 @@ pub unsafe extern "C" fn tyrus_array_index_of(
     -1
 }
 
+/// `array.count(value)`: how many elements equal `value`, using the same
+/// comparison `.includes()`/`.indexOf()` already use (`array_values_equal`) —
+/// unlike those, every element is visited rather than stopping at the first
+/// match. Returns `-1` on a malformed array or a null `value`, the same
+/// not-found sentinel `tyrus_array_index_of` uses, since a count can never
+/// itself be negative.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_count_equal(
+    array: *const TyrusArray,
+    value: *const u8,
+    element_size: usize,
+    kind: i32,
+) -> i64 {
+    let Some(array) = array.as_ref() else {
+        return -1;
+    };
+    if value.is_null() || validate_array(array, element_size).is_err() {
+        return -1;
+    }
+    let mut count: i64 = 0;
+    for index in 0..array.length {
+        if array_values_equal(
+            array.data.add(index * element_size),
+            value,
+            element_size,
+            kind,
+        ) {
+            count += 1;
+        }
+    }
+    count
+}
+
 /// Whether every element of the array is distinct.
 ///
 /// One pass with a hash set, not a comparison of every pair: `@unique` on ten
@@ -1627,6 +1660,96 @@ mod tests {
             assert_eq!(removed.length, 4);
             free(removed.data.cast());
             free(array.data.cast());
+        }
+    }
+
+    #[test]
+    fn count_equal_counts_every_matching_element_not_just_the_first() {
+        let size = std::mem::size_of::<i32>();
+        let array = |values: &Vec<i32>| TyrusArray {
+            data: values.as_ptr() as *mut u8,
+            length: values.len(),
+            capacity: values.len(),
+        };
+        let values = vec![1, 3, 3, 4, 3, 6];
+        let target = 3;
+        let missing = 9;
+        unsafe {
+            assert_eq!(
+                tyrus_array_count_equal(&array(&values), (&target as *const i32).cast(), size, 0),
+                3
+            );
+            assert_eq!(
+                tyrus_array_count_equal(&array(&values), (&missing as *const i32).cast(), size, 0),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn count_equal_on_an_empty_array_is_zero() {
+        let empty: Vec<i32> = Vec::new();
+        let array = TyrusArray {
+            data: empty.as_ptr() as *mut u8,
+            length: 0,
+            capacity: 0,
+        };
+        let target = 1;
+        let size = std::mem::size_of::<i32>();
+        unsafe {
+            assert_eq!(
+                tyrus_array_count_equal(&array, (&target as *const i32).cast(), size, 0),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn count_equal_compares_strings_by_text_and_floats_as_numbers() {
+        let first = CString::new("ada").unwrap();
+        let second = CString::new("ada").unwrap();
+        let third = CString::new("grace").unwrap();
+        let strings = [first.as_ptr(), second.as_ptr(), third.as_ptr()];
+        let string_size = std::mem::size_of::<*const c_char>();
+        let string_array = TyrusArray {
+            data: strings.as_ptr() as *mut u8,
+            length: strings.len(),
+            capacity: strings.len(),
+        };
+        let needle = CString::new("ada").unwrap();
+        // A `string` element is itself a pointer, so — matching how codegen
+        // always passes `value` through a stack slot — the needle must be a
+        // pointer *to* the `char*` slot, not the `char*` itself.
+        let needle_ptr = needle.as_ptr();
+        let floats = [0.0_f64, -0.0, 1.5];
+        let float_size = std::mem::size_of::<f64>();
+        let float_array = TyrusArray {
+            data: floats.as_ptr() as *mut u8,
+            length: floats.len(),
+            capacity: floats.len(),
+        };
+        let zero = 0.0_f64;
+        unsafe {
+            assert_eq!(
+                tyrus_array_count_equal(
+                    &string_array,
+                    (&needle_ptr as *const *const c_char).cast(),
+                    string_size,
+                    STRING_ELEMENT
+                ),
+                2,
+                "both `ada` pointers hold equal text, at different addresses"
+            );
+            assert_eq!(
+                tyrus_array_count_equal(
+                    &float_array,
+                    (&zero as *const f64).cast(),
+                    float_size,
+                    F64_ELEMENT
+                ),
+                2,
+                "`0.0` and `-0.0` are the same number"
+            );
         }
     }
 }

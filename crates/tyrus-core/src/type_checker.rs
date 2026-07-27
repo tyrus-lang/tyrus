@@ -18,6 +18,7 @@ use crate::validators::{
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
+mod count;
 mod functional_arrays;
 
 use functional_arrays::is_functional_array_method;
@@ -6231,6 +6232,10 @@ impl TypeChecker {
                 let result = self.check_functional_array_method(object, element, method, args);
                 return optional_value_type(result, optional_receiver);
             }
+            if method == "count" {
+                let result = self.check_array_count(element, args);
+                return optional_value_type(result, optional_receiver);
+            }
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
@@ -6410,6 +6415,10 @@ impl TypeChecker {
                 "replace" => (2, 2, Type::Str),
                 "repeat" => (1, 1, Type::Str),
                 "padStart" | "padEnd" => (1, 2, Type::Str),
+                // No argument returns the length (mirrors `array.count()`);
+                // with one, the number of non-overlapping occurrences of
+                // `sub`.
+                "count" => (0, 1, Type::Usize),
                 _ => {
                     self.error(
                         "E0599",
@@ -6504,6 +6513,7 @@ impl TypeChecker {
                                 Some(Type::Str)
                             }
                         }
+                        "count" => Some(Type::Str),
                         _ => None,
                     };
                     if let Some(expected) = expected {

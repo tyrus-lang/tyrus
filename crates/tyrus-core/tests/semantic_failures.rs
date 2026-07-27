@@ -1451,6 +1451,87 @@ fn split_at_accepts_an_index_equal_to_the_known_length() {
 }
 
 #[test]
+fn count_implicit_condition_with_two_free_variables_is_rejected() {
+    let source = r#"const main = (): void => { const numbers: i32[] = [1, 2, 3]; const bad = numbers.count(a > b); console.log(bad); };"#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E1356"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+    assert!(
+        diagnostics[0].message.contains('a') && diagnostics[0].message.contains('b'),
+        "expected both free names cited: {}",
+        diagnostics[0].message
+    );
+    let span = diagnostics[0]
+        .span
+        .expect("count's multi-free-variable error must have a real span");
+    assert_eq!(&source[span.to_range()], "a > b");
+}
+
+#[test]
+fn count_implicit_condition_shadowed_by_an_outer_binding_is_a_type_mismatch_with_help() {
+    let source = r#"const main = (): void => { const numbers: i32[] = [1, 2, 3]; const number: i32 = 10; const bad = numbers.count(number % 2 === 0); console.log(bad); };"#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+    assert!(
+        diagnostics[0]
+            .help
+            .iter()
+            .any(|line| line.contains("`number`")),
+        "expected a help line naming the shadowed identifier: {:#?}",
+        diagnostics[0].help
+    );
+}
+
+#[test]
+fn count_value_form_rejects_a_mismatched_element_type() {
+    let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+}
+
+#[test]
+fn string_count_rejects_a_non_string_argument() {
+    let source = r#"const main = (): void => { const text: string = "banana"; const bad = text.count(42); console.log(bad); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+}
+
+#[test]
 fn chained_comparison_reports_every_mismatched_pair_independently() {
     // `n < s` (i32 vs string) and `s < true` (string vs boolean) are two
     // independently broken pairs once the chain is decomposed -- each gets

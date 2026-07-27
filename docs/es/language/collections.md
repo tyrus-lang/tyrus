@@ -104,6 +104,12 @@ Indexar con un `Range` es azúcar para `.slice()`: `arr[a..b]` es `arr.slice(a, 
 
 `splitAt` siempre devuelve dos arrays comunes de tamaño dinámico (`[T[], T[]]`), nunca un par de tamaño fijo `[T; N]` — tyrus no tiene ese tipo. `index` puede ser igual a la longitud del array, produciendo una segunda mitad vacía, pero un índice mayor es un error de compilación cuando la longitud del array se conoce estáticamente, y un abort en tiempo de ejecución en caso contrario.
 
+### count
+
+<!-- @include: ../../.fragments/language/collections/functional-count.md -->
+
+`count()` devuelve la longitud; `count(valor)` cuenta elementos iguales a `valor`; `count(condición)` — una expresión común que referencia exactamente un identificador todavía no declarado en el ámbito actual — se convierte en una condición implícita por elemento, azúcar para `count((implicitParam): boolean => condición)` sin necesidad de escribir ninguna arrow function. Un identificador que ya resuelve en el ámbito no es libre, así que la expresión se comprueba como una llamada común `count(valor)` — comparar su resultado (constante) `boolean` contra el tipo del elemento es un error de compilación que cita el identificador que ensombreció el parámetro implícito. Una expresión que referencia más de un identificador no declarado también es un error de compilación, ya que el azúcar solo introduce un parámetro implícito.
+
 ### concat
 
 <!-- @include: ../../.fragments/language/collections/functional-concat.md -->

@@ -79,6 +79,12 @@ Use strings literais para pequenos domínios textuais fechados. Use `enum` quand
 
 <!-- @include: ../../.fragments/language/strings/lastIndexOf.md -->
 
+### count
+
+<!-- @include: ../../.fragments/language/strings/count.md -->
+
+`count()` retorna o comprimento; `count(sub)` retorna o número de ocorrências não sobrepostas de `sub` — os matches avançam a cada acerto em vez de deslizar byte a byte, então `"aaa".count("aa")` é `1`, não `2`. Um `sub` vazio retorna `0`.
+
 ### slice
 
 <!-- @include: ../../.fragments/language/strings/slice.md -->

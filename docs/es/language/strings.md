@@ -79,6 +79,12 @@ Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` c
 
 <!-- @include: ../../.fragments/language/strings/lastIndexOf.md -->
 
+### count
+
+<!-- @include: ../../.fragments/language/strings/count.md -->
+
+`count()` devuelve la longitud; `count(sub)` devuelve el número de ocurrencias no superpuestas de `sub` — las coincidencias avanzan tras cada acierto en vez de deslizarse byte a byte, así que `"aaa".count("aa")` es `1`, no `2`. Un `sub` vacío devuelve `0`.
+
 ### slice
 
 <!-- @include: ../../.fragments/language/strings/slice.md -->

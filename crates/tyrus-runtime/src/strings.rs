@@ -315,6 +315,25 @@ pub unsafe extern "C" fn tyrus_string_ends_with(s: *const c_char, search: *const
     i64::from(text.ends_with(&search))
 }
 
+/// `string.count(sub)`: the number of non-overlapping occurrences of `sub`
+/// (`"banana".count("an") == 2`, not 3 — matches advance past each hit rather
+/// than sliding one byte at a time). An empty `sub` returns `0`: "how many
+/// occurrences of nothing" has no useful answer, and returning `0` avoids
+/// reproducing Python's `str.count("")` oddity (`len + 1`).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_count_occurrences(
+    s: *const c_char,
+    sub: *const c_char,
+) -> i64 {
+    let (Ok(text), Ok(sub)) = (text(s), text(sub)) else {
+        return 0;
+    };
+    if sub.is_empty() {
+        return 0;
+    }
+    text.matches(sub.as_str()).count() as i64
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_search_regex(
     s: *const c_char,
@@ -1345,6 +1364,44 @@ mod tests {
             assert_eq!(tyrus_string_is_cnpj(alphanumeric_cnpj_compact.as_ptr()), 1);
             assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_digits.as_ptr()), 0);
             assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_suffix.as_ptr()), 0);
+        }
+    }
+
+    #[test]
+    fn count_occurrences_counts_non_overlapping_matches() {
+        let banana = cstr("banana");
+        let an = cstr("an");
+        let xx = cstr("xx");
+        let empty_needle = cstr("");
+        let empty_haystack = cstr("");
+        unsafe {
+            assert_eq!(
+                tyrus_string_count_occurrences(banana.as_ptr(), an.as_ptr()),
+                2
+            );
+            assert_eq!(
+                tyrus_string_count_occurrences(banana.as_ptr(), xx.as_ptr()),
+                0
+            );
+            assert_eq!(
+                tyrus_string_count_occurrences(banana.as_ptr(), empty_needle.as_ptr()),
+                0
+            );
+            assert_eq!(
+                tyrus_string_count_occurrences(empty_haystack.as_ptr(), an.as_ptr()),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn count_occurrences_does_not_count_overlapping_matches() {
+        // "aaa".count("aa") is 1, not 2: the second match would need to reuse
+        // a byte already consumed by the first.
+        let aaa = cstr("aaa");
+        let aa = cstr("aa");
+        unsafe {
+            assert_eq!(tyrus_string_count_occurrences(aaa.as_ptr(), aa.as_ptr()), 1);
         }
     }
 }

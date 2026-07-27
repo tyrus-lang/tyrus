@@ -79,6 +79,12 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 
 <!-- @include: ../.fragments/language/strings/lastIndexOf.md -->
 
+### count
+
+<!-- @include: ../.fragments/language/strings/count.md -->
+
+`count()` returns the length; `count(sub)` returns the number of non-overlapping occurrences of `sub` — matches advance past each hit rather than sliding one byte at a time, so `"aaa".count("aa")` is `1`, not `2`. An empty `sub` returns `0`.
+
 ### slice
 
 <!-- @include: ../.fragments/language/strings/slice.md -->
