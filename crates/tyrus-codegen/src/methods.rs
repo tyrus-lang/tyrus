@@ -356,6 +356,36 @@ impl<'ctx> Codegen<'ctx> {
         }))?;
         self.pop_scope();
 
+        // A field whose own declared type is already `Optional<_>` (`nickname?:
+        // string`) is represented the same way this whole expression is: a raw,
+        // possibly-null pointer. `field_type_on` returns that declared type
+        // as-is (matching `expr_type_hint`'s own flattening for `receiver?.field`
+        // just above — a `T??` does not exist, so the type-hint never
+        // double-wraps either), so `result` here already *is* the correct
+        // value for the merge, needing no box of its own: it is an alias into
+        // whatever the receiver's own field holds, not a fresh allocation this
+        // expression creates. Unconditionally re-boxing it regardless — as if
+        // every field were a bare, non-optional value — stored a pointer
+        // *inside* a second, freshly malloc'd pointer-sized cell: every read
+        // through the flattened `Optional<Str>` type the caller expects saw
+        // one level of indirection too many, printing garbage instead of the
+        // field's actual string.
+        if matches!(transparent_codegen_type(&result_type), Type::Optional(_)) {
+            self.builder.build_unconditional_branch(merge).unwrap();
+            let present_block = self.builder.get_insert_block().unwrap();
+
+            self.builder.position_at_end(merge);
+            let phi = self
+                .builder
+                .build_phi(pointer, "optional.field.result")
+                .unwrap();
+            phi.add_incoming(&[
+                (&null_result, absent_block),
+                (&result.into_pointer_value(), present_block),
+            ]);
+            return Ok(phi.as_basic_value());
+        }
+
         let size = self
             .llvm_type(&result_type)
             .size_of()

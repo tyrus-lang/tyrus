@@ -719,6 +719,26 @@ impl<'ctx> Codegen<'ctx> {
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder.build_call(free, &[data.into()], "").unwrap();
             }
+            ReleasePlan::Box(inner_plan) => {
+                let resolved = self.resolve_type(ty);
+                let Type::Optional(inner_ty) = transparent_codegen_type(&resolved) else {
+                    return;
+                };
+                let inner_ty = inner_ty.clone();
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let source = value.into_pointer_value();
+                let inner_value = self
+                    .builder
+                    .build_load(
+                        self.llvm_type(&inner_ty),
+                        source,
+                        "native.cleanup.box.inner",
+                    )
+                    .unwrap();
+                self.emit_owned_native_release(inner_value, &inner_ty, inner_plan);
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[source.into()], "").unwrap();
+            }
         }
     }
 

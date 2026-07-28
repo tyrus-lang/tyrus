@@ -93,6 +93,25 @@ pub(crate) enum ReleasePlan {
     /// it, this shape could only be claimed all-or-nothing, and a mix left
     /// both the buffer and every owned element to leak.
     ArrayElements(Vec<usize>),
+    /// Release an `Optional` box: free what the boxed value owns under the
+    /// given inner plan, then free the box pointer itself.
+    ///
+    /// `emit_optional_box` never registers its own release — its result is
+    /// used inside conditional branches a caller further merges into a phi
+    /// in some call sites, and a pre-merge registration does not dominate a
+    /// post-merge free. Boxing a value that *itself* already carries its own
+    /// pending registration (an object literal with an owned optional field,
+    /// coerced into `T?`) left that inner registration on the pre-box value
+    /// — a different SSA value than the box pointer everything downstream
+    /// actually holds. Nothing ever matched it by identity to forget or
+    /// transfer it, so it survived as an orphaned pending entry, eventually
+    /// swept by an unrelated later statement's cleanup — which crashed the
+    /// LLVM verifier ("does not dominate all uses") when that statement
+    /// happened to sit in a sibling branch, and silently reused already-freed
+    /// memory (wrong output, not caught by valgrind) when it did not. `Box`
+    /// re-registers the inner plan against the box's own pointer instead, so
+    /// the existing identity-based forget/transfer machinery reaches it.
+    Box(Box<ReleasePlan>),
 }
 
 pub struct Codegen<'ctx> {

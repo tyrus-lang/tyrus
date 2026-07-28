@@ -3329,7 +3329,25 @@ impl<'ctx> Codegen<'ctx> {
             }
             (_, Type::Optional(inner)) if !matches!(expr.kind(), ExprKind::Null) => {
                 let value = self.emit_expr_as(expr, inner)?;
-                Ok(self.emit_optional_box(value, inner)?.into())
+                // The value being boxed may already carry its own pending
+                // registration (an object literal with an owned optional
+                // field, most commonly) — taking it here and re-registering
+                // it against the box itself (`ReleasePlan::Box`) keeps the
+                // existing identity-based forget/transfer machinery able to
+                // find it afterward. Left on the pre-box value instead, it
+                // became an orphaned entry nothing downstream could ever
+                // match by identity again — see `ReleasePlan::Box`'s own
+                // doc comment for the corruption this closes.
+                let inner_plan = self.take_owned_native_result(value);
+                let storage = self.emit_optional_box(value, inner)?;
+                if let Some(plan) = inner_plan {
+                    self.record_owned_native_result_with(
+                        storage.into(),
+                        Type::Optional(inner.clone()),
+                        crate::ReleasePlan::Box(Box::new(plan)),
+                    );
+                }
+                Ok(storage.into())
             }
             _ => {
                 // The source type has to travel with the value: without it the

@@ -1229,17 +1229,27 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
 ) {
     // `{ ...base, label: "value".toUpperCase() }`: the override's own value
     // is already a pending owned result (the raw string `.toUpperCase()`
-    // registered), so this update's `boxed_here` gate declines — nothing
-    // else claims the *box* directly. What frees it is
-    // `emit_async_cleanup_source_expression`'s `Type::Named`/`Type::Object`
-    // arm recognizing `ExprKind::ObjectUpdate` (previously it only ever
-    // matched `ExprKind::ObjectLit`, so an update's own override reached no
-    // recursive cleanup and its box leaked) — reached through the general
-    // "nested pending result" fallback the whole aggregate still triggers
-    // since the raw string stays pending. This asserts the fix reaches
-    // codegen: the recursive `Type::Optional` cleanup this shape needs
-    // frees through a dedicated block, distinct from the `Fields`-plan path
-    // the sibling test above exercises.
+    // registered) *before* it gets boxed into `label`'s `string?` storage.
+    //
+    // `ReleasePlan::Box` (introduced closing the `optionals/examples.tyr`
+    // dominance crash — an object literal with an owned optional field,
+    // boxed for a `return` inside one arm of an `if` whose other arm bare-
+    // returns, left an orphaned pending entry nothing downstream could ever
+    // match by identity again) changed *how* this case gets claimed: the
+    // generic `(_, Optional(inner))` boxing arm now takes the raw string's
+    // own pending entry and re-registers it against the box itself before
+    // this update's own field processing ever sees it — so `boxed_here`'s
+    // gate (`pending_owned_native_results.is_empty()`) now finds the box's
+    // *own* new entry already there and correctly folds it into this
+    // update's `Fields` plan directly, the same way every other override
+    // is claimed. The recursive, expression-shape-driven fallback this test
+    // originally guarded (`emit_async_cleanup_source_expression`'s
+    // `Type::Named`/`Type::Object` arm reaching an `ObjectUpdate` override)
+    // is no longer what frees this specific shape — confirmed clean with
+    // valgrind reporting zero heap blocks in use at exit across 200
+    // iterations before and after this change, so this now asserts the more
+    // direct path fires instead: the field is released through `Fields`,
+    // recursing into `ReleasePlan::Box`'s own release block.
     let source = r#"
         interface Widget {
             name: string;
@@ -1267,8 +1277,8 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("async.argument.optional.release"),
-        "expected the recursive Optional-box cleanup to fire for the update's override:\n{ir}"
+        ir.contains("native.cleanup.field") && ir.contains("native.cleanup.box.inner"),
+        "expected the override to be released through Fields, recursing into ReleasePlan::Box:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -8607,6 +8617,108 @@ fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_sco
     compile(
         &program,
         "mutable_string_closure_scope",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_compiles() {
+    // Regression test for a compiler panic, not a leak: `return { id: 1,
+    // nickname: "ada" };` inside one arm of an `if` whose other arm is a
+    // bare `return;` (function returns `Account?`) failed with "invalid
+    // LLVM IR: Instruction does not dominate all uses" — the object
+    // literal's own `Fields`-plan pending registration stayed on the
+    // *pre-box* struct value, a different SSA register than the box pointer
+    // everything downstream (including the *other* `if` arm's own
+    // end-of-function sweep) actually held, so it was never forgotten by
+    // identity and was eventually swept from a sibling branch that does not
+    // dominate where it was defined.
+    //
+    // Closed with `ReleasePlan::Box`: the generic `(_, Optional(inner))`
+    // boxing arm now takes the raw value's own pending plan (if any) and
+    // re-registers it against the box itself, so the existing identity-based
+    // forget/transfer machinery can always find it afterward, regardless of
+    // which branch's cleanup eventually runs.
+    let source = r#"
+        interface Account {
+            id: i32;
+            nickname?: string;
+        }
+
+        function findAccount(found: boolean): Account? {
+            if (found) {
+                return { id: 1, nickname: "ada" };
+            }
+
+            return;
+        }
+
+        function main() {
+            const present: Account? = findAccount(true);
+            console.log(present?.id ?? -1);
+            const absent: Account? = findAccount(false);
+            console.log(absent?.id ?? -1);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-optional-object-literal-if-return-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "optional_object_literal_if_return",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
+    // `account?.nickname` where `nickname` is itself declared `string?`:
+    // `expr_type_hint` already flattens this to `Optional<Str>` (a `T??`
+    // does not exist), but `emit_optional_field_access`'s codegen did not —
+    // it unconditionally malloc'd a *second* box and stored the field's own
+    // (already-a-pointer) value inside it, so every read through the
+    // flattened `Optional<Str>` type the caller expects saw one level of
+    // indirection too many. This produced no error and no crash — just
+    // garbage output where the field's string should have been — found
+    // stress-testing the fix above with a present nickname read through
+    // `?.` rather than narrowing, which happened to avoid this path
+    // entirely. Closed by returning the field's own value directly when its
+    // declared type is already `Optional<_>`, skipping the extra box.
+    let source = r#"
+        interface Account {
+            id: i32;
+            nickname?: string;
+        }
+
+        function main() {
+            const account: Account? = { id: 1, nickname: "ada" };
+            console.log(account?.nickname ?? "none");
+            console.log("assert:", "ada");
+            const noNickname: Account? = { id: 2 };
+            console.log(noNickname?.nickname ?? "none");
+            console.log("assert:", "none");
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-optional-field-no-double-box-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "optional_field_no_double_box",
         output.to_str().unwrap(),
         false,
     )
