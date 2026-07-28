@@ -9,6 +9,17 @@ body {
   font-family: 'JetBrains Mono', sans-serif;
 }
 
+/* ── Navbar logo + title ──────────────────────────────────────────────────── */
+
+.VPNavBarTitle .logo {
+  height: 64px;
+  width: auto;
+}
+
+.VPNavBarTitle .title {
+  font-size: 28px;
+}
+
 /* ── Light mode: softer backgrounds ────────────────────────────────────────── */
 
 :root:not(.dark) {
