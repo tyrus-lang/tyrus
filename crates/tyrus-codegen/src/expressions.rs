@@ -447,11 +447,17 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             };
             let element = element.as_ref().clone();
-            // Copy via a full slice.
-            return Some(
-                self.emit_array_method(source, "values", &[])
-                    .map_err(|_| format!("error: cannot copy array of `{element}`")),
-            );
+            // Copy via a full slice. Calling `emit_array_method` directly
+            // skips the ordinary `emit_method_call` dispatch, which is what
+            // registers an allocating method's result as owned (gated on
+            // `array_method_allocates`) — nothing else claims this fresh
+            // array, so `Array.from` leaked its copy every time.
+            let result = self
+                .emit_array_method(source, "values", &[])
+                .map_err(|_| format!("error: cannot copy array of `{element}`"));
+            return Some(result.inspect(|&value| {
+                self.record_owned_native_result(value, Type::Array(Box::new(element)));
+            }));
         }
         if method != "isArray" {
             return Some(Err(format!("error: unknown Array method `{method}`")));
@@ -1420,12 +1426,20 @@ impl<'ctx> Codegen<'ctx> {
         }
         // `styleText(...)` in any of its syntaxes lowers to `tyrus_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
+        // Both this and `figlet` below hand back a fresh, unconditionally
+        // owned string — nothing ever claimed either, since they return here
+        // before reaching the ordinary method-call registration path every
+        // other allocating call goes through.
         if let Some(styled) = self.emit_style_text(expr) {
-            return styled;
+            let styled = styled?;
+            self.record_owned_native_result(styled, Type::Str);
+            return Ok(styled);
         }
         // `figlet(text, "font"?)` lowers to `tyrus_figlet(text, font)`.
         if let Some(rendered) = self.emit_figlet(expr) {
-            return rendered;
+            let rendered = rendered?;
+            self.record_owned_native_result(rendered, Type::Str);
+            return Ok(rendered);
         }
         match expr {
             // Calling the result of an expression. There is no symbol to look
@@ -1582,7 +1596,11 @@ impl<'ctx> Codegen<'ctx> {
                     let ty = self.env_declared_type(field).ok_or_else(|| {
                         format!("internal: env variable `{field}` missing from the env schema")
                     })?;
-                    return self.emit_env_get(field, &ty);
+                    let value = self.emit_env_get(field, &ty)?;
+                    if matches!(self.resolve_type(&ty), Type::Str) {
+                        self.record_owned_native_result(value, Type::Str);
+                    }
+                    return Ok(value);
                 }
                 if field == "argv" && self.is_process_namespace(object) {
                     return self.emit_process_argv();
@@ -1710,9 +1728,21 @@ impl<'ctx> Codegen<'ctx> {
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
                 // `m[k]` on a dynamic map returns `V?` (the key may be absent).
-                if let Type::Map(key_ty, _) = transparent_codegen_type(&object_type) {
+                if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&object_type) {
                     let key_ty = key_ty.as_ref().clone();
-                    return self.emit_map_get(object, index, &key_ty);
+                    let value_ty = value_ty.as_ref().clone();
+                    let result = self.emit_map_get(object, index, &key_ty)?;
+                    // Mirrors `.get()`'s own registration (`methods.rs`) —
+                    // `m[k]` is sugar for the same runtime call and boxes a
+                    // fresh `V?` exactly the same way, but reaching it
+                    // through indexing instead of a method call skipped that
+                    // registration entirely.
+                    self.record_owned_native_result_with(
+                        result,
+                        Type::Optional(Box::new(value_ty)),
+                        crate::ReleasePlan::Deep,
+                    );
+                    return Ok(result);
                 }
                 if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
                     let Expr {
@@ -1783,6 +1813,9 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
                     .into_pointer_value();
+                // `tyrus_regex_new` builds a fresh `/pattern/flags` string
+                // every call — nothing claimed it.
+                self.record_owned_native_result(result.into(), Type::Regex);
                 Ok(result.into())
             }
 
@@ -2525,7 +2558,16 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(cast) =
                         self.emit_fallible_numeric_cast(value, source.as_ref(), &inner)
                     {
-                        return cast;
+                        let cast = cast?;
+                        // A fresh box this expression alone is responsible
+                        // for — nothing claimed it before, whether bound,
+                        // discarded, or chained into another cast.
+                        self.record_owned_native_result_with(
+                            cast,
+                            Type::Optional(Box::new(inner)),
+                            crate::ReleasePlan::Value,
+                        );
+                        return Ok(cast);
                     }
                 }
                 let val = self.emit_expr(value)?;
@@ -3044,14 +3086,22 @@ impl<'ctx> Codegen<'ctx> {
                     .emit_expr_as(&args[0], &Type::Str)?
                     .into_pointer_value();
                 let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
-                // The runtime returns a boxed value of the target width, or null.
-                Ok(self
+                // The runtime returns a boxed value of the target width, or
+                // null — a fresh allocation nothing here ever claimed, so
+                // every `parseInt`/`parseFloat`/`Number` call leaked its box.
+                let result = self
                     .builder
                     .build_call(parse_fn, &[text.into()], callee)
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
-                    .unwrap())
+                    .unwrap();
+                self.record_owned_native_result_with(
+                    result,
+                    Type::Optional(target.clone()),
+                    crate::ReleasePlan::Value,
+                );
+                Ok(result)
             }
             (
                 Expr {
@@ -3362,7 +3412,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn coerce_value(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
@@ -3470,6 +3520,14 @@ impl<'ctx> Codegen<'ctx> {
 
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let optional = self.emit_expr(expr)?.into_pointer_value();
+        // `expr` may itself be a freshly boxed, still-pending temporary — a
+        // direct `parseInt(...) as i32?`, most commonly — in which case this
+        // is the only place left to free that box once the value inside it
+        // has been read out. A bound variable's own box is never pending
+        // here (already transferred to its own binding), so this correctly
+        // leaves it alone.
+        let source_plan = self.take_owned_native_result(optional.into());
+        let source_ty = Type::Optional(Box::new(payload.clone()));
         let function = self
             .builder
             .get_insert_block()
@@ -3492,11 +3550,20 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(payload), optional, "cast.payload")
             .unwrap();
+        // Free only after the value has been read out of it.
+        if let Some(plan) = &source_plan {
+            self.emit_owned_native_release(optional.into(), &source_ty, plan);
+        }
         let converted = self.emit_checked_payload_cast(loaded, payload, target)?;
         let present_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(done_block).unwrap();
 
         self.builder.position_at_end(absent_block);
+        // `optional` is null here — freeing it is a safe no-op, and this is
+        // the only path that ever reaches this block, so it is exactly once.
+        if let Some(plan) = &source_plan {
+            self.emit_owned_native_release(optional.into(), &source_ty, plan);
+        }
         self.builder.build_unconditional_branch(done_block).unwrap();
 
         self.builder.position_at_end(done_block);
@@ -3745,7 +3812,7 @@ impl<'ctx> Codegen<'ctx> {
     /// The conversion itself, without the overflow trap that a plain narrowing
     /// cast inserts: the fallible cast has already branched on the range.
     fn numeric_cast_convert(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         source: &Type,
         target: &Type,
@@ -3810,7 +3877,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn coerce_value_with_source(
-        &self,
+        &mut self,
         _expr: &Expr,
         value: BasicValueEnum<'ctx>,
         source: Option<&Type>,
@@ -3823,7 +3890,9 @@ impl<'ctx> Codegen<'ctx> {
             let source_is_char = matches!(transparent_codegen_type(source_ty), Type::Char);
             if source_is_char && value.is_int_value() {
                 if matches!(transparent_codegen_type(expected), Type::Str) {
-                    return Ok(self.emit_format_char(value.into_int_value()).into());
+                    let text = self.emit_format_char(value.into_int_value());
+                    self.record_owned_native_result(text.into(), Type::Str);
+                    return Ok(text.into());
                 }
                 if is_integer_type(expected) {
                     return self.coerce_value_with_source(_expr, value, Some(&Type::U32), expected);
@@ -4161,10 +4230,18 @@ impl<'ctx> Codegen<'ctx> {
             "String" => {
                 let value = self.emit_expr(&args[0])?;
                 let hint = self.expr_type_hint(&args[0]);
-                Ok(Some(
-                    self.emit_template_value_string(value, hint.as_ref())?
-                        .into(),
-                ))
+                let result = self.emit_template_value_string(value, hint.as_ref())?;
+                // Only an integer, a float, or a `char` source builds a
+                // fresh buffer here — a `string`/`boolean` source renders to
+                // an alias (its own pointer, or a static `"true"`/`"false"`
+                // constant).
+                if hint.as_ref().is_some_and(|ty| {
+                    let ty = transparent_codegen_type(ty);
+                    is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Char)
+                }) {
+                    self.record_owned_native_result(result.into(), Type::Str);
+                }
+                Ok(Some(result.into()))
             }
             "parseInt" | "parseFloat" | "Number" => {
                 let text = self
@@ -4177,7 +4254,9 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
                 // The runtime returns a boxed value or null — exactly the `T?`
-                // (nullable pointer) representation.
+                // (nullable pointer) representation. Nothing claimed this
+                // box either, the default-width sibling of the annotated
+                // `const x: i32? = parseInt(s)` path above.
                 let result = self
                     .builder
                     .build_call(parse_fn, &[text.into()], callee)
@@ -4185,6 +4264,16 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                let target = if callee == "parseInt" {
+                    Type::I64
+                } else {
+                    Type::F64
+                };
+                self.record_owned_native_result_with(
+                    result,
+                    Type::Optional(Box::new(target)),
+                    crate::ReleasePlan::Value,
+                );
                 Ok(Some(result))
             }
             _ => Ok(None),
@@ -5284,6 +5373,31 @@ impl<'ctx> Codegen<'ctx> {
                 right,
             } => self.emit_logical_side_effect(op, left, right, fn_val),
             _ => {
+                // A bare statement whose expression produces a fresh closure
+                // reference (a call returning a closure, or an arrow function
+                // literal) and never binds it — `buildGreeter("TitenQ");`, the
+                // returned greeter discarded outright — held the one reference
+                // its construction handed over with nobody to release it,
+                // leaking the whole environment. `VarDecl` already retains or
+                // skips a retain for this exact set of "fresh" shapes when
+                // binding a closure to a name; discarding it here needs the
+                // opposite: release the reference immediately, since nothing
+                // else will ever own it.
+                if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty)) {
+                    if matches!(transparent_codegen_type(&ty), Type::Function { .. })
+                        && matches!(
+                            expr.kind(),
+                            ExprKind::FnCall { .. }
+                                | ExprKind::MethodCall { .. }
+                                | ExprKind::CallValue { .. }
+                                | ExprKind::ArrowFn { .. }
+                        )
+                    {
+                        let value = self.emit_expr(expr)?;
+                        self.emit_closure_release(value)?;
+                        return Ok(());
+                    }
+                }
                 self.emit_expr(expr)?;
                 Ok(())
             }
@@ -7366,6 +7480,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
             "flags" => {
@@ -7381,6 +7496,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
             "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),

@@ -1,0 +1,57 @@
+// Many allocations made directly inside an `async` function's body leak.
+// A `let`/`const`'s own initial value is already covered: `let string`/
+// `string[]` is frame-tracked with its own ownership bit
+// (`async_frame_string_ownership`/`async_frame_string_array_ownership`),
+// released unconditionally by the frame's teardown glue. What is *not*
+// covered is everything that mutates an *already-declared* frame-tracked
+// container after the fact: an index-assigned element (`frameLabels[0] =
+// "owned".toUpperCase()`, this file's case), an object field reassignment, a
+// mutating method argument (`.push(x.toUpperCase())`, `.fill(...)`), and any
+// bare unbound temporary. All of these leak because
+// `record_owned_native_result_with` (the single point every allocating call
+// registers itself through) is an unconditional no-op for the whole
+// duration of compiling an async function's body
+// (`crates/tyrus-codegen/src/core.rs`, gated on
+// `!self.async_results.is_empty()`, which is true from the first statement
+// to the last) — nothing downstream ever sees these as pending, so nothing
+// ever frees them.
+//
+// This is not a small, local gap: the ordinary per-statement/scope cleanup
+// (`discard_owned_native_result`, `emit_owned_native_cleanups_in_scope`)
+// already runs unconditionally for async code too — it is the same
+// `emit_stmt` used for sync — so nothing downstream needs to change to
+// *consume* a registration; the registration itself simply never happens.
+//
+// A fix was attempted and reverted in the same session that added this
+// file, after it was proven to *corrupt* rather than merely leak — worse,
+// per this project's own rule that corruption always outranks a leak.
+// Re-enabling `record_owned_native_result_with` during async codegen (with a
+// name-keyed guard so a value already governed by the async frame's own
+// tracking — `async_frame_slot(name).is_some()` — is never *also* claimed
+// under the generic `owned_native_vars`/`ReleasePlan` system) fixed the
+// common shapes correctly, including `.splice()` returning a fresh
+// frame-tracked `string[]` with an allocating argument inside it. But it
+// produced invalid LLVM IR ("Instruction does not dominate all uses") for
+// `await Promise.all([asyncRuntimeValue(), asyncRuntimeValue()])`: the
+// array literal argument's own pending registration is an ordinary SSA
+// value computed *before* the suspend `Promise.all` itself causes, and the
+// cleanup code for that registration was emitted *after* the resume point —
+// a different, non-dominating basic block, since only frame-persisted
+// locals (reloaded from the frame struct at every use) may safely be
+// referenced across a suspend boundary. A correct fix needs every one of
+// the async state machine's several dozen distinct suspend-point kinds
+// (`AsyncAwaitKind::Expression`, `IfBranch`, `IfBothBranches`, `ControlFlow`,
+// `SwitchCaseExpression`, `WhileCondition`, `ForOfBody`, `Try`, and more, in
+// `crates/tyrus-codegen/src/core.rs`) to clear any not-yet-claimed pending
+// registration immediately before it emits that suspend point, so nothing
+// pending ever survives into a resumed block — a redesign, not a patch, and
+// out of scope for the leak-hunting pass that found this file's gap.
+//
+// Expected output is OWNED.
+const main = async (): Promise<void> => {
+    let frameLabels: string[] = ["static", "array"];
+    await Promise.resolve();
+    frameLabels[0] = "owned".toUpperCase();
+    console.log(frameLabels[0]);
+    console.log("assert:", "OWNED");
+};

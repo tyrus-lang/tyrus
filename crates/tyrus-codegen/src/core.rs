@@ -727,6 +727,28 @@ impl<'ctx> Codegen<'ctx> {
                 let inner_ty = inner_ty.clone();
                 let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                 let source = value.into_pointer_value();
+                // An absent `Optional` box is a null pointer (e.g. `.exec()` finding no
+                // match), not an empty allocation — loading through it or freeing it
+                // unconditionally is a null-pointer dereference, not a no-op.
+                let is_null = self
+                    .builder
+                    .build_is_null(source, "native.cleanup.box.is_null")
+                    .unwrap();
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .unwrap();
+                let free_block = self
+                    .context
+                    .append_basic_block(function, "native.cleanup.box.present");
+                let done_block = self
+                    .context
+                    .append_basic_block(function, "native.cleanup.box.done");
+                self.builder
+                    .build_conditional_branch(is_null, done_block, free_block)
+                    .unwrap();
+                self.builder.position_at_end(free_block);
                 let inner_value = self
                     .builder
                     .build_load(
@@ -738,6 +760,8 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_owned_native_release(inner_value, &inner_ty, inner_plan);
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder.build_call(free, &[source.into()], "").unwrap();
+                self.builder.build_unconditional_branch(done_block).unwrap();
+                self.builder.position_at_end(done_block);
             }
         }
     }
@@ -813,7 +837,10 @@ impl<'ctx> Codegen<'ctx> {
             return;
         }
         let allocation = match transparent_codegen_type(ty) {
-            Type::Str => value.into_pointer_value(),
+            // `Type::Regex` is represented identically to `Type::Str` — its
+            // own formatted `/pattern/flags` string — so a `RegExp` binding
+            // frees exactly the same way.
+            Type::Str | Type::Regex => value.into_pointer_value(),
             Type::Array(element) if element.is_copy() => self
                 .builder
                 .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
@@ -14197,7 +14224,15 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
-            Type::Str if self.async_owned_string_expression(expression) => {
+            // `removed_direct` alone already proves this exact value was
+            // independently registered as an owned allocation elsewhere
+            // (identity-matched above) — a source expression this predicate
+            // does not otherwise recognize, such as a template literal
+            // (`` `Hello, ${name}!` ``, which registers its own result at
+            // construction but whose shape `async_owned_string_expression`
+            // never learned), still needs freeing here, not silently
+            // forgotten.
+            Type::Str if removed_direct || self.async_owned_string_expression(expression) => {
                 let free = self.declare_libc_fn("free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into_pointer_value().into()], "")
@@ -14259,7 +14294,13 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(next);
             }
             Type::Array(element) if element.is_copy() => {
-                if self.async_owned_copy_array_expression(expression) {
+                // `removed_direct` alone already proves this exact value was
+                // independently registered as an owned allocation elsewhere
+                // (identity-matched above) — a native call this predicate
+                // does not otherwise recognize, such as a `tyrus:crypto`
+                // namespace method (`hmac.sha256(...)`, `digest.sha256(...)`),
+                // still needs its buffer freed here, not silently forgotten.
+                if removed_direct || self.async_owned_copy_array_expression(expression) {
                     let data = self
                         .builder
                         .build_extract_value(

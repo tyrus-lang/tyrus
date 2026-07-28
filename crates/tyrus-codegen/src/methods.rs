@@ -141,6 +141,13 @@ impl<'ctx> Codegen<'ctx> {
                     (&null_ptr, absent_block),
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
+                // A fresh box around a fresh array of freshly-`CString`'d
+                // captures — nothing here ever claimed either.
+                self.record_owned_native_result_with(
+                    phi.as_basic_value(),
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+                );
                 Ok(phi.as_basic_value())
             }
 
@@ -242,6 +249,15 @@ impl<'ctx> Codegen<'ctx> {
                     (&null_ptr, absent_block),
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
+                // A fresh box around a fresh array of fresh arrays of
+                // freshly-`CString`'d captures — nothing claimed it either.
+                self.record_owned_native_result_with(
+                    phi.as_basic_value(),
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Array(Box::new(
+                        Type::Str,
+                    )))))),
+                    crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+                );
                 Ok(phi.as_basic_value())
             }
 
@@ -270,6 +286,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
 
@@ -612,13 +629,22 @@ impl<'ctx> Codegen<'ctx> {
         // `x.toString()` renders a primitive scalar to a string.
         if method == "toString" && args.is_empty() {
             if let Some(ty) = self.expr_type_hint(object) {
-                let scalar = transparent_codegen_type(&ty);
+                let scalar = transparent_codegen_type(&ty).clone();
                 if matches!(scalar, Type::Str | Type::Bool)
-                    || is_integer_type(scalar)
-                    || is_float_type(scalar)
+                    || is_integer_type(&scalar)
+                    || is_float_type(&scalar)
                 {
                     let value = self.emit_expr(object)?;
-                    return Ok(self.emit_template_value_string(value, Some(&ty))?.into());
+                    let result = self.emit_template_value_string(value, Some(&ty))?;
+                    // A `string`/`boolean` source renders to an alias (its
+                    // own pointer, or a static `"true"`/`"false"` constant),
+                    // never a fresh allocation — only an integer or a float
+                    // actually builds a new buffer here, and nothing ever
+                    // claimed it.
+                    if is_integer_type(&scalar) || is_float_type(&scalar) {
+                        self.record_owned_native_result(result.into(), Type::Str);
+                    }
+                    return Ok(result.into());
                 }
             }
         }
@@ -808,6 +834,23 @@ impl<'ctx> Codegen<'ctx> {
             // buffer and every element string belong to the caller.
             if method == "split" {
                 self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
+            }
+            // `chars` builds a fresh array of `char` (Copy, but the buffer
+            // itself is still a fresh allocation) — never optional, unlike
+            // `match`/`exec`, which register themselves inline where their
+            // `Optional` box is built.
+            if method == "chars" {
+                self.record_owned_native_result(result, Type::Array(Box::new(Type::Char)));
+            }
+            // `matchAll` builds a fresh `string[][]` of freshly-`CString`'d
+            // captures, sharing `tyrus_regex_exec_all` with `execAll`
+            // above — never optional (an empty array stands in for "no
+            // matches").
+            if method == "matchAll" {
+                self.record_owned_native_result(
+                    result,
+                    Type::Array(Box::new(Type::Array(Box::new(Type::Str)))),
+                );
             }
             return Ok(result);
         }
@@ -1087,6 +1130,9 @@ impl<'ctx> Codegen<'ctx> {
             // A `char` prints as its character, not as its code point.
             let text = self.emit_format_char(val.into_int_value());
             self.emit_printf_to("%s", &[text.into()], "print.char", output);
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[text.into()], "").unwrap();
         } else if val.is_int_value() {
             let is_unsigned = is_unsigned_int_type(hint);
             let int_val = self.promote_int_for_printf(val.into_int_value(), is_unsigned);
@@ -1122,6 +1168,15 @@ impl<'ctx> Codegen<'ctx> {
             }
             let text = self.emit_format_f64(float);
             self.emit_printf_to("%s", &[text.into()], "print.float", output);
+            // `emit_format_f64` hands back a fresh `malloc`'d buffer every
+            // call and never registers or frees it itself — deliberately,
+            // since its other callers (a template literal's interpolation)
+            // already track and free it on their own terms. This one never
+            // did: every `console.log` of a plain float, or a float nested
+            // in a tuple/array/object, leaked its rendered buffer.
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[text.into()], "").unwrap();
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
@@ -1464,7 +1519,9 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(value) => value,
                     Err(error) => return Some(Err(error)),
                 };
-                return Some(Ok(self.emit_format_char(value.into_int_value()).into()));
+                let text = self.emit_format_char(value.into_int_value());
+                self.record_owned_native_result(text.into(), Type::Str);
+                return Some(Ok(text.into()));
             }
             _ => return None,
         };
@@ -1741,6 +1798,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Char if val.is_int_value() => {
                 let text = self.emit_format_char(val.into_int_value());
                 printf_str("%s", text.into(), "obj.fmt.char");
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[text.into()], "").unwrap();
             }
             hint if val.is_int_value() => {
                 let unsigned = is_unsigned_int_type(hint);
@@ -1771,6 +1831,9 @@ impl<'ctx> Codegen<'ctx> {
             _ if val.is_float_value() => {
                 let text = self.emit_format_f64(val.into_float_value());
                 printf_str("%s", text.into(), "obj.fmt.float");
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[text.into()], "").unwrap();
             }
             _ if val.is_pointer_value() => {
                 printf_str("\"%s\"", val.into(), "obj.fmt.str");

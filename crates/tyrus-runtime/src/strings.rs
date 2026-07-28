@@ -392,18 +392,27 @@ pub unsafe extern "C" fn tyrus_regex_exec(
     } else {
         std::ptr::null_mut()
     };
-    let strings: Vec<CString> = captures
+    // `into_raw` transfers ownership of each string's own bytes to the raw
+    // pointer copied into `data` below, so `ptrs` — a plain `Vec<*mut
+    // c_char>`, which owns nothing `Drop` cares about — can be dropped
+    // normally once its contents are copied out. An earlier version
+    // collected `.as_ptr()` (a borrow) and `mem::forget`'d the whole
+    // `Vec<CString>` to keep those borrows valid — which also silently
+    // leaked the vec's own backing allocation (the `CString` handles
+    // themselves, not the bytes they point to), since forgetting skips
+    // freeing that spine along with skipping the (correctly avoided) double
+    // free of the string bytes.
+    let ptrs: Vec<*mut c_char> = captures
         .iter()
         .map(|m| {
             m.map_or(CString::new("").unwrap(), |m| {
                 CString::new(m.as_str()).unwrap()
             })
+            .into_raw()
         })
         .collect();
-    let ptrs: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
     if count > 0 {
         std::ptr::copy_nonoverlapping(ptrs.as_ptr(), data.cast(), count);
-        std::mem::forget(strings);
     }
     *out = TyrusArray {
         data,
@@ -443,18 +452,22 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         } else {
             std::ptr::null_mut()
         };
-        let strings: Vec<CString> = captures
+        // `into_raw` transfers ownership of each string's bytes to the raw
+        // pointer, so `ptrs` owns nothing `Drop` cares about and needs no
+        // `mem::forget` to stay valid — unlike collecting `.as_ptr()`
+        // borrows, which forced forgetting the whole `Vec<CString>` and
+        // silently leaked its own backing allocation along with it.
+        let ptrs: Vec<*mut c_char> = captures
             .iter()
             .map(|m| {
                 m.map_or(CString::new("").unwrap(), |m| {
                     CString::new(m.as_str()).unwrap()
                 })
+                .into_raw()
             })
             .collect();
-        let ptrs: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
         if count > 0 {
             std::ptr::copy_nonoverlapping(ptrs.as_ptr(), data.cast(), count);
-            std::mem::forget(strings);
         }
         match_arrays.push(TyrusArray {
             data,
@@ -477,7 +490,12 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         return 0;
     }
     std::ptr::copy_nonoverlapping(match_arrays.as_ptr(), outer_data.cast(), match_count);
-    std::mem::forget(match_arrays);
+    // `TyrusArray` is a plain `repr(C)` struct with no `Drop` of its own, so
+    // `match_arrays` dropping normally here only deallocates its own spine
+    // — copied out just above — never touching what its elements' `data`
+    // pointers point to. No `mem::forget` is needed, and the one that used
+    // to sit here leaked that spine for no reason: nothing about this
+    // vec's own elements required preserving.
     *out = TyrusArray {
         data: outer_data,
         length: match_count,

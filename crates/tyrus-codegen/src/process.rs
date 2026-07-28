@@ -25,9 +25,11 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(argv_fn, &[slot.into()], "")
             .unwrap();
-        Ok(self
+        let value = self
             .builder
             .build_load(array_ty, slot, "process.argv.value")
-            .unwrap())
+            .unwrap();
+        self.record_owned_native_result(value, Type::Array(Box::new(Type::Str)));
+        Ok(value)
     }
 }

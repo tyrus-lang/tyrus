@@ -98,6 +98,15 @@ impl<'ctx> Codegen<'ctx> {
                 .as_pointer_value();
             self.emit_map_store(handle, key_ptr.into(), &Type::Str, value, value_ty)?;
         }
+        // Unlike `new Map()`, whose own dispatch site already claims it, a
+        // `Record<string, T>` literal (`{ apples: 3 }`) built through this
+        // function was never registered as owned anywhere — it owns a native
+        // hash table exactly the same way, released the same way at scope
+        // exit once claimed, but nothing here ever claimed it.
+        self.record_owned_native_result(
+            handle.into(),
+            Type::Map(Box::new(Type::Str), Box::new(value_ty.clone())),
+        );
         Ok(handle.into())
     }
 

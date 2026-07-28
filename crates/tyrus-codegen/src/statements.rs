@@ -414,6 +414,32 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 };
                 if matches!(op, AssignOp::Assign) {
+                    // A `T?` reassigned from a bare value — a literal, a
+                    // numeric cast, anything whose own type is not already
+                    // `Optional` — passes through `emit_optional_box` inside
+                    // `emit_expr_as` above, which never registers its own
+                    // release. `VarDecl` already guards this exact shape for
+                    // an initializer; a later reassignment of the same
+                    // binding needs the identical registration; otherwise
+                    // `prepare_owned_native_assignment` below has no pending
+                    // entry to find and the box leaks every time.
+                    let value_is_boxed_here =
+                        matches!(transparent_codegen_type(&target_ty), Type::Optional(_))
+                            && !matches!(value.kind(), ExprKind::Null)
+                            && !self
+                                .expr_type_hint(value)
+                                .map(|hint| self.resolve_type(&hint))
+                                .is_some_and(|hint| {
+                                    matches!(transparent_codegen_type(&hint), Type::Optional(_))
+                                })
+                            && self.pending_owned_native_results.is_empty();
+                    if value_is_boxed_here {
+                        self.record_owned_native_result_with(
+                            val,
+                            target_ty.clone(),
+                            crate::ReleasePlan::Value,
+                        );
+                    }
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
                     self.prepare_conditionally_owned_assignment(name, ptr, &target_ty, val);
                 }
@@ -1117,7 +1143,10 @@ impl<'ctx> Codegen<'ctx> {
                         let llvm_ty = self.llvm_type(&resolved_ty);
                         let alloca = self.builder.build_alloca(llvm_ty, &binding.name).unwrap();
                         self.builder.build_store(alloca, value).unwrap();
-                        self.store_var(&binding.name, alloca, resolved_ty);
+                        self.store_var(&binding.name, alloca, resolved_ty.clone());
+                        if matches!(resolved_ty, Type::Str) {
+                            self.mark_owned_synchronous_value(&binding.name);
+                        }
                     }
                     return Ok(());
                 }
@@ -1848,9 +1877,27 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A set iterates its values; a map iterates its `[K, V]` entries. Both
         // are materialized into an array and iterated the same way.
-        let (array, element_type) =
+        //
+        // Either shape can hand back a fresh allocation nothing has claimed
+        // yet, and the loop body below runs arbitrary statements of its own —
+        // each with the ordinary per-statement sweep that frees whatever
+        // temporary is still pending once it finishes. Left registered (the
+        // `.keys()`/`.values()` method-call case, claimed the moment
+        // `emit_expr` returns) that sweep fired on the *first* iteration's own
+        // statements, freeing the array data/length this loop had already
+        // captured as plain SSA values — a genuine use-after-free on every
+        // iteration after the first, reproduced by `for (const item of
+        // stock.keys())`. Left unregistered (a `Set`/`Map` iterated directly,
+        // materialized fresh by `emit_collection_array`/`emit_map_entries`
+        // with no registration of their own) it was simply never freed at
+        // all. Both are closed the same way: take whatever registration
+        // exists (forgetting it before the loop body can sweep it early), or
+        // supply the correct one when there is none to take, and release it
+        // exactly once, after the loop has fully finished with it.
+        let (array, element_type, release_type, always_owned) =
             if let Some((array, element)) = self.emit_collection_iterable(iterable, &array_type)? {
-                (array.into_struct_value(), element)
+                let release_type = Type::Array(Box::new(element.clone()));
+                (array.into_struct_value(), element, release_type, true)
             } else {
                 let Type::Array(element) = transparent_codegen_type(&array_type) else {
                     return Err(format!(
@@ -1858,8 +1905,15 @@ impl<'ctx> Codegen<'ctx> {
                     ));
                 };
                 let element_type = self.resolve_type(element);
-                (self.emit_expr(iterable)?.into_struct_value(), element_type)
+                let array = self.emit_expr(iterable)?.into_struct_value();
+                (array, element_type, array_type.clone(), false)
             };
+        let release_plan = if always_owned {
+            self.forget_owned_native_result(array.into());
+            Some(crate::ReleasePlan::Deep)
+        } else {
+            self.take_owned_native_result(array.into())
+        };
         let element_llvm = self.llvm_type(&element_type);
         let data = self
             .builder
@@ -1871,7 +1925,11 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(array, 1, "forof_length")
             .unwrap()
             .into_int_value();
-        self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)
+        self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)?;
+        if let Some(plan) = release_plan {
+            self.emit_owned_native_release(array.into(), &release_type, &plan);
+        }
+        Ok(())
     }
 
     /// The single element type a tuple exposes when iterated. The uniform/mixed

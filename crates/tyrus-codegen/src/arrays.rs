@@ -546,9 +546,12 @@ impl<'ctx> Codegen<'ctx> {
                 "tuple_to_array_copy",
             )
             .map_err(|error| error.to_string())?;
-        self.builder
+        let result = self
+            .builder
             .build_load(llvm_array_type, output, "tuple_to_array_result")
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        self.record_owned_native_result(result, array_type);
+        Ok(result)
     }
 
     pub(super) fn emit_array_index(

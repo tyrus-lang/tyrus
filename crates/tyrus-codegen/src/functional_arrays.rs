@@ -1520,7 +1520,29 @@ impl<'ctx> Codegen<'ctx> {
             let mapped = this
                 .emit_closure_call(callback, &callback_params, &callback_return, &arguments)?
                 .ok_or("internal: flatMap callback returned void")?;
-            this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)
+            this.emit_flattened_value(output, output_element, &callback_return, mapped, 1)?;
+            // `mapped` is a fresh array built once per call by the callback —
+            // unlike `.flat()`'s own recursive case, which flattens an
+            // element already owned by the *receiver* array (freeing it here
+            // would double-free that receiver's own later cleanup), this one
+            // has no other owner. Every element was already copied out by
+            // value above, so only the buffer — never reachable again after
+            // this call returns — needs releasing, mirroring the
+            // buffer-only release an array literal's own buffer gets.
+            let data = this
+                .builder
+                .build_extract_value(mapped.into_struct_value(), 0, "flat_map.mapped.data")
+                .unwrap();
+            let free = this.declare_libc_fn(
+                "free",
+                &[this
+                    .context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into()],
+                None,
+            );
+            this.builder.build_call(free, &[data.into()], "").unwrap();
+            Ok(())
         })?;
         self.release_synchronous_closure(callback, false)?;
         self.builder

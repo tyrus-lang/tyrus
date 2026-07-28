@@ -366,6 +366,14 @@ impl<'ctx> Codegen<'ctx> {
                     (&null_ptr, absent_block),
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
+                // A fresh box around a fresh array of freshly-`CString`'d
+                // captures, exactly like `RegExp.prototype.exec` — nothing
+                // claimed it here either.
+                self.record_owned_native_result_with(
+                    phi.as_basic_value(),
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+                );
                 Ok(phi.as_basic_value())
             }
 
