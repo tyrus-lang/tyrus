@@ -608,18 +608,19 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                 };
-                let mut value = self.emit_expr_as(value, element)?;
+                let source_value = self.emit_expr_as(value, element)?;
+                let mut stored_value = source_value;
                 if self.async_frame_string_array_ownership(name).is_some()
                     && matches!(transparent_codegen_type(element), Type::Str)
                 {
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     let strdup =
                         self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                    value = self
+                    stored_value = self
                         .builder
                         .build_call(
                             strdup,
-                            &[value.into_pointer_value().into()],
+                            &[source_value.into_pointer_value().into()],
                             "async.string.array.element.clone",
                         )
                         .unwrap()
@@ -635,8 +636,9 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(free, &[previous.into()], "")
                         .unwrap();
+                    self.emit_async_cleanup_source_expression(source_value, element, value)?;
                 }
-                self.builder.build_store(target, value).unwrap();
+                self.builder.build_store(target, stored_value).unwrap();
                 Ok(())
             }
 

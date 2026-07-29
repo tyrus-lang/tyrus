@@ -2439,9 +2439,14 @@ impl TypeChecker {
         let ty = self.resolve_type_annotation(ty);
         match &ty {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name) if name == "Error" => true,
+            Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Union(variants) => variants
+                .iter()
+                .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
             Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
             _ => false,
         }
@@ -2453,9 +2458,11 @@ impl TypeChecker {
             return true;
         }
         match &ty {
-            Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
-                self.async_owned_value_supported(&ty)
-            }
+            Type::Array(_)
+            | Type::Optional(_)
+            | Type::Union(_)
+            | Type::Named(_)
+            | Type::Object(_) => self.async_owned_value_supported(&ty),
             _ => false,
         }
     }

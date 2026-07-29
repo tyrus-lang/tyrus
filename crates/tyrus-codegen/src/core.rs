@@ -1811,8 +1811,7 @@ impl<'ctx> Codegen<'ctx> {
                     if owned_string_array_frame_method(method)
                         && self.expr_type_hint(object).is_some_and(|ty| {
                             matches!(transparent_codegen_type(&ty), Type::Str | Type::Regex)
-                                || method == "splice"
-                                    && matches!(transparent_codegen_type(&ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
+                                || matches!(transparent_codegen_type(&ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
                         })
             )
     }
@@ -2065,6 +2064,27 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_load(variant_llvm_ty, cast_payload, name)
             .map_err(|e| format!("union payload load: {e}"))
+    }
+
+    fn union_payload_slot(
+        &self,
+        variants: &[Type],
+        union_ptr: PointerValue<'ctx>,
+        variant_ty: &Type,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let union_ty = self.union_llvm_type(variants);
+        let payload_ptr = self
+            .builder
+            .build_struct_gep(union_ty, union_ptr, 1, "union.payload")
+            .map_err(|error| format!("union payload gep: {error}"))?;
+        self.builder
+            .build_pointer_cast(
+                payload_ptr,
+                basic_type_to_ptr_type(self.llvm_type(variant_ty)),
+                name,
+            )
+            .map_err(|error| format!("union payload cast: {error}"))
     }
 
     /// Load only the tag byte from a tagged union.
@@ -12996,9 +13016,14 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name) if name == "Error" => true,
+            Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Union(variants) => variants
+                .iter()
+                .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
             Type::Tuple(elements) => elements
                 .iter()
                 .all(|element| element.is_copy() || self.async_owned_value_supported(element)),
@@ -13033,9 +13058,11 @@ impl<'ctx> Codegen<'ctx> {
             return true;
         }
         match transparent_codegen_type(&ty) {
-            Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
-                self.async_owned_value_supported(&ty)
-            }
+            Type::Array(_)
+            | Type::Optional(_)
+            | Type::Union(_)
+            | Type::Named(_)
+            | Type::Object(_) => self.async_owned_value_supported(&ty),
             _ => false,
         }
     }
@@ -14044,6 +14071,72 @@ impl<'ctx> Codegen<'ctx> {
                     .build_store(destination, result.as_basic_value())
                     .unwrap();
             }
+            Type::Union(variants) => {
+                let function = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: union clone outside a function")?;
+                let source = self
+                    .builder
+                    .build_alloca(self.llvm_type(&ty), "async.union.source")
+                    .unwrap();
+                self.builder.build_store(source, value).unwrap();
+                let tag = self.load_union_tag(variants, source)?;
+                let union_type = self.union_llvm_type(variants);
+                let destination_tag = self
+                    .builder
+                    .build_struct_gep(union_type, destination, 0, "async.union.destination.tag")
+                    .map_err(|error| error.to_string())?;
+                self.builder.build_store(destination_tag, tag).unwrap();
+                let merge = self
+                    .context
+                    .append_basic_block(function, "async.union.clone.merge");
+                let mut next = self.builder.get_insert_block().unwrap();
+                for (index, variant) in variants.iter().enumerate() {
+                    let clone = self
+                        .context
+                        .append_basic_block(function, "async.union.clone.variant");
+                    let otherwise = if index + 1 == variants.len() {
+                        merge
+                    } else {
+                        self.context
+                            .append_basic_block(function, "async.union.clone.next")
+                    };
+                    self.builder.position_at_end(next);
+                    let is_variant = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            tag,
+                            self.context.i8_type().const_int(index as u64, false),
+                            "async.union.clone.matches",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_conditional_branch(is_variant, clone, otherwise)
+                        .unwrap();
+                    self.builder.position_at_end(clone);
+                    let source_value = self.load_union_payload(
+                        variants,
+                        source,
+                        variant,
+                        "async.union.clone.source",
+                    )?;
+                    let destination_value = self.union_payload_slot(
+                        variants,
+                        destination,
+                        variant,
+                        "async.union.clone.destination",
+                    )?;
+                    self.emit_async_clone_value_into(destination_value, source_value, variant)?;
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(merge).unwrap();
+                    }
+                    next = otherwise;
+                }
+                self.builder.position_at_end(merge);
+            }
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {
                     format!("internal: async object payload `{ty}` has no fields")
@@ -14589,6 +14682,45 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);
+            }
+            Type::Union(variants) => {
+                let tag = self.load_union_tag(variants, slot)?;
+                let merge = self
+                    .context
+                    .append_basic_block(function, "drop.union.merge");
+                let mut next = self.builder.get_insert_block().unwrap();
+                for (index, variant) in variants.iter().enumerate() {
+                    let release = self
+                        .context
+                        .append_basic_block(function, "drop.union.variant");
+                    let otherwise = if index + 1 == variants.len() {
+                        merge
+                    } else {
+                        self.context.append_basic_block(function, "drop.union.next")
+                    };
+                    self.builder.position_at_end(next);
+                    let is_variant = self
+                        .builder
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            tag,
+                            self.context.i8_type().const_int(index as u64, false),
+                            "drop.union.matches",
+                        )
+                        .unwrap();
+                    self.builder
+                        .build_conditional_branch(is_variant, release, otherwise)
+                        .unwrap();
+                    self.builder.position_at_end(release);
+                    let variant_slot =
+                        self.union_payload_slot(variants, slot, variant, "drop.union.payload")?;
+                    self.emit_async_drop_value_in_place(function, variant_slot, variant)?;
+                    if !self.current_block_terminated() {
+                        self.builder.build_unconditional_branch(merge).unwrap();
+                    }
+                    next = otherwise;
+                }
+                self.builder.position_at_end(merge);
             }
             Type::Named(_) | Type::Object(_) => {
                 let fields = self.async_object_fields(&ty).ok_or_else(|| {

@@ -801,14 +801,17 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
-        let array_slot = if let Some(slot) = array_slot_borrowed {
-            slot
+        let (array_slot, temporary_receiver) = if let Some(slot) = array_slot_borrowed {
+            (slot, None)
         } else if let ExprKind::Ident(name) = object.kind() {
-            self.load_var(name)
-                .map(|(slot, _)| slot)
-                .ok_or_else(|| format!("internal: array `{name}` was not found"))?
+            (
+                self.load_var(name)
+                    .map(|(slot, _)| slot)
+                    .ok_or_else(|| format!("internal: array `{name}` was not found"))?,
+                None,
+            )
         } else if matches!(object.kind(), ExprKind::FieldAccess { .. }) {
-            self.emit_place_ptr(object)?.0
+            (self.emit_place_ptr(object)?.0, None)
         } else {
             let value = self.emit_expr(object)?;
             let slot = self
@@ -816,7 +819,7 @@ impl<'ctx> Codegen<'ctx> {
                 .build_alloca(llvm_array_type, "array_receiver")
                 .unwrap();
             self.builder.build_store(slot, value).unwrap();
-            slot
+            (slot, Some(value))
         };
         let element_size = self
             .llvm_type(element)
@@ -866,7 +869,7 @@ impl<'ctx> Codegen<'ctx> {
             Ok(slot)
         };
 
-        match method {
+        let result = match method {
             "push" | "unshift" => {
                 let symbol = if owns_string_elements {
                     format!("tyrus_array_{method}_owned_string")
@@ -886,10 +889,12 @@ impl<'ctx> Codegen<'ctx> {
                     Box::new(args.iter())
                 };
                 for value in values {
+                    let source_expression = value;
                     let value = if owns_string_elements {
-                        self.emit_expr_as(value, element)?.into_pointer_value()
+                        self.emit_expr_as(source_expression, element)?
+                            .into_pointer_value()
                     } else {
-                        value_pointer(self, value)?
+                        value_pointer(self, source_expression)?
                     };
                     let arguments = if owns_string_elements {
                         vec![array_slot.into(), value.into()]
@@ -905,6 +910,13 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_int_value();
                     self.emit_abort_if_negative(result, method, "array.method")?;
+                    if owns_string_elements {
+                        self.emit_async_cleanup_source_expression(
+                            value.into(),
+                            element,
+                            source_expression,
+                        )?;
+                    }
                 }
                 Ok(result.into())
             }
@@ -1082,10 +1094,14 @@ impl<'ctx> Codegen<'ctx> {
                     )
                 } else if method == "fill" {
                     let owned_string = owns_string_elements;
-                    let value = if owned_string {
-                        self.emit_expr_as(&args[0], element)?.into_pointer_value()
+                    let source_value = if owned_string {
+                        Some(self.emit_expr_as(&args[0], element)?.into_pointer_value())
                     } else {
-                        value_pointer(self, &args[0])?
+                        None
+                    };
+                    let value = match source_value {
+                        Some(value) => value,
+                        None => value_pointer(self, &args[0])?,
                     };
                     let length = self.array_length_from_slot(array_slot, llvm_array_type);
                     let start = if args.len() > 1 {
@@ -1127,8 +1143,17 @@ impl<'ctx> Codegen<'ctx> {
                     if !owned_string {
                         arguments.push(element_size.into());
                     }
-                    self.builder
-                        .build_call(function, &arguments, "array_mutation")
+                    let result = self
+                        .builder
+                        .build_call(function, &arguments, "array_mutation");
+                    if let Some(source_value) = source_value {
+                        self.emit_async_cleanup_source_expression(
+                            source_value.into(),
+                            element,
+                            &args[0],
+                        )?;
+                    }
+                    result
                 } else {
                     let length = self.array_length_from_slot(array_slot, llvm_array_type);
                     let target = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
@@ -1238,7 +1263,7 @@ impl<'ctx> Codegen<'ctx> {
                         .build_alloca(llvm_array_type, "array_concat_right")
                         .unwrap();
                     self.builder.build_store(right, right_value).unwrap();
-                    if owned_string {
+                    let result = if owned_string {
                         let function = self.declare_libc_fn(
                             "tyrus_array_concat_owned_strings",
                             &[pointer.into(), pointer.into(), pointer.into()],
@@ -1270,11 +1295,14 @@ impl<'ctx> Codegen<'ctx> {
                             ],
                             "array_copy",
                         )
-                    }
+                    };
+                    self.emit_async_cleanup_source_expression(right_value, &array_type, &args[0])?;
+                    result
                 } else if method == "with" {
                     let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
                     if owned_string {
-                        let value = self.emit_expr_as(&args[1], element)?.into_pointer_value();
+                        let source_value = self.emit_expr_as(&args[1], element)?;
+                        let value = source_value.into_pointer_value();
                         let function = self.declare_libc_fn(
                             "tyrus_array_with_owned_strings",
                             &[
@@ -1285,11 +1313,13 @@ impl<'ctx> Codegen<'ctx> {
                             ],
                             Some(i32_type.into()),
                         );
-                        self.builder.build_call(
+                        let result = self.builder.build_call(
                             function,
                             &[array_slot.into(), index.into(), value.into(), output.into()],
                             "array_copy",
-                        )
+                        );
+                        self.emit_async_cleanup_source_expression(source_value, element, &args[1])?;
+                        result
                     } else {
                         let value = value_pointer(self, &args[1])?;
                         let function = self.declare_libc_fn(
@@ -1473,7 +1503,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap())
             }
             _ => Err(format!("error: unsupported array method `{method}`")),
+        };
+        if result.is_ok() {
+            if let Some(receiver) = temporary_receiver {
+                self.emit_async_cleanup_source_expression(receiver, &array_type, object)?;
+            }
         }
+        result
     }
 
     /// Builds `[usize, T][]` by pairing each index with its element.

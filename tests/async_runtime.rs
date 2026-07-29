@@ -995,6 +995,63 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn promise_combinators_preserve_struct_payload_ownership() {
+    let project = AsyncProject::new(
+        r#"interface Profile {
+    name: string;
+    aliases: string[];
+}
+
+async function profile(name: string): Promise<Profile> {
+    return { name: name.toUpperCase(), aliases: name.split("") };
+}
+
+async function main(): Promise<void> {
+    const all: Profile[] = await Promise.all<Profile>([
+        profile("ada"),
+        profile("grace"),
+    ]);
+    console.log(all[0].name);
+    console.log(all[1].aliases[0]);
+
+    const settled = await Promise.allSettled<Profile>([
+        profile("margaret"),
+        Promise.reject<Profile>({ message: "no profile" }),
+    ]);
+    await Promise.resolve<void>();
+    console.log(settled.length);
+
+    const first: Profile = await Promise.race<Profile>([profile("linus")]);
+    console.log(first.name);
+
+    const any: Profile = await Promise.any<Profile>([profile("barbara")]);
+    console.log(any.name);
+
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ADA\ng\n2\nLINUS\nBARBARA\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn async_parameter_forms_survive_suspension_with_recursive_ownership() {
     let project = AsyncProject::new(
         r#"interface Profile {
@@ -2070,6 +2127,42 @@ async function main(): Promise<void> {
         String::from_utf8(output.stdout).unwrap(),
         "alpha\nBRAVO\ncharlie\ncharlie\n"
     );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn owned_string_array_results_can_replace_a_local_across_suspensions() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let labels: string[] = ["alpha"];
+    await pause();
+    labels = labels.concat(["beta".toUpperCase()]);
+    await pause();
+    labels = labels.slice(1).toReversed().values();
+    console.log(labels[0]);
+    console.log(labels.length);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "BETA\n1\n");
     assert!(output.stderr.is_empty());
 }
 

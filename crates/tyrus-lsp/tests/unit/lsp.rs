@@ -1152,29 +1152,17 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
 }
 
 #[test]
-fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
+fn deeply_cloned_string_array_rebind_is_accepted_by_lsp_analysis() {
     let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"before\"];\nawait load();\nvalues = values.concat([\"after\"]);\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let uri = Url::parse("file:///test.tyr").unwrap();
-    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let declaration = source.find("values").unwrap();
-    assert_eq!(
-        lsp.range,
-        byte_range_to_lsp(source, declaration..declaration + "values".len())
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
     );
-    let related = lsp.related_information.unwrap();
-    assert_eq!(related.len(), 1);
-    let await_start = source.find("await").unwrap();
-    assert_eq!(
-        related[0].location.range,
-        byte_range_to_lsp(source, await_start..await_start + "await".len())
-    );
-    assert!(related[0].message.contains("suspension point"));
 }
 
 #[test]

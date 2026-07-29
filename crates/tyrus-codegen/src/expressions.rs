@@ -484,8 +484,38 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
+    fn emit_promise_all_array_drop(
+        &mut self,
+        payload: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let payload = self.resolve_type(payload);
+        let symbol = format!("__tyrus_drop_promise_all_array_{}", mangle_type(&payload));
+        if let Some(function) = self.module.get_function(&symbol) {
+            return Ok(function);
+        }
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.module.add_function(
+            &symbol,
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(function, "entry");
+        let outer_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let boxed = function.get_first_param().unwrap().into_pointer_value();
+        self.emit_async_drop_value_in_place(function, boxed, &Type::Array(Box::new(payload)))?;
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[boxed.into()], "").unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(function)
+    }
+
     fn emit_promise_settled_array_drop(
         &mut self,
+        payload: &Type,
         settled: &Type,
     ) -> Result<FunctionValue<'ctx>, String> {
         let Type::Union(variants) = settled else {
@@ -502,6 +532,7 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self.context.append_basic_block(function, "entry");
         let loop_check = self.context.append_basic_block(function, "loop.check");
         let loop_body = self.context.append_basic_block(function, "loop.body");
+        let fulfilled = self.context.append_basic_block(function, "fulfilled");
         let rejected = self.context.append_basic_block(function, "rejected");
         let next = self.context.append_basic_block(function, "next");
         let done = self.context.append_basic_block(function, "done");
@@ -562,8 +593,30 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         self.builder
-            .build_conditional_branch(is_rejected, rejected, next)
+            .build_conditional_branch(is_rejected, rejected, fulfilled)
             .unwrap();
+        self.builder.position_at_end(fulfilled);
+        let fulfilled_result =
+            self.load_union_payload(variants, slot, &variants[0], "settled.fulfilled")?;
+        let fulfilled_value = self
+            .builder
+            .build_extract_value(
+                fulfilled_result.into_struct_value(),
+                1,
+                "settled.fulfilled.value",
+            )
+            .map_err(|error| error.to_string())?;
+        let fulfilled_slot = self
+            .builder
+            .build_alloca(self.llvm_type(payload), "settled.fulfilled.slot")
+            .unwrap();
+        self.builder
+            .build_store(fulfilled_slot, fulfilled_value)
+            .unwrap();
+        self.emit_async_drop_value_in_place(function, fulfilled_slot, payload)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(next).unwrap();
+        }
         self.builder.position_at_end(rejected);
         let rejected_value = self
             .load_union_payload(variants, slot, &variants[1], "settled.rejected")?
@@ -786,16 +839,12 @@ impl<'ctx> Codegen<'ctx> {
                                 "error: `Promise.all` payload `{payload}` has no native size"
                             ));
                         }
-                        let drop_symbol = match transparent_codegen_type(&payload) {
-                            Type::Str => "tyrus_drop_async_string_array",
-                            _ if payload.is_copy() => "tyrus_drop_async_copy_array",
-                            _ => {
-                                return Err(format!(
-                                    "error: `Promise.all` payload `{payload}` is not supported by native code generation"
-                                ))
-                            }
-                        };
-                        let drop_array = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                            return Err(format!(
+                                "error: `Promise.all` payload `{payload}` is not supported by native code generation"
+                            ));
+                        }
+                        let drop_array = self.emit_promise_all_array_drop(&payload)?;
                         call_args.push(
                             self.usize_type()
                                 .const_int(element_size as u64, false)
@@ -812,7 +861,7 @@ impl<'ctx> Codegen<'ctx> {
                         let payload = payload.ok_or_else(|| {
                             "error: cannot infer `Promise.allSettled` payload type".to_string()
                         })?;
-                        if !payload.is_copy() {
+                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
                             return Err(format!(
                                 "error: `Promise.allSettled` payload `{payload}` is not supported by native code generation"
                             ));
@@ -830,7 +879,8 @@ impl<'ctx> Codegen<'ctx> {
                         let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
                         let rejected_reason_offset = payload_offset
                             + std::mem::size_of::<usize>().div_ceil(error_align) * error_align;
-                        let drop_array = self.emit_promise_settled_array_drop(&settled)?;
+                        let drop_array =
+                            self.emit_promise_settled_array_drop(&payload, &settled)?;
                         for value in [
                             element_size,
                             result_size,
@@ -5398,7 +5448,12 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(());
                     }
                 }
-                self.emit_expr(expr)?;
+                let value = self.emit_expr(expr)?;
+                if !self.async_results.is_empty() {
+                    if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty)) {
+                        self.emit_async_cleanup_source_expression(value, &ty, expr)?;
+                    }
+                }
                 Ok(())
             }
         }

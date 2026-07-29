@@ -1198,22 +1198,17 @@ fn compound_string_assignment_across_await_is_lowerable() {
 }
 
 #[test]
-fn dynamic_array_async_local_explains_the_supported_literal_form() {
+fn dynamically_replaced_string_array_async_local_is_lowerable() {
     let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"dynamic\"];\nawait load();\nvalues = values.concat([\"changed\"]);\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let declaration = source.find("values").unwrap();
-    assert_eq!(diagnostic.range, declaration..declaration + "values".len());
-    assert_eq!(diagnostic.related.len(), 1);
-    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("fresh owned forms")));
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]
