@@ -5181,11 +5181,13 @@ impl<'ctx> Codegen<'ctx> {
                                 .collect();
                         }
                     }
-                    let synchronous_handlers = first_await_in_block(catch_body).is_none()
-                        && finally_body
-                            .as_deref()
-                            .is_none_or(|body| first_await_in_block(body).is_none());
-                    if synchronous_handlers {
+                    let lowerable_handlers = (first_await_in_block(catch_body).is_none()
+                        || direct_awaits_in_block(catch_body).is_some())
+                        && finally_body.as_deref().is_none_or(|body| {
+                            first_await_in_block(body).is_none()
+                                || direct_awaits_in_block(body).is_some()
+                        });
+                    if lowerable_handlers {
                         let nested = self.async_switch_in_context_block(
                             outer_index,
                             try_body,
@@ -5331,8 +5333,24 @@ impl<'ctx> Codegen<'ctx> {
                             }
                         )
                 });
+                let suspending_switch = await_sites.iter().any(|site| {
+                    site.outer_index == outer_index
+                        && matches!(
+                            site.kind,
+                            AsyncAwaitKind::SwitchSubject {
+                                context: Some(AsyncSwitchContext::Try { .. }),
+                                ..
+                            } | AsyncAwaitKind::SwitchCaseExpression {
+                                context: Some(AsyncSwitchContext::Try { .. }),
+                                ..
+                            } | AsyncAwaitKind::Switch {
+                                context: Some(AsyncSwitchContext::Try { .. }),
+                                ..
+                            }
+                        )
+                });
                 let synchronous_try = first_await_in_block(try_body).is_none();
-                if !suspending_try && !suspending_if && !synchronous_try {
+                if !suspending_try && !suspending_if && !suspending_switch && !synchronous_try {
                     return None;
                 }
                 let sites = direct_awaits_in_block(catch_body)?;
@@ -5404,6 +5422,18 @@ impl<'ctx> Codegen<'ctx> {
                                     try_context: Some(_),
                                     ..
                                 }
+                                | AsyncAwaitKind::SwitchSubject {
+                                    context: Some(AsyncSwitchContext::Try { .. }),
+                                    ..
+                                }
+                                | AsyncAwaitKind::SwitchCaseExpression {
+                                    context: Some(AsyncSwitchContext::Try { .. }),
+                                    ..
+                                }
+                                | AsyncAwaitKind::Switch {
+                                    context: Some(AsyncSwitchContext::Try { .. }),
+                                    ..
+                                }
                         )
                 }) {
                     return None;
@@ -5436,6 +5466,35 @@ impl<'ctx> Codegen<'ctx> {
                     outer_index,
                     mode_storage: format!("__tyrus_async_finally_mode_{outer_index}"),
                     failure_storage: format!("__tyrus_async_finally_failure_{outer_index}"),
+                    completion: await_sites
+                        .iter()
+                        .any(|site| {
+                            site.outer_index == outer_index
+                                && matches!(
+                                    site.kind,
+                                    AsyncAwaitKind::SwitchSubject {
+                                        context: Some(AsyncSwitchContext::Try { .. }),
+                                        ..
+                                    } | AsyncAwaitKind::SwitchCaseExpression {
+                                        context: Some(AsyncSwitchContext::Try { .. }),
+                                        ..
+                                    } | AsyncAwaitKind::Switch {
+                                        context: Some(AsyncSwitchContext::Try { .. }),
+                                        ..
+                                    }
+                                )
+                        })
+                        .then(|| AsyncFinallyCompletionStorage {
+                            mode_storage: format!(
+                                "__tyrus_async_switch_finally_completion_mode_{outer_index}"
+                            ),
+                            throw_storage: format!(
+                                "__tyrus_async_switch_finally_completion_throw_{outer_index}"
+                            ),
+                            return_storage: format!(
+                                "__tyrus_async_switch_finally_completion_return_{outer_index}"
+                            ),
+                        }),
                     sites,
                 })
             })
@@ -5711,50 +5770,107 @@ impl<'ctx> Codegen<'ctx> {
                     }),
                 ..
             } => {
-                if !finally_body.is_empty() {
-                    self.finally_scopes.push(FinallyScope {
-                        body: finally_body.clone(),
-                        catches_throw: true,
-                        loop_depth: self.loop_stack.len(),
-                    });
-                }
-                self.push_scope();
-                let error_cleanup =
-                    self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
-                self.builder
-                    .build_call(promise_free, &[dependency.into()], "")
-                    .unwrap();
-                self.builder
-                    .build_store(dependency_pointer, pointer.const_null())
-                    .unwrap();
-                for statement in catch_body {
-                    if matches!(statement.kind(), StmtKind::Return(_)) {
-                        self.emit_async_error_cleanup(&error_cleanup);
+                if let Some(group) = catch_await_groups
+                    .iter()
+                    .find(|group| group.outer_index == await_site.outer_index)
+                {
+                    let (error_slot, _) =
+                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
+                            "internal: async switch catch error has no frame slot".to_string()
+                        })?;
+                    self.push_scope();
+                    self.emit_async_error_binding(
+                        dependency,
+                        &group.catch_binding,
+                        &group.catch_type,
+                        Some(error_slot),
+                    )?;
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(dependency_pointer, pointer.const_null())
+                        .unwrap();
+                    if !group.finally_body.is_empty() {
+                        self.finally_scopes.push(FinallyScope {
+                            body: group.finally_body.clone(),
+                            catches_throw: true,
+                            loop_depth: self.loop_stack.len(),
+                        });
                     }
-                    self.emit_stmt(statement, poll)?;
-                }
-                if !self.current_block_terminated() {
-                    self.emit_async_error_cleanup(&error_cleanup);
-                }
-                self.pop_scope();
-                if !finally_body.is_empty() {
-                    self.finally_scopes.pop();
-                }
-                if !self.current_block_terminated() {
-                    for statement in finally_body {
+                    for statement in &group.sites[0].before {
                         self.emit_stmt(statement, poll)?;
                     }
+                    if !group.finally_body.is_empty() {
+                        self.finally_scopes.pop();
+                    }
+                    self.pop_scope();
+                    if self.current_block_terminated() {
+                        None
+                    } else {
+                        let preceding_catch_sites = catch_await_groups
+                            .iter()
+                            .take_while(|candidate| candidate.outer_index != group.outer_index)
+                            .map(|candidate| candidate.sites.len())
+                            .sum::<usize>();
+                        let catch_state = await_sites.len() + preceding_catch_sites + 1;
+                        self.emit_async_suspend_dependency(
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            catch_state as u64,
+                            &group.sites[0].dependency,
+                        )?;
+                        None
+                    }
+                } else {
+                    if !finally_body.is_empty() {
+                        self.finally_scopes.push(FinallyScope {
+                            body: finally_body.clone(),
+                            catches_throw: true,
+                            loop_depth: self.loop_stack.len(),
+                        });
+                    }
+                    self.push_scope();
+                    let error_cleanup =
+                        self.emit_async_error_binding(dependency, catch_binding, catch_type, None)?;
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(dependency_pointer, pointer.const_null())
+                        .unwrap();
+                    for statement in catch_body {
+                        if matches!(statement.kind(), StmtKind::Return(_)) {
+                            self.emit_async_error_cleanup(&error_cleanup);
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    if !self.current_block_terminated() {
+                        self.emit_async_error_cleanup(&error_cleanup);
+                    }
+                    self.pop_scope();
+                    if !finally_body.is_empty() {
+                        self.finally_scopes.pop();
+                    }
+                    if !self.current_block_terminated() {
+                        for statement in finally_body {
+                            self.emit_stmt(statement, poll)?;
+                        }
+                    }
+                    if !self.current_block_terminated() {
+                        let join = async_try_blocks
+                            .get(&await_site.outer_index)
+                            .copied()
+                            .ok_or_else(|| {
+                                "internal: nested async switch try continuation is missing"
+                                    .to_string()
+                            })?;
+                        self.builder.build_unconditional_branch(join).unwrap();
+                    }
+                    None
                 }
-                if !self.current_block_terminated() {
-                    let join = async_try_blocks
-                        .get(&await_site.outer_index)
-                        .copied()
-                        .ok_or_else(|| {
-                            "internal: nested async switch try continuation is missing".to_string()
-                        })?;
-                    self.builder.build_unconditional_branch(join).unwrap();
-                }
-                None
             }
             AsyncAwaitKind::IfBranch {
                 try_context: Some(context),
@@ -6321,8 +6437,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.finish_async_switch_context(
                         await_site.outer_index,
                         context.as_ref(),
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
                         blocks,
                         poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
                     )?;
                 }
                 AsyncAwaitKind::SwitchCaseExpression {
@@ -6389,8 +6511,14 @@ impl<'ctx> Codegen<'ctx> {
                     self.finish_async_switch_context(
                         await_site.outer_index,
                         context.as_ref(),
+                        await_sites,
+                        catch_await_groups,
+                        finally_await_groups,
                         blocks,
                         poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
                     )?;
                 }
                 AsyncAwaitKind::IfCondition {
@@ -7305,8 +7433,14 @@ impl<'ctx> Codegen<'ctx> {
                 self.finish_async_switch_context(
                     await_site.outer_index,
                     context.as_ref(),
+                    await_sites,
+                    catch_await_groups,
+                    finally_await_groups,
                     blocks,
                     poll,
+                    frame_type,
+                    frame,
+                    state_pointer,
                 )?;
             } else if *final_in_clause {
                 return Ok(AsyncSegmentFlow::SkipRest);
@@ -8030,8 +8164,14 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         outer_index: usize,
         context: Option<&AsyncSwitchContext>,
-        blocks: &AsyncBlockRegistry<'ctx>,
+        await_sites: &[AsyncAwaitSite],
+        catch_await_groups: &[AsyncCatchAwaitGroup],
+        finally_await_groups: &[AsyncFinallyAwaitGroup],
+        blocks: &mut AsyncBlockRegistry<'ctx>,
         poll: FunctionValue<'ctx>,
+        frame_type: inkwell::types::StructType<'ctx>,
+        frame: PointerValue<'ctx>,
+        state_pointer: PointerValue<'ctx>,
     ) -> Result<(), String> {
         let Some(context) = context else {
             return Ok(());
@@ -8186,12 +8326,97 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 AsyncSwitchContextBlocks::Try { join },
             ) => {
-                if !finally_body.is_empty() {
+                let finally_group = finally_await_groups
+                    .iter()
+                    .find(|group| group.outer_index == outer_index);
+                let async_completion = finally_group.and_then(|group| group.completion.as_ref());
+                if !finally_body.is_empty() && async_completion.is_none() {
                     self.finally_scopes.push(FinallyScope {
                         body: finally_body.clone(),
                         catches_throw: true,
                         loop_depth: self.loop_stack.len(),
                     });
+                }
+                if let Some(completion) = async_completion {
+                    let entry = self
+                        .context
+                        .append_basic_block(poll, "async.switch.finally.completion.entry");
+                    let (mode_slot, _) = self
+                        .async_frame_slot(&completion.mode_storage)
+                        .ok_or_else(|| {
+                            "internal: async switch finally completion mode has no frame slot"
+                                .to_string()
+                        })?;
+                    let (throw_slot, _) = self
+                        .async_frame_slot(&completion.throw_storage)
+                        .ok_or_else(|| {
+                            "internal: async switch finally completion throw has no frame slot"
+                                .to_string()
+                        })?;
+                    let return_slot = self
+                        .async_frame_slot(&completion.return_storage)
+                        .map(|(slot, ty)| (slot, self.resolve_type(&ty)));
+                    blocks.finally_completion_blocks.insert(
+                        outer_index,
+                        AsyncFinallyCompletionBlocks {
+                            normal: join,
+                            break_target: self.break_targets.last().map(|target| target.block),
+                            continue_target: self.loop_stack.last().map(|(target, _, _)| *target),
+                        },
+                    );
+                    self.async_finally_completion_scopes
+                        .push(AsyncFinallyCompletionScope {
+                            mode_slot,
+                            return_slot,
+                            entry,
+                            break_target: self.break_targets.last().copied(),
+                            continue_target: self
+                                .loop_stack
+                                .last()
+                                .map(|(target, _, depth)| (*target, *depth)),
+                            throw_slot,
+                            intercept_throw: false,
+                        });
+                    for statement in after {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    self.async_finally_completion_scopes.pop();
+                    if !self.current_block_terminated() {
+                        self.builder
+                            .build_store(mode_slot, self.context.i32_type().const_zero())
+                            .unwrap();
+                        self.builder.build_unconditional_branch(entry).unwrap();
+                    }
+                    self.builder.position_at_end(entry);
+                    let preceding = finally_await_groups
+                        .iter()
+                        .take_while(|candidate| candidate.outer_index != outer_index)
+                        .map(|candidate| candidate.sites.len())
+                        .sum::<usize>();
+                    let finally_state = await_sites.len()
+                        + catch_await_groups
+                            .iter()
+                            .map(|group| group.sites.len())
+                            .sum::<usize>()
+                        + preceding
+                        + 1;
+                    self.emit_async_begin_finally(
+                        poll,
+                        frame_type,
+                        frame,
+                        state_pointer,
+                        finally_state as u64,
+                        finally_group.ok_or_else(|| {
+                            "internal: async switch finally completion has no await group"
+                                .to_string()
+                        })?,
+                        None,
+                    )?;
+                    self.builder.position_at_end(join);
+                    return Ok(());
                 }
                 for statement in after {
                     if self.current_block_terminated() {
@@ -8203,12 +8428,38 @@ impl<'ctx> Codegen<'ctx> {
                     self.finally_scopes.pop();
                 }
                 if !self.current_block_terminated() {
-                    for statement in finally_body {
-                        self.emit_stmt(statement, poll)?;
+                    if let Some(finally_group) = finally_group {
+                        let preceding = finally_await_groups
+                            .iter()
+                            .take_while(|candidate| {
+                                candidate.outer_index != finally_group.outer_index
+                            })
+                            .map(|candidate| candidate.sites.len())
+                            .sum::<usize>();
+                        let finally_state = await_sites.len()
+                            + catch_await_groups
+                                .iter()
+                                .map(|group| group.sites.len())
+                                .sum::<usize>()
+                            + preceding
+                            + 1;
+                        self.emit_async_begin_finally(
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            finally_state as u64,
+                            finally_group,
+                            None,
+                        )?;
+                    } else {
+                        for statement in finally_body {
+                            self.emit_stmt(statement, poll)?;
+                        }
+                        if !self.current_block_terminated() {
+                            self.builder.build_unconditional_branch(join).unwrap();
+                        }
                     }
-                }
-                if !self.current_block_terminated() {
-                    self.builder.build_unconditional_branch(join).unwrap();
                 }
                 self.builder.position_at_end(join);
             }
@@ -11690,8 +11941,16 @@ impl<'ctx> Codegen<'ctx> {
                     let propagate_pending = self
                         .context
                         .append_basic_block(poll, "async.finally.propagate.pending");
+                    let completed = group.completion.as_ref().map(|_| {
+                        self.context
+                            .append_basic_block(poll, "async.switch.finally.completion.dispatch")
+                    });
                     self.builder
-                        .build_conditional_branch(has_failure, propagate_pending, recovered)
+                        .build_conditional_branch(
+                            has_failure,
+                            propagate_pending,
+                            completed.unwrap_or(recovered),
+                        )
                         .unwrap();
                     self.builder.position_at_end(propagate_pending);
                     let pending_failure = self
@@ -11715,6 +11974,170 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_return(Some(&self.context.i32_type().const_int(1, false)))
                         .unwrap();
+                    if let (Some(completion), Some(completed)) = (&group.completion, completed) {
+                        self.builder.position_at_end(completed);
+                        let (completion_mode_slot, _) = self
+                            .async_frame_slot(&completion.mode_storage)
+                            .ok_or_else(|| {
+                                "internal: async switch finally completion mode has no frame slot"
+                                    .to_string()
+                            })?;
+                        let completion_mode = self
+                            .builder
+                            .build_load(
+                                self.context.i32_type(),
+                                completion_mode_slot,
+                                "async.switch.finally.completion.mode",
+                            )
+                            .unwrap()
+                            .into_int_value();
+                        let return_block = self
+                            .context
+                            .append_basic_block(poll, "async.switch.finally.completion.return");
+                        let transfer_block = self
+                            .context
+                            .append_basic_block(poll, "async.switch.finally.completion.transfer");
+                        let is_return = self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::EQ,
+                                completion_mode,
+                                self.context.i32_type().const_int(2, false),
+                                "async.switch.finally.completion.is_return",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(is_return, return_block, transfer_block)
+                            .unwrap();
+                        self.builder.position_at_end(return_block);
+                        if let Some((return_slot, return_type)) = self
+                            .async_frame_slot(&completion.return_storage)
+                            .map(|(slot, ty)| (slot, self.resolve_type(&ty)))
+                        {
+                            let value = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(&return_type),
+                                    return_slot,
+                                    "async.switch.finally.return.value",
+                                )
+                                .unwrap();
+                            self.builder
+                                .build_store(return_slot, self.llvm_type(&return_type).const_zero())
+                                .unwrap();
+                            self.emit_async_transferred_value_ready(
+                                async_result,
+                                value,
+                                &return_type,
+                            );
+                        } else {
+                            self.emit_async_void_ready(async_result);
+                        }
+                        self.builder.position_at_end(transfer_block);
+                        let break_dispatch = self
+                            .context
+                            .append_basic_block(poll, "async.switch.finally.completion.break");
+                        let continue_dispatch = self
+                            .context
+                            .append_basic_block(poll, "async.switch.finally.completion.continue");
+                        let throw_dispatch = self
+                            .context
+                            .append_basic_block(poll, "async.switch.finally.completion.throw");
+                        let is_break = self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::EQ,
+                                completion_mode,
+                                self.context.i32_type().const_int(3, false),
+                                "async.switch.finally.completion.is_break",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(is_break, break_dispatch, continue_dispatch)
+                            .unwrap();
+                        let completion_blocks = blocks
+                            .finally_completion_blocks
+                            .get(&group.outer_index)
+                            .copied()
+                            .ok_or_else(|| {
+                                "internal: async switch finally completion blocks are missing"
+                                    .to_string()
+                            })?;
+                        self.builder.position_at_end(break_dispatch);
+                        self.builder
+                            .build_unconditional_branch(
+                                completion_blocks
+                                    .break_target
+                                    .unwrap_or(completion_blocks.normal),
+                            )
+                            .unwrap();
+                        self.builder.position_at_end(continue_dispatch);
+                        let is_continue = self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::EQ,
+                                completion_mode,
+                                self.context.i32_type().const_int(4, false),
+                                "async.switch.finally.completion.is_continue",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_conditional_branch(
+                                is_continue,
+                                completion_blocks
+                                    .continue_target
+                                    .unwrap_or(completion_blocks.normal),
+                                throw_dispatch,
+                            )
+                            .unwrap();
+                        self.builder.position_at_end(throw_dispatch);
+                        let is_throw = self
+                            .builder
+                            .build_int_compare(
+                                inkwell::IntPredicate::EQ,
+                                completion_mode,
+                                self.context.i32_type().const_int(5, false),
+                                "async.switch.finally.completion.is_throw",
+                            )
+                            .unwrap();
+                        let throw_value = self.context.append_basic_block(
+                            poll,
+                            "async.switch.finally.completion.throw.value",
+                        );
+                        self.builder
+                            .build_conditional_branch(
+                                is_throw,
+                                throw_value,
+                                completion_blocks.normal,
+                            )
+                            .unwrap();
+                        self.builder.position_at_end(throw_value);
+                        let (throw_slot, _) = self
+                            .async_frame_slot(&completion.throw_storage)
+                            .ok_or_else(|| {
+                                "internal: async switch finally completion throw has no frame slot"
+                                    .to_string()
+                            })?;
+                        let message = self
+                            .builder
+                            .build_load(pointer, throw_slot, "async.switch.finally.throw.value")
+                            .unwrap();
+                        let reject = self.declare_libc_fn(
+                            "tyrus_promise_reject_pending",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        self.builder
+                            .build_call(
+                                reject,
+                                &[async_result.into(), message.into()],
+                                "async.switch.finally.throw.reject",
+                            )
+                            .unwrap();
+                        self.builder
+                            .build_return(Some(&self.context.i32_type().const_int(1, false)))
+                            .unwrap();
+                    }
                 } else {
                     let preceding = finally_await_groups
                         .iter()
@@ -12113,6 +12536,29 @@ impl<'ctx> Codegen<'ctx> {
                 },
                 AsyncLocalStorage::None,
             ));
+            if let Some(completion) = &group.completion {
+                frame_locals.push((
+                    completion.mode_storage.clone(),
+                    Type::I32,
+                    AsyncLocalStorage::None,
+                ));
+                frame_locals.push((
+                    completion.throw_storage.clone(),
+                    Type::Str,
+                    AsyncLocalStorage::None,
+                ));
+                if !matches!(transparent_codegen_type(&payload_type), Type::Void) {
+                    frame_locals.push((
+                        completion.return_storage.clone(),
+                        payload_type.clone(),
+                        if payload_type.is_copy() {
+                            AsyncLocalStorage::None
+                        } else {
+                            AsyncLocalStorage::OwnedValue
+                        },
+                    ));
+                }
+            }
         }
         let mut expression_temporaries = Vec::new();
         for site in &await_sites {
@@ -17062,7 +17508,15 @@ struct AsyncFinallyAwaitGroup {
     outer_index: usize,
     mode_storage: String,
     failure_storage: String,
+    completion: Option<AsyncFinallyCompletionStorage>,
     sites: Vec<AsyncFinallyAwaitSite>,
+}
+
+#[derive(Clone)]
+struct AsyncFinallyCompletionStorage {
+    mode_storage: String,
+    throw_storage: String,
+    return_storage: String,
 }
 
 fn async_promise_handle(ty: &Type) -> bool {

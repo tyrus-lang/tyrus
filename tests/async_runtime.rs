@@ -442,6 +442,7 @@ async function nestedSwitches(): Promise<void> {
             }
         }
     } catch (error: Error) {
+        await pause();
         console.log(error.message);
     } finally {
         console.log("nested finally");
@@ -702,6 +703,99 @@ async function main(): Promise<void> {
         String::from_utf8(output.stdout).unwrap(),
         "finally\nafter\nif failure\ncatch resumed\ncatch completed\nfinally\nafter\n"
     );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_can_suspend_in_catch_and_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function fail(): Promise<void> throws Error {
+    const error: Error = { message: "boom" };
+    throw error;
+}
+
+async function run(flag: boolean): Promise<void> {
+    try {
+        switch (flag) {
+            case true: { await fail(); break; }
+            default: { await pause(); break; }
+        }
+    } catch (error: Error) {
+        await pause();
+        console.log(error.message);
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    await run(false);
+    await run(true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "cleanup\nboom\ncleanup\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_routes_return_through_suspending_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<i32> {
+    try {
+        switch (true) {
+            case true: { await pause(); break; }
+        }
+        return 42;
+    } catch (error: Error) {
+        await pause();
+        console.log(error.message);
+        return 0;
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    const value = await run();
+    console.log(value);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "cleanup\n42\n");
     assert!(output.stderr.is_empty());
 }
 

@@ -10688,10 +10688,12 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
         } => {
             let try_has_await = first_await_in_block(try_body).is_some();
             let switch_try = async_block_with_one_switch_is_lowerable(try_body)
-                && first_await_in_block(catch_body).is_none()
-                && finally_body
-                    .as_deref()
-                    .is_none_or(|body| first_await_in_block(body).is_none());
+                && (first_await_in_block(catch_body).is_none()
+                    || async_direct_void_await_block_is_lowerable(catch_body))
+                && finally_body.as_deref().is_none_or(|body| {
+                    first_await_in_block(body).is_none()
+                        || async_direct_void_await_block_is_lowerable(body)
+                });
             (!try_has_await
                 || async_direct_void_await_block_is_lowerable(try_body)
                 || async_try_body_single_if_await_is_lowerable(try_body)
