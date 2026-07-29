@@ -54,7 +54,7 @@ Each validator family enforces specific constraints on the values it decorates. 
 
 Enforces that the value is at least the specified minimum.
 
-<SignatureBlock>@min(value: i64 | f64, message?: string)</SignatureBlock>
+<SignatureBlock>@min(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/min.md -->
 
@@ -62,7 +62,7 @@ Enforces that the value is at least the specified minimum.
 
 Enforces that the value is at most the specified maximum.
 
-<SignatureBlock>@max(value: i64 | f64, message?: string)</SignatureBlock>
+<SignatureBlock>@max(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/max.md -->
 
@@ -70,7 +70,7 @@ Enforces that the value is at most the specified maximum.
 
 Enforces that the value falls within the specified inclusive range.
 
-<SignatureBlock>@range(min: i64 | f64, max: i64 | f64, message?: string)</SignatureBlock>
+<SignatureBlock>@range(min: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, max: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/range.md -->
 
@@ -110,7 +110,7 @@ Enforces that the value is zero or less.
 
 Enforces that the value is a multiple of the given divisor.
 
-<SignatureBlock>@multipleOf(value: i64 | f64, message?: string)</SignatureBlock>
+<SignatureBlock>@multipleOf(value: i8 | i16 | i32 | i64 | u8 | u16 | u32 | u64 | f32 | f64 | f128, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/numeric/multipleOf.md -->
 

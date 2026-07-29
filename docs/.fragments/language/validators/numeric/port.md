@@ -1,7 +1,7 @@
 ```tyrus
 interface Example {
     @port()
-    serverPort: i32;
+    serverPort: u16;
 }
 
 const valid: Example = { serverPort: 8080 };

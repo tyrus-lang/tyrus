@@ -1,7 +1,7 @@
 ```tyrus
 interface Example {
     @min(1)
-    pageSize: i32;
+    pageSize: u32;
 }
 
 const valid: Example = { pageSize: 5 };

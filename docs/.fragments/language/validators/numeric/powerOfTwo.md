@@ -1,7 +1,7 @@
 ```tyrus
 interface Example {
     @powerOfTwo()
-    bufferSize: i32;
+    bufferSize: u32;
 }
 
 const valid: Example = { bufferSize: 8 };

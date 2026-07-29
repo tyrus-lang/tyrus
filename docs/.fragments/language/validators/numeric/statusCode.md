@@ -1,7 +1,7 @@
 ```tyrus
 interface Example {
     @statusCode()
-    responseCode: i32;
+    responseCode: u16;
 }
 
 const valid: Example = { responseCode: 200 };
