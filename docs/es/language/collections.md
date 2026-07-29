@@ -20,77 +20,192 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 <!-- @include: ../../.fragments/language/collections/const-mutate-error.md -->
 <!-- @include: ../../.fragments/language/collections/error-code-frame.md -->
 
-## Functional Methods
+## Métodos Funcionales
 
-### map
+| Categoría | Métodos |
+| --- | --- |
+| Iteración & Transformación | [`map()`](#map), [`filter()`](#filter), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
+| Búsqueda & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
+| Flatten & Reordenación | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`toReversed()`](#toreversed) |
+| Corte | [`slice()`](#slice), [`splitAt()`](#splitat) |
+| Agregación | [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Mutación | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
+| Acceso & Iteración | [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
+| Copia Inmutable | [`with()`](#with) |
+
+### Iteración & Transformación
+
+#### `map()`
+
+Crea un nuevo array aplicando una transformación a cada elemento.
+
+<SignatureBlock>map&lt;U&gt;(callback: (element: T, index?: i64) =&gt; U): U[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-map.md -->
 
-### filter
+#### `filter()`
+
+Selecciona elementos que satisfacen un predicado.
+
+<SignatureBlock>filter(predicate: (element: T) =&gt; boolean): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-filter.md -->
 
-### reduce
+#### `reduce()`
+
+Acumula elementos en un único valor, de izquierda a derecha.
+
+<SignatureBlock>reduce&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-reduce.md -->
 
-### reduceRight
+#### `reduceRight()`
+
+Acumula elementos en un único valor, de derecha a izquierda.
+
+<SignatureBlock>reduceRight&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-reduceRight.md -->
 
-### find
+#### `forEach()`
 
-<!-- @include: ../../.fragments/language/collections/functional-find.md -->
+Ejecuta un callback para cada elemento. El valor de retorno se descarta.
 
-### findLast
-
-<!-- @include: ../../.fragments/language/collections/functional-findLast.md -->
-
-### findIndex
-
-<!-- @include: ../../.fragments/language/collections/functional-findIndex.md -->
-
-### findLastIndex
-
-<!-- @include: ../../.fragments/language/collections/functional-findLastIndex.md -->
-
-### some
-
-<!-- @include: ../../.fragments/language/collections/functional-some.md -->
-
-### every
-
-<!-- @include: ../../.fragments/language/collections/functional-every.md -->
-
-### forEach
+<SignatureBlock>forEach(callback: (element: T) =&gt; void): void</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-forEach.md -->
 
-### flat
+### Búsqueda & Test
+
+#### `find()`
+
+Devuelve el primer elemento que coincide con un predicado, o `undefined` si ninguno coincide.
+
+<SignatureBlock>find(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-find.md -->
+
+#### `findLast()`
+
+Devuelve el último elemento que coincide con un predicado, o `undefined` si ninguno coincide.
+
+<SignatureBlock>findLast(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-findLast.md -->
+
+#### `findIndex()`
+
+Devuelve el índice del primer elemento que coincide, o `-1`.
+
+<SignatureBlock>findIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-findIndex.md -->
+
+#### `findLastIndex()`
+
+Devuelve el índice del último elemento que coincide, o `-1`.
+
+<SignatureBlock>findLastIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-findLastIndex.md -->
+
+#### `some()`
+
+Comprueba si al menos un elemento satisface una condición.
+
+<SignatureBlock>some(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-some.md -->
+
+#### `every()`
+
+Comprueba si todos los elementos satisfacen una condición.
+
+<SignatureBlock>every(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-every.md -->
+
+#### `includes()`
+
+Comprueba si un valor específico existe en el array.
+
+<SignatureBlock>includes(value: T): boolean</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-includes.md -->
+
+#### `indexOf()`
+
+Devuelve el primer índice de un valor, o `-1` si no se encuentra.
+
+<SignatureBlock>indexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-indexOf.md -->
+
+#### `lastIndexOf()`
+
+Devuelve el último índice de un valor, o `-1` si no se encuentra.
+
+<SignatureBlock>lastIndexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-lastIndexOf.md -->
+
+### Flatten & Reordenación
+
+#### `flat()`
+
+Aplana arrays anidados en un nivel.
+
+<SignatureBlock>flat(): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-flat.md -->
 
-### flatMap
+#### `flatMap()`
+
+Mapea cada elemento a un array y aplana el resultado en un nivel.
+
+<SignatureBlock>flatMap&lt;U&gt;(callback: (element: T) =&gt; U[]): U[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-flatMap.md -->
 
-### sort
+#### `sort()`
+
+Ordena el array in place usando una función de comparación.
+
+<SignatureBlock>sort(compare?: (left: T, right: T) =&gt; i32): this</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-sort.md -->
 
-### toSorted
+#### `toSorted()`
+
+Devuelve una nueva copia ordenada sin mutar el original.
+
+<SignatureBlock>toSorted(compare?: (left: T, right: T) =&gt; i32): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-toSorted.md -->
 
-### toReversed
+#### `reverse()`
 
-<!-- @include: ../../.fragments/language/collections/functional-toReversed.md -->
+Invierte el orden de los elementos in place.
 
-### reverse
+<SignatureBlock>reverse(): this</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-reverse.md -->
 
-### slice
+#### `toReversed()`
+
+Devuelve una nueva copia con orden invertido sin mutar el original.
+
+<SignatureBlock>toReversed(): T[]</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/collections/functional-toReversed.md -->
+
+### Corte
+
+#### `slice()`
+
+Extrae una copia de un subarray contiguo.
+
+<SignatureBlock>slice(start?: i64, end?: i64): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-slice.md -->
 
@@ -98,75 +213,119 @@ Indexar con un `Range` es azúcar para `.slice()`: `arr[a..b]` es `arr.slice(a, 
 
 <!-- @include: ../../.fragments/language/collections/range-slicing.md -->
 
-### splitAt
+#### `splitAt()`
+
+Divide el array en dos arrays en un índice dado.
+
+<SignatureBlock>splitAt(index: i64): [T[], T[]]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-splitAt.md -->
 
 `splitAt` siempre devuelve dos arrays comunes de tamaño dinámico (`[T[], T[]]`), nunca un par de tamaño fijo `[T; N]` — tyrus no tiene ese tipo. `index` puede ser igual a la longitud del array, produciendo una segunda mitad vacía, pero un índice mayor es un error de compilación cuando la longitud del array se conoce estáticamente, y un abort en tiempo de ejecución en caso contrario.
 
-### count
+### Agregación
+
+#### `count()`
+
+Devuelve la longitud, o cuenta ocurrencias de un valor o predicado.
+
+<SignatureBlock>count(value?: T | (element: T) =&gt; boolean): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-count.md -->
 
 `count()` devuelve la longitud; `count(valor)` cuenta elementos iguales a `valor`; `count(condición)` — una expresión común que referencia exactamente un identificador todavía no declarado en el ámbito actual — se convierte en una condición implícita por elemento, azúcar para `count((implicitParam): boolean => condición)` sin necesidad de escribir ninguna arrow function. Un identificador que ya resuelve en el ámbito no es libre, así que la expresión se comprueba como una llamada común `count(valor)` — comparar su resultado (constante) `boolean` contra el tipo del elemento es un error de compilación que cita el identificador que ensombreció el parámetro implícito. Una expresión que referencia más de un identificador no declarado también es un error de compilación, ya que el azúcar solo introduce un parámetro implícito.
 
-### concat
+#### `concat()`
+
+Fusiona dos arrays en uno nuevo.
+
+<SignatureBlock>concat(...items: (T | T[])[]): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-concat.md -->
 
-### join
+#### `join()`
+
+Une todos los elementos en una sola cadena usando un separador.
+
+<SignatureBlock>join(separator: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-join.md -->
 
-### includes
+### Mutación
 
-<!-- @include: ../../.fragments/language/collections/functional-includes.md -->
+#### `splice()`
 
-### indexOf
+Elimina, reemplaza o inserta elementos in place.
 
-<!-- @include: ../../.fragments/language/collections/functional-indexOf.md -->
-
-### lastIndexOf
-
-<!-- @include: ../../.fragments/language/collections/functional-lastIndexOf.md -->
-
-### splice
+<SignatureBlock>splice(start: i64, deleteCount?: i64, ...items: T[]): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-splice.md -->
 
 `splice(start, deleteCount?, ...items)` modifica el receptor y devuelve un nuevo array con los elementos eliminados. Los índices iniciales negativos cuentan desde el final, la eliminación se limita al intervalo disponible y los valores insertados deben coincidir con el tipo de los elementos del array.
 
-### fill
+#### `fill()`
+
+Reemplaza todos los elementos con un valor fijo.
+
+<SignatureBlock>fill(value: T): this</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-fill.md -->
 
-### copyWithin
+#### `copyWithin()`
+
+Copia una sección contigua del array a otra posición en el mismo array.
+
+<SignatureBlock>copyWithin(target: i64, start: i64, end?: i64): this</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-copyWithin.md -->
 
-### at
+### Acceso & Iteración
+
+#### `at()`
+
+Devuelve el elemento en un índice, soportando indexación negativa desde el final.
+
+<SignatureBlock>at(index: i64): T</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-at.md -->
 
-### keys
+#### `keys()`
+
+Devuelve un iterador sobre los índices del array.
+
+<SignatureBlock>keys(): Iterable&lt;i64&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-keys.md -->
 
-### values
+#### `values()`
+
+Devuelve un iterador sobre los valores del array.
+
+<SignatureBlock>values(): Iterable&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-values.md -->
 
-### entries
+#### `entries()`
+
+Devuelve un iterador sobre pares índice-valor.
+
+<SignatureBlock>entries(): Iterable&lt;[i64, T]&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-entries.md -->
 
-### with
+### Copia Inmutable
+
+#### `with()`
+
+Devuelve un nuevo array con un único elemento reemplazado en un índice dado.
+
+<SignatureBlock>with(index: i64, value: T): T[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-with.md -->
 
-### Chaining
+### Encadenamiento
 
-Functional methods chain into readable data pipelines:
+Los métodos funcionales se encadenan en pipelines de datos legibles:
 
 <!-- @include: ../../.fragments/language/collections/functional-chaining.md -->
 

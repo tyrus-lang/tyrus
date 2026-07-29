@@ -43,15 +43,113 @@ Para guardar valores de várias formas numa mesma coleção, use uma tagged unio
 
 Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo. Um alias `type` também pode nomear unions, tuplas, tipos de função e utility types.
 
-## Type Utilities
+## Utilitários de Tipo
 
-tyrus fornece utilities em tempo de compilação como `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` e `Extract<T, U>`.
+| Categoria | Utilities |
+| --- | --- |
+| Transformação de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Seleção de chaves | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Mapeamento chave/valor | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
+| Tipos de função | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
+| Manipulação de union | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
 
-<!-- @include: ../../.fragments/language/objects/type-utilities.md -->
+### Transformação de objeto
 
-Type utilities se compõem para criar tipos precisos a partir de definições existentes:
+#### `Partial<T>`
 
-<!-- @include: ../../.fragments/language/objects/type-utilities-composition.md -->
+Torna todo campo opcional — quem chama pode fornecer qualquer subconjunto.
+
+<SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/partial.md -->
+
+#### `Required<T>`
+
+Torna todo campo opcional em obrigatório — todos os campos devem ser fornecidos.
+
+<SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/required.md -->
+
+#### `Readonly<T>`
+
+Impede a reatribuição de campos — o objeto inteiro se torna profundamente imutável.
+
+<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/readonly.md -->
+
+### Seleção de chaves
+
+#### `Pick<T, K>`
+
+Seleciona um subconjunto de campos por chave — o resultado tem apenas as chaves listadas.
+
+<SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/pick.md -->
+
+#### `Omit<T, K>`
+
+Remove um subconjunto de campos por chave — o resultado tem tudo exceto as chaves listadas.
+
+<SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
+
+### Mapeamento chave/valor
+
+#### `keyof`
+
+Extrai as chaves de um tipo como uma union literal de string.
+
+<SignatureBlock>keyof T = string literal union of T's keys</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/keyof.md -->
+
+#### `Record<K, T>`
+
+Cria um tipo objeto com chave `K` e valor `T` — toda chave deve estar presente.
+
+<SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/record.md -->
+
+### Tipos de função
+
+#### `ReturnType<T>`
+
+Infere o tipo de retorno de um tipo função — extrai o que a função produz.
+
+<SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/returntype.md -->
+
+#### `Parameters<T>`
+
+Infere os tipos dos parâmetros de um tipo função como tupla — extrai o que a função espera.
+
+<SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Manipulação de união
+
+#### `Exclude<T, U>`
+
+Remove membros de `U` de `T` — mantém tudo em `T` que não está em `U`.
+
+<SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/exclude.md -->
+
+#### `Extract<T, U>`
+
+Mantém apenas membros de `T` que também pertencem a `U` — calcula a interseção.
+
+<SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/extract.md -->
 
 ## Union Types
 

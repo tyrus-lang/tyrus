@@ -37,109 +37,223 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 
 <!-- @include: ../.fragments/language/strings/length.md -->
 
-## String Methods
+## Methods
 
-### toUpperCase
+| Category | Methods |
+| --- | --- |
+| Case conversion | [`@toUpperCase()`](#touppercase), [`@toLowerCase()`](#tolowercase) |
+| Trimming | [`@trim()`](#trim), [`@trimStart()`](#trimstart), [`@trimEnd()`](#trimend) |
+| Searching | [`@includes()`](#includes), [`@startsWith()`](#startswith), [`@endsWith()`](#endswith), [`@indexOf()`](#indexof), [`@lastIndexOf()`](#lastindexof), [`@search()`](#search) |
+| Slicing & extracting | [`@slice()`](#slice), [`@substring()`](#substring), [`@charAt()`](#charat), [`@charCodeAt()`](#charcodeat) |
+| Transforming | [`@replace()`](#replace), [`@repeat()`](#repeat), [`@padStart()`](#padstart), [`@padEnd()`](#padend), [`@concat()`](#concat), [`@split()`](#split) |
+| Pattern matching | [`@match()`](#match), [`@matchAll()`](#matchall) |
+| Iteration | [`@chars()`](#chars) |
 
-<!-- @include: ../.fragments/language/strings/toUpperCase.md -->
+### Case conversion
 
-### toLowerCase
+#### `@toUpperCase()`
 
-<!-- @include: ../.fragments/language/strings/toLowerCase.md -->
+Returns the string with all uppercase characters.
 
-### trim
+<SignatureBlock>@toUpperCase(): string</SignatureBlock>
 
-<!-- @include: ../.fragments/language/strings/trim.md -->
+<!-- @include: ../.fragments/language/strings/methods/toUpperCase.md -->
 
-### trimStart
+#### `@toLowerCase()`
 
-<!-- @include: ../.fragments/language/strings/trimStart.md -->
+Returns the string with all lowercase characters.
 
-### trimEnd
+<SignatureBlock>@toLowerCase(): string</SignatureBlock>
 
-<!-- @include: ../.fragments/language/strings/trimEnd.md -->
+<!-- @include: ../.fragments/language/strings/methods/toLowerCase.md -->
 
-### includes
+### Trimming
 
-<!-- @include: ../.fragments/language/strings/includes.md -->
+#### `@trim()`
 
-### startsWith
+Removes whitespace from both ends of the string.
 
-<!-- @include: ../.fragments/language/strings/startsWith.md -->
+<SignatureBlock>@trim(): string</SignatureBlock>
 
-### endsWith
+<!-- @include: ../.fragments/language/strings/methods/trim.md -->
 
-<!-- @include: ../.fragments/language/strings/endsWith.md -->
+#### `@trimStart()`
 
-### indexOf
+Removes whitespace from the start of the string.
 
-<!-- @include: ../.fragments/language/strings/indexOf.md -->
+<SignatureBlock>@trimStart(): string</SignatureBlock>
 
-### lastIndexOf
+<!-- @include: ../.fragments/language/strings/methods/trimStart.md -->
 
-<!-- @include: ../.fragments/language/strings/lastIndexOf.md -->
+#### `@trimEnd()`
 
-### count
+Removes whitespace from the end of the string.
 
-<!-- @include: ../.fragments/language/strings/count.md -->
+<SignatureBlock>@trimEnd(): string</SignatureBlock>
 
-`count()` returns the length; `count(sub)` returns the number of non-overlapping occurrences of `sub` — matches advance past each hit rather than sliding one byte at a time, so `"aaa".count("aa")` is `1`, not `2`. An empty `sub` returns `0`.
+<!-- @include: ../.fragments/language/strings/methods/trimEnd.md -->
 
-### slice
+### Searching
 
-<!-- @include: ../.fragments/language/strings/slice.md -->
+#### `@includes()`
 
-### substring
+Checks if the string contains a substring.
 
-<!-- @include: ../.fragments/language/strings/substring.md -->
+<SignatureBlock>@includes(search: string): boolean</SignatureBlock>
 
-### replace
+<!-- @include: ../.fragments/language/strings/methods/includes.md -->
 
-<!-- @include: ../.fragments/language/strings/replace.md -->
+#### `@startsWith()`
 
-### repeat
+Checks if the string starts with a substring.
 
-<!-- @include: ../.fragments/language/strings/repeat.md -->
+<SignatureBlock>@startsWith(search: string): boolean</SignatureBlock>
 
-### padStart
+<!-- @include: ../.fragments/language/strings/methods/startsWith.md -->
 
-<!-- @include: ../.fragments/language/strings/padStart.md -->
+#### `@endsWith()`
 
-### padEnd
+Checks if the string ends with a substring.
 
-<!-- @include: ../.fragments/language/strings/padEnd.md -->
+<SignatureBlock>@endsWith(search: string): boolean</SignatureBlock>
 
-### concat
+<!-- @include: ../.fragments/language/strings/methods/endsWith.md -->
 
-<!-- @include: ../.fragments/language/strings/concat.md -->
+#### `@indexOf()`
 
-### charAt
+Returns the index of the first occurrence of a substring, or `-1`.
 
-<!-- @include: ../.fragments/language/strings/charAt.md -->
+<SignatureBlock>@indexOf(search: string, start?: i64): i64</SignatureBlock>
 
-### charCodeAt
+<!-- @include: ../.fragments/language/strings/methods/indexOf.md -->
 
-<!-- @include: ../.fragments/language/strings/charCodeAt.md -->
+#### `@lastIndexOf()`
 
-### split
+Returns the index of the last occurrence of a substring, or `-1`.
 
-<!-- @include: ../.fragments/language/strings/split.md -->
+<SignatureBlock>@lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
 
-### match
+<!-- @include: ../.fragments/language/strings/methods/lastIndexOf.md -->
 
-<!-- @include: ../.fragments/language/strings/match.md -->
+#### `@search()`
 
-### matchAll
+Searches for a pattern using a regular expression and returns the index of the match.
 
-<!-- @include: ../.fragments/language/strings/matchAll.md -->
+<SignatureBlock>@search(pattern: RegExp): i64</SignatureBlock>
 
-### search
+<!-- @include: ../.fragments/language/strings/methods/search.md -->
 
-<!-- @include: ../.fragments/language/strings/search.md -->
+### Slicing and extracting
 
-### chars
+#### `@slice()`
 
-<!-- @include: ../.fragments/language/strings/chars.md -->
+Extracts a section of the string and returns it as a new string.
+
+<SignatureBlock>@slice(start?: i64, end?: i64): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/slice.md -->
+
+#### `@substring()`
+
+Returns a substring starting at a given index.
+
+<SignatureBlock>@substring(start: i64, end?: i64): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/substring.md -->
+
+#### `@charAt()`
+
+Returns the character at a specified index.
+
+<SignatureBlock>@charAt(index: i64): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/charAt.md -->
+
+#### `@charCodeAt()`
+
+Returns the Unicode code point of the character at a specified index.
+
+<SignatureBlock>@charCodeAt(index: i64): u32</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/charCodeAt.md -->
+
+### Transforming
+
+#### `@replace()`
+
+Replaces a substring or pattern with a replacement string.
+
+<SignatureBlock>@replace(search: string | RegExp, replacement: string): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/replace.md -->
+
+#### `@repeat()`
+
+Returns a new string with the original repeated a given number of times.
+
+<SignatureBlock>@repeat(count: i64): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/repeat.md -->
+
+#### `@padStart()`
+
+Pads the start of the string with a filler string to reach a target length.
+
+<SignatureBlock>@padStart(targetLength: i64, fill?: string): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/padStart.md -->
+
+#### `@padEnd()`
+
+Pads the end of the string with a filler string to reach a target length.
+
+<SignatureBlock>@padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/padEnd.md -->
+
+#### `@concat()`
+
+Concatenates the string with one or more strings.
+
+<SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/concat.md -->
+
+#### `@split()`
+
+Splits the string into an array of substrings using a separator.
+
+<SignatureBlock>@split(separator: string | RegExp): string[]</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/split.md -->
+
+### Pattern matching
+
+#### `@match()`
+
+Matches the string against a regular expression and returns captured groups.
+
+<SignatureBlock>@match(pattern: RegExp): string[]?</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/match.md -->
+
+#### `@matchAll()`
+
+Finds all matches of a regular expression in the string.
+
+<SignatureBlock>@matchAll(pattern: RegExp): string[][]?</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/matchAll.md -->
+
+### Iteration
+
+#### `@chars()`
+
+Iterates over the characters of the string.
+
+<SignatureBlock>@chars(): Iterable&lt;string&gt;</SignatureBlock>
+
+<!-- @include: ../.fragments/language/strings/methods/chars.md -->
 
 ## Working with Numbers
 
@@ -160,17 +274,6 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 Strings work natively with the `RegExp` type:
 
 <!-- @include: ../.fragments/language/strings/regexp-integration.md -->
-
-## Error Examples
-
-::: danger Type mismatch
-Passing a non-string to string methods is a compile error:
-
-<!-- @include: ../.fragments/language/strings/error-toUpperCase.md -->
-
-<!-- @include: ../.fragments/language/strings/error-toUpperCase-output.md -->
-
-:::
 
 ::: danger String literals are not `char`
 A multi-character string literal cannot be assigned to `char`:

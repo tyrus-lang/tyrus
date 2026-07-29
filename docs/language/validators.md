@@ -31,10 +31,10 @@ Default messages are useful during development. Custom messages are better for A
 
 | Family | Examples |
 | --- | --- |
-| Numeric | `@min`, `@max`, `@range`, `@positive`, `@negative`, `@nonNegative`, `@nonPositive`, `@multipleOf`, `@powerOfTwo`, `@integer`, `@safeInteger`, `@port`, `@statusCode` |
-| String | `@minLength`, `@maxLength`, `@length`, `@notEmpty`, `@notBlank`, `@isTrimmed`, `@isLowercase`, `@isUppercase`, `@startsWith`, `@endsWith`, `@includes`, `@regex` |
-| Format | `@email`, `@url`, `@uuid`, `@ip`, `@ipv4`, `@ipv6`, `@e164`, `@cep`, `@cpf`, `@cnpj` |
-| Arrays and values | `@minItems`, `@maxItems`, `@lengthItems`, `@notEmptyItems`, `@unique`, `@in`, `@notIn`, `@equal`, `@notEqual`, `@notNull`, `@optional`, `@required` |
+| Numeric | [`@min`](#min), [`@max`](#max), [`@range`](#range), [`@positive`](#positive), [`@negative`](#negative), [`@nonNegative`](#nonnegative), [`@nonPositive`](#nonpositive), [`@multipleOf`](#multipleof), [`@powerOfTwo`](#poweroftwo), [`@integer`](#integer), [`@safeInteger`](#safeinteger), [`@port`](#port), [`@statusCode`](#statuscode) |
+| String | [`@minLength`](#minlength), [`@maxLength`](#maxlength), [`@length`](#length), [`@notEmpty`](#notempty), [`@notBlank`](#notblank), [`@isTrimmed`](#istrimmed), [`@isLowercase`](#islowercase), [`@isUppercase`](#isuppercase), [`@startsWith`](#startswith), [`@endsWith`](#endswith), [`@includes`](#includes), [`@regex`](#regex) |
+| Format | [`@email`](#email), [`@url`](#url), [`@uuid`](#uuid), [`@ip`](#ip), [`@ipv4`](#ipv4), [`@ipv6`](#ipv6), [`@e164`](#e164), [`@cep`](#cep), [`@cpf`](#cpf), [`@cnpj`](#cnpj) |
+| Arrays and values | [`@minItems`](#minitems), [`@maxItems`](#maxitems), [`@lengthItems`](#lengthitems), [`@notEmptyItems`](#notemptyitems), [`@unique`](#unique), [`@in`](#in), [`@notIn`](#notin), [`@equal`](#equal), [`@notEqual`](#notequal), [`@notNull`](#notnull), [`@optional`](#optional), [`@required`](#required) |
 
 ## Validator Targets
 
@@ -48,7 +48,393 @@ A numeric validator is checked in the arithmetic of the type it decorates: an `i
 
 Each validator family enforces specific constraints on the values it decorates. The compiler checks literal values at compile time and emits runtime checks for dynamic values. Below are examples for every validator family with their default error messages.
 
-<!-- @include: ../.fragments/language/validators/operation.md -->
+### Numeric
+
+#### `@min`
+
+Enforces that the value is at least the specified minimum.
+
+<SignatureBlock>@min(value: i64 | f64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/min.md -->
+
+#### `@max`
+
+Enforces that the value is at most the specified maximum.
+
+<SignatureBlock>@max(value: i64 | f64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/max.md -->
+
+#### `@range`
+
+Enforces that the value falls within the specified inclusive range.
+
+<SignatureBlock>@range(min: i64 | f64, max: i64 | f64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/range.md -->
+
+#### `@positive`
+
+Enforces that the value is greater than zero.
+
+<SignatureBlock>@positive(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/positive.md -->
+
+#### `@negative`
+
+Enforces that the value is less than zero.
+
+<SignatureBlock>@negative(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/negative.md -->
+
+#### `@nonNegative`
+
+Enforces that the value is zero or greater.
+
+<SignatureBlock>@nonNegative(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/nonNegative.md -->
+
+#### `@nonPositive`
+
+Enforces that the value is zero or less.
+
+<SignatureBlock>@nonPositive(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/nonPositive.md -->
+
+#### `@multipleOf`
+
+Enforces that the value is a multiple of the given divisor.
+
+<SignatureBlock>@multipleOf(value: i64 | f64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/multipleOf.md -->
+
+#### `@powerOfTwo`
+
+Enforces that the value is a power of two.
+
+<SignatureBlock>@powerOfTwo(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/powerOfTwo.md -->
+
+#### `@integer`
+
+Enforces that a floating-point value has no fractional part.
+
+<SignatureBlock>@integer(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/integer.md -->
+
+#### `@safeInteger`
+
+Enforces that the integer value is within the safe integer range ±2⁵³.
+
+<SignatureBlock>@safeInteger(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/safeInteger.md -->
+
+#### `@port`
+
+Enforces that the value is a registered port number between 1024 and 49151.
+
+<SignatureBlock>@port(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/port.md -->
+
+#### `@statusCode`
+
+Enforces that the value is a valid HTTP status code between 100 and 599.
+
+<SignatureBlock>@statusCode(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/numeric/statusCode.md -->
+
+### String
+
+#### `@minLength`
+
+Enforces that the string contains at least the specified number of characters.
+
+<SignatureBlock>@minLength(value: i64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/minLength.md -->
+
+#### `@maxLength`
+
+Enforces that the string contains at most the specified number of characters.
+
+<SignatureBlock>@maxLength(value: i64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/maxLength.md -->
+
+#### `@length`
+
+Enforces that the string has exactly the specified length.
+
+<SignatureBlock>@length(value: i64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/length.md -->
+
+#### `@notEmpty`
+
+Enforces that the string is not empty.
+
+<SignatureBlock>@notEmpty(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/notEmpty.md -->
+
+#### `@notBlank`
+
+Enforces that the string contains at least one non-whitespace character.
+
+<SignatureBlock>@notBlank(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/notBlank.md -->
+
+#### `@isTrimmed`
+
+Enforces that the string has no leading or trailing whitespace.
+
+<SignatureBlock>@isTrimmed(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/isTrimmed.md -->
+
+#### `@isLowercase`
+
+Enforces that the string contains only lowercase characters.
+
+<SignatureBlock>@isLowercase(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/isLowercase.md -->
+
+#### `@isUppercase`
+
+Enforces that the string contains only uppercase characters.
+
+<SignatureBlock>@isUppercase(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/isUppercase.md -->
+
+#### `@startsWith`
+
+Enforces that the string begins with the given prefix.
+
+<SignatureBlock>@startsWith(value: string, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/startsWith.md -->
+
+#### `@endsWith`
+
+Enforces that the string ends with the given suffix.
+
+<SignatureBlock>@endsWith(value: string, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/endsWith.md -->
+
+#### `@includes`
+
+Enforces that the string contains the given substring.
+
+<SignatureBlock>@includes(value: string, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/includes.md -->
+
+#### `@regex`
+
+Enforces that the string matches the given regular expression.
+
+<SignatureBlock>@regex(value: RegExp, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/string/regex.md -->
+
+### Format
+
+#### `@email`
+
+Enforces that the value is a valid e-mail address.
+
+<SignatureBlock>@email(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/email.md -->
+
+#### `@url`
+
+Enforces that the value is a valid URL.
+
+<SignatureBlock>@url(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/url.md -->
+
+#### `@uuid`
+
+Enforces that the value is a valid UUID.
+
+<SignatureBlock>@uuid(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/uuid.md -->
+
+#### `@ip`
+
+Enforces that the value is a valid IP address (v4 or v6).
+
+<SignatureBlock>@ip(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/ip.md -->
+
+#### `@ipv4`
+
+Enforces that the value is a valid IPv4 address.
+
+<SignatureBlock>@ipv4(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/ipv4.md -->
+
+#### `@ipv6`
+
+Enforces that the value is a valid IPv6 address.
+
+<SignatureBlock>@ipv6(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/ipv6.md -->
+
+#### `@e164`
+
+Enforces that the value is a valid E.164 phone number.
+
+<SignatureBlock>@e164(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/e164.md -->
+
+#### `@cep`
+
+Enforces that the value is a valid Brazilian postal code (CEP).
+
+<SignatureBlock>@cep(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/cep.md -->
+
+#### `@cpf`
+
+Enforces that the value is a valid Brazilian CPF.
+
+<SignatureBlock>@cpf(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/cpf.md -->
+
+#### `@cnpj`
+
+Enforces that the value is a valid Brazilian CNPJ.
+
+<SignatureBlock>@cnpj(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/format/cnpj.md -->
+
+### Array
+
+#### `@minItems`
+
+Enforces that the array contains at least the specified number of items.
+
+<SignatureBlock>@minItems(value: i64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/array/minItems.md -->
+
+#### `@maxItems`
+
+Enforces that the array contains at most the specified number of items.
+
+<SignatureBlock>@maxItems(value: i64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/array/maxItems.md -->
+
+#### `@lengthItems`
+
+Enforces that the array has exactly the specified length.
+
+<SignatureBlock>@lengthItems(value: i64, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/array/lengthItems.md -->
+
+#### `@notEmptyItems`
+
+Enforces that the array is not empty.
+
+<SignatureBlock>@notEmptyItems(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/array/notEmptyItems.md -->
+
+#### `@unique`
+
+Enforces that all items in the array are distinct.
+
+<SignatureBlock>@unique(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/array/unique.md -->
+
+### Equality and membership
+
+#### `@equal`
+
+Enforces that the value equals the given literal.
+
+<SignatureBlock>@equal(value: T, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/equality-membership/equal.md -->
+
+#### `@notEqual`
+
+Enforces that the value differs from the given literal.
+
+<SignatureBlock>@notEqual(value: T, message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/equality-membership/notEqual.md -->
+
+#### `@in`
+
+Enforces that the value is one of the specified options.
+
+<SignatureBlock>@in(value: T[], message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/equality-membership/in.md -->
+
+#### `@notIn`
+
+Enforces that the value is not one of the specified options.
+
+<SignatureBlock>@notIn(value: T[], message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/equality-membership/notIn.md -->
+
+### Nullability and presence
+
+#### `@notNull`
+
+Enforces that an optional target carries a value.
+
+<SignatureBlock>@notNull(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/nullability-presence/notNull.md -->
+
+#### `@optional`
+
+Marks a field or parameter as explicitly optional.
+
+<SignatureBlock>@optional(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/nullability-presence/optional.md -->
+
+#### `@required`
+
+Enforces that the target has a value.
+
+<SignatureBlock>@required(message?: string)</SignatureBlock>
+
+<!-- @include: ../.fragments/language/validators/nullability-presence/required.md -->
 
 Validation is applied automatically when typed objects are created or updated and when decorated functions are called. Route-schema behavior belongs to the HTTP roadmap and is not part of this language-level mechanism.
 

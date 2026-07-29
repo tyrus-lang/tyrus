@@ -45,13 +45,111 @@ For object shapes, `type` and `interface` are equivalent in native layout. A `ty
 
 ## Type Utilities
 
-tyrus provides compile-time utilities such as `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` and `Extract<T, U>`.
+| Category | Utilities |
+| --- | --- |
+| Object transformation | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Key selection | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Key/value mapping | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
+| Function types | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
+| Union manipulation | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
 
-<!-- @include: ../.fragments/language/objects/type-utilities.md -->
+### Object transformation
 
-Type utilities compose to create precise types from existing definitions:
+#### `Partial<T>`
 
-<!-- @include: ../.fragments/language/objects/type-utilities-composition.md -->
+Makes every field optional — the caller can provide any subset.
+
+<SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/partial.md -->
+
+#### `Required<T>`
+
+Turns every optional field into a mandatory one — all fields must be provided.
+
+<SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/required.md -->
+
+#### `Readonly<T>`
+
+Prevents field reassignment — the entire object becomes deeply immutable.
+
+<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/readonly.md -->
+
+### Key selection
+
+#### `Pick<T, K>`
+
+Selects a subset of fields by key — the result has only the listed keys.
+
+<SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/pick.md -->
+
+#### `Omit<T, K>`
+
+Removes a subset of fields by key — the result has everything except the listed keys.
+
+<SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/omit.md -->
+
+### Key/value mapping
+
+#### `keyof`
+
+Extracts the keys of a type as a string literal union.
+
+<SignatureBlock>keyof T = string literal union of T's keys</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/keyof.md -->
+
+#### `Record<K, T>`
+
+Creates an object type with key type `K` and value type `T` — every key must be present.
+
+<SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/record.md -->
+
+### Function types
+
+#### `ReturnType<T>`
+
+Infers the return type of a function type — extracts what the function produces.
+
+<SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/returntype.md -->
+
+#### `Parameters<T>`
+
+Infers the parameter types of a function type as a tuple — extracts what the function expects.
+
+<SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Union manipulation
+
+#### `Exclude<T, U>`
+
+Removes members of `U` from `T` — keeps everything in `T` that is not in `U`.
+
+<SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/exclude.md -->
+
+#### `Extract<T, U>`
+
+Keeps only members of `T` that also belong to `U` — computes the intersection.
+
+<SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/extract.md -->
 
 ## Union Types
 
