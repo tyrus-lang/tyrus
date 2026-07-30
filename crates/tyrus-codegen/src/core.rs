@@ -1464,6 +1464,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn mark_async_frame_slot_uninitialized(&mut self, slot: PointerValue<'ctx>) {
+        self.mark_async_frame_slot_initialized(slot, false);
+    }
+
+    fn mark_async_frame_slot_initialized(&mut self, slot: PointerValue<'ctx>, initialized: bool) {
         let name = self.async_frame_slots.last().and_then(|slots| {
             slots
                 .iter()
@@ -1471,7 +1475,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map(|(name, _)| name.clone())
         });
         if let Some(name) = name {
-            self.mark_async_frame_value_initialized(&name, false);
+            self.mark_async_frame_value_initialized(&name, initialized);
         }
     }
 
@@ -7006,6 +7010,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder
                             .build_store(return_slot, self.llvm_type(&return_type).const_zero())
                             .unwrap();
+                        self.mark_async_frame_value_initialized(return_storage, false);
                         self.emit_async_transferred_value_ready(async_result, value, &return_type);
                     } else {
                         self.emit_async_void_ready(async_result);
@@ -8341,6 +8346,13 @@ impl<'ctx> Codegen<'ctx> {
                     let entry = self
                         .context
                         .append_basic_block(poll, "async.switch.finally.completion.entry");
+                    let catch_group = catch_await_groups
+                        .iter()
+                        .find(|group| group.outer_index == outer_index);
+                    let throw_entry = catch_group.map(|_| {
+                        self.context
+                            .append_basic_block(poll, "async.switch.catch.throw")
+                    });
                     let (mode_slot, _) = self
                         .async_frame_slot(&completion.mode_storage)
                         .ok_or_else(|| {
@@ -8356,9 +8368,13 @@ impl<'ctx> Codegen<'ctx> {
                     let return_slot = self
                         .async_frame_slot(&completion.return_storage)
                         .map(|(slot, ty)| (slot, self.resolve_type(&ty)));
+                    let return_storage = return_slot
+                        .is_some()
+                        .then(|| completion.return_storage.clone());
                     blocks.finally_completion_blocks.insert(
                         outer_index,
                         AsyncFinallyCompletionBlocks {
+                            entry,
                             normal: join,
                             break_target: self.break_targets.last().map(|target| target.block),
                             continue_target: self.loop_stack.last().map(|(target, _, _)| *target),
@@ -8368,14 +8384,17 @@ impl<'ctx> Codegen<'ctx> {
                         .push(AsyncFinallyCompletionScope {
                             mode_slot,
                             return_slot,
+                            return_storage,
                             entry,
+                            throw_entry,
+                            throw_storage: completion.throw_storage.clone(),
                             break_target: self.break_targets.last().copied(),
                             continue_target: self
                                 .loop_stack
                                 .last()
                                 .map(|(target, _, depth)| (*target, *depth)),
                             throw_slot,
-                            intercept_throw: false,
+                            intercept_throw: true,
                         });
                     for statement in after {
                         if self.current_block_terminated() {
@@ -8415,6 +8434,80 @@ impl<'ctx> Codegen<'ctx> {
                         })?,
                         None,
                     )?;
+                    if let (Some(catch_group), Some(throw_entry)) = (catch_group, throw_entry) {
+                        self.builder.position_at_end(throw_entry);
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let message = self
+                            .builder
+                            .build_load(pointer, throw_slot, "async.switch.throw.message")
+                            .unwrap()
+                            .into_pointer_value();
+                        let (error_slot, _) = self
+                            .async_frame_slot(&catch_group.storage_name)
+                            .ok_or_else(|| {
+                                "internal: async switch catch error has no frame slot".to_string()
+                            })?;
+                        self.push_scope();
+                        let resolved_catch_type = self.resolve_type(&catch_group.catch_type);
+                        let catch_message: BasicValueEnum<'ctx> = match &resolved_catch_type {
+                            Type::Str => message.into(),
+                            Type::Named(name) if name == "Error" => self
+                                .builder
+                                .build_insert_value(
+                                    self.llvm_type(&resolved_catch_type)
+                                        .into_struct_type()
+                                        .const_zero(),
+                                    message,
+                                    0,
+                                    "async.switch.catch.error",
+                                )
+                                .map_err(|error| {
+                                    format!(
+                                        "error: failed to construct async switch `Error` binding: {error}"
+                                    )
+                                })?
+                                .into_struct_value()
+                                .into(),
+                            _ => {
+                                return Err(format!(
+                                    "error: async switch catch binding `{}` cannot preserve a synchronous throw across suspension",
+                                    catch_group.catch_binding
+                                ));
+                            }
+                        };
+                        self.builder.build_store(error_slot, catch_message).unwrap();
+                        self.mark_async_frame_value_initialized(&catch_group.storage_name, true);
+                        self.store_var(&catch_group.catch_binding, error_slot, resolved_catch_type);
+                        self.builder
+                            .build_store(throw_slot, pointer.const_null())
+                            .unwrap();
+                        self.mark_async_frame_value_initialized(&completion.throw_storage, false);
+                        self.builder
+                            .build_store(mode_slot, self.context.i32_type().const_zero())
+                            .unwrap();
+                        for statement in &catch_group.sites[0].before {
+                            if self.current_block_terminated() {
+                                break;
+                            }
+                            self.emit_stmt(statement, poll)?;
+                        }
+                        self.pop_scope();
+                        if !self.current_block_terminated() {
+                            let preceding_catch_sites = catch_await_groups
+                                .iter()
+                                .take_while(|candidate| candidate.outer_index != outer_index)
+                                .map(|candidate| candidate.sites.len())
+                                .sum::<usize>();
+                            self.emit_async_suspend_dependency(
+                                poll,
+                                frame_type,
+                                frame,
+                                state_pointer,
+                                (await_sites.len() + preceding_catch_sites + 1) as u64,
+                                &catch_group.sites[0].dependency,
+                            )?;
+                        }
+                    }
                     self.builder.position_at_end(join);
                     return Ok(());
                 }
@@ -10415,6 +10508,7 @@ impl<'ctx> Codegen<'ctx> {
                 blocks.finally_completion_blocks.insert(
                     await_site.outer_index,
                     AsyncFinallyCompletionBlocks {
+                        entry,
                         normal,
                         break_target,
                         continue_target,
@@ -10445,7 +10539,10 @@ impl<'ctx> Codegen<'ctx> {
                     .push(AsyncFinallyCompletionScope {
                         mode_slot,
                         return_slot,
+                        return_storage: return_storage.clone(),
                         entry,
+                        throw_entry: None,
+                        throw_storage: throw_storage.clone(),
                         break_target: self.break_targets.last().copied(),
                         continue_target: self
                             .loop_stack
@@ -11634,6 +11731,54 @@ impl<'ctx> Codegen<'ctx> {
                         loop_depth: self.loop_stack.len(),
                     });
                 }
+                let completion_scope = finally_await_groups
+                    .iter()
+                    .find(|candidate| candidate.outer_index == group.outer_index)
+                    .and_then(|finally_group| finally_group.completion.as_ref())
+                    .map(|completion| {
+                        let completion_blocks = blocks
+                            .finally_completion_blocks
+                            .get(&group.outer_index)
+                            .copied()
+                            .ok_or_else(|| {
+                                "internal: async catch completion blocks are missing".to_string()
+                            })?;
+                        let (mode_slot, _) = self
+                            .async_frame_slot(&completion.mode_storage)
+                            .ok_or_else(|| {
+                                "internal: async catch completion mode has no frame slot"
+                                    .to_string()
+                            })?;
+                        let (throw_slot, _) = self
+                            .async_frame_slot(&completion.throw_storage)
+                            .ok_or_else(|| {
+                                "internal: async catch completion throw has no frame slot"
+                                    .to_string()
+                            })?;
+                        let return_slot = self
+                            .async_frame_slot(&completion.return_storage)
+                            .map(|(slot, ty)| (slot, self.resolve_type(&ty)));
+                        let return_storage = return_slot
+                            .is_some()
+                            .then(|| completion.return_storage.clone());
+                        Ok::<_, String>(AsyncFinallyCompletionScope {
+                            mode_slot,
+                            return_slot,
+                            return_storage,
+                            entry: completion_blocks.entry,
+                            throw_entry: None,
+                            throw_storage: completion.throw_storage.clone(),
+                            break_target: None,
+                            continue_target: None,
+                            throw_slot,
+                            intercept_throw: true,
+                        })
+                    })
+                    .transpose()?;
+                if let Some(completion_scope) = completion_scope.as_ref() {
+                    self.async_finally_completion_scopes
+                        .push(completion_scope.clone());
+                }
                 let statements = if site.final_in_catch {
                     &site.after
                 } else {
@@ -11654,6 +11799,9 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if !group.finally_body.is_empty() {
                     self.finally_scopes.pop();
+                }
+                if completion_scope.is_some() {
+                    self.async_finally_completion_scopes.pop();
                 }
                 if !self.current_block_terminated() {
                     if site.final_in_catch {
@@ -12025,6 +12173,10 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_store(return_slot, self.llvm_type(&return_type).const_zero())
                                 .unwrap();
+                            self.mark_async_frame_value_initialized(
+                                &completion.return_storage,
+                                false,
+                            );
                             self.emit_async_transferred_value_ready(
                                 async_result,
                                 value,
@@ -12134,6 +12286,14 @@ impl<'ctx> Codegen<'ctx> {
                                 "async.switch.finally.throw.reject",
                             )
                             .unwrap();
+                        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                        self.builder
+                            .build_call(free, &[message.into()], "")
+                            .unwrap();
+                        self.builder
+                            .build_store(throw_slot, pointer.const_null())
+                            .unwrap();
+                        self.mark_async_frame_value_initialized(&completion.throw_storage, false);
                         self.builder
                             .build_return(Some(&self.context.i32_type().const_int(1, false)))
                             .unwrap();
@@ -12545,7 +12705,7 @@ impl<'ctx> Codegen<'ctx> {
                 frame_locals.push((
                     completion.throw_storage.clone(),
                     Type::Str,
-                    AsyncLocalStorage::None,
+                    AsyncLocalStorage::OwnedValue,
                 ));
                 if !matches!(transparent_codegen_type(&payload_type), Type::Void) {
                     frame_locals.push((
@@ -14230,6 +14390,9 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
             });
             self.builder.build_store(slot, value).unwrap();
+            if destination.is_some() {
+                self.mark_async_frame_slot_initialized(slot, true);
+            }
             self.store_var(binding, slot, resolved);
             return Ok(AsyncErrorCleanup {
                 pointer: aggregate,
@@ -14285,6 +14448,9 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
         });
         self.builder.build_store(slot, value).unwrap();
+        if destination.is_some() {
+            self.mark_async_frame_slot_initialized(slot, true);
+        }
         self.store_var(binding, slot, resolved);
         Ok(AsyncErrorCleanup {
             pointer: owned_message,
@@ -17421,6 +17587,7 @@ enum AsyncRecursiveControlBlocks<'ctx> {
 
 #[derive(Clone, Copy)]
 struct AsyncFinallyCompletionBlocks<'ctx> {
+    entry: BasicBlock<'ctx>,
     normal: BasicBlock<'ctx>,
     break_target: Option<BasicBlock<'ctx>>,
     continue_target: Option<BasicBlock<'ctx>>,

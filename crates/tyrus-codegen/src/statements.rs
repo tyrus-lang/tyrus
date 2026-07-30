@@ -722,7 +722,17 @@ impl<'ctx> Codegen<'ctx> {
                                 return Err("error: direct Promise return through a suspending `finally` is not implemented yet".to_string());
                             }
                             let emitted = self.emit_expr_as(value, expected)?;
-                            self.builder.build_store(*slot, emitted).unwrap();
+                            if self.async_owned_value_supported(expected) {
+                                self.emit_async_clone_value_into(*slot, emitted, expected)?;
+                                if let Some(storage) = completion.return_storage.as_deref() {
+                                    self.mark_async_frame_value_initialized(storage, true);
+                                }
+                                self.emit_async_cleanup_source_expression(
+                                    emitted, expected, value,
+                                )?;
+                            } else {
+                                self.builder.build_store(*slot, emitted).unwrap();
+                            }
                         }
                         (None, None) => {}
                         (None, Some((slot, expected)))
@@ -746,6 +756,7 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap();
                     self.emit_pending_validation_cleanups(None);
+                    self.emit_owned_value_cleanups(None)?;
                     self.emit_owned_closure_cleanups(transferred_local)?;
                     self.builder
                         .build_unconditional_branch(completion.entry)
@@ -3375,9 +3386,30 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: this thrown value cannot be preserved through a suspending `finally` yet".to_string());
                 }
             };
+            let strdup = self.declare_libc_fn(
+                "strdup",
+                &[self
+                    .context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into()],
+                Some(
+                    self.context
+                        .ptr_type(inkwell::AddressSpace::default())
+                        .into(),
+                ),
+            );
+            let preserved = self
+                .builder
+                .build_call(strdup, &[message.into()], "async.finally.throw.clone")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
             self.builder
-                .build_store(completion.throw_slot, message)
+                .build_store(completion.throw_slot, preserved)
                 .unwrap();
+            self.mark_async_frame_value_initialized(&completion.throw_storage, true);
             self.builder
                 .build_store(
                     completion.mode_slot,
@@ -3385,13 +3417,14 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap();
             self.emit_pending_validation_cleanups_for_throw(expr);
-            let thrown_local = match expr.kind() {
-                ExprKind::Ident(name) => Some(name.as_str()),
-                _ => None,
-            };
-            self.emit_owned_value_cleanups(thrown_local)?;
+            let thrown_type = self
+                .expr_type_hint(expr)
+                .map(|ty| self.resolve_type(&ty))
+                .unwrap_or(Type::Str);
+            self.emit_async_cleanup_source_expression(value, &thrown_type, expr)?;
+            self.emit_owned_value_cleanups(None)?;
             self.builder
-                .build_unconditional_branch(completion.entry)
+                .build_unconditional_branch(completion.throw_entry.unwrap_or(completion.entry))
                 .unwrap();
             return Ok(());
         }

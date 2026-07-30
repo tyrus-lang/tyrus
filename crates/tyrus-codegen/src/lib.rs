@@ -284,7 +284,10 @@ struct FinallyScope {
 struct AsyncFinallyCompletionScope<'ctx> {
     mode_slot: PointerValue<'ctx>,
     return_slot: Option<(PointerValue<'ctx>, Type)>,
+    return_storage: Option<String>,
     entry: BasicBlock<'ctx>,
+    throw_entry: Option<BasicBlock<'ctx>>,
+    throw_storage: String,
     break_target: Option<BreakTarget<'ctx>>,
     continue_target: Option<(BasicBlock<'ctx>, usize)>,
     throw_slot: PointerValue<'ctx>,

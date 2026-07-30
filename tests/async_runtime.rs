@@ -442,7 +442,6 @@ async function nestedSwitches(): Promise<void> {
             }
         }
     } catch (error: Error) {
-        await pause();
         console.log(error.message);
     } finally {
         console.log("nested finally");
@@ -761,10 +760,16 @@ fn suspending_switch_try_routes_return_through_suspending_finally() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> { return; }
 
-async function run(): Promise<i32> {
+async function fail(): Promise<void> throws Error {
+    const error: Error = { message: "boom" };
+    throw error;
+}
+
+async function run(succeed: boolean): Promise<i32> {
     try {
-        switch (true) {
+        switch (succeed) {
             case true: { await pause(); break; }
+            default: { await fail(); break; }
         }
         return 42;
     } catch (error: Error) {
@@ -778,8 +783,10 @@ async function run(): Promise<i32> {
 }
 
 async function main(): Promise<void> {
-    const value = await run();
-    console.log(value);
+    const succeeded = await run(true);
+    console.log(succeeded);
+    const recovered = await run(false);
+    console.log(recovered);
 }
 "#,
     );
@@ -795,7 +802,105 @@ async function main(): Promise<void> {
         "program failed:\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(String::from_utf8(output.stdout).unwrap(), "cleanup\n42\n");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "cleanup\n42\nboom\ncleanup\n0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_routes_throw_into_resumable_catch() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<void> {
+    try {
+        switch (true) {
+            case true: { await pause(); break; }
+        }
+        throw "boom".toUpperCase();
+    } catch (error: string) {
+        console.log("catch");
+        await pause();
+        console.log(error);
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    await run();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "catch\nBOOM\ncleanup\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_routes_catch_rethrow_through_suspending_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<void> throws string {
+    try {
+        switch (true) {
+            case true: { await pause(); break; }
+        }
+        throw "boom".toUpperCase();
+    } catch (error: string) {
+        await pause();
+        console.log("rethrow");
+        throw error;
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    try {
+        await run();
+    } catch (error: string) {
+        console.log("outer");
+        console.log(error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "rethrow\ncleanup\nouter\nBOOM\n"
+    );
     assert!(output.stderr.is_empty());
 }
 
