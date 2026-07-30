@@ -3855,6 +3855,27 @@ impl<'ctx> Codegen<'ctx> {
         statement: &Stmt,
         contexts: &mut Vec<AsyncControlContext>,
     ) -> Option<Vec<AsyncAwaitSite>> {
+        if let StmtKind::Switch {
+            expr,
+            cases,
+            default,
+            default_index,
+        } = statement.kind()
+        {
+            let sites = self.async_switch_await_sites(
+                outer_index,
+                expr,
+                cases,
+                default,
+                *default_index,
+                Some(AsyncSwitchContext::Recursive {
+                    contexts: contexts.clone(),
+                    enter_depth: 0,
+                    exit_depth: 0,
+                }),
+            );
+            return (!sites.is_empty()).then_some(sites);
+        }
         if let StmtKind::TryCatch {
             try_body,
             catch_binding,
@@ -5527,11 +5548,14 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<Option<BasicBlock<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let recovered = match &await_site.kind {
-            AsyncAwaitKind::ControlFlow { contexts, .. }
-                if contexts
+            _ if control_flow_contexts(await_site).is_some_and(|contexts| {
+                contexts
                     .iter()
-                    .any(|context| matches!(context, AsyncControlContext::Try { .. })) =>
+                    .any(|context| matches!(context, AsyncControlContext::Try { .. }))
+            }) =>
             {
+                let contexts = control_flow_contexts(await_site)
+                    .ok_or_else(|| "internal: recursive async contexts are missing".to_string())?;
                 let (depth, context) = contexts
                     .iter()
                     .enumerate()
@@ -5551,10 +5575,22 @@ impl<'ctx> Codegen<'ctx> {
                     unreachable!()
                 };
                 if !finally_body.is_empty() {
+                    let recursive_loop_depth = contexts[..depth]
+                        .iter()
+                        .filter(|context| {
+                            matches!(
+                                context,
+                                AsyncControlContext::While { .. }
+                                    | AsyncControlContext::DoWhile { .. }
+                                    | AsyncControlContext::For { .. }
+                                    | AsyncControlContext::ForOf { .. }
+                            )
+                        })
+                        .count();
                     self.finally_scopes.push(FinallyScope {
                         body: finally_body.clone(),
                         catches_throw: true,
-                        loop_depth: self.loop_stack.len(),
+                        loop_depth: self.loop_stack.len() + recursive_loop_depth,
                     });
                 }
                 self.push_scope();
@@ -6300,8 +6336,12 @@ impl<'ctx> Codegen<'ctx> {
             {
                 let loop_targets =
                     self.recursive_control_loop_targets(await_site.outer_index, contexts, blocks);
-                if let Some((continue_target, after)) = loop_targets {
-                    self.push_loop_control(continue_target, after);
+                if let Some((continue_target, after, finally_depth)) = loop_targets {
+                    self.push_loop_control_with_finally_depth(
+                        continue_target,
+                        after,
+                        finally_depth,
+                    );
                 }
                 let (branch_slot, _) = self.async_frame_slot(branch_storage).ok_or_else(|| {
                     "internal: async branch discriminator has no frame slot".to_string()
@@ -6449,6 +6489,7 @@ impl<'ctx> Codegen<'ctx> {
                         frame_type,
                         frame,
                         state_pointer,
+                        async_for_of_slots,
                     )?;
                 }
                 AsyncAwaitKind::SwitchCaseExpression {
@@ -6523,6 +6564,7 @@ impl<'ctx> Codegen<'ctx> {
                         frame_type,
                         frame,
                         state_pointer,
+                        async_for_of_slots,
                     )?;
                 }
                 AsyncAwaitKind::IfCondition {
@@ -6790,8 +6832,12 @@ impl<'ctx> Codegen<'ctx> {
             {
                 let loop_targets =
                     self.recursive_control_loop_targets(await_site.outer_index, contexts, blocks);
-                if let Some((continue_target, after)) = loop_targets {
-                    self.push_loop_control(continue_target, after);
+                if let Some((continue_target, after, finally_depth)) = loop_targets {
+                    self.push_loop_control_with_finally_depth(
+                        continue_target,
+                        after,
+                        finally_depth,
+                    );
                 }
                 if !matches!(then_action, AsyncNestedAwaitAction::Discard)
                     || !matches!(else_action, AsyncNestedAwaitAction::Discard)
@@ -7446,6 +7492,7 @@ impl<'ctx> Codegen<'ctx> {
                     frame_type,
                     frame,
                     state_pointer,
+                    async_for_of_slots,
                 )?;
             } else if *final_in_clause {
                 return Ok(AsyncSegmentFlow::SkipRest);
@@ -7857,6 +7904,23 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
         match context {
+            AsyncSwitchContext::Recursive {
+                contexts,
+                enter_depth,
+                ..
+            } => {
+                self.begin_recursive_control_path_from(
+                    outer_index,
+                    contexts,
+                    *enter_depth,
+                    blocks,
+                    poll,
+                    async_for_of_slots,
+                )?;
+                blocks
+                    .switch_context_blocks
+                    .insert(outer_index, AsyncSwitchContextBlocks::Recursive);
+            }
             AsyncSwitchContext::If {
                 cond,
                 before,
@@ -8177,6 +8241,10 @@ impl<'ctx> Codegen<'ctx> {
         frame_type: inkwell::types::StructType<'ctx>,
         frame: PointerValue<'ctx>,
         state_pointer: PointerValue<'ctx>,
+        async_for_of_slots: &HashMap<
+            AsyncForOfSlotKey,
+            (PointerValue<'ctx>, PointerValue<'ctx>, PointerValue<'ctx>),
+        >,
     ) -> Result<(), String> {
         let Some(context) = context else {
             return Ok(());
@@ -8187,6 +8255,23 @@ impl<'ctx> Codegen<'ctx> {
             .copied()
             .ok_or_else(|| "internal: nested async switch context is missing".to_string())?;
         match (context, context_blocks) {
+            (
+                AsyncSwitchContext::Recursive {
+                    contexts,
+                    exit_depth,
+                    ..
+                },
+                AsyncSwitchContextBlocks::Recursive,
+            ) => {
+                self.finish_recursive_control_path_to(
+                    outer_index,
+                    contexts,
+                    *exit_depth,
+                    blocks,
+                    poll,
+                    async_for_of_slots,
+                )?;
+            }
             (AsyncSwitchContext::If { after, .. }, AsyncSwitchContextBlocks::If { join }) => {
                 self.push_scope();
                 for statement in after {
@@ -8569,6 +8654,37 @@ impl<'ctx> Codegen<'ctx> {
         blocks: &AsyncBlockRegistry<'ctx>,
     ) -> bool {
         match blocks.switch_context_blocks.get(&outer_index).copied() {
+            Some(AsyncSwitchContextBlocks::Recursive) => {
+                let target = blocks
+                    .recursive_control_blocks
+                    .iter()
+                    .filter_map(|(&(candidate_outer, depth), block)| {
+                        if candidate_outer != outer_index {
+                            return None;
+                        }
+                        let AsyncRecursiveControlBlocks::Loop {
+                            continue_target,
+                            after,
+                            finally_depth,
+                            ..
+                        } = block
+                        else {
+                            return None;
+                        };
+                        Some((depth, *continue_target, *after, *finally_depth))
+                    })
+                    .max_by_key(|(depth, _, _, _)| *depth);
+                if let Some((_, continue_target, after, finally_depth)) = target {
+                    self.push_loop_control_with_finally_depth(
+                        continue_target,
+                        after,
+                        finally_depth,
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
             Some(AsyncSwitchContextBlocks::While {
                 condition, after, ..
             })
@@ -9746,7 +9862,7 @@ impl<'ctx> Codegen<'ctx> {
         outer_index: usize,
         contexts: &[AsyncControlContext],
         blocks: &AsyncBlockRegistry<'ctx>,
-    ) -> Option<(BasicBlock<'ctx>, BasicBlock<'ctx>)> {
+    ) -> Option<(BasicBlock<'ctx>, BasicBlock<'ctx>, usize)> {
         contexts
             .iter()
             .enumerate()
@@ -9765,8 +9881,9 @@ impl<'ctx> Codegen<'ctx> {
                     AsyncRecursiveControlBlocks::Loop {
                         continue_target,
                         after,
+                        finally_depth,
                         ..
-                    } => Some((*continue_target, *after)),
+                    } => Some((*continue_target, *after, *finally_depth)),
                     _ => None,
                 })
             })
@@ -9782,8 +9899,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let loop_targets =
             self.recursive_control_loop_targets(outer_index, active_contexts, blocks);
-        if let Some((continue_target, after)) = loop_targets {
-            self.push_loop_control(continue_target, after);
+        if let Some((continue_target, after, finally_depth)) = loop_targets {
+            self.push_loop_control_with_finally_depth(continue_target, after, finally_depth);
         }
         for statement in statements {
             if self.current_block_terminated() {
@@ -9890,10 +10007,22 @@ impl<'ctx> Codegen<'ctx> {
                         AsyncRecursiveControlBlocks::Try { join },
                     );
                     if !finally_body.is_empty() {
+                        let recursive_loop_depth = contexts[..depth]
+                            .iter()
+                            .filter(|context| {
+                                matches!(
+                                    context,
+                                    AsyncControlContext::While { .. }
+                                        | AsyncControlContext::DoWhile { .. }
+                                        | AsyncControlContext::For { .. }
+                                        | AsyncControlContext::ForOf { .. }
+                                )
+                            })
+                            .count();
                         self.finally_scopes.push(FinallyScope {
                             body: finally_body.clone(),
                             catches_throw: true,
-                            loop_depth: self.loop_stack.len(),
+                            loop_depth: self.loop_stack.len() + recursive_loop_depth,
                         });
                     }
                     self.push_scope();
@@ -9924,6 +10053,7 @@ impl<'ctx> Codegen<'ctx> {
                             continue_target: loop_condition,
                             condition: loop_condition,
                             after: loop_after,
+                            finally_depth: self.finally_scopes.len(),
                         },
                     );
                     self.builder
@@ -9961,6 +10091,7 @@ impl<'ctx> Codegen<'ctx> {
                             continue_target: loop_condition,
                             condition: loop_condition,
                             after: loop_after,
+                            finally_depth: self.finally_scopes.len(),
                         },
                     );
                     self.builder.build_unconditional_branch(loop_body).unwrap();
@@ -9999,6 +10130,7 @@ impl<'ctx> Codegen<'ctx> {
                             continue_target: update,
                             condition: loop_condition,
                             after: loop_after,
+                            finally_depth: self.finally_scopes.len(),
                         },
                     );
                     self.push_scope();
@@ -10070,6 +10202,7 @@ impl<'ctx> Codegen<'ctx> {
                             continue_target: update,
                             condition: loop_condition,
                             after: loop_after,
+                            finally_depth: self.finally_scopes.len(),
                         },
                     );
                     self.builder
@@ -10257,6 +10390,7 @@ impl<'ctx> Codegen<'ctx> {
                         continue_target,
                         condition,
                         after: loop_after,
+                        ..
                     } = blocks
                         .recursive_control_blocks
                         .get(&(outer_index, depth))
@@ -10532,8 +10666,12 @@ impl<'ctx> Codegen<'ctx> {
                 })?;
                 let loop_targets =
                     self.recursive_control_loop_targets(await_site.outer_index, contexts, blocks);
-                if let Some((continue_target, break_target)) = loop_targets {
-                    self.push_loop_control(continue_target, break_target);
+                if let Some((continue_target, break_target, finally_depth)) = loop_targets {
+                    self.push_loop_control_with_finally_depth(
+                        continue_target,
+                        break_target,
+                        finally_depth,
+                    );
                 }
                 self.async_finally_completion_scopes
                     .push(AsyncFinallyCompletionScope {
@@ -12751,10 +12889,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         let mut for_of_awaits = Vec::new();
         for site in &await_sites {
-            if let AsyncAwaitKind::ControlFlow { contexts, .. }
-            | AsyncAwaitKind::IfBothBranches { contexts, .. }
-            | AsyncAwaitKind::FinallyCompletion { contexts, .. } = &site.kind
-            {
+            if let Some(contexts) = control_flow_contexts(site) {
                 for (depth, _) in contexts
                     .iter()
                     .enumerate()
@@ -16993,6 +17128,11 @@ enum AsyncNestedAwaitAction {
 
 #[derive(Clone)]
 enum AsyncSwitchContext {
+    Recursive {
+        contexts: Vec<AsyncControlContext>,
+        enter_depth: usize,
+        exit_depth: usize,
+    },
     If {
         cond: Expr,
         before: Vec<Stmt>,
@@ -17387,6 +17527,18 @@ fn control_flow_contexts(site: &AsyncAwaitSite) -> Option<&[AsyncControlContext]
         AsyncAwaitKind::ControlFlow { contexts, .. }
         | AsyncAwaitKind::IfBothBranches { contexts, .. }
         | AsyncAwaitKind::FinallyCompletion { contexts, .. } => Some(contexts),
+        AsyncAwaitKind::SwitchSubject {
+            context: Some(AsyncSwitchContext::Recursive { contexts, .. }),
+            ..
+        }
+        | AsyncAwaitKind::SwitchCaseExpression {
+            context: Some(AsyncSwitchContext::Recursive { contexts, .. }),
+            ..
+        }
+        | AsyncAwaitKind::Switch {
+            context: Some(AsyncSwitchContext::Recursive { contexts, .. }),
+            ..
+        } => Some(contexts),
         _ => None,
     }
 }
@@ -17411,6 +17563,33 @@ fn control_flow_contexts_mut(
             contexts,
             enter_depth,
             exit_depth,
+            ..
+        } => Some((contexts, enter_depth, exit_depth)),
+        AsyncAwaitKind::SwitchSubject {
+            context:
+                Some(AsyncSwitchContext::Recursive {
+                    contexts,
+                    enter_depth,
+                    exit_depth,
+                }),
+            ..
+        }
+        | AsyncAwaitKind::SwitchCaseExpression {
+            context:
+                Some(AsyncSwitchContext::Recursive {
+                    contexts,
+                    enter_depth,
+                    exit_depth,
+                }),
+            ..
+        }
+        | AsyncAwaitKind::Switch {
+            context:
+                Some(AsyncSwitchContext::Recursive {
+                    contexts,
+                    enter_depth,
+                    exit_depth,
+                }),
             ..
         } => Some((contexts, enter_depth, exit_depth)),
         _ => None,
@@ -17582,6 +17761,7 @@ enum AsyncRecursiveControlBlocks<'ctx> {
         continue_target: BasicBlock<'ctx>,
         condition: BasicBlock<'ctx>,
         after: BasicBlock<'ctx>,
+        finally_depth: usize,
     },
 }
 
@@ -17603,6 +17783,7 @@ struct AsyncSwitchBlocks<'ctx> {
 
 #[derive(Clone, Copy)]
 enum AsyncSwitchContextBlocks<'ctx> {
+    Recursive,
     If {
         join: BasicBlock<'ctx>,
     },

@@ -3748,6 +3748,19 @@ impl<'ctx> Codegen<'ctx> {
         continue_block: BasicBlock<'ctx>,
         break_block: BasicBlock<'ctx>,
     ) {
+        self.push_loop_control_with_finally_depth(
+            continue_block,
+            break_block,
+            self.finally_scopes.len(),
+        );
+    }
+
+    pub(super) fn push_loop_control_with_finally_depth(
+        &mut self,
+        continue_block: BasicBlock<'ctx>,
+        break_block: BasicBlock<'ctx>,
+        finally_depth: usize,
+    ) {
         let body_scope = self
             .owned_native_vars
             .len()
@@ -3756,6 +3769,10 @@ impl<'ctx> Codegen<'ctx> {
         self.loop_stack
             .push((continue_block, break_block, body_scope));
         self.push_break_target_at(break_block, body_scope);
+        self.break_targets
+            .last_mut()
+            .expect("internal: loop break target was not pushed")
+            .finally_depth = finally_depth;
     }
 
     pub(super) fn pop_loop_control(&mut self) {

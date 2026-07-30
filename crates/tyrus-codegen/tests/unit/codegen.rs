@@ -8009,6 +8009,18 @@ fn lowers_await_through_recursively_nested_control_flow() {
                 if (flag) { await pause(); break; } else { await pause(); break; }
             }
         }
+        async function switchInTry(): Promise<void> {
+            let index: i32 = 0;
+            while (index < 2) {
+                index += 1;
+                try {
+                    switch (index) {
+                        case 1: { await pause(); }
+                        default: { await pause(); }
+                    }
+                } catch (error: Error) {} finally { console.log("cleanup"); }
+            }
+        }
     "#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -8026,6 +8038,8 @@ fn lowers_await_through_recursively_nested_control_flow() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.recursive.while.condition"));
     assert!(ir.contains("async.recursive.if.selected"));
+    assert!(ir.contains("async.recursive.try.after"));
+    assert!(ir.contains("async.switch.case.0"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

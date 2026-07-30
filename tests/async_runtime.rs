@@ -2484,6 +2484,86 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn recursive_switch_try_preserves_dispatch_rejection_and_loop_control() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const failure: Error = { message: "boom" };
+        throw failure;
+    }
+}
+
+async function run(shouldFail: boolean): Promise<i32> {
+    let cleanupCount: i32 = 0;
+    let total: i32 = 0;
+    let index: i32 = 0;
+    while (index < 4) {
+        index += 1;
+        try {
+            switch (index) {
+                case 1: { await step(shouldFail); total += 10; continue; }
+                case 2: { await step(false); total += 20; break; }
+                default: { await step(false); total += 1; }
+            }
+        } catch (error: Error) {
+            console.log(error.message);
+            total -= 5;
+        } finally {
+            cleanupCount += 1;
+        }
+        if (index === 3) { break; }
+    }
+    console.log(cleanupCount);
+    return total;
+}
+
+async function sumValues(values: i32[]): Promise<i32> {
+    let total: i32 = 0;
+    for (const value of values) {
+        try {
+            switch (value) {
+                case 2: { await step(false); total += value; break; }
+                default: { await step(false); total += value; }
+            }
+        } catch (error: Error) {
+            return -1;
+        } finally {
+            total += 0;
+        }
+    }
+    return total;
+}
+
+async function main(): Promise<void> {
+    console.log(await run(false));
+    console.log(await run(true));
+    const values: i32[] = [1, 2, 3];
+    console.log(await sumValues(values));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\n31\nboom\n3\n16\n6\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn abrupt_completions_survive_a_suspending_finally() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> { return; }

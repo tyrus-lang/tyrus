@@ -10796,6 +10796,7 @@ fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
                         .as_deref()
                         .is_none_or(|body| first_await_in_block(body).is_none())
         }
+        StmtKind::Switch { .. } => async_switch_await_is_lowerable(statement),
         _ => false,
     }
 }
