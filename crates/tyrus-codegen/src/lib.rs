@@ -233,6 +233,7 @@ pub struct Codegen<'ctx> {
     break_targets: Vec<BreakTarget<'ctx>>,
     finally_scopes: Vec<FinallyScope>,
     async_finally_completion_scopes: Vec<AsyncFinallyCompletionScope<'ctx>>,
+    async_catch_cleanup_scopes: Vec<AsyncCatchCleanupScope<'ctx>>,
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
     catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
@@ -292,6 +293,14 @@ struct AsyncFinallyCompletionScope<'ctx> {
     continue_target: Option<(BasicBlock<'ctx>, usize)>,
     throw_slot: PointerValue<'ctx>,
     intercept_throw: bool,
+}
+
+#[derive(Clone)]
+struct AsyncCatchCleanupScope<'ctx> {
+    slot: PointerValue<'ctx>,
+    ty: Type,
+    break_depth: usize,
+    loop_depth: usize,
 }
 
 #[derive(Clone, Copy)]

@@ -10791,7 +10791,8 @@ fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
                     .is_some_and(async_direct_void_await_block_is_lowerable);
             suspending_finally
                 || async_recursive_control_block_is_lowerable(try_body)
-                    && first_await_in_block(catch_body).is_none()
+                    && (first_await_in_block(catch_body).is_none()
+                        || async_direct_void_await_block_is_lowerable(catch_body))
                     && finally_body
                         .as_deref()
                         .is_none_or(|body| first_await_in_block(body).is_none())

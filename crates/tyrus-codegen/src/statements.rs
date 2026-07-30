@@ -755,6 +755,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.context.i32_type().const_int(2, false),
                         )
                         .unwrap();
+                    self.emit_active_async_catch_cleanup(fn_val)?;
                     self.emit_pending_validation_cleanups(None);
                     self.emit_owned_value_cleanups(None)?;
                     self.emit_owned_closure_cleanups(transferred_local)?;
@@ -954,6 +955,13 @@ impl<'ctx> Codegen<'ctx> {
                     .last()
                     .copied()
                     .ok_or("internal: break outside loop or switch")?;
+                if self
+                    .async_catch_cleanup_scopes
+                    .last()
+                    .is_some_and(|scope| self.break_targets.len() <= scope.break_depth)
+                {
+                    self.emit_active_async_catch_cleanup(fn_val)?;
+                }
                 if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
                     if completion
                         .break_target
@@ -987,6 +995,13 @@ impl<'ctx> Codegen<'ctx> {
 
             StmtKind::Continue => {
                 let loop_depth = self.loop_stack.len();
+                if self
+                    .async_catch_cleanup_scopes
+                    .last()
+                    .is_some_and(|scope| loop_depth <= scope.loop_depth)
+                {
+                    self.emit_active_async_catch_cleanup(fn_val)?;
+                }
                 if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
                     if completion.continue_target.is_some_and(|(target, _)| {
                         self.loop_stack
@@ -3416,6 +3431,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.context.i32_type().const_int(5, false),
                 )
                 .unwrap();
+            self.emit_active_async_catch_cleanup(fn_val)?;
             self.emit_pending_validation_cleanups_for_throw(expr);
             let thrown_type = self
                 .expr_type_hint(expr)
@@ -3849,6 +3865,13 @@ impl<'ctx> Codegen<'ctx> {
         for_throw: bool,
         exiting_loop_depth: Option<usize>,
     ) -> Result<(), String> {
+        if self.async_catch_cleanup_scopes.last().is_some_and(|scope| {
+            for_throw
+                || exiting_loop_depth.is_none()
+                || exiting_loop_depth.is_some_and(|depth| depth <= scope.loop_depth)
+        }) {
+            self.emit_active_async_catch_cleanup(fn_val)?;
+        }
         let saved = self.finally_scopes.clone();
         while let Some(scope) = self.finally_scopes.pop() {
             if for_throw && !scope.catches_throw {

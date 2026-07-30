@@ -331,6 +331,7 @@ impl<'ctx> Codegen<'ctx> {
             break_targets: Vec::new(),
             finally_scopes: Vec::new(),
             async_finally_completion_scopes: Vec::new(),
+            async_catch_cleanup_scopes: Vec::new(),
             catch_context_restores: Vec::new(),
             catch_error_owned_slots: Vec::new(),
             validation_cleanup_scopes: Vec::new(),
@@ -4075,13 +4076,13 @@ impl<'ctx> Codegen<'ctx> {
                 catch_type,
                 catch_body,
                 finally_body,
-            } if first_await_in_block(catch_body).is_none()
-                && finally_body
-                    .as_deref()
-                    .is_none_or(|body| first_await_in_block(body).is_none()) =>
+            } if finally_body
+                .as_deref()
+                .is_none_or(|body| first_await_in_block(body).is_none()) =>
             {
                 (
                     AsyncControlContext::Try {
+                        try_id: statement.span,
                         catch_binding: catch_binding.clone(),
                         catch_type: catch_type.clone(),
                         catch_body: catch_body.clone(),
@@ -5335,7 +5336,33 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         await_sites: &[AsyncAwaitSite],
     ) -> Vec<AsyncCatchAwaitGroup> {
-        body.iter()
+        let collect_sites = |catch_body: &[Stmt]| {
+            let sites = direct_awaits_in_block(catch_body)?;
+            (!sites.is_empty()).then(|| {
+                sites
+                    .iter()
+                    .enumerate()
+                    .map(|(site_index, (await_index, dependency, action))| {
+                        let start = site_index
+                            .checked_sub(1)
+                            .map(|previous| sites[previous].0 + 1)
+                            .unwrap_or(0);
+                        let final_in_catch = site_index + 1 == sites.len();
+                        AsyncCatchAwaitSite {
+                            dependency: dependency.clone(),
+                            before: catch_body[start..*await_index].to_vec(),
+                            after: final_in_catch
+                                .then(|| catch_body[await_index + 1..].to_vec())
+                                .unwrap_or_default(),
+                            action: action.clone(),
+                            final_in_catch,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let mut groups = body
+            .iter()
             .enumerate()
             .filter_map(|(outer_index, statement)| {
                 let StmtKind::TryCatch {
@@ -5386,32 +5413,11 @@ impl<'ctx> Codegen<'ctx> {
                 if !suspending_try && !suspending_if && !suspending_switch && !synchronous_try {
                     return None;
                 }
-                let sites = direct_awaits_in_block(catch_body)?;
-                if sites.is_empty() {
-                    return None;
-                }
-                let sites = sites
-                    .iter()
-                    .enumerate()
-                    .map(|(site_index, (await_index, dependency, action))| {
-                        let start = site_index
-                            .checked_sub(1)
-                            .map(|previous| sites[previous].0 + 1)
-                            .unwrap_or(0);
-                        let final_in_catch = site_index + 1 == sites.len();
-                        AsyncCatchAwaitSite {
-                            dependency: dependency.clone(),
-                            before: catch_body[start..*await_index].to_vec(),
-                            after: final_in_catch
-                                .then(|| catch_body[await_index + 1..].to_vec())
-                                .unwrap_or_default(),
-                            action: action.clone(),
-                            final_in_catch,
-                        }
-                    })
-                    .collect();
+                let sites = collect_sites(catch_body)?;
                 Some(AsyncCatchAwaitGroup {
                     outer_index,
+                    recursive_try_depth: None,
+                    recursive_try_id: None,
                     catch_binding: catch_binding.clone(),
                     catch_type: catch_type.clone(),
                     storage_name: format!("__tyrus_async_catch_error_{outer_index}"),
@@ -5424,7 +5430,48 @@ impl<'ctx> Codegen<'ctx> {
                     sites,
                 })
             })
-            .collect()
+            .collect::<Vec<_>>();
+        let mut recursive_groups = HashSet::new();
+        for site in await_sites {
+            let Some(contexts) = control_flow_contexts(site) else {
+                continue;
+            };
+            for (depth, context) in contexts.iter().enumerate() {
+                let AsyncControlContext::Try {
+                    try_id,
+                    catch_binding,
+                    catch_type,
+                    catch_body,
+                    finally_body,
+                    ..
+                } = context
+                else {
+                    continue;
+                };
+                let key = *try_id;
+                if !recursive_groups.insert(key) {
+                    continue;
+                }
+                let Some(sites) = collect_sites(catch_body) else {
+                    continue;
+                };
+                groups.push(AsyncCatchAwaitGroup {
+                    outer_index: site.outer_index,
+                    recursive_try_depth: Some(depth),
+                    recursive_try_id: Some(*try_id),
+                    catch_binding: catch_binding.clone(),
+                    catch_type: catch_type.clone(),
+                    storage_name: format!(
+                        "__tyrus_async_recursive_catch_error_{}_{}",
+                        site.outer_index, try_id.start
+                    ),
+                    finally_body: finally_body.clone(),
+                    finally_at_recovered: false,
+                    sites,
+                });
+            }
+        }
+        groups
     }
 
     fn collect_async_finally_await_groups(
@@ -5573,6 +5620,7 @@ impl<'ctx> Codegen<'ctx> {
                         "internal: recursive async try context is missing".to_string()
                     })?;
                 let AsyncControlContext::Try {
+                    try_id,
                     catch_binding,
                     catch_type,
                     catch_body,
@@ -5582,6 +5630,74 @@ impl<'ctx> Codegen<'ctx> {
                 else {
                     unreachable!()
                 };
+                if let Some(group) = catch_await_groups.iter().find(|group| {
+                    group.outer_index == await_site.outer_index
+                        && group.recursive_try_id == Some(*try_id)
+                }) {
+                    let (error_slot, _) =
+                        self.async_frame_slot(&group.storage_name).ok_or_else(|| {
+                            "internal: recursive async catch error has no frame slot".to_string()
+                        })?;
+                    if !group.finally_body.is_empty() {
+                        let recursive_loop_depth = contexts[..depth]
+                            .iter()
+                            .filter(|context| {
+                                matches!(
+                                    context,
+                                    AsyncControlContext::While { .. }
+                                        | AsyncControlContext::DoWhile { .. }
+                                        | AsyncControlContext::For { .. }
+                                        | AsyncControlContext::ForOf { .. }
+                                )
+                            })
+                            .count();
+                        self.finally_scopes.push(FinallyScope {
+                            body: group.finally_body.clone(),
+                            catches_throw: true,
+                            loop_depth: self.loop_stack.len() + recursive_loop_depth,
+                        });
+                    }
+                    self.push_scope();
+                    self.emit_async_error_binding(
+                        dependency,
+                        &group.catch_binding,
+                        &group.catch_type,
+                        Some(error_slot),
+                    )?;
+                    self.builder
+                        .build_call(promise_free, &[dependency.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(dependency_pointer, pointer.const_null())
+                        .unwrap();
+                    for statement in &group.sites[0].before {
+                        if self.current_block_terminated() {
+                            break;
+                        }
+                        self.emit_stmt(statement, poll)?;
+                    }
+                    self.pop_scope();
+                    if !group.finally_body.is_empty() {
+                        self.finally_scopes.pop();
+                    }
+                    if !self.current_block_terminated() {
+                        let preceding = catch_await_groups
+                            .iter()
+                            .take_while(|candidate| candidate.storage_name != group.storage_name)
+                            .map(|candidate| candidate.sites.len())
+                            .sum::<usize>();
+                        let catch_state = await_sites.len() + preceding + 1;
+                        self.emit_async_suspend_dependency(
+                            poll,
+                            frame_type,
+                            frame,
+                            state_pointer,
+                            catch_state as u64,
+                            &group.sites[0].dependency,
+                        )?;
+                    }
+                    return Ok(None);
+                }
                 if !finally_body.is_empty() {
                     let recursive_loop_depth = contexts[..depth]
                         .iter()
@@ -5611,7 +5727,10 @@ impl<'ctx> Codegen<'ctx> {
                     .build_store(dependency_pointer, pointer.const_null())
                     .unwrap();
                 for statement in catch_body {
-                    if matches!(statement.kind(), StmtKind::Return(_)) {
+                    if matches!(
+                        statement.kind(),
+                        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+                    ) {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
                     self.emit_stmt(statement, poll)?;
@@ -5659,10 +5778,10 @@ impl<'ctx> Codegen<'ctx> {
                 final_in_try,
                 ..
             } => {
-                if let Some(group) = catch_await_groups
-                    .iter()
-                    .find(|group| group.outer_index == await_site.outer_index)
-                {
+                if let Some(group) = catch_await_groups.iter().find(|group| {
+                    group.outer_index == await_site.outer_index
+                        && group.recursive_try_depth.is_none()
+                }) {
                     let (error_slot, _) =
                         self.async_frame_slot(&group.storage_name).ok_or_else(|| {
                             "internal: async catch error has no frame slot".to_string()
@@ -5699,7 +5818,7 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         let preceding_catch_sites = catch_await_groups
                             .iter()
-                            .take_while(|candidate| candidate.outer_index != group.outer_index)
+                            .take_while(|candidate| candidate.storage_name != group.storage_name)
                             .map(|candidate| candidate.sites.len())
                             .sum::<usize>();
                         let catch_state = await_sites.len() + preceding_catch_sites + 1;
@@ -5818,10 +5937,10 @@ impl<'ctx> Codegen<'ctx> {
                     }),
                 ..
             } => {
-                if let Some(group) = catch_await_groups
-                    .iter()
-                    .find(|group| group.outer_index == await_site.outer_index)
-                {
+                if let Some(group) = catch_await_groups.iter().find(|group| {
+                    group.outer_index == await_site.outer_index
+                        && group.recursive_try_depth.is_none()
+                }) {
                     let (error_slot, _) =
                         self.async_frame_slot(&group.storage_name).ok_or_else(|| {
                             "internal: async switch catch error has no frame slot".to_string()
@@ -5858,7 +5977,7 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         let preceding_catch_sites = catch_await_groups
                             .iter()
-                            .take_while(|candidate| candidate.outer_index != group.outer_index)
+                            .take_while(|candidate| candidate.storage_name != group.storage_name)
                             .map(|candidate| candidate.sites.len())
                             .sum::<usize>();
                         let catch_state = await_sites.len() + preceding_catch_sites + 1;
@@ -5928,10 +6047,10 @@ impl<'ctx> Codegen<'ctx> {
                 try_context: Some(context),
                 ..
             } => {
-                if let Some(group) = catch_await_groups
-                    .iter()
-                    .find(|group| group.outer_index == await_site.outer_index)
-                {
+                if let Some(group) = catch_await_groups.iter().find(|group| {
+                    group.outer_index == await_site.outer_index
+                        && group.recursive_try_depth.is_none()
+                }) {
                     let (error_slot, _) =
                         self.async_frame_slot(&group.storage_name).ok_or_else(|| {
                             "internal: async catch error has no frame slot".to_string()
@@ -5966,7 +6085,7 @@ impl<'ctx> Codegen<'ctx> {
                     if !self.current_block_terminated() {
                         let preceding = catch_await_groups
                             .iter()
-                            .take_while(|candidate| candidate.outer_index != group.outer_index)
+                            .take_while(|candidate| candidate.storage_name != group.storage_name)
                             .map(|candidate| candidate.sites.len())
                             .sum::<usize>();
                         let catch_state = await_sites.len() + preceding + 1;
@@ -7848,7 +7967,7 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             let preceding = catch_await_groups
                 .iter()
-                .take_while(|candidate| candidate.outer_index != group.outer_index)
+                .take_while(|candidate| candidate.storage_name != group.storage_name)
                 .map(|candidate| candidate.sites.len())
                 .sum::<usize>();
             let catch_state = await_sites.len() + preceding + 1;
@@ -8459,9 +8578,9 @@ impl<'ctx> Codegen<'ctx> {
                     let entry = self
                         .context
                         .append_basic_block(poll, "async.switch.finally.completion.entry");
-                    let catch_group = catch_await_groups
-                        .iter()
-                        .find(|group| group.outer_index == outer_index);
+                    let catch_group = catch_await_groups.iter().find(|group| {
+                        group.outer_index == outer_index && group.recursive_try_depth.is_none()
+                    });
                     let throw_entry = catch_group.map(|_| {
                         self.context
                             .append_basic_block(poll, "async.switch.catch.throw")
@@ -8608,7 +8727,9 @@ impl<'ctx> Codegen<'ctx> {
                         if !self.current_block_terminated() {
                             let preceding_catch_sites = catch_await_groups
                                 .iter()
-                                .take_while(|candidate| candidate.outer_index != outer_index)
+                                .take_while(|candidate| {
+                                    candidate.storage_name != catch_group.storage_name
+                                })
                                 .map(|candidate| candidate.sites.len())
                                 .sum::<usize>();
                             self.emit_async_suspend_dependency(
@@ -10041,6 +10162,7 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                 }
                 AsyncControlContext::Try {
+                    try_id,
                     finally_body,
                     before,
                     ..
@@ -10052,6 +10174,7 @@ impl<'ctx> Codegen<'ctx> {
                         (outer_index, depth),
                         AsyncRecursiveControlBlocks::Try { join },
                     );
+                    blocks.recursive_try_blocks.insert(*try_id, join);
                     if !finally_body.is_empty() {
                         let recursive_loop_depth = contexts[..depth]
                             .iter()
@@ -10565,7 +10688,9 @@ impl<'ctx> Codegen<'ctx> {
             let outer_index = start + offset;
             let catch_only = catch_await_groups
                 .iter()
-                .find(|group| group.outer_index == outer_index)
+                .find(|group| {
+                    group.outer_index == outer_index && group.recursive_try_depth.is_none()
+                })
                 .filter(|_| {
                     !await_sites.iter().any(|site| {
                         site.outer_index == outer_index
@@ -11745,18 +11870,60 @@ impl<'ctx> Codegen<'ctx> {
             let (error_slot, error_type) = self
                 .async_frame_slot(&group.storage_name)
                 .ok_or_else(|| "internal: async catch error has no frame slot".to_string())?;
-            let recovered = blocks
-                .try_blocks
-                .get(&group.outer_index)
-                .copied()
-                .ok_or_else(|| {
-                    "internal: async catch continuation has no try merge block".to_string()
-                })?;
+            let recovered = if let Some(try_id) = group.recursive_try_id {
+                blocks
+                    .recursive_try_blocks
+                    .get(&try_id)
+                    .copied()
+                    .ok_or_else(|| {
+                        "internal: recursive async catch continuation has no try merge block"
+                            .to_string()
+                    })?
+            } else {
+                blocks
+                    .try_blocks
+                    .get(&group.outer_index)
+                    .copied()
+                    .ok_or_else(|| {
+                        "internal: async catch continuation has no try merge block".to_string()
+                    })?
+            };
+            let recursive_loop_control = group.recursive_try_depth.and_then(|try_depth| {
+                blocks
+                    .recursive_control_blocks
+                    .iter()
+                    .filter_map(|(&(candidate_outer, depth), block)| {
+                        if candidate_outer != group.outer_index || depth >= try_depth {
+                            return None;
+                        }
+                        let AsyncRecursiveControlBlocks::Loop {
+                            continue_target,
+                            after,
+                            finally_depth,
+                            ..
+                        } = block
+                        else {
+                            return None;
+                        };
+                        Some((depth, *continue_target, *after, *finally_depth))
+                    })
+                    .max_by_key(|(depth, _, _, _)| *depth)
+                    .map(|(_, continue_target, after, finally_depth)| {
+                        (continue_target, after, finally_depth)
+                    })
+            });
             for (site_index, site) in group.sites.iter().enumerate() {
                 self.builder
                     .position_at_end(catch_resume_blocks[catch_block_index]);
                 catch_block_index += 1;
                 self.push_scope();
+                if let Some((continue_target, after, finally_depth)) = recursive_loop_control {
+                    self.push_loop_control_with_finally_depth(
+                        continue_target,
+                        after,
+                        finally_depth,
+                    );
+                }
                 self.store_var(&group.catch_binding, error_slot, group.catch_type.clone());
                 let dependency_pointer = self
                     .builder
@@ -11979,19 +12146,20 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     &group.sites[site_index + 1].before
                 };
+                self.async_catch_cleanup_scopes
+                    .push(AsyncCatchCleanupScope {
+                        slot: error_slot,
+                        ty: error_type.clone(),
+                        break_depth: self.break_targets.len(),
+                        loop_depth: self.loop_stack.len(),
+                    });
                 for statement in statements {
                     if self.current_block_terminated() {
                         break;
                     }
-                    if matches!(statement.kind(), StmtKind::Return(_)) {
-                        self.emit_async_drop_value_in_place(poll, error_slot, &error_type)?;
-                        self.mark_async_frame_slot_uninitialized(error_slot);
-                        self.builder
-                            .build_store(error_slot, self.llvm_type(&error_type).const_zero())
-                            .unwrap();
-                    }
                     self.emit_stmt(statement, poll)?;
                 }
+                self.async_catch_cleanup_scopes.pop();
                 if !group.finally_body.is_empty() {
                     self.finally_scopes.pop();
                 }
@@ -12043,7 +12211,7 @@ impl<'ctx> Codegen<'ctx> {
                     } else {
                         let preceding = catch_await_groups
                             .iter()
-                            .take_while(|candidate| candidate.outer_index != group.outer_index)
+                            .take_while(|candidate| candidate.storage_name != group.storage_name)
                             .map(|candidate| candidate.sites.len())
                             .sum::<usize>();
                         let next_state = await_sites.len() + preceding + site_index + 2;
@@ -12056,6 +12224,9 @@ impl<'ctx> Codegen<'ctx> {
                             &group.sites[site_index + 1].dependency,
                         )?;
                     }
+                }
+                if recursive_loop_control.is_some() {
+                    self.pop_loop_control();
                 }
                 self.pop_scope();
             }
@@ -14664,6 +14835,21 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(free, &[cleanup.pointer.into()], "")
             .unwrap();
+    }
+
+    pub(super) fn emit_active_async_catch_cleanup(
+        &mut self,
+        poll: FunctionValue<'ctx>,
+    ) -> Result<(), String> {
+        let Some(scope) = self.async_catch_cleanup_scopes.last().cloned() else {
+            return Ok(());
+        };
+        self.emit_async_drop_value_in_place(poll, scope.slot, &scope.ty)?;
+        self.mark_async_frame_slot_uninitialized(scope.slot);
+        self.builder
+            .build_store(scope.slot, self.llvm_type(&scope.ty).const_zero())
+            .unwrap();
+        Ok(())
     }
 
     fn emit_async_value_ready_with_ownership(
@@ -17573,6 +17759,7 @@ enum AsyncControlContext {
         after: Vec<Stmt>,
     },
     Try {
+        try_id: Span,
         catch_binding: String,
         catch_type: Type,
         catch_body: Vec<Stmt>,
@@ -17717,12 +17904,14 @@ impl AsyncControlContext {
                 after,
             },
             Self::Try {
+                try_id,
                 catch_binding,
                 catch_type,
                 catch_body,
                 finally_body,
                 ..
             } => Self::Try {
+                try_id,
                 catch_binding,
                 catch_type,
                 catch_body,
@@ -17787,6 +17976,7 @@ struct AsyncBlockRegistry<'ctx> {
         ),
     >,
     recursive_control_blocks: HashMap<(usize, usize), AsyncRecursiveControlBlocks<'ctx>>,
+    recursive_try_blocks: HashMap<Span, BasicBlock<'ctx>>,
     finally_completion_blocks: HashMap<usize, AsyncFinallyCompletionBlocks<'ctx>>,
     while_body_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     do_while_body_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>, BasicBlock<'ctx>)>,
@@ -17891,6 +18081,8 @@ struct AsyncCatchAwaitSite {
 #[derive(Clone)]
 struct AsyncCatchAwaitGroup {
     outer_index: usize,
+    recursive_try_depth: Option<usize>,
+    recursive_try_id: Option<Span>,
     catch_binding: String,
     catch_type: Type,
     storage_name: String,

@@ -986,6 +986,20 @@ fn recursive_switch_try_awaits_are_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn recursive_suspending_catches_are_accepted_by_lsp_analysis() {
+    let source = "async function step(shouldFail: boolean): Promise<void> throws Error { if (shouldFail) { const failure: Error = { message: \"boom\" }; throw failure; } }\nasync function pause(): Promise<void> { return; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index < 1) { index += 1; try { await step(true); } catch (error: Error) { await pause(); await pause(); console.log(error.message); } finally { console.log(\"cleanup\"); } } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn abrupt_completions_through_suspending_finally_are_accepted_by_lsp_analysis() {
     let source = "async function pause(): Promise<void> { return; }\nasync function selected(): Promise<i32> { try { return 7; } catch (error: Error) { return 0; } finally { await pause(); } }\nasync function transferred(flag: boolean): Promise<void> { while (flag) { try { if (flag) { continue; } break; } catch (error: Error) {} finally { await pause(); } } }\n";
     let analysis = analyze(source);

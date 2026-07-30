@@ -1581,6 +1581,32 @@ fn accepts_recursive_async_try_with_synchronous_handlers() {
 }
 
 #[test]
+fn accepts_recursive_async_try_with_a_suspending_catch() {
+    let source = r#"
+        async function step(shouldFail: boolean): Promise<void> throws Error {
+            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+        }
+        async function pause(): Promise<void> {}
+        async function run(): Promise<i32> {
+            let result: i32 = 0;
+            while (result < 1) {
+                try {
+                    await step(true);
+                } catch (error: Error) {
+                    await pause();
+                    await pause();
+                    result += 1;
+                } finally {
+                    console.log("cleanup");
+                }
+            }
+            return result;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_switches_inside_recursive_async_control_flow() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {

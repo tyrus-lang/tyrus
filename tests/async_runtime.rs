@@ -2484,6 +2484,145 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn recursive_async_catch_resumes_multiple_times_and_runs_finally_once() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const failure: Error = { message: "recursive catch failure" };
+        throw failure;
+    }
+}
+
+async function pause(): Promise<void> { return; }
+
+async function run(shouldFail: boolean): Promise<i32> {
+    let total: i32 = 0;
+    let cleanupCount: i32 = 0;
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(shouldFail);
+            total += 2;
+        } catch (error: Error) {
+            console.log(error.message);
+            await pause();
+            total += 1;
+            await pause();
+            total += 2;
+        } finally {
+            cleanupCount += 1;
+        }
+    }
+    return total + cleanupCount * 10;
+}
+
+async function runContinue(): Promise<i32> {
+    let total: i32 = 0;
+    let cleanupCount: i32 = 0;
+    let index: i32 = 0;
+    while (index < 2) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            if (index === 1) { continue; }
+            total += 2;
+        } finally {
+            cleanupCount += 1;
+        }
+    }
+    return total + cleanupCount * 10;
+}
+
+async function runReturn(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            return 7;
+        } finally {
+            console.log("recursive return cleanup");
+        }
+    }
+    return -1;
+}
+
+async function rejectFromCatch(): Promise<void> throws Error {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await step(true);
+        } finally {
+            console.log("recursive rejection cleanup");
+        }
+    }
+}
+
+async function runSiblingCatches(): Promise<i32> {
+    let result: i32 = 0;
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            result = result * 10 + 1;
+        }
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            result = result * 10 + 2;
+        }
+    }
+    return result;
+}
+
+async function main(): Promise<void> {
+    console.log(await run(false));
+    console.log(await run(true));
+    console.log(await runContinue());
+    console.log(await runReturn());
+    try {
+        await rejectFromCatch();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(await runSiblingCatches());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "12\nrecursive catch failure\n13\n22\nrecursive return cleanup\n7\nrecursive rejection cleanup\nrecursive catch failure\n12\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn recursive_switch_try_preserves_dispatch_rejection_and_loop_control() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
