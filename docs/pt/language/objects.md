@@ -5,7 +5,7 @@ description: Interfaces, type aliases, campos opcionais e readonly, updates de o
 
 # Objetos e Interfaces
 
-tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
+Tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
 
 ## Interfaces
 
