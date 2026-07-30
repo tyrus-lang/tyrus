@@ -4346,6 +4346,7 @@ impl<'ctx> Codegen<'ctx> {
         default_index: Option<usize>,
         context: Option<AsyncSwitchContext>,
     ) -> Vec<AsyncAwaitSite> {
+        let switch_id = expr.span;
         let subject_type = self
             .expr_type_hint(expr)
             .map(|subject_type| self.resolve_type(&subject_type));
@@ -4415,8 +4416,12 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             }
         }
-        let subject_storage = (!case_awaits.is_empty())
-            .then(|| format!("__tyrus_async_switch_subject_{outer_index}"));
+        let subject_storage = (!case_awaits.is_empty()).then(|| {
+            format!(
+                "__tyrus_async_switch_subject_{outer_index}_{}_{}",
+                switch_id.start, switch_id.end
+            )
+        });
         let clause_sites =
             direct_awaits_in_switch(cases, default, default_index).unwrap_or_default();
         let clause_site_count = clause_sites.len();
@@ -4428,6 +4433,7 @@ impl<'ctx> Codegen<'ctx> {
                 outer_index,
                 dependency,
                 kind: AsyncAwaitKind::SwitchSubject {
+                    switch_id,
                     cases: continuation_cases.clone(),
                     default: default.clone(),
                     default_index,
@@ -4457,6 +4463,7 @@ impl<'ctx> Codegen<'ctx> {
                     outer_index,
                     dependency,
                     kind: AsyncAwaitKind::SwitchCaseExpression {
+                        switch_id,
                         expr: expr.clone(),
                         cases: continuation_cases.clone(),
                         default: default.clone(),
@@ -4484,6 +4491,7 @@ impl<'ctx> Codegen<'ctx> {
                     outer_index,
                     dependency: site.dependency,
                     kind: AsyncAwaitKind::Switch {
+                        switch_id,
                         expr: expr.clone(),
                         cases: continuation_cases.clone(),
                         default: default.clone(),
@@ -6150,14 +6158,17 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(fulfilled);
         let mut switch_context_control = false;
         if let AsyncAwaitKind::Switch {
-            previous, before, ..
+            switch_id,
+            previous,
+            before,
+            ..
         } = &await_site.kind
         {
             switch_context_control =
-                self.push_async_switch_context_control(await_site.outer_index, blocks);
+                self.push_async_switch_context_control(await_site.outer_index, *switch_id, blocks);
             let end = blocks
                 .switch_blocks
-                .get(&await_site.outer_index)
+                .get(switch_id)
                 .map(|switch| switch.end)
                 .ok_or_else(|| {
                     "internal: async switch continuation was not initialized".to_string()
@@ -6420,6 +6431,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, slot, binding_type);
                 }
                 AsyncAwaitKind::SwitchSubject {
+                    switch_id,
                     cases,
                     default,
                     default_index,
@@ -6438,6 +6450,7 @@ impl<'ctx> Codegen<'ctx> {
                         )?;
                         self.emit_async_switch_case_dispatch(
                             await_site.outer_index,
+                            *switch_id,
                             subject_type,
                             subject_storage,
                             cases,
@@ -6457,10 +6470,11 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let has_clause_suspension = await_sites.iter().any(|site| {
                         site.outer_index == await_site.outer_index
-                            && matches!(site.kind, AsyncAwaitKind::Switch { .. })
+                            && matches!(site.kind, AsyncAwaitKind::Switch { switch_id: candidate, .. } if candidate == *switch_id)
                     });
                     self.emit_async_switch_dispatch_value(
                         await_site.outer_index,
+                        *switch_id,
                         subject_type,
                         value,
                         !subject_type.is_copy(),
@@ -6480,6 +6494,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     self.finish_async_switch_context(
                         await_site.outer_index,
+                        *switch_id,
                         context.as_ref(),
                         await_sites,
                         catch_await_groups,
@@ -6493,6 +6508,7 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                 }
                 AsyncAwaitKind::SwitchCaseExpression {
+                    switch_id,
                     cases,
                     default,
                     default_index,
@@ -6509,6 +6525,7 @@ impl<'ctx> Codegen<'ctx> {
                 } => {
                     self.emit_async_switch_case_resume(
                         await_site.outer_index,
+                        *switch_id,
                         subject_type,
                         subject_storage,
                         cases,
@@ -6536,9 +6553,13 @@ impl<'ctx> Codegen<'ctx> {
                                 && match site.kind {
                                     AsyncAwaitKind::SwitchCaseExpression {
                                         case_index: candidate,
+                                        switch_id: candidate_switch,
                                         ..
-                                    } => candidate > *case_index,
-                                    AsyncAwaitKind::Switch { .. } => true,
+                                    } => candidate_switch == *switch_id && candidate > *case_index,
+                                    AsyncAwaitKind::Switch {
+                                        switch_id: candidate,
+                                        ..
+                                    } => candidate == *switch_id,
                                     _ => false,
                                 }
                         });
@@ -6547,7 +6568,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     let end = blocks
                         .switch_blocks
-                        .get(&await_site.outer_index)
+                        .get(switch_id)
                         .map(|switch| switch.end)
                         .ok_or_else(|| {
                             "internal: async switch continuation was not initialized".to_string()
@@ -6555,6 +6576,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(end);
                     self.finish_async_switch_context(
                         await_site.outer_index,
+                        *switch_id,
                         context.as_ref(),
                         await_sites,
                         catch_await_groups,
@@ -7422,6 +7444,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if let AsyncAwaitKind::Switch {
+            switch_id,
             await_clause,
             after,
             final_in_clause,
@@ -7433,7 +7456,7 @@ impl<'ctx> Codegen<'ctx> {
         {
             let switch = blocks
                 .switch_blocks
-                .get(&await_site.outer_index)
+                .get(switch_id)
                 .cloned()
                 .ok_or_else(|| {
                     "internal: async switch continuation was not initialized".to_string()
@@ -7447,7 +7470,7 @@ impl<'ctx> Codegen<'ctx> {
                         .and_then(|_| {
                             blocks
                                 .switch_clause_loop_blocks
-                                .get(&(await_site.outer_index, *await_clause))
+                                .get(&(*switch_id, *await_clause))
                                 .copied()
                         });
                 if let Some((condition, bypass)) = nested_loop {
@@ -7483,6 +7506,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(switch.end);
                 self.finish_async_switch_context(
                     await_site.outer_index,
+                    *switch_id,
                     context.as_ref(),
                     await_sites,
                     catch_await_groups,
@@ -7849,6 +7873,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_switch_dispatch(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         expr: &Expr,
         cases: &[SwitchCase],
         default: &Option<Vec<Stmt>>,
@@ -7870,6 +7895,7 @@ impl<'ctx> Codegen<'ctx> {
         let subject = self.emit_expr(expr)?;
         self.emit_async_switch_dispatch_value(
             outer_index,
+            switch_id,
             &subject_type,
             subject,
             false,
@@ -7889,6 +7915,7 @@ impl<'ctx> Codegen<'ctx> {
     fn begin_async_switch_context(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         context: Option<&AsyncSwitchContext>,
         blocks: &mut AsyncBlockRegistry<'ctx>,
         poll: FunctionValue<'ctx>,
@@ -7900,7 +7927,7 @@ impl<'ctx> Codegen<'ctx> {
         let Some(context) = context else {
             return Ok(());
         };
-        if blocks.switch_context_blocks.contains_key(&outer_index) {
+        if blocks.switch_context_blocks.contains_key(&switch_id) {
             return Ok(());
         }
         match context {
@@ -7919,7 +7946,7 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 blocks
                     .switch_context_blocks
-                    .insert(outer_index, AsyncSwitchContextBlocks::Recursive);
+                    .insert(switch_id, AsyncSwitchContextBlocks::Recursive);
             }
             AsyncSwitchContext::If {
                 cond,
@@ -7969,7 +7996,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.pop_scope();
                 blocks
                     .switch_context_blocks
-                    .insert(outer_index, AsyncSwitchContextBlocks::If { join });
+                    .insert(switch_id, AsyncSwitchContextBlocks::If { join });
             }
             AsyncSwitchContext::While { cond, before, .. } => {
                 self.push_scope();
@@ -7998,7 +8025,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.pop_loop_control();
                 blocks.switch_context_blocks.insert(
-                    outer_index,
+                    switch_id,
                     AsyncSwitchContextBlocks::While { condition, after },
                 );
             }
@@ -8024,7 +8051,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.pop_loop_control();
                 blocks.switch_context_blocks.insert(
-                    outer_index,
+                    switch_id,
                     AsyncSwitchContextBlocks::DoWhile {
                         condition,
                         body,
@@ -8065,7 +8092,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.pop_loop_control();
                 blocks.switch_context_blocks.insert(
-                    outer_index,
+                    switch_id,
                     AsyncSwitchContextBlocks::For {
                         condition,
                         update,
@@ -8187,7 +8214,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 self.pop_loop_control();
                 blocks.switch_context_blocks.insert(
-                    outer_index,
+                    switch_id,
                     AsyncSwitchContextBlocks::ForOf {
                         condition,
                         update,
@@ -8207,7 +8234,7 @@ impl<'ctx> Codegen<'ctx> {
                 blocks.try_blocks.insert(outer_index, join);
                 blocks
                     .switch_context_blocks
-                    .insert(outer_index, AsyncSwitchContextBlocks::Try { join });
+                    .insert(switch_id, AsyncSwitchContextBlocks::Try { join });
                 if !finally_body.is_empty() {
                     self.finally_scopes.push(FinallyScope {
                         body: finally_body.clone(),
@@ -8232,6 +8259,7 @@ impl<'ctx> Codegen<'ctx> {
     fn finish_async_switch_context(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         context: Option<&AsyncSwitchContext>,
         await_sites: &[AsyncAwaitSite],
         catch_await_groups: &[AsyncCatchAwaitGroup],
@@ -8251,7 +8279,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let context_blocks = blocks
             .switch_context_blocks
-            .get(&outer_index)
+            .get(&switch_id)
             .copied()
             .ok_or_else(|| "internal: nested async switch context is missing".to_string())?;
         match (context, context_blocks) {
@@ -8651,9 +8679,10 @@ impl<'ctx> Codegen<'ctx> {
     fn push_async_switch_context_control(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         blocks: &AsyncBlockRegistry<'ctx>,
     ) -> bool {
-        match blocks.switch_context_blocks.get(&outer_index).copied() {
+        match blocks.switch_context_blocks.get(&switch_id).copied() {
             Some(AsyncSwitchContextBlocks::Recursive) => {
                 let target = blocks
                     .recursive_control_blocks
@@ -8710,6 +8739,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_switch_clause_guard_entry(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         clause_index: usize,
         site_index: usize,
         dependency: &Expr,
@@ -8771,7 +8801,7 @@ impl<'ctx> Codegen<'ctx> {
             };
             blocks
                 .switch_clause_loop_blocks
-                .insert((outer_index, clause_index), (repeat_block, bypass));
+                .insert((switch_id, clause_index), (repeat_block, bypass));
             self.builder
                 .build_unconditional_branch(if guard.enter_before_condition {
                     selected
@@ -8907,7 +8937,7 @@ impl<'ctx> Codegen<'ctx> {
             self.store_var(&for_of.name, binding_slot, element_type);
         }
         if condition_block.is_some() {
-            let (repeat, _) = blocks.switch_clause_loop_blocks[&(outer_index, clause_index)];
+            let (repeat, _) = blocks.switch_clause_loop_blocks[&(switch_id, clause_index)];
             self.push_loop_control(repeat, bypass);
         }
         for statement in &guard.selected_before {
@@ -8948,6 +8978,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_switch_dispatch_value(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         subject_type: &Type,
         subject: BasicValueEnum<'ctx>,
         owned_subject: bool,
@@ -9055,7 +9086,7 @@ impl<'ctx> Codegen<'ctx> {
             })
             .collect::<Vec<_>>();
         blocks.switch_blocks.insert(
-            outer_index,
+            switch_id,
             AsyncSwitchBlocks {
                 end,
                 case_blocks: case_blocks.clone(),
@@ -9069,19 +9100,21 @@ impl<'ctx> Codegen<'ctx> {
             .enumerate()
             .filter_map(|(site_index, site)| match &site.kind {
                 AsyncAwaitKind::Switch {
+                    switch_id: candidate,
                     await_clause,
                     before,
                     entry_guard,
                     first_in_clause: true,
                     ..
-                } if site.outer_index == outer_index => Some((
+                } if site.outer_index == outer_index && *candidate == switch_id => Some((
                     *await_clause,
                     (site_index, site, before.as_slice(), entry_guard.as_ref()),
                 )),
                 _ => None,
             })
             .collect::<HashMap<_, _>>();
-        let context_control = self.push_async_switch_context_control(outer_index, blocks);
+        let context_control =
+            self.push_async_switch_context_control(outer_index, switch_id, blocks);
         self.push_break_target(end);
         for (clause_index, (block, body)) in clauses.iter().enumerate() {
             self.builder.position_at_end(*block);
@@ -9104,6 +9137,7 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(entry_guard) = entry_guard {
                         self.emit_async_switch_clause_guard_entry(
                             outer_index,
+                            switch_id,
                             clause_index,
                             site_index,
                             &site.dependency,
@@ -9197,6 +9231,7 @@ impl<'ctx> Codegen<'ctx> {
     fn initialize_async_switch_case_blocks(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         cases: &[SwitchCase],
         default: &Option<Vec<Stmt>>,
         default_index: Option<usize>,
@@ -9211,7 +9246,7 @@ impl<'ctx> Codegen<'ctx> {
             (PointerValue<'ctx>, PointerValue<'ctx>, PointerValue<'ctx>),
         >,
     ) -> Result<(), String> {
-        if blocks.switch_blocks.contains_key(&outer_index) {
+        if blocks.switch_blocks.contains_key(&switch_id) {
             return Ok(());
         }
         let dispatch = self
@@ -9249,7 +9284,7 @@ impl<'ctx> Codegen<'ctx> {
             })
             .collect::<Vec<_>>();
         blocks.switch_blocks.insert(
-            outer_index,
+            switch_id,
             AsyncSwitchBlocks {
                 end,
                 case_blocks,
@@ -9274,7 +9309,8 @@ impl<'ctx> Codegen<'ctx> {
                 _ => None,
             })
             .collect::<HashMap<_, _>>();
-        let context_control = self.push_async_switch_context_control(outer_index, blocks);
+        let context_control =
+            self.push_async_switch_context_control(outer_index, switch_id, blocks);
         self.push_break_target(end);
         for (clause_index, (block, body)) in clauses.iter().enumerate() {
             self.builder.position_at_end(*block);
@@ -9297,6 +9333,7 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(entry_guard) = entry_guard {
                         self.emit_async_switch_clause_guard_entry(
                             outer_index,
+                            switch_id,
                             clause_index,
                             site_index,
                             &site.dependency,
@@ -9340,6 +9377,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_switch_case_dispatch(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         subject_type: &Type,
         subject_storage: &str,
         cases: &[SwitchCase],
@@ -9360,6 +9398,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         self.initialize_async_switch_case_blocks(
             outer_index,
+            switch_id,
             cases,
             default,
             default_index,
@@ -9384,7 +9423,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let switch = blocks
             .switch_blocks
-            .get(&outer_index)
+            .get(&switch_id)
             .cloned()
             .ok_or_else(|| "internal: async switch blocks were not initialized".to_string())?;
         for (case_index, case) in cases.iter().enumerate().skip(start_case) {
@@ -9394,8 +9433,9 @@ impl<'ctx> Codegen<'ctx> {
                         site.kind,
                         AsyncAwaitKind::SwitchCaseExpression {
                             case_index: candidate,
+                            switch_id: candidate_switch,
                             ..
-                        } if candidate == case_index
+                        } if candidate_switch == switch_id && candidate == case_index
                     )
             }) {
                 if let AsyncAwaitKind::SwitchCaseExpression {
@@ -9490,6 +9530,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.builder.position_at_end(next);
                         return self.emit_async_switch_case_dispatch(
                             outer_index,
+                            switch_id,
                             subject_type,
                             subject_storage,
                             cases,
@@ -9586,6 +9627,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_async_switch_case_resume(
         &mut self,
         outer_index: usize,
+        switch_id: Span,
         subject_type: &Type,
         subject_storage: &str,
         cases: &[SwitchCase],
@@ -9612,6 +9654,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         self.initialize_async_switch_case_blocks(
             outer_index,
+            switch_id,
             cases,
             default,
             default_index,
@@ -9641,8 +9684,9 @@ impl<'ctx> Codegen<'ctx> {
                             AsyncAwaitKind::SwitchCaseExpression {
                                 case_index: candidate,
                                 span: candidate_span,
+                                switch_id: candidate_switch,
                                 ..
-                            } if candidate == case_index && candidate_span == span
+                            } if candidate_switch == switch_id && candidate == case_index && candidate_span == span
                         )
                 })
                 .ok_or_else(|| {
@@ -9658,8 +9702,9 @@ impl<'ctx> Codegen<'ctx> {
                             site.kind,
                             AsyncAwaitKind::SwitchCaseExpression {
                                 case_index: candidate,
+                                switch_id: candidate_switch,
                                 ..
-                            } if candidate == case_index
+                            } if candidate_switch == switch_id && candidate == case_index
                         )
                 })
                 .ok_or_else(|| {
@@ -9713,7 +9758,7 @@ impl<'ctx> Codegen<'ctx> {
         self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
         let selected_case = blocks
             .switch_blocks
-            .get(&outer_index)
+            .get(&switch_id)
             .and_then(|switch| switch.case_blocks.get(case_index))
             .copied()
             .ok_or_else(|| "internal: awaited switch case block is missing".to_string())?;
@@ -9723,6 +9768,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(next);
         self.emit_async_switch_case_dispatch(
             outer_index,
+            switch_id,
             subject_type,
             subject_storage,
             cases,
@@ -10557,26 +10603,33 @@ impl<'ctx> Codegen<'ctx> {
 
         let await_site = &await_sites[segment_index];
         let initial_switch_context = match &await_site.kind {
-            AsyncAwaitKind::SwitchSubject { context, .. } => context.as_ref(),
+            AsyncAwaitKind::SwitchSubject {
+                switch_id, context, ..
+            } => Some((*switch_id, context.as_ref())),
             AsyncAwaitKind::SwitchCaseExpression {
                 first_in_switch: true,
+                switch_id,
                 context,
                 ..
             }
             | AsyncAwaitKind::Switch {
                 first_in_switch: true,
+                switch_id,
                 context,
                 ..
-            } => context.as_ref(),
+            } => Some((*switch_id, context.as_ref())),
             _ => None,
         };
-        self.begin_async_switch_context(
-            await_site.outer_index,
-            initial_switch_context,
-            blocks,
-            poll,
-            async_for_of_slots,
-        )?;
+        if let Some((switch_id, context)) = initial_switch_context {
+            self.begin_async_switch_context(
+                await_site.outer_index,
+                switch_id,
+                context,
+                blocks,
+                poll,
+                async_for_of_slots,
+            )?;
+        }
         if let AsyncAwaitKind::ControlFlow {
             contexts,
             before,
@@ -10713,6 +10766,7 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         if let AsyncAwaitKind::SwitchCaseExpression {
+            switch_id,
             expr,
             cases,
             default,
@@ -10741,6 +10795,7 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             return self.emit_async_switch_case_dispatch(
                 await_site.outer_index,
+                *switch_id,
                 subject_type,
                 subject_storage,
                 cases,
@@ -10758,6 +10813,7 @@ impl<'ctx> Codegen<'ctx> {
             );
         }
         if let AsyncAwaitKind::Switch {
+            switch_id,
             expr,
             cases,
             default,
@@ -10774,6 +10830,7 @@ impl<'ctx> Codegen<'ctx> {
             if *first_in_switch {
                 return self.emit_async_switch_dispatch(
                     await_site.outer_index,
+                    *switch_id,
                     expr,
                     cases,
                     default,
@@ -10794,13 +10851,13 @@ impl<'ctx> Codegen<'ctx> {
             }
             let end = blocks
                 .switch_blocks
-                .get(&await_site.outer_index)
+                .get(switch_id)
                 .map(|switch| switch.end)
                 .ok_or_else(|| {
                     "internal: async switch continuation was not initialized".to_string()
                 })?;
             let context_control =
-                self.push_async_switch_context_control(await_site.outer_index, blocks);
+                self.push_async_switch_context_control(await_site.outer_index, *switch_id, blocks);
             self.push_break_target(end);
             self.push_scope();
             self.bind_async_switch_previous_locals(previous);
@@ -10811,7 +10868,7 @@ impl<'ctx> Codegen<'ctx> {
                 .and_then(|_| {
                     blocks
                         .switch_clause_loop_blocks
-                        .get(&(await_site.outer_index, *await_clause))
+                        .get(&(*switch_id, *await_clause))
                         .copied()
                 });
             if let Some((condition, bypass)) = nested_loop {
@@ -17387,6 +17444,7 @@ enum AsyncAwaitKind {
         try_context: Option<AsyncTryContext>,
     },
     SwitchSubject {
+        switch_id: Span,
         cases: Vec<SwitchCase>,
         default: Option<Vec<Stmt>>,
         default_index: Option<usize>,
@@ -17395,6 +17453,7 @@ enum AsyncAwaitKind {
         context: Option<AsyncSwitchContext>,
     },
     SwitchCaseExpression {
+        switch_id: Span,
         expr: Expr,
         cases: Vec<SwitchCase>,
         default: Option<Vec<Stmt>>,
@@ -17411,6 +17470,7 @@ enum AsyncAwaitKind {
         context: Option<AsyncSwitchContext>,
     },
     Switch {
+        switch_id: Span,
         expr: Expr,
         cases: Vec<SwitchCase>,
         default: Option<Vec<Stmt>>,
@@ -17742,9 +17802,9 @@ struct AsyncBlockRegistry<'ctx> {
     expression_guard_blocks: HashMap<usize, BasicBlock<'ctx>>,
     for_of_blocks: HashMap<usize, (BasicBlock<'ctx>, BasicBlock<'ctx>, BasicBlock<'ctx>)>,
     try_blocks: HashMap<usize, BasicBlock<'ctx>>,
-    switch_blocks: HashMap<usize, AsyncSwitchBlocks<'ctx>>,
-    switch_context_blocks: HashMap<usize, AsyncSwitchContextBlocks<'ctx>>,
-    switch_clause_loop_blocks: HashMap<(usize, usize), (BasicBlock<'ctx>, BasicBlock<'ctx>)>,
+    switch_blocks: HashMap<Span, AsyncSwitchBlocks<'ctx>>,
+    switch_context_blocks: HashMap<Span, AsyncSwitchContextBlocks<'ctx>>,
+    switch_clause_loop_blocks: HashMap<(Span, usize), (BasicBlock<'ctx>, BasicBlock<'ctx>)>,
 }
 
 #[derive(Clone, Copy)]

@@ -30,6 +30,15 @@ async function exercise(values: i32[]): Promise<i32> {
         } finally {
             result += 0;
         }
+        switch (1) {
+            case 1: {
+                await label(1);
+                break;
+            }
+            default: {
+                await label(2);
+            }
+        }
     }
     return result;
 }

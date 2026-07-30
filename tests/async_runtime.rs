@@ -2564,6 +2564,53 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn recursive_sibling_switches_keep_independent_continuation_blocks() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<i32> {
+    let count: i32 = 0;
+    let trace: i32 = 0;
+    while (count < 2) {
+        count += 1;
+        if (count > 0) {
+            switch (count) {
+                case 1: { await pause(); trace = trace * 10 + 1; break; }
+                default: { await pause(); trace = trace * 10 + 1; }
+            }
+            switch (count) {
+                case 1: { await pause(); trace = trace * 10 + 2; break; }
+                default: { await pause(); trace = trace * 10 + 2; }
+            }
+        }
+    }
+    return trace;
+}
+
+async function main(): Promise<void> {
+    console.log(await run());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1212\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn abrupt_completions_survive_a_suspending_finally() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> { return; }
