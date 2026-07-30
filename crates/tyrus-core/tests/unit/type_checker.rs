@@ -1607,6 +1607,31 @@ fn accepts_recursive_async_try_with_a_suspending_catch() {
 }
 
 #[test]
+fn accepts_recursive_async_try_with_a_suspending_finally() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<i32> {
+            let result: i32 = 0;
+            while (result < 2) {
+                try {
+                    await pause();
+                    if (result === 0) { continue; }
+                    return result;
+                } catch (error: Error) {
+                    await pause();
+                } finally {
+                    await pause();
+                    await pause();
+                    result += 1;
+                }
+            }
+            return result;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_switches_inside_recursive_async_control_flow() {
     let source = r#"
         async function step(shouldFail: boolean): Promise<void> throws Error {

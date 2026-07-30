@@ -41,7 +41,7 @@ Mutable objects with supported heap-owned fields may be replaced as a whole or u
 
 ## Nested Control Flow
 
-Suspensions may appear through arbitrarily nested blocks, conditional branches, and loops. The async state machine preserves the active loop instances and lexical scopes between sibling suspension paths, so `break`, `continue`, branch-local bindings, and statements before or after each suspension retain their normal behavior. Both branches of a nested `if` may suspend.
+Suspensions may appear through arbitrarily nested blocks, conditional branches, loops, switches, and structured error handling. The async state machine preserves active loop instances and lexical scopes between sibling suspension paths, so `break`, `continue`, branch-local bindings, and statements before or after each suspension retain their normal behavior. Both branches of a nested `if` may contain independent suspension chains with different lengths, payload types, and bindings; the condition is evaluated once.
 
 <!-- @include: ../.fragments/language/async-await/nested-control-flow.md -->
 
@@ -49,7 +49,7 @@ Suspensions may appear through arbitrarily nested blocks, conditional branches, 
 
 Use `try`/`catch`/`finally` to handle async rejections.
 
-When a suspending `finally` is entered with a pending `return`, `break`, `continue`, or `throw`, the async frame preserves that completion until cleanup finishes. A completion produced inside `finally` replaces the pending one, and rejection from an awaited cleanup operation takes precedence. Each `finally` executes exactly once.
+When a suspending `finally`, including one nested recursively inside loops and branches, is entered with a pending `return`, `break`, `continue`, or `throw`, the async frame preserves that completion until cleanup finishes. A completion produced inside `finally` replaces the pending one, and rejection from an awaited cleanup operation takes precedence. Each `finally` executes exactly once.
 
 <!-- @include: ../.fragments/language/async-await/error-handling.md -->
 

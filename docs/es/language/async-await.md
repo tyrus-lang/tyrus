@@ -41,7 +41,7 @@ Los objetos mutables con campos heap-owned compatibles pueden reemplazarse por c
 
 ## Flujo de control anidado
 
-Las suspensiones pueden aparecer a través de bloques, ramas condicionales y bucles anidados arbitrariamente. La máquina de estados asíncrona conserva las instancias de bucle activas y los ámbitos léxicos entre rutas hermanas con suspensión, por lo que `break`, `continue`, los bindings locales de rama y las instrucciones anteriores o posteriores a cada suspensión mantienen su comportamiento normal. Ambas ramas de un `if` anidado pueden suspender.
+Las suspensiones pueden aparecer a través de bloques, ramas condicionales, bucles, switches y manejo estructurado de errores anidados arbitrariamente. La máquina de estados asíncrona conserva las instancias de bucle activas y los ámbitos léxicos entre rutas hermanas con suspensión, por lo que `break`, `continue`, los bindings locales de rama y las instrucciones anteriores o posteriores a cada suspensión mantienen su comportamiento normal. Ambas ramas de un `if` anidado pueden contener cadenas de suspensión independientes con distintas longitudes, tipos de payload y bindings; la condición se evalúa una sola vez.
 
 <!-- @include: ../../.fragments/language/async-await/nested-control-flow.md -->
 
@@ -49,7 +49,7 @@ Las suspensiones pueden aparecer a través de bloques, ramas condicionales y buc
 
 Usa `try`/`catch`/`finally` para manejar rechazos async.
 
-Cuando un `finally` suspensivo comienza con un `return`, `break`, `continue` o `throw` pendiente, el frame asíncrono conserva esa completion hasta que termina el cleanup. Una completion producida dentro de `finally` reemplaza la pendiente, y el rechazo de una operación de cleanup esperada tiene prioridad. Cada `finally` se ejecuta exactamente una vez.
+Cuando un `finally` suspensivo, incluido uno anidado recursivamente dentro de bucles y ramas, comienza con un `return`, `break`, `continue` o `throw` pendiente, el frame asíncrono conserva esa completion hasta que termina el cleanup. Una completion producida dentro de `finally` reemplaza la pendiente, y el rechazo de una operación de cleanup esperada tiene prioridad. Cada `finally` se ejecuta exactamente una vez.
 
 <!-- @include: ../../.fragments/language/async-await/error-handling.md -->
 

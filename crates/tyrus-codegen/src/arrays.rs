@@ -1017,6 +1017,37 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(status, "splice", "array.splice")?;
+                if !self.async_results.is_empty() {
+                    if owned_string {
+                        for (index, expression) in args[2..].iter().enumerate() {
+                            let slot = unsafe {
+                                self.builder
+                                    .build_gep(
+                                        self.llvm_type(element),
+                                        inserted_data,
+                                        &[i64_type.const_int(index as u64, false)],
+                                        "array.splice.inserted.element",
+                                    )
+                                    .unwrap()
+                            };
+                            let inserted = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(element),
+                                    slot,
+                                    "array.splice.inserted.value",
+                                )
+                                .unwrap();
+                            self.emit_async_cleanup_source_expression(
+                                inserted, element, expression,
+                            )?;
+                        }
+                    }
+                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[inserted_data.into()], "")
+                        .unwrap();
+                }
                 self.builder
                     .build_load(llvm_array_type, output, "array_splice_result")
                     .map_err(|error| error.to_string())

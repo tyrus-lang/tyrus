@@ -41,7 +41,7 @@ Objetos mutáveis com campos heap-owned suportados podem ser substituídos integ
 
 ## Fluxo de controle aninhado
 
-Suspensões podem aparecer através de blocos, ramos condicionais e laços arbitrariamente aninhados. A máquina de estados assíncrona preserva as instâncias de laço ativas e os escopos léxicos entre caminhos irmãos com suspensão, portanto `break`, `continue`, bindings locais de ramo e instruções antes ou depois de cada suspensão mantêm seu comportamento normal. Ambos os ramos de um `if` aninhado podem suspender.
+Suspensões podem aparecer através de blocos, ramos condicionais, laços, switches e tratamento estruturado de erros arbitrariamente aninhados. A máquina de estados assíncrona preserva as instâncias de laço ativas e os escopos léxicos entre caminhos irmãos com suspensão, portanto `break`, `continue`, bindings locais de ramo e instruções antes ou depois de cada suspensão mantêm seu comportamento normal. Ambos os ramos de um `if` aninhado podem conter cadeias de suspensão independentes com tamanhos, tipos de payload e bindings diferentes; a condição é avaliada uma única vez.
 
 <!-- @include: ../../.fragments/language/async-await/nested-control-flow.md -->
 
@@ -49,7 +49,7 @@ Suspensões podem aparecer através de blocos, ramos condicionais e laços arbit
 
 Use `try`/`catch`/`finally` para tratar rejeições async.
 
-Quando um `finally` suspensivo é iniciado com um `return`, `break`, `continue` ou `throw` pendente, o frame assíncrono preserva essa completion até o fim do cleanup. Uma completion produzida dentro do `finally` substitui a pendente, e a rejeição de uma operação de cleanup aguardada tem precedência. Cada `finally` executa exatamente uma vez.
+Quando um `finally` suspensivo, inclusive um aninhado recursivamente dentro de laços e ramos, é iniciado com um `return`, `break`, `continue` ou `throw` pendente, o frame assíncrono preserva essa completion até o fim do cleanup. Uma completion produzida dentro do `finally` substitui a pendente, e a rejeição de uma operação de cleanup aguardada tem precedência. Cada `finally` executa exatamente uma vez.
 
 <!-- @include: ../../.fragments/language/async-await/error-handling.md -->
 

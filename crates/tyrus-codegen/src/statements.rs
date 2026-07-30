@@ -83,7 +83,7 @@ impl<'ctx> Codegen<'ctx> {
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
                         .unwrap_or_else(|| self.builder.build_alloca(union_ty, name).unwrap());
-                    if self
+                    let (val, concrete) = if self
                         .expr_type_hint(value)
                         .map(|hint| {
                             matches!(
@@ -93,11 +93,26 @@ impl<'ctx> Codegen<'ctx> {
                         })
                         .unwrap_or(false)
                     {
-                        let val = self.emit_expr_as(value, &ty)?;
-                        self.builder.build_store(alloca, val).unwrap();
+                        (self.emit_expr_as(value, &ty)?, None)
                     } else {
                         let (val, concrete) = self.build_union_value(&variants, value, name)?;
+                        (val, Some(concrete))
+                    };
+                    let nested_owned = self.has_nested_owned_native_results(val, &ty);
+                    if self.async_frame_owns_value(name) {
+                        self.emit_async_clone_value_into(alloca, val, &ty)?;
+                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        self.mark_async_frame_value_initialized(name, true);
+                    } else if nested_owned {
+                        self.emit_async_clone_value_into(alloca, val, &ty)?;
+                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        self.mark_owned_synchronous_value(name);
+                    } else {
                         self.builder.build_store(alloca, val).unwrap();
+                        self.transfer_owned_native_result(name, val);
+                        self.transfer_conditionally_owned_result(name, val);
+                    }
+                    if let Some(concrete) = concrete {
                         self.store_concrete_type(name, concrete);
                     }
                     self.store_var(name, alloca, ty);

@@ -972,6 +972,20 @@ fn recursively_nested_sibling_await_paths_are_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn independent_multi_suspend_branches_are_accepted_by_lsp_analysis() {
+    let source = "async function run(flag: boolean): Promise<void> { while (flag) { await Promise.resolve(); if (flag) { const number: i32 = await Promise.resolve<i32>(7); await Promise.resolve(); const text: string = await Promise.resolve<string>(\"then\"); console.log(number); console.log(text); } else { const text: string = await Promise.resolve<string>(\"else\"); const number: i32 = await Promise.resolve<i32>(9); console.log(text); console.log(number); } await Promise.resolve(); break; } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
 fn recursive_switch_try_awaits_are_accepted_by_lsp_analysis() {
     let source = "async function step(): Promise<void> { return; }\nasync function run(values: i32[]): Promise<void> { for (const value of values) { try { switch (value) { case 1: { await step(); break; } default: { await step(); } } } catch (error: Error) { console.log(error.message); } finally { console.log(\"cleanup\"); } } }\n";
     let analysis = analyze(source);
@@ -997,6 +1011,21 @@ fn recursive_suspending_catches_are_accepted_by_lsp_analysis() {
         "diagnostics: {:#?}",
         analysis.diagnostics
     );
+}
+
+#[test]
+fn recursive_suspending_finally_is_accepted_by_lsp_analysis() {
+    let source = r#"
+async function pause(): Promise<void> {}
+async function run(): Promise<void> {
+    while (true) {
+        try { await pause(); break; }
+        catch (error: Error) { await pause(); }
+        finally { await pause(); }
+    }
+}
+"#;
+    assert!(analyze(source).diagnostics.is_empty());
 }
 
 #[test]

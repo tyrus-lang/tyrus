@@ -1628,6 +1628,104 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn both_if_branches_support_independent_multi_suspend_paths() {
+    let project = AsyncProject::new(
+        r#"let conditionChecks: i32 = 0;
+
+function choose(flag: boolean): boolean {
+    conditionChecks += 1;
+    return flag;
+}
+
+async function select(flag: boolean): Promise<void> {
+    if (choose(flag)) {
+        const number: i32 = await Promise.resolve<i32>(7);
+        await Promise.resolve();
+        const text: string = await Promise.resolve<string>("then-owned");
+        console.log(number);
+        console.log(text);
+    } else {
+        const text: string = await Promise.resolve<string>("else-owned");
+        const number: i32 = await Promise.resolve<i32>(9);
+        await Promise.resolve();
+        console.log(text);
+        console.log(number);
+    }
+    console.log("joined");
+}
+
+async function nested(flag: boolean): Promise<i32> {
+    let total: i32 = 0;
+    while (total < 1) {
+        await Promise.resolve();
+        if (flag) {
+            total = await Promise.resolve<i32>(3);
+            await Promise.resolve();
+        } else {
+            await Promise.resolve<string>("discarded");
+            total = await Promise.resolve<i32>(4);
+            await Promise.resolve();
+        }
+        await Promise.resolve();
+        break;
+    }
+    return total;
+}
+
+async function recovered(flag: boolean): Promise<void> {
+    let iteration: i32 = 0;
+    while (iteration < 1) {
+        iteration += 1;
+        try {
+            if (flag) {
+                await Promise.resolve();
+                await Promise.reject<void>({ message: "branch failure" });
+            } else {
+                await Promise.resolve<string>("kept separate");
+                await Promise.resolve();
+            }
+        } catch (error: Error) {
+            console.log(error.message);
+        } finally {
+            await Promise.resolve();
+            console.log("branch cleanup");
+        }
+    }
+}
+
+async function main(): Promise<void> {
+    await select(true);
+    await select(false);
+    console.log(conditionChecks);
+    console.log(await nested(true));
+    console.log(await nested(false));
+    await recovered(true);
+    await recovered(false);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "7\nthen-owned\njoined\nelse-owned\n9\njoined\n2\n3\n4\nbranch failure\nbranch cleanup\nbranch cleanup\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn awaited_if_conditions_select_after_resumption_and_propagate_rejection() {
     let project = AsyncProject::new(
         r#"async function enabled(flag: boolean): Promise<boolean> {
@@ -2479,6 +2577,150 @@ async function main(): Promise<void> {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "1\n7\nboom\n1\n-1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn recursive_async_finally_preserves_all_completion_modes_and_sibling_identity() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function fail(): Promise<void> throws Error {
+    const failure: Error = { message: "recursive finally failure" };
+    throw failure;
+}
+
+async function run(): Promise<i32> {
+    let total: i32 = 0;
+    let index: i32 = 0;
+    while (index < 2) {
+        index += 1;
+        try {
+            await fail();
+            total += 10;
+        } catch (error: Error) {
+            await pause();
+            total += 1;
+        } finally {
+            await pause();
+            await pause();
+            total += 100;
+        }
+    }
+    return total;
+}
+
+async function runReturn(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await pause();
+            return 7;
+        } catch (error: Error) {
+            return -2;
+        } finally {
+            await pause();
+            console.log("recursive return finally");
+        }
+    }
+    return -1;
+}
+
+async function runTransfers(): Promise<i32> {
+    let total: i32 = 0;
+    let index: i32 = 0;
+    while (index < 3) {
+        index += 1;
+        try {
+            await pause();
+            if (index === 1) { continue; }
+            if (index === 3) { break; }
+            total += index;
+        } catch (error: Error) {
+            total -= 100;
+        } finally {
+            await pause();
+            total += 10;
+        }
+    }
+    return total;
+}
+
+async function runRethrow(): Promise<void> throws Error {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await fail();
+        } catch (error: Error) {
+            await pause();
+            throw error;
+        } finally {
+            await pause();
+            console.log("recursive rethrow finally");
+        }
+    }
+}
+
+async function runSiblingFinalizers(): Promise<i32> {
+    let result: i32 = 0;
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await pause();
+            result = result * 10 + 1;
+        } catch (error: Error) {
+            result = -1;
+        } finally {
+            await pause();
+            result = result * 10 + 2;
+        }
+        try {
+            await pause();
+            result = result * 10 + 3;
+        } catch (error: Error) {
+            result = -2;
+        } finally {
+            await pause();
+            result = result * 10 + 4;
+        }
+    }
+    return result;
+}
+
+async function main(): Promise<void> {
+    console.log(await run());
+    console.log(await runReturn());
+    console.log(await runTransfers());
+    try {
+        await runRethrow();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(await runSiblingFinalizers());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "202\nrecursive return finally\n7\n32\nrecursive rethrow finally\nrecursive finally failure\n1234\n"
     );
     assert!(output.stderr.is_empty());
 }

@@ -180,6 +180,7 @@ fn switch_falls_through_and_targets_the_innermost_breakable_construct() {
     }
     console.log("after");
 }
+
 "#,
     );
 
@@ -201,6 +202,51 @@ fn switch_falls_through_and_targets_the_innermost_breakable_construct() {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "12\n23\n42\n3\n2\n2\n1\nfinally\nafter\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn match_keeps_an_owned_union_return_alive_through_every_arm() {
+    let project = SwitchProject::new(
+        r#"type Result = { tag: "success"; data: string } | { tag: "error"; code: i32; message: string };
+
+function createResult(): Result {
+    return { tag: "error", code: 404, message: "Not Found" };
+}
+
+function main(): void {
+    const result: Result = createResult();
+    match (result) {
+        { tag: "success", data } => { console.log(data); }
+        ({ tag: "error", code, message }) if (code === 404) => { console.log(message); }
+        { tag: "error", message } => { console.log(message); }
+    }
+    match (result) {
+        { tag: "success", data } => { console.log(data); }
+        ({ tag: "error", code, message }) => { console.log(code); console.log(message); }
+    }
+}
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Not Found\n404\nNot Found\n"
     );
     assert!(output.stderr.is_empty());
 }

@@ -4070,7 +4070,7 @@ fn emits_tagged_union_discriminant_narrowing() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.tag.matches"));
     assert!(ir.contains("union.payload"));
-    assert!(ir.contains("{ i8, { ptr, double, double } }"));
+    assert!(ir.contains("{ i8, [3 x i64] }"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -6325,7 +6325,7 @@ fn emits_tagged_union_struct_type() {
     let output = std::env::temp_dir().join(format!("tyrus-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, ptr }"));
+    assert!(ir.contains("{ i8, [1 x i64] }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -6387,7 +6387,7 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, i128 }"));
+    assert!(ir.contains("{ i8, [2 x i64] }"));
     assert!(ir.contains(r#"c"u128\00""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7857,8 +7857,8 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
 
 #[test]
 fn lowers_await_in_both_branches_of_an_if() {
-    // Both branches suspend into the same state. The frame discriminator restores
-    // the selected branch's distinct binding and following statements on resume.
+    // Each branch owns an independent state chain, so distinct bindings and
+    // multiple suspensions resume without sharing a payload layout.
     let source = r#"
         async function step(value: i32): Promise<i32> {
             return value;
@@ -7868,10 +7868,12 @@ fn lowers_await_in_both_branches_of_an_if() {
             if (flag) {
                 console.log("then");
                 const left: i32 = await step(7);
+                await Promise.resolve();
                 console.log(left);
             } else {
                 console.log("else");
                 const right: i32 = await step(9);
+                await Promise.resolve();
                 console.log(right);
             }
             console.log("after");
@@ -7887,15 +7889,12 @@ fn lowers_await_in_both_branches_of_an_if() {
     let output = std::env::temp_dir().join(format!("tyrus-async-if-both-{}", std::process::id()));
     compile(&program, "async_if_both", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The condition branches to the two prefixes, both suspend, then the stored
-    // discriminator dispatches to the selected continuation before the join.
+    // The condition dispatches directly to the first state of each path and each
+    // path schedules its own second suspension before the common join.
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
-    assert!(ir.contains("async.if.branch.selected"));
-    assert!(ir.contains("async.if.then.resume"));
-    assert!(ir.contains("async.if.else.resume"));
     assert!(ir.contains("async.if.after"));
-    assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 2);
+    assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 4);
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -8040,6 +8039,47 @@ fn lowers_await_through_recursively_nested_control_flow() {
     assert!(ir.contains("async.recursive.if.selected"));
     assert!(ir.contains("async.recursive.try.after"));
     assert!(ir.contains("async.switch.case.0"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_suspending_finally_through_recursive_control_flow() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<i32> {
+            let index: i32 = 0;
+            while (index < 1) {
+                index += 1;
+                try {
+                    await pause();
+                    return 7;
+                } catch (error: Error) {
+                    await pause();
+                } finally {
+                    await pause();
+                }
+            }
+            return -1;
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-recursive-finally-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_recursive_finally",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.recursive.finally.entry"));
+    assert!(ir.contains("async.switch.finally.completion.return"));
+    assert!(ir.contains("async.finally.state"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

@@ -1014,6 +1014,14 @@ impl<'ctx> Codegen<'ctx> {
                         false,
                         output,
                     );
+                    if !self.async_results.is_empty() {
+                        if let Some(ty) = type_hint
+                            .as_ref()
+                            .filter(|ty| self.async_owned_value_supported(ty))
+                        {
+                            self.emit_async_cleanup_source_expression(val, ty, arg)?;
+                        }
+                    }
                 }
             }
         }

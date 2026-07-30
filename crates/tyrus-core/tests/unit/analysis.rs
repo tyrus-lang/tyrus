@@ -1555,8 +1555,8 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
 
 #[test]
 fn await_in_both_branches_of_an_if_lowers() {
-    // Both branches with a direct discarded await suspend into a shared resume
-    // state, so no `async-await-position-unsupported` is reported.
+    // Both branches receive independent continuation states, so no
+    // `async-await-position-unsupported` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { console.log(\"then\"); await step(); } else { console.log(\"else\"); await step(); } console.log(\"after\"); }\n";
     let analysis = analyze(source);
     assert!(
@@ -1572,6 +1572,20 @@ fn await_in_both_branches_of_an_if_lowers() {
 #[test]
 fn await_in_both_branches_preserves_distinct_bindings_and_following_statements() {
     let source = "async function value(input: i32): Promise<i32> { return input; }\nasync function run(flag: boolean): Promise<void> { if (flag) { const left: i32 = await value(7); console.log(left); } else { const right: i32 = await value(9); console.log(right); } console.log(\"after\"); }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn both_if_branches_accept_independent_multi_suspend_chains() {
+    let source = "async function run(flag: boolean): Promise<void> { if (flag) { const number: i32 = await Promise.resolve<i32>(7); await Promise.resolve(); const text: string = await Promise.resolve<string>(\"then\"); console.log(number); console.log(text); } else { const text: string = await Promise.resolve<string>(\"else\"); const number: i32 = await Promise.resolve<i32>(9); console.log(text); console.log(number); } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis

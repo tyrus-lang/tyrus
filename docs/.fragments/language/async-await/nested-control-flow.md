@@ -20,10 +20,15 @@ async function process(enabled: boolean): Promise<i32> {
     }
     while (enabled) {
         if (total > 0) {
+            const label: string = await Promise.resolve<string>("selected");
+            await Promise.resolve<void>();
             total += await Promise.resolve<i32>(7);
+            console.log(label);
             break;
         } else {
-            total += await Promise.resolve<i32>(9);
+            const value: i32 = await Promise.resolve<i32>(9);
+            await Promise.resolve<void>();
+            total += value;
             break;
         }
     }
