@@ -2566,6 +2566,42 @@ async function rejectFromCatch(): Promise<void> throws Error {
     }
 }
 
+async function rethrowFromCatch(): Promise<void> throws Error {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            throw error;
+        } finally {
+            console.log("recursive rethrow cleanup");
+        }
+    }
+}
+
+async function catchRethrowLocally(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            try {
+                throw error;
+            } catch (forwarded: Error) {
+                console.log(forwarded.message);
+                return 9;
+            }
+        } finally {
+            console.log("recursive local rethrow cleanup");
+        }
+    }
+    return -1;
+}
+
 async function runSiblingCatches(): Promise<i32> {
     let result: i32 = 0;
     let index: i32 = 0;
@@ -2597,6 +2633,12 @@ async function main(): Promise<void> {
     } catch (error: Error) {
         console.log(error.message);
     }
+    try {
+        await rethrowFromCatch();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(await catchRethrowLocally());
     console.log(await runSiblingCatches());
 }
 "#,
@@ -2617,7 +2659,7 @@ async function main(): Promise<void> {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "12\nrecursive catch failure\n13\n22\nrecursive return cleanup\n7\nrecursive rejection cleanup\nrecursive catch failure\n12\n"
+        "12\nrecursive catch failure\n13\n22\nrecursive return cleanup\n7\nrecursive rejection cleanup\nrecursive catch failure\nrecursive rethrow cleanup\nrecursive catch failure\nrecursive catch failure\nrecursive local rethrow cleanup\n9\n12\n"
     );
     assert!(output.stderr.is_empty());
 }

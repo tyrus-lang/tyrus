@@ -3444,6 +3444,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             return Ok(());
         }
+        self.transfer_active_async_catch_binding(expr);
         self.emit_pending_finally(fn_val, true, None)?;
         if self.current_block_terminated() {
             return Ok(());
@@ -3485,10 +3486,15 @@ impl<'ctx> Codegen<'ctx> {
     /// Static: everything else, via `thrown_value_is_owned`.
     fn emit_thrown_value_owned_bit(&self, thrown: ThrownValue, expr: &Expr) -> IntValue<'ctx> {
         let bool_ty = self.context.bool_type();
-        if !matches!(thrown, ThrownValue::Str) {
-            return bool_ty.const_zero();
-        }
         if let ExprKind::Ident(name) = expr.kind() {
+            if self
+                .async_catch_cleanup_scopes
+                .iter()
+                .rev()
+                .any(|scope| scope.binding == *name && scope.transferred)
+            {
+                return bool_ty.const_int(1, false);
+            }
             if let Some((_, slot)) = self
                 .catch_error_owned_slots
                 .iter()
@@ -3502,7 +3508,11 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
             }
         }
-        bool_ty.const_int(self.thrown_value_is_owned(expr) as u64, false)
+        if matches!(thrown, ThrownValue::Str) {
+            bool_ty.const_int(self.thrown_value_is_owned(expr) as u64, false)
+        } else {
+            bool_ty.const_zero()
+        }
     }
 
     /// Whether `expr`, thrown as a `string`, is provably an allocation the
@@ -3670,6 +3680,30 @@ impl<'ctx> Codegen<'ctx> {
                     "async.throw.reject",
                 )
                 .unwrap();
+            let release = self
+                .context
+                .append_basic_block(fn_val, "async.throw.release");
+            let completed = self
+                .context
+                .append_basic_block(fn_val, "async.throw.completed");
+            self.builder
+                .build_conditional_branch(owned, release, completed)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let owned_value = match thrown {
+                ThrownValue::Str => value,
+                ThrownValue::Other => self
+                    .builder
+                    .build_extract_value(value.into_struct_value(), 0, "async.throw.owned.message")
+                    .map_err(|error| error.to_string())?,
+                ThrownValue::Validation => value,
+            };
+            let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+            self.builder
+                .build_call(free, &[owned_value.into()], "")
+                .unwrap();
+            self.builder.build_unconditional_branch(completed).unwrap();
+            self.builder.position_at_end(completed);
             self.builder
                 .build_return(Some(&i32_ty.const_int(1, false)))
                 .unwrap();
@@ -4095,13 +4129,14 @@ impl<'ctx> Codegen<'ctx> {
 
         // ── Try body ──────────────────────────────────────────────────────────
         self.builder.position_at_end(try_body_bb);
-        if let Some(body) = finally_body {
-            self.finally_scopes.push(FinallyScope {
-                body: body.to_vec(),
-                catches_throw: false,
-                loop_depth: self.loop_stack.len(),
-            });
-        }
+        // Every active `try` is a throw boundary, even without `finally`.
+        // The empty sentinel prevents a throw handled by this `catch` from
+        // unwinding an enclosing `finally` before the local handler runs.
+        self.finally_scopes.push(FinallyScope {
+            body: finally_body.unwrap_or_default().to_vec(),
+            catches_throw: false,
+            loop_depth: self.loop_stack.len(),
+        });
         self.push_scope();
         self.catch_context_restores
             .push((catch_top_ptr, prev.into_pointer_value()));
@@ -4113,9 +4148,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.catch_context_restores.pop();
         self.pop_scope();
-        if finally_body.is_some() {
-            self.finally_scopes.pop();
-        }
+        self.finally_scopes.pop();
         if !self.current_block_terminated() {
             // Normal exit: restore tyrus.catch.top to prev before continuing.
             self.builder.build_store(catch_top_ptr, prev).unwrap();
@@ -4163,7 +4196,8 @@ impl<'ctx> Codegen<'ctx> {
         // check would always answer "not owned" and the string would leak
         // further up rather than continuing to be tracked. Only meaningful for
         // a `string` catch type, since that is the only one the bit is read for.
-        let tracks_owned_rethrow = matches!(catch_type, Type::Str);
+        let tracks_owned_rethrow = matches!(catch_type, Type::Str)
+            || matches!(catch_type, Type::Named(name) if name == "Error");
         if tracks_owned_rethrow {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), owned_slot));
@@ -4195,6 +4229,8 @@ impl<'ctx> Codegen<'ctx> {
                 // call stack, some owned and some not, and there is no static
                 // way to tell which one fired.
                 self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
+            } else if matches!(catch_type, Type::Named(name) if name == "Error") {
+                self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
             }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }

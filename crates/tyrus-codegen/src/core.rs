@@ -556,6 +556,31 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    pub(super) fn emit_conditional_catch_error_release(
+        &mut self,
+        fn_val: FunctionValue<'ctx>,
+        owned_slot: PointerValue<'ctx>,
+        error_slot: PointerValue<'ctx>,
+    ) -> Result<(), String> {
+        let owned = self
+            .builder
+            .build_load(self.context.bool_type(), owned_slot, "catch.error.owned")
+            .unwrap()
+            .into_int_value();
+        let release = self.context.append_basic_block(fn_val, "catch.error.free");
+        let completed = self.context.append_basic_block(fn_val, "catch.error.done");
+        self.builder
+            .build_conditional_branch(owned, release, completed)
+            .unwrap();
+        self.builder.position_at_end(release);
+        self.emit_async_drop_value_in_place(fn_val, error_slot, &Type::Named("Error".to_string()))?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(completed).unwrap();
+        }
+        self.builder.position_at_end(completed);
+        Ok(())
+    }
+
     fn emit_owned_closure_cleanups_in_scope(
         &mut self,
         scope_index: usize,
@@ -11967,8 +11992,12 @@ impl<'ctx> Codegen<'ctx> {
                 let promise_free =
                     self.declare_libc_fn("tyrus_promise_free", &[pointer.into()], None);
                 self.builder.position_at_end(failed);
-                self.emit_async_drop_value_in_place(poll, error_slot, &error_type)?;
-                self.mark_async_frame_slot_uninitialized(error_slot);
+                self.clear_async_frame_local_before_store(
+                    poll,
+                    &group.storage_name,
+                    error_slot,
+                    &error_type,
+                )?;
                 self.builder
                     .build_store(error_slot, self.llvm_type(&error_type).const_zero())
                     .unwrap();
@@ -12150,8 +12179,11 @@ impl<'ctx> Codegen<'ctx> {
                     .push(AsyncCatchCleanupScope {
                         slot: error_slot,
                         ty: error_type.clone(),
+                        binding: group.catch_binding.clone(),
+                        storage_name: group.storage_name.clone(),
                         break_depth: self.break_targets.len(),
                         loop_depth: self.loop_stack.len(),
+                        transferred: false,
                     });
                 for statement in statements {
                     if self.current_block_terminated() {
@@ -12168,8 +12200,12 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if !self.current_block_terminated() {
                     if site.final_in_catch {
-                        self.emit_async_drop_value_in_place(poll, error_slot, &error_type)?;
-                        self.mark_async_frame_slot_uninitialized(error_slot);
+                        self.clear_async_frame_local_before_store(
+                            poll,
+                            &group.storage_name,
+                            error_slot,
+                            &error_type,
+                        )?;
                         self.builder
                             .build_store(error_slot, self.llvm_type(&error_type).const_zero())
                             .unwrap();
@@ -14844,12 +14880,33 @@ impl<'ctx> Codegen<'ctx> {
         let Some(scope) = self.async_catch_cleanup_scopes.last().cloned() else {
             return Ok(());
         };
-        self.emit_async_drop_value_in_place(poll, scope.slot, &scope.ty)?;
-        self.mark_async_frame_slot_uninitialized(scope.slot);
+        self.clear_async_frame_local_before_store(
+            poll,
+            &scope.storage_name,
+            scope.slot,
+            &scope.ty,
+        )?;
         self.builder
             .build_store(scope.slot, self.llvm_type(&scope.ty).const_zero())
             .unwrap();
         Ok(())
+    }
+
+    pub(super) fn transfer_active_async_catch_binding(&mut self, expr: &Expr) {
+        let ExprKind::Ident(name) = expr.kind() else {
+            return;
+        };
+        let slot = {
+            let Some(scope) = self.async_catch_cleanup_scopes.last_mut() else {
+                return;
+            };
+            if scope.binding != *name || scope.transferred {
+                return;
+            }
+            scope.transferred = true;
+            scope.slot
+        };
+        self.mark_async_frame_slot_uninitialized(slot);
     }
 
     fn emit_async_value_ready_with_ownership(

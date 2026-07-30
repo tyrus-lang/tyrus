@@ -299,8 +299,11 @@ struct AsyncFinallyCompletionScope<'ctx> {
 struct AsyncCatchCleanupScope<'ctx> {
     slot: PointerValue<'ctx>,
     ty: Type,
+    binding: String,
+    storage_name: String,
     break_depth: usize,
     loop_depth: usize,
+    transferred: bool,
 }
 
 #[derive(Clone, Copy)]
