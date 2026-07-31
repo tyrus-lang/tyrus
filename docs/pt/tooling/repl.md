@@ -1,0 +1,102 @@
+---
+title: REPL
+description: Console interativo para explorar, prototipar e aprender tyrus.
+---
+
+# REPL
+
+REPL significa **Read-Eval-Print Loop**: um programa que lê uma entrada, avalia, imprime o resultado e repete.
+
+`tyrus repl` inicia um console interativo onde você escreve e executa código tyrus linha por linha. É útil para explorar APIs, testar expressões e aprender a linguagem sem criar um projeto.
+
+## Inicie o REPL
+
+<!-- @include: ../../.fragments/tooling/repl-start.md -->
+
+Na inicialização, o REPL imprime um banner FIGlet ciano com o texto `Tyrus REPL` seguido de uma dica para digitar `:help`.
+
+O REPL exige um terminal interativo. Ele se recusa a executar em ambiente não TTY, como um pipe.
+
+## Recursos
+
+### Realce de sintaxe
+
+O código é realçado em tempo real enquanto você digita, espelhando o tema escuro padrão do editor: keywords de controle em roxo, strings e template literals em laranja, números em verde, tipos e keywords de declaração em azul, identificadores em ciano-claro, operadores em cinza-claro, comentários em verde-oliva escuro e chamadas de função em amarelo.
+
+### Auto-completion
+
+Pressione Tab para completar comandos, keywords, tipos primitivos e símbolos definidos na sessão atual. Comandos são completados após digitar `:` (ex.: `:lo` → `:load `). Caminhos de arquivo são completados para `:load`, `:save` e `:restore`. Em acesso a membros, os membros são completados após `.` ou `?.`: digitar `console.` sugere `log`, `error` e `warn`, e o nome de um enum da sessão ou de um import nativo (ex.: `HttpStatus.`) sugere seus membros.
+
+### Entrada multi-linha
+
+O REPL detecta entrada incompleta com o parser. Quando uma linha termina no meio de uma construção (por exemplo um `{`, `[` ou `(` sem fechamento), o prompt muda para `.... ` para continuação. Um erro de parse real — como um `;` solto dentro de uma chamada não fechada — é reportado imediatamente, sem esperar por mais linhas. Pressione Enter em uma linha vazia para avaliar a entrada acumulada.
+
+### Histórico de comandos
+
+Comandos anteriores são salvos em `~/.tyrus_repl_history` (até 5000 entradas) e ficam disponíveis com as setas Up/Down. O arquivo de histórico persiste entre sessões.
+
+## Comandos
+
+Todo meta-comando começa com `:`.
+
+| Comando | Finalidade |
+|---------|------------|
+| `:help` | Mostra comandos disponíveis |
+| `:clear` | Limpa a tela e o buffer da sessão |
+| `:load <file>` | Carrega e executa um arquivo `.tyr` |
+| `:type <expr>` | Mostra o tipo inferido de uma expressão |
+| `:doc <symbol>` | Mostra documentação de um símbolo |
+| `:edit` | Edita o buffer da sessão no editor externo (`$EDITOR`) |
+| `:save <file>` | Salva o buffer da sessão em um arquivo |
+| `:restore <file>` | Restaura o buffer da sessão de um arquivo (valida o código) |
+| `:reset` | Reinicia a sessão inteira |
+| `:exit` | Sai do REPL |
+| `:quit` | Alias para `:exit` |
+| `:q` | Alias para `:exit` |
+
+## Gerenciamento de sessão
+
+O REPL preserva o estado da sessão entre comandos. Variáveis, funções e aliases de tipo definidos durante a sessão permanecem disponíveis conforme você insere novo código.
+
+Use `:save <file>` para persistir o buffer da sessão em disco e `:restore <file>` para recarregá-lo depois. `:restore` valida o código compilando o buffer restaurado — se o arquivo salvo contiver código inválido, a sessão não é alterada.
+
+`:reset` limpa o buffer e retorna ao estado inicial. `:clear` limpa a tela sem descartar o buffer.
+
+## Inspeção de tipo
+
+O comando `:type` mostra o tipo inferido de qualquer expressão sem executá-la:
+
+```
+tyrus> :type 42
+i32
+tyrus> :type "hello"
+string
+tyrus> :type [1, 2, 3]
+Array<i32>
+```
+
+## Consulta de documentação
+
+O comando `:doc` exibe documentação de símbolos definidos na sessão, incluindo nomes de parâmetros, tipos de retorno, anotações `@param`, `@returns` e `@deprecated`, e exemplos de uso:
+
+```
+tyrus> :doc myFunction
+symbol: myFunction
+type:   (x: i32, y: i32) -> i32
+params: x: i32, y: i32
+
+  Sums two numbers.
+  @param x — the first number
+  @param y — the second number
+  @returns the sum of x and y
+```
+
+## Editor externo
+
+O comando `:edit` abre o buffer da sessão no editor especificado por `$EDITOR` ou `$VISUAL` (padrão: `nano`). Após o editor sair, o buffer modificado é compilado — se houver erros, a sessão reverte ao estado anterior.
+
+## Compilação
+
+Cada entrada é compilada do zero usando o compilador JIT LLVM em processo, o que torna a avaliação instantânea. Quando o JIT não está disponível (sem runtime LLVM), o REPL cai para o modo compilado via clang.
+
+O buffer da sessão é envolvido em uma função `main` (`const main = (): void => { ... };`) para que declarações de função e bindings de variáveis coexistam no mesmo escopo.

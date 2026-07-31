@@ -1,0 +1,51 @@
+fn find_staticlib() -> Option<std::path::PathBuf> {
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").ok()?);
+    let profile_dir = out_dir.parent()?.parent()?.parent()?;
+    let candidate = profile_dir.join("libtyrus_runtime.a");
+    if candidate.is_file() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+fn main() {
+    // The LLVM MCJIT engine resolves symbols via dlsym(3) at runtime, but the
+    // tyrus-runtime C ABI functions (tyrus_*) are not referenced by any Rust
+    // code, so the linker never includes them from the rlib. To make them
+    // available to JIT-compiled code, we extract all object files from the
+    // tyrus-runtime staticlib and link each one directly.
+    if let Some(ref staticlib) = find_staticlib() {
+        let out_dir = std::env::var("OUT_DIR").unwrap();
+        let extract_dir = std::path::Path::new(&out_dir).join("runtime_objects");
+        std::fs::create_dir_all(&extract_dir).unwrap();
+        let status = std::process::Command::new("ar")
+            .args(["x", &staticlib.to_string_lossy()])
+            .current_dir(&extract_dir)
+            .status()
+            .expect("ar extraction failed");
+        if status.success() {
+            let mut o_count = 0u32;
+            let mut entries: Vec<_> = std::fs::read_dir(&extract_dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().map_or(false, |e| e == "o"))
+                .collect();
+            entries.sort();
+            // Allow duplicate definitions: the rlib (linked by cargo) and these
+            // extracted objects may define the same Rust-mangled symbols.
+            println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");
+            for o in &entries {
+                println!("cargo:rustc-link-arg-bins={}", o.display());
+                o_count += 1;
+            }
+            println!(
+                "cargo:warning=linked {} runtime objects for JIT symbol resolution",
+                o_count
+            );
+        }
+    }
+    // Export all symbols so LLVM MCJIT can resolve them via dlsym(3).
+    println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic");
+}

@@ -8,6 +8,8 @@ description = "LLVM code generation for the Tyrus programming language."
 
 [dependencies]
 inkwell.workspace = true
+libc = "0.2"
+llvm-sys = "170.2.0"
 tyrus-core = { path = "../tyrus-core" }
 
 [dev-dependencies]

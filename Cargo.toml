@@ -85,11 +85,19 @@ tyrus-lsp = { path = "crates/tyrus-lsp" }
 tyrus-runtime = { path = "crates/tyrus-runtime" }
 age.workspace = true
 directories.workspace = true
+figlet-rs.workspace = true
 inquire.workspace = true
+reedline = "0.37"
+nu-ansi-term = "0.50"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile = "3"
 zeroize.workspace = true
+
+[dev-dependencies]
+rexpect = "0.5"
+libc = "0.2"
 
 [profile.release]
 opt-level = 3

@@ -463,21 +463,17 @@ pub(super) fn promise_static_completion_items() -> Vec<CompletionItem> {
 }
 
 pub(super) fn console_completion_items() -> Vec<CompletionItem> {
-    [
-        ("log", "write to stdout", "log($0);"),
-        ("error", "write to stderr", "error($0);"),
-        ("warn", "write a warning to stderr", "warn($0);"),
-    ]
-    .into_iter()
-    .map(|(label, detail, insert_text)| CompletionItem {
-        label: label.to_string(),
-        kind: Some(CompletionItemKind::METHOD),
-        detail: Some(detail.to_string()),
-        insert_text: Some(insert_text.to_string()),
-        insert_text_format: Some(InsertTextFormat::SNIPPET),
-        ..CompletionItem::default()
-    })
-    .collect()
+    tyrus_core::completion_common::CONSOLE_MEMBERS
+        .iter()
+        .map(|member| CompletionItem {
+            label: member.name.to_string(),
+            kind: Some(CompletionItemKind::METHOD),
+            detail: Some(member.description.to_string()),
+            insert_text: Some(format!("{}($0);", member.name)),
+            insert_text_format: Some(InsertTextFormat::SNIPPET),
+            ..CompletionItem::default()
+        })
+        .collect()
 }
 
 pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<CompletionItem>> {
@@ -762,10 +758,15 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             "import { ${1:name} } from \"${2:module}\";$0",
         ),
         snippet_completion_item("export", "export declaration", "export $0"),
-        function_completion_item("console.log", "write to stdout", "console.log($0);"),
-        function_completion_item("console.error", "write to stderr", "console.error($0);"),
-        function_completion_item("console.warn", "write a warning to stderr", "console.warn($0);"),
     ];
+
+    for member in tyrus_core::completion_common::CONSOLE_MEMBERS {
+        items.push(function_completion_item(
+            &format!("console.{}", member.name),
+            member.description,
+            &format!("console.{name}($0);", name = member.name),
+        ));
+    }
 
     items.extend(
         [

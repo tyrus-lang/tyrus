@@ -44,6 +44,7 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]` | Formatea archivos fuente. |
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reporta diagnósticos de lint. |
 | `tyrus lsp` | Inicia el Language Server por stdio. |
+| `tyrus repl` | Inicia la consola interactiva REPL. |
 
 ## Aserciones
 

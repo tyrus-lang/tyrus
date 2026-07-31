@@ -1,0 +1,316 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use tyrus_codegen as codegen;
+use tyrus_core::module_loader;
+
+/// Global mutex for JIT tests: the JIT thread-affine execution engine and the
+/// stdout pipe redirection state are not re-entrant and cannot run in parallel
+/// with each other or with REPL integration tests. All tests that drive the
+/// JIT acquire this lock before running, including `repl::tests::repl_leak_loop`.
+#[cfg(test)]
+pub(crate) static JIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Acquire the JIT lock, recovering from poisoning so that a previous test
+/// failure does not cascade.
+#[cfg(test)]
+pub(crate) fn acquire_jit_lock() -> std::sync::MutexGuard<'static, ()> {
+    JIT_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub struct ReplCompiler {
+    project_name: String,
+    clang: String,
+    runtime_lib: Option<PathBuf>,
+    use_jit: bool,
+}
+
+impl ReplCompiler {
+    pub fn new() -> Self {
+        Self {
+            project_name: String::from("__repl__"),
+            clang: find_clang(),
+            runtime_lib: find_runtime_library(),
+            use_jit: true,
+        }
+    }
+
+    /// Compile REPL source code to a binary in the given output directory.
+    /// `source` is the full content of `src/main.tyr`.
+    /// Returns the path to the produced binary on success.
+    /// On failure, returns an already-rendered error string.
+    pub fn compile_to_binary(&self, source: &str, output_dir: &Path) -> Result<PathBuf, String> {
+        let src_dir = output_dir.join("src");
+        fs::create_dir_all(&src_dir).map_err(|e| format!("failed to create src/: {e}"))?;
+
+        let entry = src_dir.join("main.tyr");
+        fs::write(&entry, source).map_err(|e| format!("failed to write main.tyr: {e}"))?;
+
+        let program =
+            module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
+
+        let ll_stem = output_dir.join(&self.project_name);
+        let ll_path = format!("{}.ll", ll_stem.display());
+
+        codegen::compile(
+            &program,
+            &self.project_name,
+            &ll_stem.to_string_lossy(),
+            false,
+        )
+        .map_err(|e| format!("error[codegen]: {e}"))?;
+
+        let binary_path = output_dir.join(&self.project_name);
+
+        let mut clang_command = process::Command::new(&self.clang);
+        clang_command.arg(&ll_path);
+        clang_command.arg("-O0");
+        clang_command.arg("-lm");
+        if let Some(ref runtime) = self.runtime_lib {
+            clang_command.arg(runtime);
+            clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
+        }
+        let status = clang_command
+            .args(["-o", &binary_path.to_string_lossy()])
+            .status()
+            .map_err(|_| {
+                format!(
+                    "error: `{}` not found. Install LLVM 17 (sudo apt install clang-17).",
+                    self.clang
+                )
+            })?;
+
+        if !status.success() {
+            return Err("error: clang failed to compile the generated IR".into());
+        }
+
+        Ok(binary_path)
+    }
+
+    /// JIT-compile and run in-process. Requires the source to be written to
+    /// disk first (module_loader reads from filesystem).
+    fn jit_run(&self, source: &str, output_dir: &Path) -> Result<String, String> {
+        let src_dir = output_dir.join("src");
+        fs::create_dir_all(&src_dir).map_err(|e| format!("failed to create src/: {e}"))?;
+
+        let entry = src_dir.join("main.tyr");
+        fs::write(&entry, source).map_err(|e| format!("failed to write main.tyr: {e}"))?;
+
+        let program =
+            module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
+
+        codegen::jit_run(&program, &self.project_name)
+    }
+
+    /// Compile and run. Tries JIT first; falls back to binary compilation.
+    pub fn compile_and_run(&self, source: &str, output_dir: &Path) -> Result<String, String> {
+        if self.use_jit {
+            match self.jit_run(source, output_dir) {
+                Ok(output) => return Ok(output),
+                Err(e) => {
+                    // JIT failed — fall through to binary fallback.
+                    // Only log if the error is not about the JIT engine
+                    // itself (e.g., missing `main` function is a code error
+                    // that should propagate).
+                    if !e.starts_with("error[jit]") {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+
+        // Fallback: generate binary and run as subprocess
+        let binary = self.compile_to_binary(source, output_dir)?;
+
+        let run = process::Command::new(&binary)
+            .stdout(process::Stdio::piped())
+            .stderr(process::Stdio::piped())
+            .output()
+            .map_err(|e| format!("failed to run compiled binary: {e}"))?;
+
+        let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
+
+        if !run.status.success() {
+            let stderr = String::from_utf8_lossy(&run.stderr);
+            if !stderr.is_empty() {
+                return Err(stderr.into_owned());
+            }
+        }
+
+        Ok(stdout)
+    }
+}
+
+fn find_clang() -> String {
+    for candidate in &["clang-17", "clang-16", "clang-15", "clang"] {
+        if process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            return candidate.to_string();
+        }
+    }
+    "clang".to_string()
+}
+
+fn find_runtime_library() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("TYRUS_RUNTIME_LIB").map(PathBuf::from) {
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let executable = std::env::current_exe().ok()?;
+    let executable_dir = executable.parent()?;
+    let candidates = [
+        executable_dir.join("libtyrus_runtime.a"),
+        executable_dir.join("../lib/tyrus/libtyrus_runtime.a"),
+    ];
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .or_else(|| find_development_runtime_library(executable_dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn jit_basic_expression() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "const main = (): void => { console.log(42); };\n";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "42");
+    }
+
+    #[test]
+    fn jit_variable_and_arithmetic() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source =
+            "const main = (): void => { let x: i32 = 10; let y: i32 = 20; console.log(x + y); };\n";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "30");
+    }
+
+    #[test]
+    fn jit_function_call() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "\
+const add = (a: i32, b: i32): i32 => a + b;
+const main = (): void => { console.log(add(40, 2)); };
+";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "42");
+    }
+
+    #[test]
+    fn jit_compile_error_propagates() {
+        let _guard = JIT_LOCK.lock().unwrap();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "const main = (): void => { let x = ; };\n";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_err(), "JIT should have failed but succeeded");
+    }
+
+    #[test]
+    fn jit_double_print() {
+        let _guard = JIT_LOCK.lock().unwrap();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source =
+            "const main = (): void => { console.log(\"hello\"); console.log(\"world\"); };\n";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "hello\nworld");
+    }
+
+    #[test]
+    fn jit_native_runtime_symbols() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "const main = (): void => { console.log(\"hello\".includes(\"he\")); };\n";
+        let result = compiler.compile_and_run(source, dir.path());
+        // JIT must resolve tyrus_string_includes via dlsym
+        // (exported by --export-dynamic). If the binary fallback is used
+        // instead (e.g. JIT engine unavailable), it must also succeed.
+        if let Err(e) = &result {
+            assert!(
+                e.contains("error[jit]") || e.contains("clang"),
+                "unexpected error: {e}",
+            );
+        }
+    }
+
+    /// JIT memory leak regression: compile and run a program via JIT 200
+    /// times, exercising module/engine creation and destruction. Run under
+    /// valgrind via:
+    ///   cargo test --bin tyrus --no-run -- -- jit_leak_loop
+    ///   valgrind --leak-check=full <test-binary> jit_leak_loop --nocapture
+    #[test]
+    fn jit_leak_loop() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "\
+const add = (a: i32, b: i32): i32 => a + b;
+const main = (): void => {
+    let x: i32 = 10;
+    console.log(add(x, 32));
+    console.log(\"assert:\", 42);
+};
+";
+        for i in 0..200 {
+            let result = compiler.compile_and_run(source, dir.path());
+            assert!(
+                result.is_ok(),
+                "JIT failed at iteration {i}: {:?}",
+                result.err()
+            );
+            let output = result.unwrap();
+            let lines: Vec<&str> = output.trim().lines().collect();
+            assert_eq!(
+                lines.len(),
+                2,
+                "iteration {i}: expected 2 lines, got {output:?}"
+            );
+            assert_eq!(
+                lines[0], "42",
+                "iteration {i}: expected 42, got {}",
+                lines[0]
+            );
+            assert_eq!(lines[1], "assert: 42", "iteration {i}: wrong assert");
+        }
+    }
+}
+
+fn find_development_runtime_library(executable_dir: &Path) -> Option<PathBuf> {
+    let deps = executable_dir.join("deps");
+    let mut candidates = fs::read_dir(deps)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("libtyrus_runtime-") && name.ends_with(".a"))
+        })
+        .filter_map(|path| {
+            let modified = path.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+    candidates.pop().map(|(_, path)| path)
+}

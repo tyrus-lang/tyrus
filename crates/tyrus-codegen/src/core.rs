@@ -634,6 +634,17 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_owned_value_cleanups_to_depth(0, exclude)
     }
 
+    /// Whether code is currently being emitted into the module's `main`
+    /// function. Scope 0 is the module-global scope and only `main` may
+    /// release what it owns; helper functions must not (see
+    /// `emit_owned_value_cleanups_to_depth`).
+    fn current_emitting_function_is_main(&self) -> bool {
+        self.builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .is_some_and(|function| function.get_name().to_str() == Ok("main"))
+    }
+
     /// Releases what the scopes at or above `depth` own.
     ///
     /// A `return` or a `throw` leaves every scope, so they unwind to zero. A
@@ -645,16 +656,27 @@ impl<'ctx> Codegen<'ctx> {
         depth: usize,
         exclude: Option<&str>,
     ) -> Result<(), String> {
-        for scope_index in (depth..self.owned_closure_vars.len()).rev() {
+        // Scope 0 is the module-global scope: the `main` function owns and
+        // releases the module globals there (via `finish_main`). Any other
+        // function must only release what its own scopes hold — unwinding to
+        // scope 0 from a helper would free module globals it does not own,
+        // leaving them dangling for `main` (double-free), and in the REPL
+        // that also frees globals the persistent session still needs.
+        let floor = if self.current_emitting_function_is_main() {
+            depth
+        } else {
+            depth.max(1)
+        };
+        for scope_index in (floor..self.owned_closure_vars.len()).rev() {
             self.emit_owned_closure_cleanups_in_scope(scope_index, exclude)?;
         }
-        for scope_index in (depth..self.owned_native_vars.len()).rev() {
+        for scope_index in (floor..self.owned_native_vars.len()).rev() {
             self.emit_owned_native_cleanups_in_scope(scope_index, exclude);
         }
-        for scope_index in (depth..self.conditionally_owned_vars.len()).rev() {
+        for scope_index in (floor..self.conditionally_owned_vars.len()).rev() {
             self.emit_conditionally_owned_cleanups_in_scope(scope_index, exclude);
         }
-        for scope_index in (depth..self.mutable_string_ownership.len()).rev() {
+        for scope_index in (floor..self.mutable_string_ownership.len()).rev() {
             self.emit_mutable_string_ownership_cleanups_in_scope(scope_index, exclude);
         }
         Ok(())
@@ -2636,7 +2658,10 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Entry point ───────────────────────────────────────────────────────────
 
-    pub fn compile(mut self, program: &Program, output: &str) -> Result<(), String> {
+    /// Common codegen pipeline: normalize, resolve, forward-declare, emit,
+    /// verify. Returns the verified module. Used by both file-based and JIT
+    /// compilation.
+    pub(crate) fn codegen_and_verify(mut self, program: &Program) -> Result<Module<'ctx>, String> {
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
@@ -2914,13 +2939,81 @@ impl<'ctx> Codegen<'ctx> {
             format!("invalid LLVM IR: {error}")
         })?;
 
+        Ok(self.module)
+    }
+
+    pub fn compile(self, program: &Program, output: &str) -> Result<(), String> {
+        let module = self.codegen_and_verify(program)?;
+
         // Emit LLVM IR to file
         let ll_path = format!("{output}.ll");
-        self.module
+        module
             .print_to_file(Path::new(&ll_path))
             .map_err(|e| format!("error writing IR: {e}"))?;
 
         Ok(())
+    }
+
+    /// Codegen then JIT-compile and run in-process. Returns captured stdout.
+    /// Uses the runtime library symbols available in the host process.
+    pub fn jit_and_run(self, program: &Program) -> Result<String, String> {
+        let module = self.codegen_and_verify(program)?;
+
+        // Run mem2reg (promote alloca to SSA registers) and instcombine before
+        // passing to MCJIT. Without these passes, MCJIT in LLVM 17 can crash
+        // with SIGSEGV on functions that use local variables (alloca) or have
+        // cross-function calls within the same module.
+        Self::optimize_module(&module);
+
+        use inkwell::OptimizationLevel;
+
+        let engine = module
+            .create_jit_execution_engine(OptimizationLevel::None)
+            .map_err(|e| {
+                let msg = e.to_str().unwrap_or("unknown JIT error");
+                format!("error[jit]: {msg}")
+            })?;
+
+        engine.run_static_constructors();
+
+        for item in &program.items {
+            if let Item::FnDecl { name, .. } = item {
+                let _ = engine.get_function_address(name);
+            }
+        }
+
+        let main_addr = engine
+            .get_function_address("main")
+            .map_err(|_| "error[jit]: main not found".to_string())?;
+
+        let result = capture_stdout(|| unsafe {
+            let main_fn: unsafe extern "C" fn() -> i32 =
+                std::mem::transmute::<usize, unsafe extern "C" fn() -> i32>(main_addr);
+            main_fn();
+        })?;
+
+        Ok(result)
+    }
+
+    /// Run optimization passes on the module to enable MCJIT compatibility.
+    /// MCJIT in LLVM 17 can crash with SIGSEGV on unoptimized IR that uses
+    /// alloca (local variables) or cross-function calls. Running mem2reg and
+    /// instcombine eliminates allocas and simplifies the IR before JIT.
+    pub(crate) fn optimize_module(module: &Module<'_>) {
+        let target_triple = TargetMachine::get_default_triple();
+        if let Ok(target) = Target::from_triple(&target_triple) {
+            if let Some(target_machine) = target.create_target_machine(
+                &target_triple,
+                &"",
+                &"",
+                inkwell::OptimizationLevel::None,
+                RelocMode::Default,
+                CodeModel::Default,
+            ) {
+                let opts = PassBuilderOptions::create();
+                let _ = module.run_passes("mem2reg,instcombine", &target_machine, opts);
+            }
+        }
     }
 
     /// The concrete return type of a function declaration. An omitted return
@@ -18558,4 +18651,48 @@ fn async_copy_array(ty: &Type) -> bool {
 
 fn async_string_array(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
+}
+
+/// Run the closure while redirecting the process stdout to a pipe, then return
+/// everything the closure wrote to stdout. `run` is invoked once inside the
+/// redirected region; the closure must return normally.
+pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
+    unsafe {
+        let mut fds: [i32; 2] = [-1, -1];
+        if libc::pipe(fds.as_mut_ptr()) != 0 {
+            return Err("error: failed to create pipe for stdout capture".to_string());
+        }
+        let read_fd = fds[0];
+        let write_fd = fds[1];
+
+        let orig_stdout = libc::dup(1);
+        if orig_stdout < 0 {
+            libc::close(read_fd);
+            libc::close(write_fd);
+            return Err("error: failed to dup stdout".to_string());
+        }
+
+        libc::dup2(write_fd, 1);
+        libc::close(write_fd);
+
+        run();
+
+        libc::fflush(std::ptr::null_mut());
+
+        libc::dup2(orig_stdout, 1);
+        libc::close(orig_stdout);
+
+        let mut output = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = libc::read(read_fd, buf.as_mut_ptr() as *mut libc::c_void, buf.len());
+            if n <= 0 {
+                break;
+            }
+            output.extend_from_slice(&buf[..n as usize]);
+        }
+        libc::close(read_fd);
+
+        Ok(String::from_utf8_lossy(&output).into_owned())
+    }
 }

@@ -44,6 +44,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]` | Formats source files. |
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reports lint diagnostics. |
 | `tyrus lsp` | Starts the Language Server over stdio. |
+| `tyrus repl` | Starts the interactive REPL console. |
 
 ## Assertions
 

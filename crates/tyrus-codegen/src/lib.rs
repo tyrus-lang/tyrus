@@ -9,7 +9,8 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
-use inkwell::targets::TargetMachine;
+use inkwell::passes::PassBuilderOptions;
+use inkwell::targets::{CodeModel, RelocMode, Target, TargetMachine};
 use inkwell::types::{
     BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
 };
@@ -36,6 +37,7 @@ mod http;
 mod maps;
 mod methods;
 mod process;
+mod repl_session;
 mod statements;
 use statements::ThrownValue;
 mod strings;
@@ -399,6 +401,17 @@ pub fn compile_with_env_options(
     }
     codegen.compile(program, output_path)
 }
+
+/// JIT-compile and run a program in-process. Returns captured stdout.
+/// This is the entry point for the REPL's JIT mode.
+pub fn jit_run(program: &Program, project_name: &str) -> Result<String, String> {
+    let context = Context::create();
+    let codegen = Codegen::new(&context, project_name, false);
+    codegen.jit_and_run(program)
+}
+
+/// Persistent in-process JIT engine used by the REPL across evaluations.
+pub use repl_session::ReplJitSession;
 
 #[cfg(test)]
 #[path = "../tests/unit/codegen.rs"]

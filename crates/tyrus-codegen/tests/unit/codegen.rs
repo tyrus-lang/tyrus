@@ -8780,3 +8780,75 @@ fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
+
+/// The body of the first function named `name` in the given IR text: the
+/// slice from its `define` header to the start of the next definition.
+fn ir_fn_body<'a>(ir: &'a str, name: &str) -> &'a str {
+    let start = ir
+        .find(&format!("define i32 @{name}("))
+        .unwrap_or_else(|| panic!("function `{name}` not found in IR"));
+    let body_start = ir[start..].find('{').map(|i| start + i).unwrap();
+    let next_define = ir[body_start + 1..].find("define ");
+    let end = next_define.map_or(ir.len(), |i| body_start + 1 + i);
+    &ir[body_start..end]
+}
+
+#[test]
+fn helper_functions_do_not_free_module_globals() {
+    let ir = compile_with_env_to_ir(
+        "repl_global_owned_helpers",
+        "",
+        r#"
+            let name = "Thomas";
+            let completeName = `${name}`;
+
+            function helper(): i32 {
+                console.log(name);
+                return 0;
+            }
+        "#,
+    );
+    let helper = ir_fn_body(&ir, "helper");
+    assert!(
+        !helper.contains("@free"),
+        "helper must not release module globals it does not own:\n{helper}"
+    );
+    assert!(
+        helper.contains("console.log") || helper.contains("printf"),
+        "helper should still print"
+    );
+    let main = ir_fn_body(&ir, "main");
+    assert!(main.contains("@free"), "main still owns module globals");
+}
+
+#[test]
+fn module_global_string_survives_other_functions() {
+    // Regression for the REPL double-free: a template string assigned to a
+    // module global used to be freed at the end of *every* function that
+    // merely ran after it, leaving the global dangling for the next step.
+    let ir = compile_with_env_to_ir(
+        "repl_global_owned_survival",
+        "",
+        r#"
+            let name = "Thomas";
+            let completeName = `${name}`;
+
+            function unrelated(): i32 {
+                console.log("hi");
+                return 0;
+            }
+
+            function reader(): i32 {
+                console.log(completeName);
+                return 0;
+            }
+        "#,
+    );
+    for fn_name in ["unrelated", "reader"] {
+        let body = ir_fn_body(&ir, fn_name);
+        assert!(
+            !body.contains("@free"),
+            "`{fn_name}` must not free the module global:\n{body}"
+        );
+    }
+}

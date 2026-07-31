@@ -7,6 +7,9 @@ use std::process;
 use tyrus_codegen as codegen;
 use tyrus_core::{env as tyrus_env, module_loader, project};
 
+mod compile;
+mod repl;
+mod repl_transform;
 mod sealed_env;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
@@ -35,7 +38,8 @@ Usage:
                            Lint source files in the project
                            --init adds any missing rules to tyrus-lint.json (keeps existing)
                            --default resets tyrus-lint.json to default severities
-  tyrus lsp                 Start the Language Server over stdio
+    tyrus repl                 Start an interactive REPL session
+   tyrus lsp                 Start the Language Server over stdio
   tyrus --version, -v       Print version
   tyrus --help, -h          Print this help
 "#
@@ -121,6 +125,7 @@ fn main() {
             let args: Vec<String> = args.iter().skip(2).cloned().collect();
             cmd_lint(&dir, &args);
         }
+        Some("repl") => repl::run(),
         Some("lsp") => tyrus_lsp::run(),
         Some("--version") | Some("-v") => {
             println!("tyrus 0.1.0");

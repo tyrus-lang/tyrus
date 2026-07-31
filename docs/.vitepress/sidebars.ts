@@ -35,6 +35,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     linter: 'Linter',
     vscode: 'VS Code',
     languageServer: 'Language Server',
+    repl: 'REPL',
     prompts: 'Prompts',
     input: 'input',
     password: 'password',
@@ -95,6 +96,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     linter: 'Linter',
     vscode: 'VS Code',
     languageServer: 'Language Server',
+    repl: 'REPL',
     prompts: 'Prompts',
     input: 'input',
     password: 'password',
@@ -155,6 +157,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     linter: 'Linter',
     vscode: 'VS Code',
     languageServer: 'Language Server',
+    repl: 'REPL',
     prompts: 'Prompts',
     input: 'input',
     password: 'password',
@@ -307,7 +310,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
         { text: t.formatter, link: withLocale('/tooling/formatter') },
         { text: t.linter, link: withLocale('/tooling/linter') },
         { text: t.vscode, link: withLocale('/tooling/vscode') },
-        { text: t.languageServer, link: withLocale('/tooling/lsp') }
+        { text: t.languageServer, link: withLocale('/tooling/lsp') },
+        { text: t.repl, link: withLocale('/tooling/repl') }
       ]
     },
     {
