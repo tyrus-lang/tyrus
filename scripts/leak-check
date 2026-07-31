@@ -163,7 +163,8 @@ run_rust_leak_test() {
     fi
 
     local report
-    report="$(${test_binary} "${test_name}" --nocapture --test-threads=1 2>&1 >/dev/null)"
+    report="$(valgrind --leak-check=full --show-leak-kinds=definite,indirect --error-exitcode=0 \
+        "${test_binary}" "${test_name}" --nocapture --test-threads=1 2>&1 >/dev/null)"
     local test_result=$?
 
     # Check test passed

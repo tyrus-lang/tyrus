@@ -149,7 +149,18 @@ impl ReplJitSession {
     pub fn add_module(&mut self, program: &Program, project_name: &str) -> Result<(), String> {
         unsafe {
             let raw_context = LLVMOrcThreadSafeContextGetContext(self.ts_context);
-            let context = Context::new(raw_context);
+            // `context` does not own `raw_context`: it is borrowed from
+            // `self.ts_context`, which disposes it in `Drop for
+            // ReplJitSession`. `Context::new` builds an *owning* wrapper
+            // whose own Drop impl calls `LLVMContextDispose`, so it must
+            // never run here — wrap it in `ManuallyDrop` immediately, before
+            // any fallible call (`codegen_and_verify` below returns `Err` on
+            // ordinary compiler bugs such as an IR-verification failure).
+            // Without this, an early `?` return would dispose the context
+            // out from under `ts_context`: a use-after-free the moment the
+            // corrupted session compiles anything else, and a double free
+            // when `ts_context` is later disposed for real.
+            let context = std::mem::ManuallyDrop::new(Context::new(raw_context));
             let codegen = Codegen::new(&context, project_name, false);
             let module = codegen.codegen_and_verify(program)?;
 
@@ -158,11 +169,9 @@ impl ReplJitSession {
             let new_symbols = collect_new_symbols(&module);
 
             let ts_module = LLVMOrcCreateNewThreadSafeModule(module.as_mut_ptr(), self.ts_context);
-            // The inkwell wrappers must not run their Drop impls: the raw LLVM
-            // module is now owned by the ThreadSafeModule and the raw context
-            // by the ThreadSafeContext.
+            // The inkwell module wrapper must not run its Drop impl either:
+            // the raw LLVM module is now owned by the ThreadSafeModule.
             forget(module);
-            forget(context);
             if ts_module.is_null() {
                 return Err("failed to create the JIT module".to_string());
             }

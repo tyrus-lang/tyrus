@@ -1182,6 +1182,11 @@ impl Session {
             }
             Err(stderr) => {
                 self.restore_snapshot(saved);
+                // Matches `restore`/`edit`: a failed compile may have run
+                // through the persistent JIT session before failing, so the
+                // next evaluation must re-register every unit from scratch
+                // rather than reuse a session that saw a rejected module.
+                self.reset_jit();
                 eprint!("{}", stderr);
             }
         }
@@ -1954,7 +1959,10 @@ mod tests {
     }
 
     /// REPL memory leak regression: exercise Session methods (eval, load_file,
-    /// reset, save, restore) 200 times under valgrind. Run via:
+    /// reset, save, restore) 200 times under valgrind, including an owned
+    /// (heap-allocated) `string` module-scope declaration, use, and
+    /// reassignment through the real incremental JIT path — not just `i32`,
+    /// a `Copy` type that never exercises string ownership. Run via:
     ///   cargo test --bin tyrus --no-run -- -- repl_leak_loop
     ///   valgrind --leak-check=summary <test-binary> repl_leak_loop --nocapture
     #[test]
@@ -1965,7 +1973,11 @@ mod tests {
 
         let load_dir = TempDir::new().unwrap();
         let load_path = load_dir.path().join("test.tyr");
-        fs::write(&load_path, "const loaded: i32 = 99;\n").unwrap();
+        fs::write(
+            &load_path,
+            "const loaded: i32 = 99;\nconst loadedName: string = \"loaded\";\n",
+        )
+        .unwrap();
         let load_str = load_path.to_str().unwrap().to_string();
 
         let save_dir = TempDir::new().unwrap();
@@ -1984,6 +1996,26 @@ mod tests {
             session
                 .eval("x")
                 .unwrap_or_else(|e| panic!("iteration {i}: eval expression failed: {e}"));
+
+            // eval: owned (heap-allocated) module-scope declaration, through
+            // the same repl_transform rewrite (`let name: string;` at module
+            // scope, assigned only in its step) and persistent JIT session
+            // as an `i32`, which never exercises string ownership at all.
+            session
+                .eval(r#"let name: string = "hello world";"#)
+                .unwrap_or_else(|e| panic!("iteration {i}: eval string decl failed: {e}"));
+            session
+                .eval("console.log(name);")
+                .unwrap_or_else(|e| panic!("iteration {i}: eval string use failed: {e}"));
+
+            // eval: reassignment of an owned module-scope global — the
+            // previous value must be dropped by each step that reassigns it.
+            session
+                .eval(r#"let mutableName: string = "first";"#)
+                .unwrap_or_else(|e| panic!("iteration {i}: eval mutable decl failed: {e}"));
+            session
+                .eval(r#"mutableName = "second";"#)
+                .unwrap_or_else(|e| panic!("iteration {i}: eval reassign failed: {e}"));
 
             // Error recovery: invalid code is rejected, buffer reverted
             let _ = session.eval("let z: i32 = ");
