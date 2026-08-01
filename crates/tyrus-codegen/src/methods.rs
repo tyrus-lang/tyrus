@@ -751,7 +751,11 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(ty) = self.expr_type_hint(object) {
             let is_algorithm = matches!(
                 transparent_codegen_type(&ty),
-                Type::BinaryHeap(_) | Type::UnionFind(_) | Type::Counter(_) | Type::Deque(_)
+                Type::BinaryHeap(_)
+                    | Type::UnionFind(_)
+                    | Type::Counter(_)
+                    | Type::Deque(_)
+                    | Type::FenwickTree
             );
             if is_algorithm {
                 if let Some(result) = self.emit_algorithm_method_call(object, method, args) {

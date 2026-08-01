@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), and `Deque<T>` (double-ended queue) backed by Rust implementations
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), and `FenwickTree` (binary indexed tree for prefix sums) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,10 +2122,10 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. All types are generic and must be explicitly freed with `dispose()` or via automatic scope cleanup.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree` and must be explicitly freed with `dispose()` or via automatic scope cleanup.
 
 ```typescript
-import { UnionFind, BinaryHeap, Counter, Deque } from "tyrus:algorithm";
+import { UnionFind, BinaryHeap, Counter, Deque, FenwickTree } from "tyrus:algorithm";
 ```
 
 #### UnionFind
@@ -2396,6 +2396,68 @@ bh.dispose();
 | `len` | O(1) |
 | `isEmpty` | O(1) |
 | `clear` | O(n) |
+
+#### FenwickTree
+
+`FenwickTree` implements a Fenwick tree (binary indexed tree) over a fixed-size array of 32-bit integers, supporting prefix sums and point updates in O(log n).
+
+```typescript
+const bit = FenwickTree(6);
+
+bit.add(0, 1);
+bit.add(1, 2);
+bit.add(2, 3);
+bit.add(3, 4);
+bit.add(4, 5);
+bit.add(5, 6);
+
+console.log(bit.sum(3)); // 1 + 2 + 3
+console.log(bit.sum(6)); // 1 + 2 + 3 + 4 + 5 + 6
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `FenwickTree(n)` | Create a tree over `n` zero-initialized positions |
+
+Positions are zero-indexed from `0` to `n - 1`. The length `n` may be zero.
+
+##### Methods — FenwickTree
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `add` | `(index: usize, delta: i32) => void` | `void` | Add `delta` to the element at `index` |
+| `sum` | `(index: usize) => i32` | `i32` | Sum of the first `index` elements, that is the range `[0, index)` |
+| `len` | `() => usize` | `usize` | Number of positions |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the tree has no positions |
+
+`sum(index)` uses an exclusive upper bound: `sum(0)` is `0` and `sum(n)` is the total over all positions. `add` aborts with a runtime error when `index >= n`; `sum` aborts when `index > n`.
+
+```typescript
+const bit = FenwickTree(4);
+
+bit.add(0, 10);
+bit.add(1, 20);
+bit.add(2, 30);
+bit.add(3, 40);
+
+console.log(bit.sum(2)); // 10 + 20
+console.log(bit.sum(4)); // 10 + 20 + 30 + 40
+
+bit.add(1, -5);
+
+console.log(bit.sum(2)); // 10 + 15
+```
+
+##### Complexity — FenwickTree
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `add` | O(log n) |
+| `sum` | O(log n) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
 
 ### RegExp
 

@@ -416,6 +416,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::UnionFind(value) => format!("union_find_{}", mangle_type(value)),
         Type::Counter(value) => format!("counter_{}", mangle_type(value)),
         Type::Deque(value) => format!("deque_{}", mangle_type(value)),
+        Type::FenwickTree => "fenwick_tree".to_string(),
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
             "tuple_{}",

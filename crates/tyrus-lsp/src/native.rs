@@ -56,6 +56,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![],
             ret: Box::new(Type::Named("Deque".to_string())),
         }),
+        ("tyrus:algorithm", "FenwickTree") => Some(Type::Function {
+            params: vec![Type::Usize],
+            ret: Box::new(Type::Named("FenwickTree".to_string())),
+        }),
         _ => None,
     }
 }
@@ -100,6 +104,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "BinaryHeap") => Some("<T>() => BinaryHeap<T> — binary max-heap priority queue"),
         ("tyrus:algorithm", "Counter") => Some("<T>() => Counter<T> — frequency counter (hash map T → i32)"),
         ("tyrus:algorithm", "Deque") => Some("<T>() => Deque<T> — double-ended queue (pushFront, pushBack, popFront, popBack)"),
+        ("tyrus:algorithm", "FenwickTree") => Some("(n: usize) => FenwickTree — binary indexed tree for prefix sums (add, sum, len, isEmpty)"),
         _ => None,
     }
 }
@@ -128,6 +133,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "BinaryHeap") => &[][..],
         ("tyrus:algorithm", "Counter") => &[][..],
         ("tyrus:algorithm", "Deque") => &[][..],
+        ("tyrus:algorithm", "FenwickTree") => &["n"][..],
         _ => return None,
     };
     Some(
@@ -198,6 +204,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:algorithm", "Deque") => Some(format!(
             "const dq: {local}<i32> = {local}<i32>();"
+        )),
+        ("tyrus:algorithm", "FenwickTree") => Some(format!(
+            "const bit: {local} = {local}(10);"
         )),
         _ => None,
     }
@@ -418,6 +427,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::UnionFind(_)
                 | Type::Counter(_)
                 | Type::Deque(_)
+                | Type::FenwickTree
                 | Type::Range(_) => param_name,
             }
         })
@@ -517,6 +527,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "UnionFind"),
         ("tyrus:algorithm", "BinaryHeap"),
         ("tyrus:algorithm", "Counter"),
+        ("tyrus:algorithm", "Deque"),
+        ("tyrus:algorithm", "FenwickTree"),
     ]
     .into_iter()
     .map(|(module, name)| {

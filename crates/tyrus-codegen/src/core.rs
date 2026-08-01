@@ -824,6 +824,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::FenwickTree => {
+                let free = self.declare_libc_fn("tyrus_fenwick_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "fenwick_tree.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -2262,7 +2269,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::BinaryHeap(_)
             | Type::UnionFind(_)
             | Type::Counter(_)
-            | Type::Deque(_) => self
+            | Type::Deque(_)
+            | Type::FenwickTree => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2358,7 +2366,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::BinaryHeap(_)
             | Type::UnionFind(_)
             | Type::Counter(_)
-            | Type::Deque(_) => (8, 8),
+            | Type::Deque(_)
+            | Type::FenwickTree => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -15448,7 +15457,8 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::UnionFind(value) => validate_codegen_type(value),
         Type::Counter(value) => validate_codegen_type(value),
         Type::Deque(value) => validate_codegen_type(value),
-        Type::Infer
+        Type::FenwickTree
+        | Type::Infer
         | Type::Char
         | Type::I8
         | Type::I16

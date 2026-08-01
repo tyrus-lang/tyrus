@@ -47,6 +47,13 @@ pub const DEQUE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_deque_is_empty";
 pub const DEQUE_CLEAR_TARGET: &str = "__tyrus_algorithm_deque_clear";
 pub const DEQUE_FREE_TARGET: &str = "__tyrus_algorithm_deque_free";
 
+pub const FENWICK_TREE_NEW_TARGET: &str = "__tyrus_algorithm_fenwick_tree_new";
+pub const FENWICK_TREE_ADD_TARGET: &str = "__tyrus_algorithm_fenwick_tree_add";
+pub const FENWICK_TREE_SUM_TARGET: &str = "__tyrus_algorithm_fenwick_tree_sum";
+pub const FENWICK_TREE_LEN_TARGET: &str = "__tyrus_algorithm_fenwick_tree_len";
+pub const FENWICK_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_fenwick_tree_is_empty";
+pub const FENWICK_TREE_FREE_TARGET: &str = "__tyrus_algorithm_fenwick_tree_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -292,6 +299,44 @@ pub fn deque_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── FenwickTree interface fields ───
+//
+// FenwickTree is non-generic: it stores `i32` deltas and tracks a `usize` size.
+// All methods operate on the opaque handle.
+
+pub fn fenwick_tree_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "add",
+            Type::Function {
+                params: vec![Type::Usize, Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "sum",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::I32),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -352,6 +397,20 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             throws: vec![],
         },
     );
+    builtins.insert(
+        "FenwickTree".to_string(),
+        ExportInfo {
+            target: FENWICK_TREE_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Named("FenwickTree".to_string())),
+            },
+            interface_fields: Some(fenwick_tree_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
     builtins
 }
 
@@ -362,6 +421,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("BinaryHeap".to_string(), binary_heap_interface_fields()),
         ("Counter".to_string(), counter_interface_fields()),
         ("Deque".to_string(), deque_interface_fields()),
+        ("FenwickTree".to_string(), fenwick_tree_interface_fields()),
     ]
 }
 
@@ -395,6 +455,10 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("Deque", "len") => Some(DEQUE_LEN_TARGET),
         ("Deque", "isEmpty") => Some(DEQUE_IS_EMPTY_TARGET),
         ("Deque", "clear") => Some(DEQUE_CLEAR_TARGET),
+        ("FenwickTree", "add") => Some(FENWICK_TREE_ADD_TARGET),
+        ("FenwickTree", "sum") => Some(FENWICK_TREE_SUM_TARGET),
+        ("FenwickTree", "len") => Some(FENWICK_TREE_LEN_TARGET),
+        ("FenwickTree", "isEmpty") => Some(FENWICK_TREE_IS_EMPTY_TARGET),
         _ => None,
     }
 }
@@ -437,6 +501,10 @@ pub fn algorithm_method_parameter_names(
         ("Deque", "len") => Some(&[]),
         ("Deque", "isEmpty") => Some(&[]),
         ("Deque", "clear") => Some(&[]),
+        ("FenwickTree", "add") => Some(&["index", "delta"]),
+        ("FenwickTree", "sum") => Some(&["index"]),
+        ("FenwickTree", "len") => Some(&[]),
+        ("FenwickTree", "isEmpty") => Some(&[]),
         _ => None,
     }
 }

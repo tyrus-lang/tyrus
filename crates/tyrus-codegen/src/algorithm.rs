@@ -15,11 +15,13 @@ impl<'ctx> Codegen<'ctx> {
             Type::UnionFind(element) => ("UnionFind".to_string(), Some(element.as_ref().clone())),
             Type::Counter(element) => ("Counter".to_string(), Some(element.as_ref().clone())),
             Type::Deque(element) => ("Deque".to_string(), Some(element.as_ref().clone())),
+            Type::FenwickTree => ("FenwickTree".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
                     || name == "UnionFind"
                     || name == "Counter"
-                    || name == "Deque" =>
+                    || name == "Deque"
+                    || name == "FenwickTree" =>
             {
                 (name.clone(), None)
             }
@@ -733,6 +735,101 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(fn_val, &[deque.into()], "deque.clear")
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
+            }
+            // FenwickTree.new(n) -> *mut TyrusFenwickTree
+            tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `FenwickTree` expects 1 argument".into());
+                }
+                let size = self.emit_expr_as(&args[0], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_fenwick_tree_new",
+                    &[self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[size.into()], "ft.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: fenwick_tree_new did not return a value")?
+            }
+            // FenwickTree.add(index, delta) -> void
+            tyrus_core::algorithm::FENWICK_TREE_ADD_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `add` expects 2 arguments".into());
+                }
+                let ft = self.emit_expr(&args[0])?;
+                let index = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let delta = self.emit_expr_as(&args[2], &Type::I32)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_fenwick_tree_add",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.context.i32_type().into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[ft.into(), index.into(), delta.into()], "ft.add")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // FenwickTree.sum(index) -> i32
+            tyrus_core::algorithm::FENWICK_TREE_SUM_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `sum` expects 1 argument".into());
+                }
+                let ft = self.emit_expr(&args[0])?;
+                let index = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_fenwick_tree_sum",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[ft.into(), index.into()], "ft.sum")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: fenwick_tree_sum did not return a value")?
+            }
+            // FenwickTree.len() -> usize
+            tyrus_core::algorithm::FENWICK_TREE_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let ft = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_fenwick_tree_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[ft.into()], "ft.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: fenwick_tree_len did not return a value")?
+            }
+            // FenwickTree.isEmpty() -> bool
+            tyrus_core::algorithm::FENWICK_TREE_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let ft = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_fenwick_tree_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[ft.into()], "ft.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: fenwick_tree_is_empty did not return a value")?
             }
             _ => {
                 return Err(format!(

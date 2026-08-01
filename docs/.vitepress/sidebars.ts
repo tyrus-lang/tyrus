@@ -65,7 +65,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     unionFind: 'UnionFind',
     binaryHeap: 'BinaryHeap',
     counter: 'Counter',
-    deque: 'Deque'
+    deque: 'Deque',
+    fenwickTree: 'FenwickTree'
   },
   pt: {
     docs: 'Docs',
@@ -129,7 +130,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     unionFind: 'UnionFind',
     binaryHeap: 'BinaryHeap',
     counter: 'Counter',
-    deque: 'Deque'
+    deque: 'Deque',
+    fenwickTree: 'FenwickTree'
   },
   es: {
     docs: 'Docs',
@@ -316,7 +318,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.unionFind, link: withLocale('/modules/algorithm/union-find') },
             { text: t.binaryHeap, link: withLocale('/modules/algorithm/binary-heap') },
             { text: t.counter, link: withLocale('/modules/algorithm/counter') },
-            { text: t.deque, link: withLocale('/modules/algorithm/deque') }
+            { text: t.deque, link: withLocale('/modules/algorithm/deque') },
+            { text: t.fenwickTree, link: withLocale('/modules/algorithm/fenwick-tree') }
           ]
         }
       ]

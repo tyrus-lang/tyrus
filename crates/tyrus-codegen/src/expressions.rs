@@ -2187,6 +2187,11 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, deque_ty);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None)?;
+                        self.record_owned_native_result(result, Type::FenwickTree);
+                        return Ok(result);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -6408,6 +6413,18 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::Deque(_), "clear") => {
                         return Some(Type::Void);
                     }
+                    (Type::FenwickTree, "add") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::FenwickTree, "sum") => {
+                        return Some(Type::I32);
+                    }
+                    (Type::FenwickTree, "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::FenwickTree, "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
                     _ => {}
                 }
             }
@@ -6584,6 +6601,7 @@ impl<'ctx> Codegen<'ctx> {
                             .cloned()
                             .map(|t| Type::Deque(Box::new(t)))
                             .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => Some(Type::FenwickTree),
                         _ => None,
                     }
                 }),
@@ -6758,6 +6776,15 @@ impl<'ctx> Codegen<'ctx> {
                         "pushFront" | "pushBack" | "clear" => Some(Type::Void),
                         "popFront" | "popBack" => Some(Type::Optional(Box::new(element))),
                         "peekFront" | "peekBack" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::FenwickTree = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "add" => Some(Type::Void),
+                        "sum" => Some(Type::I32),
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),
                         _ => None,

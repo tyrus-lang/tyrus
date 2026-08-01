@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, and double-ended queues."
+description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, and Fenwick trees."
 ---
 
 # Algorithm
@@ -13,3 +13,4 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `BinaryHeap<T>` | Binary max-heap priority queue | [BinaryHeap](./binary-heap) |
 | `Counter<T>` | Frequency counter with insertion-order preservation | [Counter](./counter) |
 | `Deque<T>` | Double-ended queue | [Deque](./deque) |
+| `FenwickTree` | Fenwick tree (binary indexed tree) for prefix sums | [FenwickTree](./fenwick-tree) |

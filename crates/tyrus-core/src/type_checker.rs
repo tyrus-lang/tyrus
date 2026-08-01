@@ -3671,7 +3671,8 @@ impl TypeChecker {
             | Type::Unknown
             | Type::Never
             | Type::Lit(_)
-            | Type::TypeQuery(_) => {}
+            | Type::TypeQuery(_)
+            | Type::FenwickTree => {}
         }
     }
 
@@ -5710,6 +5711,24 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Deque(Box::new(element)));
         }
+        // FenwickTree is non-generic: it stores `i32` deltas sized by `n`.
+        if callee == "FenwickTree" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`FenwickTree` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(size_arg) = args.first() {
+                let actual = self.check_expr_as(size_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::FenwickTree);
+        }
         ValueType::Known(*ret)
     }
 
@@ -6114,6 +6133,64 @@ impl TypeChecker {
                 if let Some(item_arg) = args.first() {
                     let actual = self.check_expr_as(item_arg, element);
                     self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_fenwick_tree_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "add" => (2, 2, Type::Void),
+            "sum" => (1, 1, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `FenwickTree`; use `add`, `sum`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "add" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(delta_arg) = args.get(1) {
+                    let actual = self.check_expr_as(delta_arg, &Type::I32);
+                    self.require_assignable(&Type::I32, &actual, method, "E0308");
+                }
+            }
+            "sum" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
                 }
             }
             _ => {}
@@ -6575,6 +6652,10 @@ impl TypeChecker {
         if let ValueType::Known(Type::Deque(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_deque_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::FenwickTree) = &object_ty {
+            let result = self.check_fenwick_tree_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
@@ -7068,6 +7149,11 @@ impl TypeChecker {
             ValueType::Known(Type::Deque(_)) => self
                 .interfaces
                 .get("Deque")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::FenwickTree) => self
+                .interfaces
+                .get("FenwickTree")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::Object(fields)) => fields
@@ -8984,7 +9070,8 @@ impl TypeChecker {
             | Type::BinaryHeap(_)
             | Type::UnionFind(_)
             | Type::Counter(_)
-            | Type::Deque(_),
+            | Type::Deque(_)
+            | Type::FenwickTree,
         ) = transparent_value_type(&object_ty)
         {
             self.error(
@@ -12090,7 +12177,8 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::BinaryHeap(_)
         | Type::UnionFind(_)
         | Type::Counter(_)
-        | Type::Deque(_) => Type::Readonly(Box::new(ty)),
+        | Type::Deque(_)
+        | Type::FenwickTree => Type::Readonly(Box::new(ty)),
         other => other,
     }
 }

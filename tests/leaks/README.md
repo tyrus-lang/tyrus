@@ -78,6 +78,7 @@ harmless; the operating system reclaims it.
 | `binary-heap-loop` | — | Guards `tyrus:algorithm` BinaryHeap lifecycle: push/pop/peek/len/isEmpty/clear in a 200-iteration loop. Each iteration creates and destroys a fresh heap, exercising `grow` (malloc/free of the internal buffer), `sift_up`/`sift_down`, and scope-exit cleanup via `tyrus_binary_heap_free`. Clean on first attempt — confirms the heap's internal buffer and handle are freed correctly. |
 | `union-find-loop` | — | Guards `tyrus:algorithm` UnionFind lifecycle: union/connected/find/setCount in a 200-iteration loop. Each iteration creates and destroys a fresh `UnionFind<u32>(64)`, exercising path compression, union by rank, and scope-exit cleanup via `tyrus_union_find_free`. Clean on first attempt — confirms the handle is freed correctly. |
 | `counter-loop` | — | Guards `tyrus:algorithm` Counter lifecycle: add/count/remove/total/unique/isEmpty/clear in a 200-iteration loop. Each iteration creates and destroys a fresh `Counter<i32>()`. Clean after fixing incorrect expected assertion value. |
+| `fenwick-tree-loop` | — | Guards `tyrus:algorithm` FenwickTree lifecycle: add/sum/len/isEmpty in a 200-iteration loop. Each iteration creates and destroys a fresh `FenwickTree(16)`, exercising the internal tree buffer and scope-exit cleanup via `tyrus_fenwick_tree_free`. Clean on first attempt — confirms the tree's internal buffer and handle are freed correctly. |
 
 ### Tested clean, not previously covered
 

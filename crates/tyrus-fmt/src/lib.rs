@@ -579,7 +579,8 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Str
         | Type::Void
         | Type::Unknown
-        | Type::Never => {}
+        | Type::Never
+        | Type::FenwickTree => {}
     }
 }
 

@@ -92,6 +92,8 @@ pub enum Type {
     Counter(Box<Type>),
     /// `Deque<T>` — a runtime double-ended queue.
     Deque(Box<Type>),
+    /// `FenwickTree` — a runtime binary indexed tree for prefix sums.
+    FenwickTree,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -226,6 +228,7 @@ impl std::fmt::Display for Type {
             Type::UnionFind(value) => write!(f, "UnionFind<{value}>"),
             Type::Counter(value) => write!(f, "Counter<{value}>"),
             Type::Deque(value) => write!(f, "Deque<{value}>"),
+            Type::FenwickTree => write!(f, "FenwickTree"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

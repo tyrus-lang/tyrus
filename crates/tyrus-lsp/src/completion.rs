@@ -503,6 +503,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::UnionFind(_) => Some(union_find_completion_items()),
         Type::Counter(_) => Some(counter_completion_items()),
         Type::Deque(_) => Some(deque_completion_items()),
+        Type::FenwickTree => Some(fenwick_tree_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -668,6 +669,9 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::Deque(Box::new(element)));
+    }
+    if source.trim() == "FenwickTree" {
+        return Some(Type::FenwickTree);
     }
     if let Some(inner) = source
         .strip_prefix("Promise<")
@@ -1672,6 +1676,19 @@ pub(super) fn deque_completion_items() -> Vec<CompletionItem> {
         ("len", "() => usize", &[]),
         ("isEmpty", "() => boolean", &[]),
         ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn fenwick_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "add",
+            "(index: usize, delta: i32) => void",
+            &["index", "delta"],
+        ),
+        ("sum", "(index: usize) => i32", &["index"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
     ])
 }
 

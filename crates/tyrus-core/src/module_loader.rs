@@ -1458,7 +1458,8 @@ impl Renamer {
             | Type::Generic(_)
             | Type::Unknown
             | Type::Never
-            | Type::InferVar(_) => {}
+            | Type::InferVar(_)
+            | Type::FenwickTree => {}
         }
     }
 

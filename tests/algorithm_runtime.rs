@@ -181,7 +181,253 @@ const main = (): void => {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "1\nassert: 1\ntrue\nassert: true\ntrue\nassert: true\ntrue\nassert: true\n"
+        "1\nassert: 1\n\
+         true\nassert: true\ntrue\nassert: true\ntrue\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── FenwickTree ───
+
+#[test]
+fn fenwick_tree_prefix_sums() {
+    let project = AlgorithmProject::new(
+        r#"import { FenwickTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bit = FenwickTree(6);
+
+    console.log(bit.isEmpty());
+    console.log("assert:", false);
+    console.log(bit.len());
+    console.log("assert:", 6);
+    console.log(bit.sum(0));
+    console.log("assert:", 0);
+
+    bit.add(0, 1);
+    bit.add(1, 2);
+    bit.add(2, 3);
+    bit.add(3, 4);
+    bit.add(4, 5);
+    bit.add(5, 6);
+
+    console.log(bit.sum(1));
+    console.log("assert:", 1);
+    console.log(bit.sum(2));
+    console.log("assert:", 3);
+    console.log(bit.sum(3));
+    console.log("assert:", 6);
+    console.log(bit.sum(6));
+    console.log("assert:", 21);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "false\nassert: false\n6\nassert: 6\n0\nassert: 0\n1\nassert: 1\n3\nassert: 3\n6\nassert: 6\n21\nassert: 21\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn fenwick_tree_negative_and_update_deltas() {
+    let project = AlgorithmProject::new(
+        r#"import { FenwickTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bit = FenwickTree(4);
+    bit.add(0, 10);
+    bit.add(1, 20);
+    bit.add(2, 30);
+    bit.add(3, 40);
+
+    console.log(bit.sum(4));
+    console.log("assert:", 100);
+    console.log(bit.sum(2));
+    console.log("assert:", 30);
+
+    bit.add(1, -5);
+    console.log(bit.sum(2));
+    console.log("assert:", 25);
+    console.log(bit.sum(4));
+    console.log("assert:", 95);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "100\nassert: 100\n30\nassert: 30\n25\nassert: 25\n95\nassert: 95\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn fenwick_tree_zero_size() {
+    let project = AlgorithmProject::new(
+        r#"import { FenwickTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bit = FenwickTree(0);
+
+    console.log(bit.isEmpty());
+    console.log("assert:", true);
+    console.log(bit.len());
+    console.log("assert:", 0);
+    console.log(bit.sum(0));
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn fenwick_tree_add_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { FenwickTree } from "tyrus:algorithm";
+
+const main = (): void => {
+    const bit = FenwickTree(3);
+    bit.add(3, 1);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("FenwickTree index is out of bounds"));
+}
+
+#[test]
+fn fenwick_tree_sum_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { FenwickTree } from "tyrus:algorithm";
+
+const main = (): void => {
+    const bit = FenwickTree(3);
+    bit.sum(4);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("FenwickTree index is out of bounds"));
+}
+
+#[test]
+fn fenwick_tree_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { FenwickTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const bit = FenwickTree(16);
+        bit.add(0, 1);
+        bit.add(15, 2);
+        bit.sum(16);
+        bit.sum(8);
+        bit.len();
+        bit.isEmpty();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
     );
     assert!(output.stderr.is_empty());
 }
