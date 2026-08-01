@@ -299,7 +299,7 @@ impl Backend {
             .await;
     }
 
-    async fn lint_config_for(&self, uri: &Url) -> tyrus_lint::LintConfig {
+    pub(super) async fn lint_config_for(&self, uri: &Url) -> tyrus_lint::LintConfig {
         let directory = self.workspace_root.read().await.clone().or_else(|| {
             uri.to_file_path()
                 .ok()

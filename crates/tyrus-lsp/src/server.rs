@@ -817,10 +817,25 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let exports = self.exported_symbols().await;
+        let lint_fixes = if params
+            .context
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
+        {
+            let analysis = self.analyze_document(&uri, &source).await;
+            let lint_config = self.lint_config_for(&uri).await;
+            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+        } else {
+            Vec::new()
+        };
         let mut actions = Vec::new();
         for diagnostic in params.context.diagnostics {
             if is_validator_diagnostic(&diagnostic) {
                 push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
+            }
+            if let Some(fix) = matching_lint_fix(&lint_fixes, &source, &diagnostic) {
+                push_lint_fix_code_action(&mut actions, &uri, &source, &diagnostic, fix);
             }
             if diagnostic_code_is(&diagnostic, "unhandled-throw") {
                 push_unhandled_throw_code_actions(&mut actions, &uri, &source, &diagnostic);
@@ -1209,6 +1224,47 @@ fn push_replace_diagnostic_range_code_action(
             )])),
             ..WorkspaceEdit::default()
         }),
+        ..CodeAction::default()
+    }));
+}
+
+pub(super) fn matching_lint_fix<'a>(
+    lint: &'a [tyrus_lint::LintDiagnostic],
+    source: &str,
+    diagnostic: &Diagnostic,
+) -> Option<&'a tyrus_lint::LintFix> {
+    let code = match &diagnostic.code {
+        Some(NumberOrString::String(code)) => code.as_str(),
+        _ => return None,
+    };
+    let offset = position_to_byte_offset(source, diagnostic.range.start);
+    lint.iter()
+        .find(|candidate| candidate.code == code && candidate.range.start == offset)
+        .and_then(|candidate| candidate.fix.as_ref())
+}
+
+pub(super) fn push_lint_fix_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    fix: &tyrus_lint::LintFix,
+) {
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: fix.message.clone(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, fix.range.clone()),
+                    new_text: fix.replacement.clone(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
         ..CodeAction::default()
     }));
 }

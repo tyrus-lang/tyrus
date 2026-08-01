@@ -1465,6 +1465,73 @@ fn definite_assignment_diagnostics_are_lint_owned_in_lsp() {
 }
 
 #[test]
+fn prefer_const_quick_fix_rewrites_let_to_const() {
+    let source =
+        "const main = (): void => {\n    let retries: i32 = 3;\n    console.log(retries);\n};\n";
+    let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
+    let lint = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "prefer-const")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let fix = lint
+        .fix
+        .as_ref()
+        .expect("expected safe `let` to `const` fix");
+    assert_eq!(&source[fix.range.clone()], "let");
+    assert_eq!(fix.replacement, "const");
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp = lint_diagnostic_to_lsp(source, lint);
+    let matched = crate::server::matching_lint_fix(&diagnostics, source, &lsp)
+        .expect("expected the published diagnostic to match the lint fix");
+    let mut actions = Vec::new();
+    crate::server::push_lint_fix_code_action(&mut actions, &uri, source, &lsp, matched);
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one code action");
+    };
+    assert_eq!(action.title, "replace `let` with `const`");
+    assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
+    assert_eq!(action.is_preferred, Some(true));
+    assert!(action
+        .diagnostics
+        .as_ref()
+        .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp)));
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .and_then(|edits| edits.first())
+        .expect("expected edit");
+    assert_eq!(edit.new_text, "const");
+    assert_eq!(edit.range, byte_range_to_lsp(source, fix.range.clone()));
+}
+
+#[test]
+fn reassigned_let_offers_no_prefer_const_quick_fix() {
+    let source = "const main = (): void => {\n    let counter: i32 = 0;\n    counter += 1;\n    console.log(counter);\n};\n";
+    let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "prefer-const"),
+        "diagnostics: {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn lint_rule_without_fix_offers_no_quick_fix() {
+    let source = "const main = (): void => {\n    const unused: string = \"x\";\n};\n";
+    let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
+    let lint = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "no-unused-vars")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let lsp = lint_diagnostic_to_lsp(source, lint);
+    assert!(crate::server::matching_lint_fix(&diagnostics, source, &lsp).is_none());
+}
+
+#[test]
 fn moved_value_diagnostics_remain_compiler_owned_in_lsp() {
     let source = r#"
         const main = (): void => {
