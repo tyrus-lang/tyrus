@@ -52,6 +52,7 @@ For object shapes, `type` and `interface` are equivalent in native layout. A `ty
 | Key/value mapping | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
 | Function types | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
 | Union manipulation | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
+| Conditional types | [`T extends U ? X : Y`](#t-extends-u-x-y), [`infer R`](#infer-r) |
 
 ### Object transformation
 
@@ -150,6 +151,26 @@ Keeps only members of `T` that also belong to `U` — computes the intersection.
 <SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
 
 <!-- @include: ../.fragments/language/objects/type-utilities/extract.md -->
+
+### Conditional types
+
+Conditional types choose between two types at compile time. The `extends` constraint selects the branch, and `infer` extracts a type from inside the matched structure.
+
+#### `T extends U ? X : Y`
+
+A conditional type resolves to `X` when `T` satisfies the constraint `U`, and to `Y` otherwise.
+
+<SignatureBlock>T extends U ? Then : Else</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/conditional.md -->
+
+#### `infer R`
+
+Binds a type variable inside the constraint of a conditional — when the constraint holds, the inferred type becomes the true branch.
+
+<SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/infer.md -->
 
 ## Union Types
 

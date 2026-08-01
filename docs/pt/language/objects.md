@@ -52,6 +52,7 @@ Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo
 | Mapeamento chave/valor | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
 | Tipos de função | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
 | Manipulação de union | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
+| Tipos condicionais | [`T extends U ? X : Y`](#t-extends-u-x-y), [`infer R`](#infer-r) |
 
 ### Transformação de objeto
 
@@ -150,6 +151,26 @@ Mantém apenas membros de `T` que também pertencem a `U` — calcula a interse�
 <SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/extract.md -->
+
+### Tipos condicionais
+
+Tipos condicionais escolhem entre dois tipos em tempo de compilação. A restrição `extends` seleciona o ramo, e `infer` extrai um tipo de dentro da estrutura correspondente.
+
+#### `T extends U ? X : Y`
+
+Um tipo condicional resolve para `X` quando `T` satisfaz a restrição `U`, e para `Y` caso contrário.
+
+<SignatureBlock>T extends U ? Then : Else</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/conditional.md -->
+
+#### `infer R`
+
+Vincula uma variável de tipo dentro da restrição de um condicional — quando a restrição se mantém, o tipo inferido vira o ramo verdadeiro.
+
+<SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/infer.md -->
 
 ## Union Types
 
