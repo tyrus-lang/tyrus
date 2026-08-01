@@ -324,7 +324,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
 
     let mut prototypes: HashMap<String, VecDeque<SymbolPrototype>> = HashMap::new();
     let (node_spans, call_sites) = NodeSpanCollector::new(&tokens, source.len()).collect(&program);
-    collect_program_prototypes(&program, &mut prototypes);
+    let interface_fields = collect_interface_fields(&program);
+    collect_program_prototypes(&program, &mut prototypes, &interface_fields);
     // Which local declarations are public. A reexport never binds locally and
     // `export *` names nothing here, so both are skipped.
     let exported = program
@@ -1187,11 +1188,19 @@ impl<'a> NodeSpanCollector<'a> {
             ParamPattern::Name(name) => {
                 self.seek(|token| matches!(token, Token::Ident(n) if n == name));
             }
-            ParamPattern::Array(_) => {
+            ParamPattern::Array(names) => {
                 self.seek(|token| matches!(token, Token::LBracket));
+                for name in names {
+                    self.seek(|token| matches!(token, Token::Ident(n) if n == name));
+                }
+                self.seek(|token| matches!(token, Token::RBracket));
             }
-            ParamPattern::Object(_) => {
+            ParamPattern::Object(names) => {
                 self.seek(|token| matches!(token, Token::LBrace));
+                for name in names {
+                    self.seek(|token| matches!(token, Token::Ident(n) if n == name));
+                }
+                self.seek(|token| matches!(token, Token::RBrace));
             }
         }
         let range = start..self.last_end();
@@ -3973,6 +3982,7 @@ fn assign_symbol_scopes(symbols: &mut [Symbol], tokens: &[SpannedToken], source_
 fn collect_program_prototypes(
     program: &Program,
     prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
+    interfaces: &HashMap<String, Vec<Field>>,
 ) {
     for item in &program.items {
         match item {
@@ -4014,34 +4024,96 @@ fn collect_program_prototypes(
                         parameters: params.clone(),
                         kind: SymbolKind::Function,
                     });
-                collect_params(params, prototypes);
-                collect_statements(body, prototypes);
+                collect_params(params, prototypes, interfaces);
+                collect_statements(body, prototypes, interfaces);
             }
-            Item::Stmt(statement) => collect_statement(statement, prototypes),
+            Item::Stmt(statement) => collect_statement(statement, prototypes, interfaces),
         }
     }
 }
 
-fn collect_params(params: &[Param], prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>) {
+fn collect_params(
+    params: &[Param],
+    prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
+    interfaces: &HashMap<String, Vec<Field>>,
+) {
     for param in params {
-        for name in param.pattern.binding_names() {
-            push_prototype(prototypes, name, param.ty.clone(), SymbolKind::Parameter);
+        match &param.pattern {
+            ParamPattern::Name(name) => {
+                push_prototype(prototypes, name, param.ty.clone(), SymbolKind::Parameter);
+            }
+            // Each destructured binding gets its own field's type, not the
+            // whole parameter's type — otherwise every binding (`name` in
+            // `{name, aliases}: AsyncUser`) would show the container type
+            // (`AsyncUser`) instead of its own (`string`).
+            ParamPattern::Array(names) => {
+                let element_ty = match &param.ty {
+                    Type::Array(element) => (**element).clone(),
+                    _ => Type::Infer,
+                };
+                for name in names {
+                    push_prototype(prototypes, name, element_ty.clone(), SymbolKind::Parameter);
+                }
+            }
+            ParamPattern::Object(names) => {
+                let fields = destructured_param_fields(&param.ty, interfaces);
+                for name in names {
+                    let field_ty = fields
+                        .iter()
+                        .find(|field| &field.name == name)
+                        .map(|field| field.ty.clone())
+                        .unwrap_or(Type::Infer);
+                    push_prototype(prototypes, name, field_ty, SymbolKind::Parameter);
+                }
+            }
         }
     }
+}
+
+/// The fields available to resolve an object-destructured parameter's binding
+/// types, from either a named interface or an inline object type. Interface
+/// fields inherited via `extends` are merged in by the type checker (a later
+/// pass this syntactic collection does not run), so an inherited field falls
+/// back to `Type::Infer` here rather than the wrong container type.
+fn destructured_param_fields<'a>(
+    ty: &'a Type,
+    interfaces: &'a HashMap<String, Vec<Field>>,
+) -> &'a [Field] {
+    match ty {
+        Type::Named(name) => interfaces.get(name).map(Vec::as_slice).unwrap_or(&[]),
+        Type::Object(fields) => fields,
+        _ => &[],
+    }
+}
+
+/// Every interface's own declared fields, keyed by name (`type X = {...}`
+/// aliases parse as `Item::InterfaceDecl` too via `from_type_alias`). Used to
+/// resolve the type of each binding in an object-destructured parameter.
+fn collect_interface_fields(program: &Program) -> HashMap<String, Vec<Field>> {
+    program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::InterfaceDecl { name, fields, .. } => Some((name.clone(), fields.clone())),
+            _ => None,
+        })
+        .collect()
 }
 
 fn collect_statements(
     statements: &[Stmt],
     prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
+    interfaces: &HashMap<String, Vec<Field>>,
 ) {
     for statement in statements {
-        collect_statement(statement, prototypes);
+        collect_statement(statement, prototypes, interfaces);
     }
 }
 
 fn collect_statement(
     statement: &Stmt,
     prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
+    interfaces: &HashMap<String, Vec<Field>>,
 ) {
     match statement.kind() {
         StmtKind::VarDecl {
@@ -4049,19 +4121,19 @@ fn collect_statement(
         } => {
             push_prototype(prototypes, name, ty.clone(), SymbolKind::Variable);
             if let Some(value) = value {
-                collect_expr(value, prototypes);
+                collect_expr(value, prototypes, interfaces);
             }
         }
         StmtKind::Assign { value, .. } | StmtKind::Return(Some(value)) | StmtKind::Expr(value) => {
-            collect_expr(value, prototypes)
+            collect_expr(value, prototypes, interfaces)
         }
         StmtKind::IndexAssign { index, value, .. } => {
-            collect_expr(index, prototypes);
-            collect_expr(value, prototypes);
+            collect_expr(index, prototypes, interfaces);
+            collect_expr(value, prototypes, interfaces);
         }
         StmtKind::FieldAssign { object, value, .. } => {
-            collect_expr(object, prototypes);
-            collect_expr(value, prototypes);
+            collect_expr(object, prototypes, interfaces);
+            collect_expr(value, prototypes, interfaces);
         }
         StmtKind::Return(None) => {}
         StmtKind::Break | StmtKind::Continue => {}
@@ -4079,15 +4151,15 @@ fn collect_statement(
                     SymbolKind::Variable,
                 );
             }
-            collect_expr(value, prototypes);
+            collect_expr(value, prototypes, interfaces);
         }
         StmtKind::While { cond, body } => {
-            collect_expr(cond, prototypes);
-            collect_statements(body, prototypes);
+            collect_expr(cond, prototypes, interfaces);
+            collect_statements(body, prototypes, interfaces);
         }
         StmtKind::DoWhile { body, cond } => {
-            collect_statements(body, prototypes);
-            collect_expr(cond, prototypes);
+            collect_statements(body, prototypes, interfaces);
+            collect_expr(cond, prototypes, interfaces);
         }
         StmtKind::For {
             init,
@@ -4095,10 +4167,10 @@ fn collect_statement(
             update,
             body,
         } => {
-            collect_statement(init, prototypes);
-            collect_expr(cond, prototypes);
-            collect_statement(update, prototypes);
-            collect_statements(body, prototypes);
+            collect_statement(init, prototypes, interfaces);
+            collect_expr(cond, prototypes, interfaces);
+            collect_statement(update, prototypes, interfaces);
+            collect_statements(body, prototypes, interfaces);
         }
         StmtKind::ForOf {
             name,
@@ -4107,13 +4179,13 @@ fn collect_statement(
             ..
         } => {
             push_prototype(prototypes, name, Type::Infer, SymbolKind::Parameter);
-            collect_expr(iterable, prototypes);
-            collect_statements(body, prototypes);
+            collect_expr(iterable, prototypes, interfaces);
+            collect_statements(body, prototypes, interfaces);
         }
         StmtKind::ForIn { name, object, body } => {
             push_prototype(prototypes, name, Type::Str, SymbolKind::Parameter);
-            collect_expr(object, prototypes);
-            collect_statements(body, prototypes);
+            collect_expr(object, prototypes, interfaces);
+            collect_statements(body, prototypes, interfaces);
         }
         StmtKind::Switch {
             expr,
@@ -4121,12 +4193,12 @@ fn collect_statement(
             default,
             ..
         } => {
-            collect_expr(expr, prototypes);
+            collect_expr(expr, prototypes, interfaces);
             for case in cases {
-                collect_statements(&case.body, prototypes);
+                collect_statements(&case.body, prototypes, interfaces);
             }
             if let Some(default_body) = default {
-                collect_statements(default_body, prototypes);
+                collect_statements(default_body, prototypes, interfaces);
             }
         }
         StmtKind::Match {
@@ -4134,19 +4206,19 @@ fn collect_statement(
             arms,
             default,
         } => {
-            collect_expr(expr, prototypes);
+            collect_expr(expr, prototypes, interfaces);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
-                    collect_expr(guard, prototypes);
+                    collect_expr(guard, prototypes, interfaces);
                 }
-                collect_statements(&arm.body, prototypes);
+                collect_statements(&arm.body, prototypes, interfaces);
             }
             if let Some(default_body) = default {
-                collect_statements(default_body, prototypes);
+                collect_statements(default_body, prototypes, interfaces);
             }
         }
         StmtKind::Throw(expr) => {
-            collect_expr(expr, prototypes);
+            collect_expr(expr, prototypes, interfaces);
         }
         StmtKind::TryCatch {
             try_body,
@@ -4154,55 +4226,59 @@ fn collect_statement(
             finally_body,
             ..
         } => {
-            collect_statements(try_body, prototypes);
-            collect_statements(catch_body, prototypes);
+            collect_statements(try_body, prototypes, interfaces);
+            collect_statements(catch_body, prototypes, interfaces);
             if let Some(stmts) = finally_body {
-                collect_statements(stmts, prototypes);
+                collect_statements(stmts, prototypes, interfaces);
             }
         }
     }
 }
 
-fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>) {
+fn collect_expr(
+    expr: &Expr,
+    prototypes: &mut HashMap<String, VecDeque<SymbolPrototype>>,
+    interfaces: &HashMap<String, Vec<Field>>,
+) {
     match expr.kind() {
         ExprKind::ObjectLit(fields) => {
             for (_, value) in fields {
-                collect_expr(value, prototypes);
+                collect_expr(value, prototypes, interfaces);
             }
         }
         ExprKind::ObjectUpdate { base, fields } => {
-            collect_expr(base, prototypes);
+            collect_expr(base, prototypes, interfaces);
             for (_, value) in fields {
-                collect_expr(value, prototypes);
+                collect_expr(value, prototypes, interfaces);
             }
         }
         ExprKind::ArrayLit(values) => {
             for value in values {
-                collect_expr(value, prototypes);
+                collect_expr(value, prototypes, interfaces);
             }
         }
         ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-            collect_expr(object, prototypes)
+            collect_expr(object, prototypes, interfaces)
         }
         ExprKind::IndexAccess { object, index } => {
-            collect_expr(object, prototypes);
-            collect_expr(index, prototypes);
+            collect_expr(object, prototypes, interfaces);
+            collect_expr(index, prototypes, interfaces);
         }
         ExprKind::ArrowFn { params, body, .. } => {
-            collect_params(params, prototypes);
-            collect_statements(body, prototypes);
+            collect_params(params, prototypes, interfaces);
+            collect_statements(body, prototypes, interfaces);
         }
         ExprKind::BinOp { left, right, .. } => {
-            collect_expr(left, prototypes);
-            collect_expr(right, prototypes);
+            collect_expr(left, prototypes, interfaces);
+            collect_expr(right, prototypes, interfaces);
         }
         ExprKind::Pipeline { left, right } => {
-            collect_expr(left, prototypes);
-            collect_expr(right, prototypes);
+            collect_expr(left, prototypes, interfaces);
+            collect_expr(right, prototypes, interfaces);
         }
         ExprKind::ChainedComparison { terms, .. } => {
             for term in terms {
-                collect_expr(term, prototypes);
+                collect_expr(term, prototypes, interfaces);
             }
         }
         ExprKind::Not(inner)
@@ -4211,56 +4287,56 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
         | ExprKind::Unwrap(inner)
-        | ExprKind::Spread(inner) => collect_expr(inner, prototypes),
-        ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes),
-        ExprKind::ConstAssert(inner) => collect_expr(inner, prototypes),
+        | ExprKind::Spread(inner) => collect_expr(inner, prototypes, interfaces),
+        ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes, interfaces),
+        ExprKind::ConstAssert(inner) => collect_expr(inner, prototypes, interfaces),
         ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)
-        | ExprKind::PostfixDecr(inner) => collect_expr(inner, prototypes),
+        | ExprKind::PostfixDecr(inner) => collect_expr(inner, prototypes, interfaces),
         ExprKind::Ternary {
             cond,
             then_expr,
             else_expr,
         } => {
-            collect_expr(cond, prototypes);
-            collect_expr(then_expr, prototypes);
-            collect_expr(else_expr, prototypes);
+            collect_expr(cond, prototypes, interfaces);
+            collect_expr(then_expr, prototypes, interfaces);
+            collect_expr(else_expr, prototypes, interfaces);
         }
         ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr, _) = part {
-                    collect_expr(expr, prototypes);
+                    collect_expr(expr, prototypes, interfaces);
                 }
             }
         }
         ExprKind::MethodCall { object, args, .. }
         | ExprKind::OptionalMethodCall { object, args, .. } => {
-            collect_expr(object, prototypes);
+            collect_expr(object, prototypes, interfaces);
             for arg in args {
-                collect_expr(arg, prototypes);
+                collect_expr(arg, prototypes, interfaces);
             }
         }
         ExprKind::CallValue { callee, args, .. } => {
-            collect_expr(callee, prototypes);
+            collect_expr(callee, prototypes, interfaces);
             for arg in args {
-                collect_expr(arg, prototypes);
+                collect_expr(arg, prototypes, interfaces);
             }
         }
         ExprKind::FnCall { args, .. } => {
             for arg in args {
-                collect_expr(arg, prototypes);
+                collect_expr(arg, prototypes, interfaces);
             }
         }
         ExprKind::NewRegex { pattern, flags } => {
-            collect_expr(pattern, prototypes);
+            collect_expr(pattern, prototypes, interfaces);
             if let Some(flags) = flags {
-                collect_expr(flags, prototypes);
+                collect_expr(flags, prototypes, interfaces);
             }
         }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
-                collect_expr(initial, prototypes);
+                collect_expr(initial, prototypes, interfaces);
             }
         }
         ExprKind::If {
@@ -4268,19 +4344,19 @@ fn collect_expr(expr: &Expr, prototypes: &mut HashMap<String, VecDeque<SymbolPro
             then_block,
             else_block,
         } => {
-            collect_expr(cond, prototypes);
-            collect_statements(then_block, prototypes);
+            collect_expr(cond, prototypes, interfaces);
+            collect_statements(then_block, prototypes, interfaces);
             if let Some(block) = else_block {
-                collect_statements(block, prototypes);
+                collect_statements(block, prototypes, interfaces);
             }
         }
         ExprKind::In { key, object } => {
-            collect_expr(key, prototypes);
-            collect_expr(object, prototypes);
+            collect_expr(key, prototypes, interfaces);
+            collect_expr(object, prototypes, interfaces);
         }
         ExprKind::Range { start, end, .. } => {
-            collect_expr(start, prototypes);
-            collect_expr(end, prototypes);
+            collect_expr(start, prototypes, interfaces);
+            collect_expr(end, prototypes, interfaces);
         }
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }

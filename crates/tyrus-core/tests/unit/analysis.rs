@@ -2526,3 +2526,100 @@ fn char_literal_of_the_wrong_length_points_at_the_literal() {
         .iter()
         .any(|help| help.contains("annotate the value with `string`")));
 }
+
+#[test]
+fn destructured_param_binding_does_not_leak_its_prototype_to_a_later_same_named_local() {
+    // A destructured object parameter used to be recorded with a node span
+    // covering only its opening `{`, so its own binding names (`name`,
+    // `aliases`, `score`) were never recognized as declarations at their own
+    // site. Each one's queued type prototype stayed unconsumed and was later
+    // grabbed by the next unrelated declaration sharing the same name
+    // anywhere else in the file — here, `main`'s own local `let name`, which
+    // wrongly inherited the parameter's kind (`Parameter`) and interface type
+    // (`AsyncUser`) instead of its own (`Variable`, `string`).
+    let source = "interface AsyncUser {\n\
+                  \x20   name: string;\n\
+                  \x20   aliases: string[];\n\
+                  \x20   score: i32;\n\
+                  }\n\
+                  \n\
+                  const readAsyncUserPattern = async ({name, aliases, score}: AsyncUser): Promise<i32> => {\n\
+                  \x20   return 1;\n\
+                  };\n\
+                  \n\
+                  const main = async (): Promise<void> => {\n\
+                  \x20   let name = \"Thomas\";\n\
+                  \x20   console.log(name);\n\
+                  };\n";
+    let analysis = analyze(source);
+
+    let main_name_offset = source.rfind("let name").unwrap() + 4;
+    let symbol = analysis.symbol_at(main_name_offset).unwrap_or_else(|| {
+        panic!(
+            "no symbol at `main`'s `name`; symbols: {:#?}",
+            analysis.symbols
+        )
+    });
+    assert_eq!(symbol.kind, SymbolKind::Variable, "symbol: {symbol:#?}");
+    assert_eq!(symbol.ty, "string", "symbol: {symbol:#?}");
+
+    // The destructured parameter's own bindings must each get their own
+    // declaration site too, not just the opening brace.
+    let param_names: Vec<&str> = analysis
+        .symbols
+        .iter()
+        .filter(|s| s.kind == SymbolKind::Parameter)
+        .map(|s| s.name.as_str())
+        .collect();
+    assert!(param_names.contains(&"name"), "params: {param_names:?}");
+    assert!(param_names.contains(&"aliases"), "params: {param_names:?}");
+    assert!(param_names.contains(&"score"), "params: {param_names:?}");
+}
+
+#[test]
+fn destructured_object_param_bindings_resolve_to_their_own_field_type() {
+    let source = "interface AsyncUser {\n\
+                  \x20   name: string;\n\
+                  \x20   aliases: string[];\n\
+                  \x20   score: i32;\n\
+                  }\n\
+                  \n\
+                  const readAsyncUserPattern = async ({name, aliases, score}: AsyncUser): Promise<i32> => {\n\
+                  \x20   return 1;\n\
+                  };\n";
+    let analysis = analyze(source);
+    let by_name = |n: &str| {
+        analysis
+            .symbols
+            .iter()
+            .find(|s| s.kind == SymbolKind::Parameter && s.name == n)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no Parameter symbol named `{n}`; symbols: {:#?}",
+                    analysis.symbols
+                )
+            })
+    };
+    assert_eq!(by_name("name").ty, "string");
+    assert_eq!(by_name("aliases").ty, "string[]");
+    assert_eq!(by_name("score").ty, "i32");
+}
+
+#[test]
+fn destructured_array_param_bindings_resolve_to_the_element_type() {
+    let source = "const sum = ([a, b]: i32[]): i32 => a + b;\n";
+    let analysis = analyze(source);
+    for name in ["a", "b"] {
+        let symbol = analysis
+            .symbols
+            .iter()
+            .find(|s| s.kind == SymbolKind::Parameter && s.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no Parameter symbol named `{name}`; symbols: {:#?}",
+                    analysis.symbols
+                )
+            });
+        assert_eq!(symbol.ty, "i32", "symbol: {symbol:#?}");
+    }
+}
