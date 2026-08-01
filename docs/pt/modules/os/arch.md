@@ -15,4 +15,4 @@ description: Identifique a arquitetura de CPU alvo através do módulo nativo ty
 arch(): OsArch
 ```
 
-Veja [Enums](./types.md) para a lista completa dos membros de `OsArch`.
+Veja [Interfaces e Enums](./types.md) para a lista completa dos membros de `OsArch`.

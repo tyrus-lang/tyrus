@@ -15,4 +15,4 @@ description: Identifica el sistema operativo objetivo mediante el módulo nativo
 platform(): OsPlatform
 ```
 
-Consulta [Enums](./types.md) para la lista completa de miembros de `OsPlatform`.
+Consulta [Interfaces y Enums](./types.md) para la lista completa de miembros de `OsPlatform`.

@@ -5,13 +5,13 @@ description: Identificação multiplataforma do sistema operacional baseada no r
 
 # tyrus:os
 
-`tyrus:os` expõe informações multiplataforma sobre o sistema operacional em que o binário compilado está rodando: plataforma, arquitetura, hostname, versão do kernel, locale e a constante de fim de linha. É somente leitura e puramente informativo — informações no nível do processo (`pid`, `cwd()`, `memoryUsage()`, etc.) ficam no global embutido `process`, documentado em [Variáveis de Ambiente](../../docs/environment.md).
+`tyrus:os` expõe informações multiplataforma sobre o sistema operacional em que o binário compilado está rodando: plataforma, arquitetura, hostname, versão do kernel, locale, a constante de fim de linha, o usuário ativo e diretórios padrão. É somente leitura e puramente informativo — informações no nível do processo (`pid`, `cwd()`, `memoryUsage()`, etc.) ficam no global embutido `process`, documentado em [Variáveis de Ambiente](../../docs/environment.md).
 
 ## Imports
 
 <!-- @include: ../../../.fragments/modules/os/imports.md -->
 
-## Funções e Constantes
+## Identificação do Sistema
 
 | Export | Assinatura | Finalidade |
 |--------|------------|------------|
@@ -24,10 +24,26 @@ description: Identificação multiplataforma do sistema operacional baseada no r
 | [`locale`](./locale.md) | `() => string` | O código de locale atual. |
 | [`language`](./language.md) | `() => string` | O subtag de idioma do locale atual. |
 
-Veja [`OsPlatform` e `OsArch`](./types.md) para os membros dos enums que `platform()`/`arch()` devolvem.
+## Usuário e Diretórios
+
+| Export | Assinatura | Finalidade |
+|--------|------------|------------|
+| [`userInfo`](./user-info.md) | `() => UserInfo` | Login, diretório home e shell numa única chamada. |
+| [`userName`](./user-name.md) | `() => string` | O nome de login. |
+| [`whoami`](./whoami.md) | `() => string?` | O nome real (GECOS), não o login. |
+| [`homeDir`](./home-dir.md) | `() => string` | O diretório home do usuário. |
+| [`cacheDir`](./cache-dir.md) | `() => string` | O diretório de cache do usuário. |
+| [`configDir`](./config-dir.md) | `() => string` | O diretório de configuração do usuário. |
+| [`dataDir`](./data-dir.md) | `() => string` | O diretório de dados do usuário. |
+| [`tempDir`](./temp-dir.md) | `() => string` | O diretório temporário do sistema. |
+| [`desktopDir`](./desktop-dir.md) | `() => string?` | O diretório da área de trabalho, se existir. |
+| [`documentsDir`](./documents-dir.md) | `() => string?` | O diretório de documentos, se existir. |
+| [`appDataDir`](./app-data-dir.md) | `(app: string) => string` | Um subdiretório específico de aplicação dentro de `dataDir`. |
+
+Veja [Interfaces e Enums](./types.md) para o formato de `OsPlatform`, `OsArch`, e `UserInfo`.
 
 ::: tip Valores não resolvidos nunca abortam o programa
-`hostname()`, `release()`, e `systemName()` caem para `"unknown"` se o sistema operacional não reportar um valor. `locale()` e `language()` caem para `"und"` — o subtag padrão de "locale indeterminado" — se o locale reportado pelo SO não puder ser lido. Nenhuma dessas funções pode falhar o programa como um erro de filesystem falharia.
+`hostname()`, `release()`, `systemName()`, `userName()`, e toda função de diretório caem para `"unknown"` ou uma string vazia se o sistema operacional não reportar um valor. `locale()` e `language()` caem para `"und"` — o subtag padrão de "locale indeterminado". `whoami()`, `desktopDir()`, e `documentsDir()` devolvem `string?` porque ausência é um resultado normal (um sistema headless, uma conta sem nome real configurado) — nenhuma dessas funções pode falhar o programa como um erro de filesystem falharia.
 :::
 
 ## Exemplo

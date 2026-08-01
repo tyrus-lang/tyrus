@@ -15,4 +15,4 @@ description: Identify the target CPU architecture through the native tyrus:os mo
 arch(): OsArch
 ```
 
-See [Enums](./types.md) for the full list of `OsArch` members.
+See [Interfaces and Enums](./types.md) for the full list of `OsArch` members.

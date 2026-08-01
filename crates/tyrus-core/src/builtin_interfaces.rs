@@ -121,5 +121,13 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 readonly_field("system", Type::U64),
             ],
         ),
+        (
+            "UserInfo".to_string(),
+            vec![
+                readonly_field("username", Type::Str),
+                readonly_field("homedir", Type::Str),
+                readonly_field("shell", Type::Str),
+            ],
+        ),
     ])
 }

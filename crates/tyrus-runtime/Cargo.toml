@@ -42,6 +42,7 @@ futures-util.workspace = true
 reqwest.workspace = true
 sys-locale.workspace = true
 sysinfo.workspace = true
+whoami.workspace = true
 
 [dev-dependencies]
 criterion = "0.8.2"

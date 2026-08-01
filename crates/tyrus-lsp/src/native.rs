@@ -51,12 +51,30 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ret: Box::new(Type::Named("OsArch".to_string())),
         }),
         ("tyrus:os", "OsArch") => Some(Type::Named("OsArch".to_string())),
-        ("tyrus:os", "hostname" | "release" | "systemName" | "locale" | "language") => {
-            Some(Type::Function {
-                params: Vec::new(),
-                ret: Box::new(Type::Str),
-            })
-        }
+        (
+            "tyrus:os",
+            "hostname" | "release" | "systemName" | "locale" | "language" | "userName" | "homeDir"
+            | "cacheDir" | "configDir" | "dataDir" | "tempDir",
+        ) => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:os", "whoami") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        ("tyrus:os", "desktopDir" | "documentsDir") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        ("tyrus:os", "appDataDir") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:os", "userInfo") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("UserInfo".to_string())),
+        }),
         _ => None,
     }
 }
@@ -98,6 +116,17 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "systemName") => Some("() => string"),
         ("tyrus:os", "locale") => Some("() => string"),
         ("tyrus:os", "language") => Some("() => string"),
+        ("tyrus:os", "userInfo") => Some("() => UserInfo"),
+        ("tyrus:os", "userName") => Some("() => string"),
+        ("tyrus:os", "homeDir") => Some("() => string"),
+        ("tyrus:os", "cacheDir") => Some("() => string"),
+        ("tyrus:os", "configDir") => Some("() => string"),
+        ("tyrus:os", "dataDir") => Some("() => string"),
+        ("tyrus:os", "tempDir") => Some("() => string"),
+        ("tyrus:os", "whoami") => Some("() => string?"),
+        ("tyrus:os", "desktopDir") => Some("() => string?"),
+        ("tyrus:os", "documentsDir") => Some("() => string?"),
+        ("tyrus:os", "appDataDir") => Some("(app: string) => string"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -137,6 +166,17 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "systemName") => &[][..],
         ("tyrus:os", "locale") => &[][..],
         ("tyrus:os", "language") => &[][..],
+        ("tyrus:os", "userInfo") => &[][..],
+        ("tyrus:os", "userName") => &[][..],
+        ("tyrus:os", "homeDir") => &[][..],
+        ("tyrus:os", "cacheDir") => &[][..],
+        ("tyrus:os", "configDir") => &[][..],
+        ("tyrus:os", "dataDir") => &[][..],
+        ("tyrus:os", "tempDir") => &[][..],
+        ("tyrus:os", "whoami") => &[][..],
+        ("tyrus:os", "desktopDir") => &[][..],
+        ("tyrus:os", "documentsDir") => &[][..],
+        ("tyrus:os", "appDataDir") => &["app"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -189,6 +229,19 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:os", "systemName") => Some(format!("const name: string = {local}();")),
         ("tyrus:os", "locale") => Some(format!("const locale: string = {local}();")),
         ("tyrus:os", "language") => Some(format!("const language: string = {local}();")),
+        ("tyrus:os", "userInfo") => Some(format!("const info: UserInfo = {local}();")),
+        ("tyrus:os", "userName") => Some(format!("const user: string = {local}();")),
+        ("tyrus:os", "homeDir") => Some(format!("const home: string = {local}();")),
+        ("tyrus:os", "cacheDir") => Some(format!("const cache: string = {local}();")),
+        ("tyrus:os", "configDir") => Some(format!("const config: string = {local}();")),
+        ("tyrus:os", "dataDir") => Some(format!("const data: string = {local}();")),
+        ("tyrus:os", "tempDir") => Some(format!("const temp: string = {local}();")),
+        ("tyrus:os", "whoami") => Some(format!("const name: string? = {local}();")),
+        ("tyrus:os", "desktopDir") => Some(format!("const desktop: string? = {local}();")),
+        ("tyrus:os", "documentsDir") => Some(format!("const documents: string? = {local}();")),
+        ("tyrus:os", "appDataDir") => {
+            Some(format!("const dir: string = {local}(\"my-app\");"))
+        }
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -545,6 +598,17 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "systemName"),
         ("tyrus:os", "locale"),
         ("tyrus:os", "language"),
+        ("tyrus:os", "userInfo"),
+        ("tyrus:os", "userName"),
+        ("tyrus:os", "homeDir"),
+        ("tyrus:os", "cacheDir"),
+        ("tyrus:os", "configDir"),
+        ("tyrus:os", "dataDir"),
+        ("tyrus:os", "tempDir"),
+        ("tyrus:os", "whoami"),
+        ("tyrus:os", "desktopDir"),
+        ("tyrus:os", "documentsDir"),
+        ("tyrus:os", "appDataDir"),
     ]
     .into_iter()
     .map(|(module, name)| {

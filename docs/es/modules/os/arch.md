@@ -15,4 +15,4 @@ description: Identifica la arquitectura de CPU objetivo mediante el módulo nati
 arch(): OsArch
 ```
 
-Consulta [Enums](./types.md) para la lista completa de miembros de `OsArch`.
+Consulta [Interfaces y Enums](./types.md) para la lista completa de miembros de `OsArch`.

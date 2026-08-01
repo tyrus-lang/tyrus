@@ -1194,6 +1194,23 @@ console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()
 
 `platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
 
+`tyrus:os` also exposes the active user and standard directories:
+
+```typescript
+import { userInfo, userName, whoami, homeDir, cacheDir, configDir, dataDir, tempDir, desktopDir, documentsDir, appDataDir } from "tyrus:os";
+
+const info: UserInfo = userInfo(); // { username, homedir, shell }
+console.log(`${userName()} at ${homeDir()}`);
+
+const realName: string? = whoami(); // e.g. "Ada Lovelace" — the GECOS real name, not the login
+const desktop: string? = desktopDir(); // absent on headless systems
+
+console.log(`cache: ${cacheDir()}, config: ${configDir()}, data: ${dataDir()}, temp: ${tempDir()}`);
+console.log(appDataDir("my-app"));
+```
+
+`userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

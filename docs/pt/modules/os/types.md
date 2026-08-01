@@ -1,15 +1,19 @@
 ---
-title: OsPlatform e OsArch
-description: Enums nativos de plataforma e arquitetura alvo do tyrus:os.
+title: Interfaces e Enums
+description: Enums e interface nativos de tyrus:os — OsPlatform, OsArch e UserInfo.
 ---
 
-# OsPlatform e OsArch
+# Interfaces e Enums
 
-`OsPlatform` e `OsArch` são enums nativos devolvidos por [`platform()`](./platform.md) e [`arch()`](./arch.md). Ambos refletem o alvo para o qual este binário foi compilado, não um palpite em tempo de execução.
+`tyrus:os` exporta dois enums nativos e uma interface nativa.
+
+## OsPlatform e OsArch
+
+`OsPlatform` e `OsArch` são devolvidos por [`platform()`](./platform.md) e [`arch()`](./arch.md). Ambos refletem o alvo para o qual este binário foi compilado, não um palpite em tempo de execução.
 
 <!-- @include: ../../../.fragments/modules/os/types-example.md -->
 
-## Membros de OsPlatform
+### Membros de OsPlatform
 
 | Membro | Significado |
 |--------|-------------|
@@ -18,7 +22,7 @@ description: Enums nativos de plataforma e arquitetura alvo do tyrus:os.
 | `Windows` | Windows |
 | `Other` | Qualquer outro alvo |
 
-## Membros de OsArch
+### Membros de OsArch
 
 | Membro | Significado |
 |--------|-------------|
@@ -27,3 +31,17 @@ description: Enums nativos de plataforma e arquitetura alvo do tyrus:os.
 | `X86` | x86 32-bit |
 | `Arm` | ARM 32-bit |
 | `Other` | Qualquer outro alvo |
+
+## UserInfo
+
+`UserInfo` é devolvido por [`userInfo()`](./user-info.md): o login, o diretório home e o shell do usuário ativo numa única chamada.
+
+<!-- @include: ../../../.fragments/modules/os/user-info-example.md -->
+
+### Campos de UserInfo
+
+| Campo | Tipo | Significado |
+|-------|------|--------------|
+| `username` | `string` | O nome de login (igual a [`userName()`](./user-name.md)). |
+| `homedir` | `string` | O diretório home (igual a [`homeDir()`](./home-dir.md)). |
+| `shell` | `string` | O shell padrão do usuário. |

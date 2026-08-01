@@ -2275,14 +2275,26 @@ impl<'ctx> Codegen<'ctx> {
                     | "__tyrus_os_release"
                     | "__tyrus_os_systemName"
                     | "__tyrus_os_locale"
-                    | "__tyrus_os_language" => {
+                    | "__tyrus_os_language"
+                    | "__tyrus_os_userName"
+                    | "__tyrus_os_homeDir"
+                    | "__tyrus_os_cacheDir"
+                    | "__tyrus_os_configDir"
+                    | "__tyrus_os_dataDir"
+                    | "__tyrus_os_tempDir" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let c_fn_name = match callee.as_str() {
                             "__tyrus_os_hostname" => "tyrus_os_hostname",
                             "__tyrus_os_release" => "tyrus_os_release",
                             "__tyrus_os_systemName" => "tyrus_os_system_name",
                             "__tyrus_os_locale" => "tyrus_os_locale",
-                            _ => "tyrus_os_language",
+                            "__tyrus_os_language" => "tyrus_os_language",
+                            "__tyrus_os_userName" => "tyrus_os_user_name",
+                            "__tyrus_os_homeDir" => "tyrus_os_home_dir",
+                            "__tyrus_os_cacheDir" => "tyrus_os_cache_dir",
+                            "__tyrus_os_configDir" => "tyrus_os_config_dir",
+                            "__tyrus_os_dataDir" => "tyrus_os_data_dir",
+                            _ => "tyrus_os_temp_dir",
                         };
                         let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
                         let result = self
@@ -2293,6 +2305,70 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap();
                         self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_os_desktopDir" | "__tyrus_os_documentsDir" | "__tyrus_os_whoami" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_desktopDir" => "tyrus_os_desktop_dir",
+                            "__tyrus_os_documentsDir" => "tyrus_os_documents_dir",
+                            _ => "tyrus_os_whoami",
+                        };
+                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.optional_string")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Str)),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_appDataDir" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `appDataDir` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let app = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_app_data_dir",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[app.into()], "os.appDataDir")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_os_userInfo" => {
+                        let struct_ty = self.llvm_type(&Type::Named("UserInfo".to_string()));
+                        let slot = self.builder.build_alloca(struct_ty, "os.userInfo").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_user_info", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(struct_ty, slot, "os.userInfo.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Named("UserInfo".to_string()),
+                        );
                         return Ok(result);
                     }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
@@ -6766,7 +6842,18 @@ impl<'ctx> Codegen<'ctx> {
                         | "__tyrus_os_release"
                         | "__tyrus_os_systemName"
                         | "__tyrus_os_locale"
-                        | "__tyrus_os_language" => Some(Type::Str),
+                        | "__tyrus_os_language"
+                        | "__tyrus_os_userName"
+                        | "__tyrus_os_homeDir"
+                        | "__tyrus_os_cacheDir"
+                        | "__tyrus_os_configDir"
+                        | "__tyrus_os_dataDir"
+                        | "__tyrus_os_tempDir"
+                        | "__tyrus_os_appDataDir" => Some(Type::Str),
+                        "__tyrus_os_desktopDir"
+                        | "__tyrus_os_documentsDir"
+                        | "__tyrus_os_whoami" => Some(Type::Optional(Box::new(Type::Str))),
+                        "__tyrus_os_userInfo" => Some(Type::Named("UserInfo".to_string())),
                         "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
                         "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
