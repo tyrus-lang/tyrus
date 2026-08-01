@@ -1395,6 +1395,8 @@ impl Renamer {
             | Type::UnionFind(inner)
             | Type::Counter(inner)
             | Type::Deque(inner)
+            | Type::LinkedList(inner)
+            | Type::DoubleLinkedList(inner)
             | Type::Range(inner) => self.rename_type(inner),
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
@@ -1459,7 +1461,8 @@ impl Renamer {
             | Type::Unknown
             | Type::Never
             | Type::InferVar(_)
-            | Type::FenwickTree => {}
+            | Type::FenwickTree
+            | Type::BitSet => {}
         }
     }
 

@@ -54,6 +54,54 @@ pub const FENWICK_TREE_LEN_TARGET: &str = "__tyrus_algorithm_fenwick_tree_len";
 pub const FENWICK_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_fenwick_tree_is_empty";
 pub const FENWICK_TREE_FREE_TARGET: &str = "__tyrus_algorithm_fenwick_tree_free";
 
+pub const BIT_SET_NEW_TARGET: &str = "__tyrus_algorithm_bit_set_new";
+pub const BIT_SET_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_bit_set_from_array";
+pub const BIT_SET_SET_TARGET: &str = "__tyrus_algorithm_bit_set_set";
+pub const BIT_SET_FLIP_TARGET: &str = "__tyrus_algorithm_bit_set_flip";
+pub const BIT_SET_CLEAR_TARGET: &str = "__tyrus_algorithm_bit_set_clear";
+pub const BIT_SET_GET_TARGET: &str = "__tyrus_algorithm_bit_set_get";
+pub const BIT_SET_COUNT_TARGET: &str = "__tyrus_algorithm_bit_set_count";
+pub const BIT_SET_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_bit_set_is_empty";
+pub const BIT_SET_IS_SUBSET_TARGET: &str = "__tyrus_algorithm_bit_set_is_subset";
+pub const BIT_SET_IS_SUPERSET_TARGET: &str = "__tyrus_algorithm_bit_set_is_superset";
+pub const BIT_SET_UNION_TARGET: &str = "__tyrus_algorithm_bit_set_union";
+pub const BIT_SET_INTERSECTION_TARGET: &str = "__tyrus_algorithm_bit_set_intersection";
+pub const BIT_SET_DIFFERENCE_TARGET: &str = "__tyrus_algorithm_bit_set_difference";
+pub const BIT_SET_COMPLEMENT_TARGET: &str = "__tyrus_algorithm_bit_set_complement";
+pub const BIT_SET_FREE_TARGET: &str = "__tyrus_algorithm_bit_set_free";
+
+pub const LINKED_LIST_NEW_TARGET: &str = "__tyrus_algorithm_linked_list_new";
+pub const LINKED_LIST_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_linked_list_from_array";
+pub const LINKED_LIST_PUSH_FRONT_TARGET: &str = "__tyrus_algorithm_linked_list_push_front";
+pub const LINKED_LIST_PUSH_BACK_TARGET: &str = "__tyrus_algorithm_linked_list_push_back";
+pub const LINKED_LIST_POP_FRONT_TARGET: &str = "__tyrus_algorithm_linked_list_pop_front";
+pub const LINKED_LIST_POP_BACK_TARGET: &str = "__tyrus_algorithm_linked_list_pop_back";
+pub const LINKED_LIST_FRONT_TARGET: &str = "__tyrus_algorithm_linked_list_front";
+pub const LINKED_LIST_BACK_TARGET: &str = "__tyrus_algorithm_linked_list_back";
+pub const LINKED_LIST_LEN_TARGET: &str = "__tyrus_algorithm_linked_list_len";
+pub const LINKED_LIST_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_linked_list_is_empty";
+pub const LINKED_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_linked_list_clear";
+pub const LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_linked_list_free";
+
+pub const DOUBLE_LINKED_LIST_NEW_TARGET: &str = "__tyrus_algorithm_double_linked_list_new";
+pub const DOUBLE_LINKED_LIST_FROM_ARRAY_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_from_array";
+pub const DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_push_front";
+pub const DOUBLE_LINKED_LIST_PUSH_BACK_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_push_back";
+pub const DOUBLE_LINKED_LIST_POP_FRONT_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_pop_front";
+pub const DOUBLE_LINKED_LIST_POP_BACK_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_pop_back";
+pub const DOUBLE_LINKED_LIST_FRONT_TARGET: &str = "__tyrus_algorithm_double_linked_list_front";
+pub const DOUBLE_LINKED_LIST_BACK_TARGET: &str = "__tyrus_algorithm_double_linked_list_back";
+pub const DOUBLE_LINKED_LIST_LEN_TARGET: &str = "__tyrus_algorithm_double_linked_list_len";
+pub const DOUBLE_LINKED_LIST_IS_EMPTY_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_is_empty";
+pub const DOUBLE_LINKED_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_double_linked_list_clear";
+pub const DOUBLE_LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_double_linked_list_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -337,6 +385,249 @@ pub fn fenwick_tree_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── BitSet interface fields ───
+//
+// BitSet is non-generic: it stores bits and tracks a `usize` size. All methods
+// operate on the opaque handle. Set operations take another BitSet handle and
+// return a fresh, owned BitSet.
+
+pub fn bit_set_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "set",
+            Type::Function {
+                params: vec![Type::Usize, Type::Bool],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "flip",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "get",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "count",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "isSubset",
+            Type::Function {
+                params: vec![Type::BitSet],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "isSuperset",
+            Type::Function {
+                params: vec![Type::BitSet],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "union",
+            Type::Function {
+                params: vec![Type::BitSet],
+                ret: Box::new(Type::BitSet),
+            },
+        ),
+        algorithm_field(
+            "intersection",
+            Type::Function {
+                params: vec![Type::BitSet],
+                ret: Box::new(Type::BitSet),
+            },
+        ),
+        algorithm_field(
+            "difference",
+            Type::Function {
+                params: vec![Type::BitSet],
+                ret: Box::new(Type::BitSet),
+            },
+        ),
+        algorithm_field(
+            "complement",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::BitSet),
+            },
+        ),
+    ]
+}
+
+// ─── LinkedList interface fields ───
+//
+// LinkedList<T> is generic; the element type is erased at the C ABI boundary.
+// All methods operate on opaque pointers. The type parameter T is tracked only
+// at the type-checker level.
+
+pub fn linked_list_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "pushFront",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "pushBack",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "popFront",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "popBack",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "front",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "back",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
+// ─── DoubleLinkedList interface fields ───
+//
+// DoubleLinkedList<T> is generic; the element type is erased at the C ABI
+// boundary. All methods operate on opaque pointers. The type parameter T is
+// tracked only at the type-checker level.
+
+pub fn double_linked_list_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "pushFront",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "pushBack",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "popFront",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "popBack",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "front",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "back",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -411,6 +702,48 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             throws: vec![],
         },
     );
+    builtins.insert(
+        "BitSet".to_string(),
+        ExportInfo {
+            target: BIT_SET_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Named("BitSet".to_string())),
+            },
+            interface_fields: Some(bit_set_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "LinkedList".to_string(),
+        ExportInfo {
+            target: LINKED_LIST_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Named("LinkedList".to_string())),
+            },
+            interface_fields: Some(linked_list_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "DoubleLinkedList".to_string(),
+        ExportInfo {
+            target: DOUBLE_LINKED_LIST_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Named("DoubleLinkedList".to_string())),
+            },
+            interface_fields: Some(double_linked_list_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
     builtins
 }
 
@@ -422,6 +755,12 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("Counter".to_string(), counter_interface_fields()),
         ("Deque".to_string(), deque_interface_fields()),
         ("FenwickTree".to_string(), fenwick_tree_interface_fields()),
+        ("BitSet".to_string(), bit_set_interface_fields()),
+        ("LinkedList".to_string(), linked_list_interface_fields()),
+        (
+            "DoubleLinkedList".to_string(),
+            double_linked_list_interface_fields(),
+        ),
     ]
 }
 
@@ -459,6 +798,36 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("FenwickTree", "sum") => Some(FENWICK_TREE_SUM_TARGET),
         ("FenwickTree", "len") => Some(FENWICK_TREE_LEN_TARGET),
         ("FenwickTree", "isEmpty") => Some(FENWICK_TREE_IS_EMPTY_TARGET),
+        ("BitSet", "set") => Some(BIT_SET_SET_TARGET),
+        ("BitSet", "flip") => Some(BIT_SET_FLIP_TARGET),
+        ("BitSet", "clear") => Some(BIT_SET_CLEAR_TARGET),
+        ("BitSet", "get") => Some(BIT_SET_GET_TARGET),
+        ("BitSet", "count") => Some(BIT_SET_COUNT_TARGET),
+        ("BitSet", "isEmpty") => Some(BIT_SET_IS_EMPTY_TARGET),
+        ("BitSet", "isSubset") => Some(BIT_SET_IS_SUBSET_TARGET),
+        ("BitSet", "isSuperset") => Some(BIT_SET_IS_SUPERSET_TARGET),
+        ("BitSet", "union") => Some(BIT_SET_UNION_TARGET),
+        ("BitSet", "intersection") => Some(BIT_SET_INTERSECTION_TARGET),
+        ("BitSet", "difference") => Some(BIT_SET_DIFFERENCE_TARGET),
+        ("BitSet", "complement") => Some(BIT_SET_COMPLEMENT_TARGET),
+        ("LinkedList", "pushFront") => Some(LINKED_LIST_PUSH_FRONT_TARGET),
+        ("LinkedList", "pushBack") => Some(LINKED_LIST_PUSH_BACK_TARGET),
+        ("LinkedList", "popFront") => Some(LINKED_LIST_POP_FRONT_TARGET),
+        ("LinkedList", "popBack") => Some(LINKED_LIST_POP_BACK_TARGET),
+        ("LinkedList", "front") => Some(LINKED_LIST_FRONT_TARGET),
+        ("LinkedList", "back") => Some(LINKED_LIST_BACK_TARGET),
+        ("LinkedList", "len") => Some(LINKED_LIST_LEN_TARGET),
+        ("LinkedList", "isEmpty") => Some(LINKED_LIST_IS_EMPTY_TARGET),
+        ("LinkedList", "clear") => Some(LINKED_LIST_CLEAR_TARGET),
+        ("DoubleLinkedList", "pushFront") => Some(DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET),
+        ("DoubleLinkedList", "pushBack") => Some(DOUBLE_LINKED_LIST_PUSH_BACK_TARGET),
+        ("DoubleLinkedList", "popFront") => Some(DOUBLE_LINKED_LIST_POP_FRONT_TARGET),
+        ("DoubleLinkedList", "popBack") => Some(DOUBLE_LINKED_LIST_POP_BACK_TARGET),
+        ("DoubleLinkedList", "front") => Some(DOUBLE_LINKED_LIST_FRONT_TARGET),
+        ("DoubleLinkedList", "back") => Some(DOUBLE_LINKED_LIST_BACK_TARGET),
+        ("DoubleLinkedList", "len") => Some(DOUBLE_LINKED_LIST_LEN_TARGET),
+        ("DoubleLinkedList", "isEmpty") => Some(DOUBLE_LINKED_LIST_IS_EMPTY_TARGET),
+        ("DoubleLinkedList", "clear") => Some(DOUBLE_LINKED_LIST_CLEAR_TARGET),
         _ => None,
     }
 }
@@ -505,6 +874,36 @@ pub fn algorithm_method_parameter_names(
         ("FenwickTree", "sum") => Some(&["index"]),
         ("FenwickTree", "len") => Some(&[]),
         ("FenwickTree", "isEmpty") => Some(&[]),
+        ("BitSet", "set") => Some(&["index", "value"]),
+        ("BitSet", "flip") => Some(&["index"]),
+        ("BitSet", "clear") => Some(&[]),
+        ("BitSet", "get") => Some(&["index"]),
+        ("BitSet", "count") => Some(&[]),
+        ("BitSet", "isEmpty") => Some(&[]),
+        ("BitSet", "isSubset") => Some(&["other"]),
+        ("BitSet", "isSuperset") => Some(&["other"]),
+        ("BitSet", "union") => Some(&["other"]),
+        ("BitSet", "intersection") => Some(&["other"]),
+        ("BitSet", "difference") => Some(&["other"]),
+        ("BitSet", "complement") => Some(&[]),
+        ("LinkedList", "pushFront") => Some(&["item"]),
+        ("LinkedList", "pushBack") => Some(&["item"]),
+        ("LinkedList", "popFront") => Some(&[]),
+        ("LinkedList", "popBack") => Some(&[]),
+        ("LinkedList", "front") => Some(&[]),
+        ("LinkedList", "back") => Some(&[]),
+        ("LinkedList", "len") => Some(&[]),
+        ("LinkedList", "isEmpty") => Some(&[]),
+        ("LinkedList", "clear") => Some(&[]),
+        ("DoubleLinkedList", "pushFront") => Some(&["item"]),
+        ("DoubleLinkedList", "pushBack") => Some(&["item"]),
+        ("DoubleLinkedList", "popFront") => Some(&[]),
+        ("DoubleLinkedList", "popBack") => Some(&[]),
+        ("DoubleLinkedList", "front") => Some(&[]),
+        ("DoubleLinkedList", "back") => Some(&[]),
+        ("DoubleLinkedList", "len") => Some(&[]),
+        ("DoubleLinkedList", "isEmpty") => Some(&[]),
+        ("DoubleLinkedList", "clear") => Some(&[]),
         _ => None,
     }
 }

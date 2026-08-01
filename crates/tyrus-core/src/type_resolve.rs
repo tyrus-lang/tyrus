@@ -144,6 +144,8 @@ impl GenericDefs {
             Type::UnionFind(value) => Type::UnionFind(Box::new(recur(value, diags))),
             Type::Counter(value) => Type::Counter(Box::new(recur(value, diags))),
             Type::Deque(value) => Type::Deque(Box::new(recur(value, diags))),
+            Type::LinkedList(value) => Type::LinkedList(Box::new(recur(value, diags))),
+            Type::DoubleLinkedList(value) => Type::DoubleLinkedList(Box::new(recur(value, diags))),
             Type::Readonly(inner) => Type::Readonly(Box::new(recur(inner, diags))),
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
@@ -264,6 +266,12 @@ impl GenericDefs {
             }
             "Deque" if args.len() == 1 => {
                 return Type::Deque(Box::new(args.into_iter().next().unwrap()))
+            }
+            "LinkedList" if args.len() == 1 => {
+                return Type::LinkedList(Box::new(args.into_iter().next().unwrap()))
+            }
+            "DoubleLinkedList" if args.len() == 1 => {
+                return Type::DoubleLinkedList(Box::new(args.into_iter().next().unwrap()))
             }
             "Map" if args.len() == 2 => {
                 let mut args = args.into_iter();
@@ -817,6 +825,8 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
         Type::UnionFind(value) => Type::UnionFind(Box::new(substitute(value, map))),
         Type::Counter(value) => Type::Counter(Box::new(substitute(value, map))),
         Type::Deque(value) => Type::Deque(Box::new(substitute(value, map))),
+        Type::LinkedList(value) => Type::LinkedList(Box::new(substitute(value, map))),
+        Type::DoubleLinkedList(value) => Type::DoubleLinkedList(Box::new(substitute(value, map))),
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),

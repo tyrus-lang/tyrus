@@ -3600,6 +3600,8 @@ impl TypeChecker {
             | Type::UnionFind(inner)
             | Type::Counter(inner)
             | Type::Deque(inner)
+            | Type::LinkedList(inner)
+            | Type::DoubleLinkedList(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
@@ -3672,7 +3674,8 @@ impl TypeChecker {
             | Type::Never
             | Type::Lit(_)
             | Type::TypeQuery(_)
-            | Type::FenwickTree => {}
+            | Type::FenwickTree
+            | Type::BitSet => {}
         }
     }
 
@@ -5729,6 +5732,131 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::FenwickTree);
         }
+        // BitSet is non-generic: `BitSet(size)` creates a bit set with capacity
+        // for `size` bits, all cleared.
+        if callee == "BitSet" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`BitSet` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(size_arg) = args.first() {
+                let actual = self.check_expr_as(size_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::BitSet);
+        }
+        // LinkedList<T> is generic: thread the type argument.
+        if callee == "LinkedList" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`LinkedList` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`LinkedList` element type must be a scalar value type, found `{element}`"
+                    ),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`LinkedList` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::LinkedList(Box::new(element)));
+        }
+        // DoubleLinkedList<T> is generic: thread the type argument.
+        if callee == "DoubleLinkedList" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`DoubleLinkedList` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !matches!(
+                &element,
+                Type::Bool
+                    | Type::Char
+                    | Type::I8
+                    | Type::I16
+                    | Type::I32
+                    | Type::I64
+                    | Type::I128
+                    | Type::Isize
+                    | Type::U8
+                    | Type::U16
+                    | Type::U32
+                    | Type::U64
+                    | Type::U128
+                    | Type::Usize
+                    | Type::F32
+                    | Type::F64
+                    | Type::F128
+            ) {
+                self.error(
+                    "E0277",
+                    format!(
+                        "`DoubleLinkedList` element type must be a scalar value type, found `{element}`"
+                    ),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`DoubleLinkedList` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::DoubleLinkedList(Box::new(element)));
+        }
         ValueType::Known(*ret)
     }
 
@@ -6198,6 +6326,259 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_bit_set_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "set" => (1, 2, Type::Void),
+            "flip" => (1, 1, Type::Void),
+            "clear" => (0, 0, Type::Void),
+            "get" => (1, 1, Type::Bool),
+            "count" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "isSubset" | "isSuperset" => (1, 1, Type::Bool),
+            "union" | "intersection" | "difference" => (1, 1, Type::BitSet),
+            "complement" => (0, 0, Type::BitSet),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `BitSet`; use `set`, `flip`, `clear`, `get`, `count`, `isEmpty`, `isSubset`, `isSuperset`, `union`, `intersection`, `difference`, or `complement`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "set" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(value_arg) = args.get(1) {
+                    let actual = self.check_expr_as(value_arg, &Type::Bool);
+                    self.require_assignable(&Type::Bool, &actual, method, "E0308");
+                }
+            }
+            "flip" | "get" => {
+                if let Some(index_arg) = args.first() {
+                    let actual = self.check_expr_as(index_arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+            }
+            "isSubset" | "isSuperset" | "union" | "intersection" | "difference" => {
+                if let Some(other_arg) = args.first() {
+                    let actual = self.check_expr_as(other_arg, &Type::BitSet);
+                    self.require_assignable(&Type::BitSet, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_linked_list_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "pushFront" | "pushBack" => (1, 1, Type::Void),
+            "popFront" | "popBack" | "front" | "back" => {
+                (0, 0, Type::Optional(Box::new(element.clone())))
+            }
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `LinkedList<{element}>`; use `pushFront`, `pushBack`, `popFront`, `popBack`, `front`, `back`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "pushFront" | "pushBack" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_double_linked_list_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "pushFront" | "pushBack" => (1, 1, Type::Void),
+            "popFront" | "popBack" | "front" | "back" => {
+                (0, 0, Type::Optional(Box::new(element.clone())))
+            }
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `DoubleLinkedList<{element}>`; use `pushFront`, `pushBack`, `popFront`, `popBack`, `front`, `back`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "pushFront" | "pushBack" => {
+                if let Some(item_arg) = args.first() {
+                    let actual = self.check_expr_as(item_arg, element);
+                    self.require_assignable(element, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_algorithm_static_method(
+        &mut self,
+        type_name: &str,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        if method != "fromArray" {
+            self.error(
+                "E0599",
+                format!(
+                    "no static method named `{method}` on `{type_name}`; use `fromArray`"
+                ),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return ValueType::Error;
+        }
+        if args.len() != 1 {
+            self.error(
+                "E0061",
+                format!(
+                    "`{type_name}.fromArray` expects 1 argument, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        let source = args.first();
+        let source_ty = source.map(|arg| self.check_expr(arg));
+        let array_element = source_ty
+            .as_ref()
+            .and_then(transparent_value_type)
+            .and_then(|ty| match ty {
+                Type::Array(element) => Some(element.as_ref().clone()),
+                _ => None,
+            });
+        if let Some(ty) = &source_ty {
+            if !matches!(transparent_value_type(ty), Some(Type::Array(_))) {
+                self.error(
+                    "E0277",
+                    format!("`{type_name}.fromArray` requires an array argument"),
+                    expression_subject(source.as_ref().unwrap()).or(Some(method)),
+                );
+            }
+        }
+        match type_name {
+            "BitSet" => {
+                if let Some(element) = &array_element {
+                    self.require_assignable(&Type::Usize, &ValueType::Known(element.clone()), method, "E0308");
+                }
+                ValueType::Known(Type::BitSet)
+            }
+            "LinkedList" => {
+                let element = array_element.unwrap_or(Type::Unknown);
+                if element == Type::Unknown {
+                    self.error(
+                        "E0282",
+                        "cannot infer element type of `LinkedList.fromArray`; the array argument must have a settled element type"
+                            .to_string(),
+                        source.and_then(expression_subject),
+                    );
+                }
+                ValueType::Known(Type::LinkedList(Box::new(element)))
+            }
+            "DoubleLinkedList" => {
+                let element = array_element.unwrap_or(Type::Unknown);
+                if element == Type::Unknown {
+                    self.error(
+                        "E0282",
+                        "cannot infer element type of `DoubleLinkedList.fromArray`; the array argument must have a settled element type"
+                            .to_string(),
+                        source.and_then(expression_subject),
+                    );
+                }
+                ValueType::Known(Type::DoubleLinkedList(Box::new(element)))
+            }
+            _ => ValueType::Error,
+        }
+    }
+
     fn check_range_method(
         &mut self,
         _object: &Expr,
@@ -6501,6 +6882,26 @@ impl TypeChecker {
                 )
                 .unwrap_or(ValueType::Error);
         }
+        // `BitSet.fromArray(arr)`, `LinkedList.fromArray(arr)`, and
+        // `DoubleLinkedList.fromArray(arr)` build a native collection from an
+        // array, mirroring `Array.from`. The element type is inferred from the
+        // array argument.
+        if !optional {
+            if let ExprKind::Ident(type_name) = object.kind() {
+                if ["BitSet", "LinkedList", "DoubleLinkedList"].contains(&type_name.as_str())
+                    && self.import_targets.get(type_name).is_some_and(|target| {
+                        matches!(
+                            target.as_str(),
+                            "__tyrus_algorithm_bit_set_new"
+                                | "__tyrus_algorithm_linked_list_new"
+                                | "__tyrus_algorithm_double_linked_list_new"
+                        )
+                    })
+                {
+                    return self.check_algorithm_static_method(type_name, method, args);
+                }
+            }
+        }
         // `process.exit(code)` terminates the process with an explicit code.
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
             && !self.has_symbol("process")
@@ -6656,6 +7057,20 @@ impl TypeChecker {
         }
         if let ValueType::Known(Type::FenwickTree) = &object_ty {
             let result = self.check_fenwick_tree_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BitSet) = &object_ty {
+            let result = self.check_bit_set_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::LinkedList(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_linked_list_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::DoubleLinkedList(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_double_linked_list_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
@@ -7154,6 +7569,21 @@ impl TypeChecker {
             ValueType::Known(Type::FenwickTree) => self
                 .interfaces
                 .get("FenwickTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BitSet) => self
+                .interfaces
+                .get("BitSet")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::LinkedList(_)) => self
+                .interfaces
+                .get("LinkedList")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::DoubleLinkedList(_)) => self
+                .interfaces
+                .get("DoubleLinkedList")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::Object(fields)) => fields
@@ -9071,7 +9501,10 @@ impl TypeChecker {
             | Type::UnionFind(_)
             | Type::Counter(_)
             | Type::Deque(_)
-            | Type::FenwickTree,
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::FenwickTree
+            | Type::BitSet,
         ) = transparent_value_type(&object_ty)
         {
             self.error(
@@ -12178,7 +12611,10 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::UnionFind(_)
         | Type::Counter(_)
         | Type::Deque(_)
-        | Type::FenwickTree => Type::Readonly(Box::new(ty)),
+        | Type::LinkedList(_)
+        | Type::DoubleLinkedList(_)
+        | Type::FenwickTree
+        | Type::BitSet => Type::Readonly(Box::new(ty)),
         other => other,
     }
 }
