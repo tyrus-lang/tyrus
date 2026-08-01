@@ -25,7 +25,7 @@ El código se resalta en tiempo real mientras escribes, reflejando el tema oscur
 
 ### Auto-completado
 
-Presiona Tab para completar comandos, keywords, tipos primitivos y símbolos definidos en la sesión actual. Los comandos se completan después de escribir `:` (ej.: `:lo` → `:load `). Las rutas de archivo se completan para `:load`, `:save` y `:restore`. En acceso a miembros, los miembros se completan después de `.` o `?.`: escribir `console.` sugiere `log`, `error` y `warn`, y el nombre de un enum de la sesión o de un import nativo (ej.: `HttpStatus.`) sugiere sus miembros.
+Presiona Tab para completar comandos, keywords, tipos primitivos y símbolos definidos en la sesión actual. Los comandos se completan después de escribir `:` (ej.: `:lo` → `:load `). Las rutas de archivo se completan para `:load` y `:restore`; `:restore` también completa los nombres de sesiones guardadas anteriormente. En acceso a miembros, los miembros se completan después de `.` o `?.`: escribir `console.` sugiere `log`, `error` y `warn`, y el nombre de un enum de la sesión o de un import nativo (ej.: `HttpStatus.`) sugiere sus miembros.
 
 ### Entrada multilínea
 
@@ -44,11 +44,13 @@ Todo metacomando comienza con `:`.
 | `:help` | Muestra comandos disponibles |
 | `:clear` | Limpia la pantalla y el buffer de la sesión |
 | `:load <file>` | Carga y ejecuta un archivo `.tyr` |
+| `:list` | Lista sesiones guardadas vía `:save` |
 | `:type <expr>` | Muestra el tipo inferido de una expresión |
 | `:doc <symbol>` | Muestra documentación de un símbolo |
 | `:edit` | Edita el buffer de la sesión en el editor externo (`$EDITOR`) |
-| `:save <file>` | Guarda el buffer de la sesión en un archivo |
-| `:restore <file>` | Restaura el buffer de la sesión desde un archivo (valida el código) |
+| `:save <name.tyr>` | Guarda el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` |
+| `:restore <name\|file>` | Restaura el buffer de la sesión desde una sesión guardada o desde un archivo (valida el código) |
+| `:delete <name>` | Elimina una sesión guardada de `~/.tyrus/repl` |
 | `:reset` | Reinicia la sesión completa |
 | `:exit` | Sale del REPL |
 | `:quit` | Alias para `:exit` |
@@ -58,7 +60,7 @@ Todo metacomando comienza con `:`.
 
 El REPL preserva el estado de la sesión entre comandos. Las variables, funciones y alias de tipo definidos durante la sesión permanecen disponibles a medida que ingresas nuevo código.
 
-Usa `:save <file>` para persistir el buffer de la sesión en disco y `:restore <file>` para recargarlo después. `:restore` valida el código compilando el buffer restaurado — si el archivo guardado contiene código inválido, la sesión no se modifica.
+Las sesiones son archivos `.tyr` guardados en `~/.tyrus/repl/`, uno por sesión guardada, por lo que sobreviven entre invocaciones del REPL y son independientes del directorio actual. `:save <name.tyr>` escribe el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` y exige la extensión `.tyr`; `:restore <name>` recarga una sesión guardada (la extensión es opcional, y una ruta de archivo existente también funciona) y la reproduce tal como se escribió: cada sentencia se repite como una transcripción `tyrus> ` con syntax highlighting y luego se ejecuta, de modo que cada salida del programa aparece justo debajo de la línea que la produjo. `:delete <name>` elimina una sesión guardada (la extensión también es opcional). `:list` muestra las sesiones guardadas con su cantidad de líneas, tamaño y cuándo se guardaron, de la más reciente a la más antigua. Si una unidad restaurada contiene código inválido, el restore se rechaza y la sesión no se modifica.
 
 `:reset` limpia el buffer y vuelve al estado inicial. `:clear` limpia la pantalla sin descartar el buffer.
 

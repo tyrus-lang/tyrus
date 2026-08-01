@@ -87,6 +87,7 @@ age.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
 inquire.workspace = true
+crossterm = "0.28"
 reedline = "0.37"
 nu-ansi-term = "0.50"
 serde.workspace = true

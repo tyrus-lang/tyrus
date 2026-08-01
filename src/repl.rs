@@ -1,15 +1,19 @@
 use std::borrow::Cow;
 use std::fs;
-use std::io::{IsTerminal, Write};
+use std::io::{BufRead, IsTerminal, Write};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use crossterm::event::{Event, KeyEvent};
 use nu_ansi_term::{Color, Style};
 use reedline::{
-    Completer, FileBackedHistory, Highlighter, History, Prompt, PromptEditMode,
-    PromptHistorySearch, Reedline, Signal, Span, StyledText, Suggestion,
+    default_emacs_keybindings, ColumnarMenu, Completer, EditCommand, EditMode, Emacs,
+    FileBackedHistory, Highlighter, History, KeyCode, KeyModifiers, MenuBuilder, Prompt,
+    PromptEditMode, PromptHistorySearch, Reedline, ReedlineEvent, ReedlineMenu, ReedlineRawEvent,
+    Signal, Span, StyledText, Suggestion,
 };
 use tempfile::TempDir;
 
@@ -26,7 +30,8 @@ use crate::compile::ReplCompiler;
 use crate::repl_transform;
 
 const COMMANDS: &[&str] = &[
-    "help", "clear", "doc", "load", "type", "edit", "save", "restore", "reset", "exit", "quit", "q",
+    "help", "clear", "doc", "load", "list", "type", "edit", "save", "restore", "delete", "reset",
+    "exit", "quit", "q",
 ];
 
 /// The control keywords of the language. Every token-style match in this list
@@ -52,9 +57,15 @@ const STRING_COLOR: Color = Color::LightYellow;
 const REGEX_COLOR: Color = Color::LightYellow;
 const NUMBER_COLOR: Color = Color::LightGreen;
 const FUNCTION_COLOR: Color = Color::Yellow;
-const IDENTIFIER_COLOR: Color = Color::LightCyan;
-const OPERATOR_COLOR: Color = Color::White;
+const IDENTIFIER_COLOR: Color = Color::White;
+const OPERATOR_COLOR: Color = Color::Red;
 const COMMENT_COLOR: Color = Color::DarkGray;
+/// Outermost bracket color (pink).
+const BRACKET_COLOR: Color = Color::Magenta;
+/// Color for brackets nested inside another bracket (dark blue).
+const BRACKET_NESTED_COLOR: Color = Color::Blue;
+/// Template interpolation marker (`${`).
+const INTERPOLATION_COLOR: Color = Color::Red;
 
 struct TyrusHighlighter;
 
@@ -100,22 +111,90 @@ fn command_highlight(line: &str) -> StyledText {
 /// comments, so every range the tokens do not cover is a comment gap (or plain
 /// whitespace) and is styled as such.
 fn lexed_highlight(line: &str, tokens: &[(Token, Range<usize>)]) -> StyledText {
+    let depths = bracket_depths(tokens);
     let mut styled = StyledText::new();
     let mut cursor = 0;
     for (index, (token, range)) in tokens.iter().enumerate() {
         if range.start > cursor {
             style_gap(line, cursor..range.start, &mut styled);
         }
-        styled.push((
-            token_style(token, index, tokens),
-            line[range.clone()].to_string(),
-        ));
+        push_token(
+            line,
+            token,
+            index,
+            tokens,
+            depths[index],
+            range,
+            &mut styled,
+        );
         cursor = range.end;
     }
     if cursor < line.len() {
         style_gap(line, cursor..line.len(), &mut styled);
     }
     styled
+}
+
+/// Nesting depth (1-based) of each bracket token, so the outermost bracket can
+/// be painted pink and nested ones dark blue. Non-bracket tokens get depth 0.
+fn bracket_depths(tokens: &[(Token, Range<usize>)]) -> Vec<usize> {
+    let mut depths = vec![0; tokens.len()];
+    let mut depth = 0usize;
+    for (index, (token, _)) in tokens.iter().enumerate() {
+        match token {
+            Token::LParen | Token::LBracket | Token::LBrace => {
+                depth += 1;
+                depths[index] = depth;
+            }
+            Token::RParen | Token::RBracket | Token::RBrace => {
+                depths[index] = depth.max(1);
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+    depths
+}
+
+/// Pushes the styled segment for one token, splitting template literals so the
+/// `${` interpolation marker renders red.
+fn push_token(
+    line: &str,
+    token: &Token,
+    index: usize,
+    tokens: &[(Token, Range<usize>)],
+    depth: usize,
+    range: &Range<usize>,
+    styled: &mut StyledText,
+) {
+    if matches!(token, Token::TemplateLit(_)) {
+        push_template(line, range, styled);
+    } else {
+        styled.push((
+            token_style(token, index, tokens, depth),
+            line[range.clone()].to_string(),
+        ));
+    }
+}
+
+/// Splits a template literal on `${` so interpolation markers use
+/// `INTERPOLATION_COLOR` while the surrounding text stays a string color.
+fn push_template(line: &str, range: &Range<usize>, styled: &mut StyledText) {
+    let text = &line[range.clone()];
+    let mut start = 0;
+    while let Some(relative) = text[start..].find("${") {
+        if relative > 0 {
+            styled.push((
+                Style::new().fg(STRING_COLOR),
+                text[start..start + relative].to_string(),
+            ));
+        }
+        styled.push((Style::new().fg(INTERPOLATION_COLOR), "${".to_string()));
+        start += relative + 2;
+    }
+    if start < text.len() {
+        styled.push((Style::new().fg(STRING_COLOR), text[start..].to_string()));
+    }
 }
 
 /// Styles the part of the line the lexer skipped: whitespace and comments.
@@ -166,7 +245,12 @@ fn comment_style() -> Style {
     Style::new().fg(COMMENT_COLOR)
 }
 
-fn token_style(token: &Token, index: usize, tokens: &[(Token, Range<usize>)]) -> Style {
+fn token_style(
+    token: &Token,
+    index: usize,
+    tokens: &[(Token, Range<usize>)],
+    depth: usize,
+) -> Style {
     match token {
         Token::True | Token::False | Token::Null => Style::new().fg(KEYWORD_COLOR),
         Token::IntLit(_)
@@ -285,18 +369,22 @@ fn token_style(token: &Token, index: usize, tokens: &[(Token, Range<usize>)]) ->
         | Token::Ellipsis
         | Token::DotDotEq
         | Token::DotDot => Style::new().fg(OPERATOR_COLOR),
-        // Plain punctuation
-        Token::Dot
-        | Token::Colon
-        | Token::Comma
-        | Token::Semicolon
-        | Token::LParen
+        // Brackets: outermost is pink, nested ones are dark blue.
+        Token::LParen
         | Token::RParen
         | Token::LBrace
         | Token::RBrace
         | Token::LBracket
-        | Token::RBracket
-        | Token::AtSign => Style::new(),
+        | Token::RBracket => {
+            let color = if depth <= 1 {
+                BRACKET_COLOR
+            } else {
+                BRACKET_NESTED_COLOR
+            };
+            Style::new().fg(color)
+        }
+        // Plain punctuation
+        Token::Dot | Token::Colon | Token::Comma | Token::Semicolon | Token::AtSign => Style::new(),
         Token::Ident(name) => ident_style(name, index, tokens),
         // Skipped by the lexer (never produced by `lex_spanned`), present only
         // to keep the match exhaustive.
@@ -331,6 +419,7 @@ fn fallback_highlight(line: &str) -> StyledText {
     let chars: Vec<char> = line.chars().collect();
     let len = chars.len();
     let mut i = 0;
+    let mut depth = 0usize;
 
     while i < len {
         if i + 1 < len && chars[i] == '/' && chars[i + 1] == '/' {
@@ -366,7 +455,11 @@ fn fallback_highlight(line: &str) -> StyledText {
             if i < len {
                 i += 1;
             }
-            styled.push((Style::new().fg(STRING_COLOR), line[start..i].to_string()));
+            if quote == '`' {
+                push_template(line, &(start..i), &mut styled);
+            } else {
+                styled.push((Style::new().fg(STRING_COLOR), line[start..i].to_string()));
+            }
             continue;
         }
 
@@ -402,7 +495,30 @@ fn fallback_highlight(line: &str) -> StyledText {
             continue;
         }
 
-        styled.push((Style::new(), chars[i].to_string()));
+        let style = match chars[i] {
+            '(' | '[' | '{' => {
+                depth += 1;
+                Style::new().fg(if depth <= 1 {
+                    BRACKET_COLOR
+                } else {
+                    BRACKET_NESTED_COLOR
+                })
+            }
+            ')' | ']' | '}' => {
+                let color = if depth <= 1 {
+                    BRACKET_COLOR
+                } else {
+                    BRACKET_NESTED_COLOR
+                };
+                depth = depth.saturating_sub(1);
+                Style::new().fg(color)
+            }
+            '=' | '+' | '-' | '*' | '/' | '%' | '<' | '>' | '&' | '|' | '!' | '^' | '~' | '?' => {
+                Style::new().fg(OPERATOR_COLOR)
+            }
+            _ => Style::new(),
+        };
+        styled.push((style, chars[i].to_string()));
         i += 1;
     }
 
@@ -441,9 +557,25 @@ impl Completer for ReplCompleter {
 
             // If there's already a token after the command word → file-path completion
             if !cmd_word.is_empty() && !after_cmd.is_empty() {
-                let file_cmds = ["load", "save", "restore"];
-                if file_cmds.contains(&cmd_word) {
-                    return complete_path(after_cmd, pos);
+                // `:load` takes a project file; `:save` takes a bare session
+                // name; `:restore` a session name or a file path; `:delete` a
+                // bare session name.
+                let file_cmds = ["load", "restore"];
+                let session_cmds = ["restore", "delete"];
+                if file_cmds.contains(&cmd_word) || session_cmds.contains(&cmd_word) {
+                    let mut suggestions = Vec::new();
+                    if file_cmds.contains(&cmd_word) {
+                        suggestions.extend(complete_path(after_cmd, pos));
+                    }
+                    // `:restore`/`:delete` also complete the names of saved sessions.
+                    if session_cmds.contains(&cmd_word) {
+                        suggestions.extend(complete_saved_sessions(
+                            after_cmd,
+                            pos,
+                            &sessions_dir(),
+                        ));
+                    }
+                    return suggestions;
                 }
                 return vec![];
             }
@@ -753,6 +885,32 @@ fn complete_path(partial: &str, pos: usize) -> Vec<Suggestion> {
         .collect()
 }
 
+/// Completions for the names of saved sessions (`.tyr` files in the sessions
+/// directory), used by `:restore`.
+fn complete_saved_sessions(partial: &str, pos: usize, dir: &Path) -> Vec<Suggestion> {
+    let span_start = pos - partial.len();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return vec![];
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "tyr"))
+        .filter_map(|path| {
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            name.starts_with(partial).then_some((name, path))
+        })
+        .map(|(name, path)| Suggestion {
+            value: name,
+            description: Some(path.display().to_string()),
+            style: None,
+            extra: None,
+            span: Span::new(span_start, pos),
+            append_whitespace: false,
+        })
+        .collect()
+}
+
 const PROMPT_MAIN: &str = "tyrus> ";
 const PROMPT_CONT: &str = ".... ";
 const HISTORY_SIZE: usize = 5000;
@@ -827,6 +985,123 @@ fn history_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".tyrus_repl_history"))
 }
 
+/// Directory where `:save` stores session files, one `.tyr` file per session.
+/// It lives in the user's config directory so sessions survive across REPL
+/// invocations and are independent of the current working directory.
+fn sessions_dir() -> PathBuf {
+    directories::BaseDirs::new()
+        .map(|d| d.home_dir().join(".tyrus").join("repl"))
+        .unwrap_or_else(|| PathBuf::from(".tyrus/repl"))
+}
+
+/// One saved session, described by a `.tyr` file in the sessions directory.
+struct SavedSession {
+    name: String,
+    path: PathBuf,
+    lines: usize,
+    bytes: usize,
+    modified: u64,
+}
+
+/// Validates a `:save` argument and returns the target file. Sessions are
+/// stored as `.tyr` files named by the developer in the sessions directory.
+fn session_dest(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    if !name.ends_with(".tyr") {
+        return Err(":save requires a `.tyr` extension (e.g. `:save session.tyr`)".to_string());
+    }
+    if name.contains('/') || name.contains('\\') {
+        return Err(format!(
+            ":save stores sessions in `{}`; use a bare name like `:save session.tyr`",
+            dir.display()
+        ));
+    }
+    Ok(dir.join(name))
+}
+
+/// Resolves a `:restore` argument to a session file in the sessions directory,
+/// appending `.tyr` when the name has no extension.
+fn session_file(dir: &Path, arg: &str) -> PathBuf {
+    let name = if arg.ends_with(".tyr") {
+        arg.to_string()
+    } else {
+        format!("{arg}.tyr")
+    };
+    dir.join(name)
+}
+
+/// Human-friendly age of a file, e.g. `just now`, `5m ago`, `3h ago`, `2d ago`.
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn relative_time(now: u64, epoch_secs: u64) -> String {
+    let delta = now.saturating_sub(epoch_secs);
+    if delta < 60 {
+        "just now".to_string()
+    } else if delta < 3600 {
+        format!("{}m ago", delta / 60)
+    } else if delta < 86_400 {
+        format!("{}h ago", delta / 3600)
+    } else {
+        format!("{}d ago", delta / 86_400)
+    }
+}
+
+/// Renders the `:list` output from the `.tyr` files in the sessions directory,
+/// newest first.
+fn display_sessions(dir: &Path) -> String {
+    let mut sessions: Vec<SavedSession> = match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|ext| ext == "tyr"))
+            .filter_map(|path| {
+                // Only the byte size and line count are needed, so stream the
+                // file instead of reading it whole: `:list` should stay cheap
+                // even with many large saved sessions.
+                let metadata = fs::metadata(&path).ok()?;
+                let file = fs::File::open(&path).ok()?;
+                let lines = std::io::BufReader::new(file).lines().count();
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                Some(SavedSession {
+                    name: path.file_name()?.to_string_lossy().into_owned(),
+                    path,
+                    lines,
+                    bytes: metadata.len() as usize,
+                    modified,
+                })
+            })
+            .collect(),
+        Err(_) => vec![],
+    };
+    sessions.sort_by_key(|s| s.modified);
+    sessions.reverse();
+    if sessions.is_empty() {
+        return "No saved sessions yet. Use :save <name.tyr> to save the session buffer."
+            .to_string();
+    }
+    let mut out = String::from("Saved sessions:\n");
+    for session in sessions {
+        out.push_str(&format!(
+            "  {:<16} {:>5} lines {:>6} B  {:<10} {}\n",
+            session.name,
+            session.lines,
+            session.bytes,
+            relative_time(now_secs(), session.modified),
+            session.path.display(),
+        ));
+    }
+    out
+}
+
 /// Wraps the session buffer in a `const main = (): void => { ... };` module.
 fn wrap_buffer(buffer: &str) -> String {
     let mut code = String::new();
@@ -849,6 +1124,10 @@ struct Session {
     /// The accumulated inputs, one per evaluation. The buffer keeps its text
     /// form for display/save/restore; the units drive the incremental compile.
     units: Vec<String>,
+    /// Where `:save` stores session `.tyr` files (`~/.tyrus/repl` by default).
+    /// Kept on the session so tests can redirect it away from the user's home
+    /// directory.
+    sessions_dir: PathBuf,
     /// The persistent JIT engine. `None` when it could not be created, in
     /// which case evaluations fall back to whole-buffer compilation.
     repl: Option<ReplJitSession>,
@@ -872,6 +1151,7 @@ impl Session {
             temp_path,
             compiler: ReplCompiler::new(),
             units: Vec::new(),
+            sessions_dir: sessions_dir(),
             repl: ReplJitSession::new().ok(),
         }
     }
@@ -1062,41 +1342,138 @@ impl Session {
         }
     }
 
-    fn save(&self, path: &str) {
-        match fs::write(path, &self.buffer) {
-            Ok(_) => println!("Session saved to `{path}` ({} bytes).", self.buffer.len()),
-            Err(e) => eprintln!("error: failed to save to `{path}`: {e}"),
+    fn save(&self, name: &str) {
+        let dest = match session_dest(&self.sessions_dir, name) {
+            Ok(dest) => dest,
+            Err(message) => {
+                eprintln!("error: {message}");
+                return;
+            }
+        };
+        if let Err(e) = fs::create_dir_all(&self.sessions_dir) {
+            eprintln!(
+                "error: failed to create `{}`: {e}",
+                self.sessions_dir.display()
+            );
+            return;
+        }
+        match fs::write(&dest, &self.buffer) {
+            Ok(_) => println!(
+                "Session saved to `{}` ({} bytes).",
+                dest.display(),
+                self.buffer.len()
+            ),
+            Err(e) => eprintln!("error: failed to save to `{}`: {e}", dest.display()),
         }
     }
 
-    fn restore(&mut self, path: &str) {
-        let content = match fs::read_to_string(path) {
+    /// Renders the list of sessions saved via `:save`, newest first.
+    fn list(&self) -> String {
+        display_sessions(&self.sessions_dir)
+    }
+
+    /// Removes a saved session file from the sessions directory. Only bare
+    /// names are accepted so `:delete` can never reach a file outside it.
+    fn delete(&self, name: &str) {
+        if name.contains('/') || name.contains('\\') {
+            eprintln!(
+                "error: :delete only removes sessions from `{}`; use a bare name like `:delete session.tyr`",
+                self.sessions_dir.display()
+            );
+            return;
+        }
+        let path = session_file(&self.sessions_dir, name);
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| name.to_string());
+        match fs::remove_file(&path) {
+            Ok(_) => println!("File {file_name} deleted successfully."),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                eprintln!("error: File {file_name} not found.\nRun :list to see saved sessions.");
+            }
+            Err(e) => eprintln!("error: failed to delete `{}`: {e}", path.display()),
+        }
+    }
+
+    fn restore(&mut self, arg: &str) {
+        // An existing literal path wins (loading a project `.tyr` file);
+        // otherwise the argument names a saved session in the sessions
+        // directory, and `.tyr` is appended when the name has no extension.
+        let path = if fs::metadata(arg).is_ok() {
+            Cow::Borrowed(arg)
+        } else {
+            Cow::Owned(session_file(&self.sessions_dir, arg).display().to_string())
+        };
+
+        let content = match fs::read_to_string(&*path) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("error: cannot read `{path}`: {e}");
+                let hint = if arg.contains('/') || arg.contains('\\') {
+                    ""
+                } else {
+                    "\nRun :list to see saved sessions."
+                };
+                eprintln!("error: cannot read `{arg}`: {e}{hint}");
                 return;
             }
         };
 
         let saved = self.snapshot();
-        self.buffer = content;
-        self.units = vec![self.buffer.clone()];
-        self.sync_buffer();
-        self.reset_jit();
-        // Validate by recompiling the full buffer.
-        match self.compile_incremental() {
-            Ok(stdout) => {
-                let line_count = self.buffer.lines().count();
-                println!("Restored {line_count} lines from `{path}`.");
-                if !stdout.is_empty() {
-                    print!("{}", stdout);
+        let line_count = content.lines().count();
+        eprintln!("Restored {line_count} lines from `{path}`:");
+
+        // Replay the file the way it was typed: split it into units with the
+        // same completeness detection the run loop uses, echo each unit as a
+        // `tyrus> ` transcript with syntax highlighting, and run it — so every
+        // program output appears right below the line that produced it.
+        let mut pending = String::new();
+        let mut pending_lines: Vec<&str> = Vec::new();
+        let mut failed = None;
+        for line in content.lines() {
+            pending.push_str(line);
+            pending.push('\n');
+            pending_lines.push(line);
+            match input_status(&pending) {
+                InputStatus::Ready => {
+                    if !self.replay_unit(&pending.trim_end(), &pending_lines) {
+                        failed = Some(format!("`{path}` contains invalid tyrus code"));
+                        break;
+                    }
+                    pending.clear();
+                    pending_lines.clear();
+                }
+                InputStatus::Incomplete => {}
+                InputStatus::Error(message) => {
+                    failed = Some(message);
+                    break;
                 }
             }
+        }
+        if failed.is_none() && !pending_lines.is_empty() {
+            failed = Some(format!("`{path}` ends with incomplete code"));
+        }
+        if let Some(message) = failed {
+            self.restore_snapshot(saved);
+            self.reset_jit();
+            eprintln!("error: {message}; session unchanged.");
+        }
+    }
+
+    /// Echoes one restored unit the way it was typed (main prompt on the first
+    /// line, continuation prompt on the rest, syntax-highlighted) and evaluates
+    /// it, returning whether it succeeded.
+    fn replay_unit(&mut self, code: &str, lines: &[&str]) -> bool {
+        for (index, line) in lines.iter().enumerate() {
+            let prompt = if index == 0 { PROMPT_MAIN } else { PROMPT_CONT };
+            let styled = TyrusHighlighter.highlight(line, line.len()).render_simple();
+            eprintln!("{prompt}{styled}");
+        }
+        match self.eval(code) {
+            Ok(()) => true,
             Err(stderr) => {
-                self.restore_snapshot(saved);
-                self.reset_jit();
                 eprint!("{}", stderr);
-                eprintln!("error: `{path}` contains invalid tyrus code; session unchanged.");
+                false
             }
         }
     }
@@ -1193,20 +1570,46 @@ impl Session {
     }
 }
 
+/// The `:help` command list. Descriptions are aligned to the longest command
+/// (`:restore <name|file>`), so every description starts at the same column.
+fn help_lines() -> Vec<String> {
+    let commands = [
+        (":help", "Show this help"),
+        (":clear", "Clear screen and session buffer"),
+        (":load <file>", "Load and evaluate a .tyr file"),
+        (":type <expr>", "Show the inferred type of an expression"),
+        (":doc <symbol>", "Show documentation for a symbol"),
+        (":edit", "Edit session buffer in external editor ($EDITOR)"),
+        (
+            ":save <name.tyr>",
+            "Save session buffer to ~/.tyrus/repl/<name>.tyr",
+        ),
+        (
+            ":restore <name|file>",
+            "Restore buffer from a saved session or a file",
+        ),
+        (
+            ":delete <name>",
+            "Delete a saved session from ~/.tyrus/repl",
+        ),
+        (":list", "List sessions saved via :save (~/.tyrus/repl)"),
+        (":reset", "Reset the entire session"),
+        (":exit", "Exit the REPL"),
+        (":quit", "Alias for :exit"),
+        (":q", "Alias for :exit"),
+    ];
+    let width = commands.iter().map(|(cmd, _)| cmd.len()).max().unwrap_or(0);
+    commands
+        .iter()
+        .map(|(cmd, desc)| format!("  {cmd:<width$}  {desc}"))
+        .collect()
+}
+
 fn cmd_help() {
     println!("Commands (prefix with :):");
-    println!("  :help          Show this help");
-    println!("  :clear         Clear screen and session buffer");
-    println!("  :load <file>   Load and evaluate a .tyr file");
-    println!("  :type <expr>   Show the inferred type of an expression");
-    println!("  :doc <symbol>  Show documentation for a symbol");
-    println!("  :edit          Edit session buffer in external editor ($EDITOR)");
-    println!("  :save <file>   Save session buffer to a file");
-    println!("  :restore <file> Restore session buffer from a file (validates code)");
-    println!("  :reset         Reset the entire session");
-    println!("  :exit          Exit the REPL");
-    println!("  :quit          Alias for :exit");
-    println!("  :q             Alias for :exit");
+    for line in help_lines() {
+        println!("{line}");
+    }
     println!();
     println!("Multi-line input is auto-detected by bracket matching.");
 }
@@ -1214,6 +1617,7 @@ fn cmd_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     /// Resolve module-scope declaration types from the analysis of the
     /// accumulated units, mirroring `Session::cmd_type` for the transform's
@@ -1449,6 +1853,117 @@ mod tests {
         );
     }
 
+    #[test]
+    fn completer_restore_offers_saved_session_names() {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("alpha.tyr"), "let a = 1;").unwrap();
+        fs::write(dir.path().join("beta.tyr"), "let b = 2;").unwrap();
+        fs::write(dir.path().join("ignore.txt"), "not a session").unwrap();
+        let suggestions = complete_saved_sessions("al", 3, dir.path());
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].value, "alpha.tyr");
+        assert_eq!(suggestions[0].span.start, 1);
+        assert_eq!(suggestions[0].span.end, 3);
+    }
+
+    #[test]
+    fn session_dest_requires_tyr_and_bare_name() {
+        let dir = PathBuf::from("/home/user/.tyrus/repl");
+        assert_eq!(
+            session_dest(&dir, "session.tyr"),
+            Ok(dir.join("session.tyr"))
+        );
+        assert!(session_dest(&dir, "session").is_err());
+        assert!(session_dest(&dir, "session.txt").is_err());
+        assert!(session_dest(&dir, "../session.tyr").is_err());
+        assert!(session_dest(&dir, "/tmp/session.tyr").is_err());
+    }
+
+    #[test]
+    fn session_file_appends_tyr_when_missing() {
+        let dir = PathBuf::from("/home/user/.tyrus/repl");
+        assert_eq!(session_file(&dir, "foo"), dir.join("foo.tyr"));
+        assert_eq!(session_file(&dir, "foo.tyr"), dir.join("foo.tyr"));
+        assert_eq!(session_file(&dir, "bar.txt"), dir.join("bar.txt.tyr"));
+    }
+
+    #[test]
+    fn relative_time_covers_units() {
+        let now = 1_000_000;
+        assert_eq!(relative_time(now, now), "just now");
+        assert_eq!(relative_time(now, now - 59), "just now");
+        assert_eq!(relative_time(now, now - 120), "2m ago");
+        assert_eq!(relative_time(now, now - 5_000), "1h ago");
+        assert_eq!(relative_time(now, now - 100_000), "1d ago");
+    }
+
+    #[test]
+    fn display_sessions_lists_tyr_files_newest_first() {
+        let dir = TempDir::new().unwrap();
+        let old = dir.path().join("old.tyr");
+        let new = dir.path().join("new.tyr");
+        fs::write(&old, "let a = 1;\n").unwrap();
+        fs::write(&new, "let b = 2;\nlet c = 3;\n").unwrap();
+        let times_old = fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(1_000));
+        let times_new = fs::FileTimes::new().set_modified(UNIX_EPOCH + Duration::from_secs(2_000));
+        fs::File::open(&old).unwrap().set_times(times_old).unwrap();
+        fs::File::open(&new).unwrap().set_times(times_new).unwrap();
+        fs::write(dir.path().join("notes.txt"), "not a session").unwrap();
+
+        let out = display_sessions(dir.path());
+        assert!(out.starts_with("Saved sessions:\n"), "got: {out}");
+        assert!(
+            out.find("new.tyr").unwrap() < out.find("old.tyr").unwrap(),
+            "newest session should come first: {out}"
+        );
+        assert!(
+            out.contains("2 lines"),
+            "line counts should be shown: {out}"
+        );
+        assert!(
+            !out.contains("notes.txt"),
+            "non-.tyr files should be ignored: {out}"
+        );
+    }
+    #[test]
+    fn display_sessions_empty_has_guidance() {
+        let dir = TempDir::new().unwrap();
+        let expected = "No saved sessions yet. Use :save <name.tyr> to save the session buffer.";
+        assert_eq!(display_sessions(dir.path()), expected);
+        assert_eq!(display_sessions(&dir.path().join("missing")), expected);
+    }
+
+    #[test]
+    fn help_aligns_descriptions_to_longest_command() {
+        let lines = help_lines();
+        let columns: Vec<usize> = lines
+            .iter()
+            .map(|line| line.find("  ").unwrap_or(line.len()) + 2)
+            .collect();
+        // Every description starts at the same column...
+        assert!(columns.iter().all(|c| *c == columns[0]), "{lines:?}");
+        // ...set by the longest command, `:restore <name|file>`.
+        assert!(lines
+            .iter()
+            .any(|l| l.trim_start().starts_with(":restore <name|file>")));
+    }
+
+    #[test]
+    fn delete_removes_saved_session_file() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        fs::write(dir.path().join("session.tyr"), "let a = 1;").unwrap();
+        session.delete("session.tyr");
+        assert!(!dir.path().join("session.tyr").exists());
+        // Deleting a missing session reports the error and does not panic.
+        session.delete("session.tyr");
+        // A bare name resolves with the `.tyr` extension appended.
+        fs::write(dir.path().join("other.tyr"), "let b = 2;").unwrap();
+        session.delete("other");
+        assert!(!dir.path().join("other.tyr").exists());
+    }
+
     fn highlight_line(line: &str) -> StyledText {
         TyrusHighlighter.highlight(line, line.len())
     }
@@ -1513,10 +2028,11 @@ mod tests {
             fg_color(&highlight_line("const c = 'x';"), "'x'"),
             Some(Color::LightYellow)
         );
-        assert_eq!(
-            fg_color(&highlight_line("const t = `hi ${name}`;"), "`hi ${name}`"),
-            Some(Color::LightYellow)
-        );
+        // Template interpolation markers render red; the rest stays a string.
+        let styled = highlight_line("const t = `hi ${name}`;");
+        assert_eq!(fg_color(&styled, "`hi "), Some(Color::LightYellow));
+        assert_eq!(fg_color(&styled, "${"), Some(Color::Red));
+        assert_eq!(fg_color(&styled, "name}`"), Some(Color::LightYellow));
         assert_eq!(
             fg_color(&highlight_line("const r = /ab+c/;"), "/ab+c/"),
             Some(Color::LightYellow)
@@ -1570,10 +2086,39 @@ mod tests {
     fn highlighter_colors_functions_and_operators() {
         let styled = highlight_line("const y = add(1, 2) + 3;");
         assert_eq!(fg_color(&styled, "add"), Some(Color::Yellow));
-        assert_eq!(fg_color(&styled, "+"), Some(Color::White));
+        assert_eq!(fg_color(&styled, "+"), Some(Color::Red));
         let styled = highlight_line("console.log(x);");
         assert_eq!(fg_color(&styled, "log"), Some(Color::Yellow));
-        assert_eq!(fg_color(&styled, "console"), Some(Color::LightCyan));
+        assert_eq!(fg_color(&styled, "console"), Some(Color::White));
+    }
+
+    #[test]
+    fn highlighter_colors_identifiers() {
+        let styled = highlight_line("let name = 1;");
+        assert_eq!(fg_color(&styled, "let"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "name"), Some(Color::White));
+        assert_eq!(fg_color(&styled, "="), Some(Color::Red));
+    }
+
+    #[test]
+    fn highlighter_colors_brackets_and_interpolation() {
+        // Outermost brackets are pink; nested ones are dark blue.
+        let styled = highlight_line("f(x[y]) { }");
+        assert_eq!(fg_color(&styled, "("), Some(Color::Magenta));
+        assert_eq!(fg_color(&styled, "[") == Some(Color::Blue), true);
+        assert_eq!(fg_color(&styled, "]"), Some(Color::Blue));
+        assert_eq!(fg_color(&styled, ")"), Some(Color::Magenta));
+        assert_eq!(fg_color(&styled, "{"), Some(Color::Magenta));
+        assert_eq!(fg_color(&styled, "}"), Some(Color::Magenta));
+        // Multiple nested brackets alternate from pink to dark blue.
+        let styled = highlight_line("a((b))");
+        let lparen_colors: Vec<Color> = styled
+            .buffer
+            .iter()
+            .filter(|(_, segment)| segment == "(")
+            .filter_map(|(style, _)| style.foreground)
+            .collect();
+        assert_eq!(lparen_colors, vec![Color::Magenta, Color::Blue]);
     }
 
     #[test]
@@ -1591,7 +2136,7 @@ mod tests {
         // (mirroring the TextMate grammar's `(?<!\.)` skip), even when the
         // member is a function call.
         let styled = highlight_line("settings.delete");
-        assert_eq!(fg_color(&styled, "delete"), Some(Color::LightCyan));
+        assert_eq!(fg_color(&styled, "delete"), Some(Color::White));
     }
 
     #[test]
@@ -1599,6 +2144,26 @@ mod tests {
         let styled = highlight_line(r#"const s = "abc"#);
         assert_eq!(fg_color(&styled, r#""abc"#), Some(Color::LightYellow));
         assert_eq!(fg_color(&styled, "const"), Some(Color::LightBlue));
+    }
+
+    #[test]
+    fn highlighter_fallback_colors_brackets_and_interpolation() {
+        // Unterminated templates still split `${` markers in red.
+        let styled = highlight_line(r#"const t = `hi ${na"#);
+        assert_eq!(fg_color(&styled, "`hi "), Some(Color::LightYellow));
+        assert_eq!(fg_color(&styled, "${"), Some(Color::Red));
+        assert_eq!(fg_color(&styled, "na"), Some(Color::LightYellow));
+        // Brackets still alternate pink/dark blue while typing an unterminated
+        // string (which forces the fallback scanner).
+        let styled = highlight_line(r#"f((x); "oops"#);
+        let lparen_colors: Vec<Color> = styled
+            .buffer
+            .iter()
+            .filter(|(_, segment)| segment == "(")
+            .filter_map(|(style, _)| style.foreground)
+            .collect();
+        assert_eq!(lparen_colors, vec![Color::Magenta, Color::Blue]);
+        assert_eq!(fg_color(&styled, r#""oops"#), Some(Color::LightYellow));
     }
 
     #[test]
@@ -1981,11 +2546,11 @@ mod tests {
         let load_str = load_path.to_str().unwrap().to_string();
 
         let save_dir = TempDir::new().unwrap();
-        let save_path = save_dir.path().join("session.tyr");
-        let save_str = save_path.to_str().unwrap().to_string();
+        let sessions_dir = save_dir.path().join("sessions");
 
         for i in 0..200 {
             let mut session = Session::new();
+            session.sessions_dir = sessions_dir.clone();
 
             // eval: statement
             session
@@ -2024,8 +2589,8 @@ mod tests {
             session.load_file(&load_str);
 
             // save + restore: persist and reload session buffer
-            session.save(&save_str);
-            session.restore(&save_str);
+            session.save("session.tyr");
+            session.restore("session.tyr");
 
             // reset: clears buffer, creates new TempDir
             session.reset();
@@ -2048,6 +2613,321 @@ fn print_banner() {
     eprintln!("{}", Style::new().fg(Color::Cyan).paint(banner_text()));
 }
 
+/// A `(open, close)` delimiter pair that the REPL auto-closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Delimiter {
+    open: char,
+    close: char,
+}
+
+impl Delimiter {
+    fn open(self) -> char {
+        self.open
+    }
+
+    fn close(self) -> char {
+        self.close
+    }
+
+    fn is_quote(self) -> bool {
+        matches!(
+            self,
+            Delimiter::PUNCT | Delimiter::SINGLE_QUOTE | Delimiter::BACKTICK
+        )
+    }
+
+    /// Whether the opener and the closer are the same character (quotes and
+    /// backticks). For these the same key both opens and closes the pair, so
+    /// opener/closer classification must consider the pending pair, not just
+    /// the character.
+    fn is_symmetric(self) -> bool {
+        self.open == self.close
+    }
+}
+
+impl Delimiter {
+    const PAREN: Delimiter = Delimiter {
+        open: '(',
+        close: ')',
+    };
+    const BRACKET: Delimiter = Delimiter {
+        open: '[',
+        close: ']',
+    };
+    const BRACE: Delimiter = Delimiter {
+        open: '{',
+        close: '}',
+    };
+    const PUNCT: Delimiter = Delimiter {
+        open: '"',
+        close: '"',
+    };
+    const SINGLE_QUOTE: Delimiter = Delimiter {
+        open: '\'',
+        close: '\'',
+    };
+    const BACKTICK: Delimiter = Delimiter {
+        open: '`',
+        close: '`',
+    };
+}
+
+/// Returns the auto-close pair a printable character belongs to, matching both
+/// the opener and the closer of each pair.
+fn delimiter_of(c: char) -> Option<Delimiter> {
+    match c {
+        '(' | ')' => Some(Delimiter::PAREN),
+        '[' | ']' => Some(Delimiter::BRACKET),
+        '{' | '}' => Some(Delimiter::BRACE),
+        '"' => Some(Delimiter::PUNCT),
+        '\'' => Some(Delimiter::SINGLE_QUOTE),
+        '`' => Some(Delimiter::BACKTICK),
+        _ => None,
+    }
+}
+
+/// Returns true for modifier states that produce a printable character. Shift
+/// alone is typing (uppercase, `)` etc.); control/alt-key chords are navigation
+/// and must not be treated as buffer content.
+fn is_typing_modifier(modifiers: KeyModifiers) -> bool {
+    modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT
+}
+
+/// Edit mode that adds smart auto-closing of delimiter pairs on top of the
+/// default emacs bindings. It intercepts key events before the inner emacs
+/// mode, tracking which pairs it inserted, so it can:
+///
+/// - skip a typing closer that matches the pending auto-inserted one
+///   (`(` + `)` yields `()` instead of `())`),
+/// - remove the pending closer on Enter so an empty open like `{` can
+///   continue on the next line as an incomplete buffer,
+/// - undo an empty pair on backspace, and
+/// - leave delimiters typed inside strings alone.
+///
+/// The inner `Emacs` still owns the keybindings (including the completion-menu
+/// Tab), so key handling stays in the editor library.
+struct AutoCloseEmacs {
+    inner: Emacs,
+    /// Pending auto-inserted delimiters, innermost last. `(`, `[`, `{` push
+    /// their pair; typing the matching closer pops it (skip) and typing a
+    /// printable character between a skip moves the pair to the top.
+    stack: Vec<Delimiter>,
+    /// Depth of ordinary characters typed inside the current innermost pair,
+    /// used to decide whether backspace undoes the whole pair or just content.
+    depths: Vec<usize>,
+    /// Whether the cursor is right before an auto-inserted closer. Reset on
+    /// any non-typing event (navigation, Tab, history) to avoid skipping a
+    /// closer the user actually navigated away from and came back to.
+    cursor_before_closer: bool,
+}
+
+impl AutoCloseEmacs {
+    fn new(inner: Emacs) -> Self {
+        Self {
+            inner,
+            stack: Vec::new(),
+            depths: Vec::new(),
+            cursor_before_closer: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.stack.clear();
+        self.depths.clear();
+        self.cursor_before_closer = false;
+    }
+
+    /// Whether the pending auto-inserted closer sits right after the cursor.
+    fn cursor_before_closer(&self) -> bool {
+        self.cursor_before_closer
+    }
+
+    fn on_typing_char(&mut self, c: char) -> Option<ReedlineEvent> {
+        match delimiter_of(c) {
+            Some(delim) if delim.is_symmetric() => {
+                // Quotes and backticks: the same key closes the pending pair
+                // only when that exact pair is pending; otherwise it opens a
+                // new one (so `"` after `(` nests instead of ending the call).
+                if self.cursor_before_closer() && self.stack.last() == Some(&delim) {
+                    self.on_closer(delim)
+                } else {
+                    self.on_opener(delim)
+                }
+            }
+            Some(delim) if c == delim.close() => self.on_closer(delim),
+            Some(delim) => self.on_opener(delim),
+            None => {
+                if self.cursor_before_closer() {
+                    if let Some(depth) = self.depths.last_mut() {
+                        *depth += 1;
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// An opener (`(`, `[`, `{`, `"`, `'`, `` ` ``) inserts its pair, unless it
+    /// is content inside a string that is currently auto-closed.
+    fn on_opener(&mut self, delim: Delimiter) -> Option<ReedlineEvent> {
+        if self.cursor_before_closer() {
+            if let Some(top) = self.stack.last().copied() {
+                if top.is_quote() {
+                    // Inside a string the delimiters are content; never
+                    // auto-close there.
+                    self.bump_depth();
+                    return None;
+                }
+                // An opener typed right after the pending closer opens a new
+                // pair nested inside the previous one.
+                self.stack.push(delim);
+                self.depths.push(0);
+                return Some(self.auto_close(delim));
+            }
+        }
+        self.stack.push(delim);
+        self.depths.push(0);
+        self.cursor_before_closer = true;
+        Some(self.auto_close(delim))
+    }
+
+    /// A closer (`)`, `]`, `}`, or a closing quote) skips over the matching
+    /// auto-inserted closer when the cursor sits right before it; otherwise it
+    /// is inserted literally.
+    fn on_closer(&mut self, delim: Delimiter) -> Option<ReedlineEvent> {
+        if self.cursor_before_closer() {
+            if let Some(top) = self.stack.last().copied() {
+                if top == delim {
+                    // Typing the matching closer skips over the auto-inserted
+                    // one instead of doubling it.
+                    self.stack.pop();
+                    self.depths.pop();
+                    self.cursor_before_closer = !self.stack.is_empty();
+                    return Some(ReedlineEvent::Edit(vec![EditCommand::MoveRight {
+                        select: false,
+                    }]));
+                }
+                if top.is_quote() {
+                    // Inside a string the closer is content.
+                    self.bump_depth();
+                    return None;
+                }
+                // A mismatched closer ends the auto-closed pair: drop the
+                // pending closer and insert the typed one in its place.
+                self.stack.pop();
+                self.depths.pop();
+                self.cursor_before_closer = !self.stack.is_empty();
+                return Some(ReedlineEvent::Edit(vec![
+                    EditCommand::Delete,
+                    EditCommand::InsertChar(delim.close()),
+                ]));
+            }
+        }
+        None
+    }
+
+    fn bump_depth(&mut self) {
+        if let Some(depth) = self.depths.last_mut() {
+            *depth += 1;
+        }
+    }
+
+    /// Auto-close a pair, leaving the cursor between the two characters.
+    fn auto_close(&self, delim: Delimiter) -> ReedlineEvent {
+        ReedlineEvent::Edit(vec![
+            EditCommand::InsertString(format!("{}{}", delim.open(), delim.close())),
+            EditCommand::MoveLeft { select: false },
+        ])
+    }
+
+    fn on_backspace(&mut self) -> Option<ReedlineEvent> {
+        if self.cursor_before_closer() {
+            if let Some(depth) = self.depths.last().copied() {
+                if depth > 0 {
+                    // Backspace consumed content inside the pair.
+                    let stack_len = self.stack.len();
+                    self.depths[stack_len - 1] -= 1;
+                    return None;
+                }
+                // The pair is empty: undo the auto-close entirely.
+                self.stack.pop();
+                self.depths.pop();
+                self.cursor_before_closer = !self.stack.is_empty();
+                return Some(ReedlineEvent::Edit(vec![
+                    EditCommand::Backspace,
+                    EditCommand::Delete,
+                ]));
+            }
+        }
+        None
+    }
+
+    fn on_delete(&mut self) -> Option<ReedlineEvent> {
+        self.reset();
+        None
+    }
+
+    fn on_enter(&mut self) -> Option<ReedlineEvent> {
+        if self.cursor_before_closer() {
+            // Enter must submit the buffer as typed: drop every pending
+            // auto-inserted closer first so an unclosed opener like `{`
+            // stays incomplete and continues on the next line.
+            let pending = self.stack.len();
+            let mut commands = Vec::with_capacity(pending + 1);
+            for _ in 0..pending {
+                commands.push(ReedlineEvent::Edit(vec![EditCommand::Delete]));
+            }
+            self.reset();
+            commands.push(ReedlineEvent::Enter);
+            return Some(ReedlineEvent::Multiple(commands));
+        }
+        None
+    }
+}
+
+impl EditMode for AutoCloseEmacs {
+    fn edit_mode(&self) -> PromptEditMode {
+        self.inner.edit_mode()
+    }
+
+    fn parse_event(&mut self, raw: ReedlineRawEvent) -> ReedlineEvent {
+        let event = Event::from(raw);
+        let handled = match &event {
+            Event::Key(KeyEvent {
+                code, modifiers, ..
+            }) => match (*modifiers, *code) {
+                (m, KeyCode::Char(c)) if is_typing_modifier(m) => self.on_typing_char(c),
+                (KeyModifiers::NONE, KeyCode::Backspace) => self.on_backspace(),
+                (KeyModifiers::NONE, KeyCode::Delete) => self.on_delete(),
+                (KeyModifiers::NONE, KeyCode::Enter) => self.on_enter(),
+                _ => {
+                    // Navigation (arrows, Tab, history, Ctrl-/Alt- chords)
+                    // invalidates the pending-pair tracking.
+                    self.reset();
+                    None
+                }
+            },
+            Event::Paste(_) => {
+                // A bracketed paste inserts the whole body as one literal
+                // chunk; it never auto-closes and invalidates tracking.
+                self.reset();
+                None
+            }
+            Event::Mouse(_) | Event::Resize(_, _) | Event::FocusGained | Event::FocusLost => None,
+        };
+        match handled {
+            Some(event) => event,
+            None => {
+                let raw = ReedlineRawEvent::try_from(event).expect(
+                    "the engine only feeds parse_event events it already normalized \
+                     (no key releases)",
+                );
+                self.inner.parse_event(raw)
+            }
+        }
+    }
+}
+
 pub fn run() {
     if !std::io::stdin().is_terminal() {
         eprintln!("error: tyrus repl requires an interactive terminal");
@@ -2061,9 +2941,28 @@ pub fn run() {
         .ok()
         .map(|h| Box::new(h) as Box<dyn History>);
     let input_buffer = session.buffer_arc.clone();
+    // An interactive completion menu shown on Tab, driven by the completer
+    // (`with_menu` is what makes suggestions appear at all: without a menu,
+    // reedline's Tab completion is a no-op).
+    let completion_menu = Box::new(ColumnarMenu::default().with_name("completion_menu"));
+    // Default emacs bindings extended with a completion-menu Tab; smart
+    // auto-closing of pairs (`()`, `[]`, `{}`, `""`, `''`, backticks) lives in
+    // the AutoCloseEmacs edit mode, which wraps these bindings and intercepts
+    // the key stream (see its doc comment for the exact behavior).
+    let mut keybindings = default_emacs_keybindings();
+    keybindings.add_binding(
+        KeyModifiers::NONE,
+        KeyCode::Tab,
+        ReedlineEvent::UntilFound(vec![
+            ReedlineEvent::Menu("completion_menu".to_string()),
+            ReedlineEvent::MenuNext,
+        ]),
+    );
     let mut editor = Reedline::create()
         .with_completer(Box::new(ReplCompleter::new(input_buffer)))
-        .with_highlighter(Box::new(TyrusHighlighter));
+        .with_highlighter(Box::new(TyrusHighlighter))
+        .with_menu(ReedlineMenu::EngineCompleter(completion_menu))
+        .with_edit_mode(Box::new(AutoCloseEmacs::new(Emacs::new(keybindings))));
     if let Some(h) = history {
         editor = editor.with_history(h);
     }
@@ -2074,6 +2973,7 @@ pub fn run() {
 
     print_banner();
     eprintln!("Type :help for available commands.");
+    eprintln!();
 
     loop {
         prompt.continuation = false;
@@ -2129,19 +3029,27 @@ pub fn run() {
                                     eprintln!("error: usage: :load <file>");
                                 }
                             }
+                            "list" => print!("{}", session.list()),
                             "edit" => session.edit(),
                             "save" => {
-                                if let Some(path) = parts.get(1) {
-                                    session.save(path);
+                                if let Some(name) = parts.get(1) {
+                                    session.save(name);
                                 } else {
-                                    eprintln!("error: usage: :save <file>");
+                                    eprintln!("error: usage: :save <name.tyr>");
                                 }
                             }
                             "restore" => {
-                                if let Some(path) = parts.get(1) {
-                                    session.restore(path);
+                                if let Some(arg) = parts.get(1) {
+                                    session.restore(arg);
                                 } else {
-                                    eprintln!("error: usage: :restore <file>");
+                                    eprintln!("error: usage: :restore <name|file>");
+                                }
+                            }
+                            "delete" => {
+                                if let Some(name) = parts.get(1) {
+                                    session.delete(name);
+                                } else {
+                                    eprintln!("error: usage: :delete <name>");
                                 }
                             }
                             "reset" => {

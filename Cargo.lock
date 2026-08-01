@@ -3662,6 +3662,7 @@ name = "tyrus"
 version = "0.1.0"
 dependencies = [
  "age",
+ "crossterm 0.28.1",
  "directories",
  "figlet-rs",
  "inquire",

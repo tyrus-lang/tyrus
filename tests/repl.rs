@@ -60,12 +60,14 @@ impl ReplSession {
         }
     }
 
-    /// Waits until the accumulated output contains `needle`.
+    /// Waits until the accumulated output contains `needle`. ANSI escape
+    /// sequences are stripped before matching, so tests assert on the plain
+    /// text even when the REPL syntax-highlights its output.
     fn exp_string(&mut self, needle: &str) -> Result<(), String> {
         let deadline = Instant::now() + PROMPT_TIMEOUT;
         let needle = needle.as_bytes();
-        while !self
-            .buffer
+        while !strip_ansi(&self.buffer)
+            .as_bytes()
             .windows(needle.len())
             .any(|window| window == needle)
         {
@@ -80,11 +82,81 @@ impl ReplSession {
         Ok(())
     }
 
+    /// Waits until both `first` and `second` appear in the output (in any
+    /// order), then asserts `first` appears before `second` — so tests can
+    /// verify interleaved output like an echoed line followed by its result.
+    fn exp_before(&mut self, first: &str, second: &str) -> Result<(), String> {
+        let deadline = Instant::now() + PROMPT_TIMEOUT;
+        while strip_ansi(&self.buffer).find(first).is_none()
+            || strip_ansi(&self.buffer).find(second).is_none()
+        {
+            match self.read_byte(deadline) {
+                Ok(()) => {}
+                Err(e) => {
+                    let got = String::from_utf8_lossy(&self.buffer);
+                    return Err(format!(
+                        "waiting for `{first:?}`/`{second:?}` failed ({e}); got: {got}"
+                    ));
+                }
+            }
+        }
+        let clean = strip_ansi(&self.buffer);
+        let first_at = clean.find(first).unwrap();
+        let second_at = clean.find(second).unwrap();
+        if first_at >= second_at {
+            return Err(format!(
+                "expected `{first:?}` before `{second:?}`; got: {clean:?}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Waits until `needle` appears after the LAST occurrence of `marker` in
+    /// the accumulated output. A marker can appear many times (a `:restore`
+    /// replay echoes the same code that was typed earlier), so tests use this
+    /// to wait for output produced only after the last occurrence — e.g. the
+    /// idle prompt that follows a command's replay.
+    fn exp_after_last(&mut self, marker: &str, needle: &str) -> Result<(), String> {
+        let deadline = Instant::now() + PROMPT_TIMEOUT;
+        loop {
+            let clean = strip_ansi(&self.buffer);
+            let mark_at = clean.rfind(marker);
+            let found = mark_at
+                .map(|at| clean[at + marker.len()..].find(needle).is_some())
+                .unwrap_or(false);
+            if found {
+                return Ok(());
+            }
+            match self.read_byte(deadline) {
+                Ok(()) => {}
+                Err(e) => {
+                    let got = String::from_utf8_lossy(&self.buffer);
+                    return Err(format!(
+                        "waiting for `{needle:?}` after `{marker:?}` failed ({e}); got: {got}"
+                    ));
+                }
+            }
+        }
+    }
+
     /// Sends a line followed by Enter. The REPL runs the terminal in raw mode,
     /// where the Enter key arrives as `\r` (CR); `\n` (LF) would be read as a
     /// Ctrl+J character instead of submitting the line.
     fn send_line(&mut self, line: &str) -> Result<(), String> {
         write!(self.master, "{line}\r").map_err(|e| e.to_string())
+    }
+
+    /// Sends raw bytes to the REPL without any trailing Enter, for tests that
+    /// need to interleave keystrokes (auto-close, skip, backspace) with echoes.
+    fn send(&mut self, bytes: &str) -> Result<(), String> {
+        write!(self.master, "{bytes}").map_err(|e| e.to_string())
+    }
+
+    /// Sends a bracketed-paste chunk followed by Enter, the way a terminal
+    /// pastes multi-character input with paste bracketing enabled. The REPL
+    /// turns it into a single literal insert, so it never auto-closes.
+    fn paste_line(&mut self, body: &str) -> Result<(), String> {
+        write!(self.master, "\x1b[200~{body}\x1b[201~\r").map_err(|e| e.to_string())
     }
 
     /// Waits until the child process exits (closing the PTY).
@@ -103,6 +175,59 @@ impl ReplSession {
     }
 }
 
+/// Removes ANSI escape sequences from terminal output so tests can match the
+/// plain text regardless of the syntax highlighting the REPL applies. This
+/// covers CSI (`ESC [ ... `), OSC (`ESC ] ... BEL/ST`) and two-byte escapes
+/// such as `ESC 7`/`ESC 8` (save/restore cursor) that reedline emits around the
+/// cursor glyph. The PTY line discipline also translates `\n` to `\r\n`, so CR
+/// characters are dropped to keep needles that span lines (`"Thomas\n"`)
+/// unambiguous.
+fn strip_ansi(bytes: &[u8]) -> String {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == 0x1b {
+            match bytes.get(i + 1) {
+                Some(&b'[') => {
+                    // CSI: skip up to and including the final byte (0x40..=0x7e).
+                    i += 2;
+                    while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                Some(&b']') => {
+                    // OSC: skip up to the terminating BEL or ST (`ESC \`).
+                    i += 2;
+                    while i < bytes.len()
+                        && bytes[i] != 0x07
+                        && !(bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\'))
+                    {
+                        i += 1;
+                    }
+                    if i < bytes.len() && bytes[i] == 0x07 {
+                        i += 1;
+                    } else {
+                        i += 2;
+                    }
+                }
+                Some(_) => {
+                    // Two-byte escapes such as `ESC 7` (save cursor) and
+                    // `ESC 8` (restore cursor).
+                    i += 2;
+                }
+                None => i += 1,
+            }
+        } else if bytes[i] == b'\r' {
+            i += 1;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn tyrus_binary() -> &'static str {
     option_env!("CARGO_BIN_EXE_tyrus").unwrap_or("tyrus")
 }
@@ -110,9 +235,15 @@ fn tyrus_binary() -> &'static str {
 /// Spawns a real interactive `tyrus repl` session inside a PTY and waits for
 /// its first prompt, so the terminal is already in raw mode and the DSR
 /// handshake is done before the test sends anything.
+///
+/// `HOME` is pointed at a temp directory so the REPL history and the
+/// saved-session manifest (`~/.tyrus/repl-sessions.json`) never touch the real
+/// user home.
 fn spawn_repl() -> ReplSession {
+    let home = std::env::temp_dir().join(format!("tyrus-repl-home-{}", std::process::id()));
+    let _ = fs::create_dir_all(&home);
     let mut cmd = Command::new(tyrus_binary());
-    cmd.arg("repl");
+    cmd.arg("repl").env("HOME", &home);
     let mut process = PtyProcess::new(cmd).unwrap();
     process.set_kill_timeout(Some(2000));
     let master = process.get_file_handle();
@@ -374,26 +505,102 @@ fn repl_doc_missing_name_shows_error() {
 
 #[test]
 fn repl_save_and_restore() {
-    let dir = std::env::temp_dir().join(format!("tyrus-repl-test-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    let save_path = dir.join("session.tyr");
-
     let mut p = spawn_repl();
     p.send_line("let a = 100;").unwrap();
-    p.send_line(&format!(":save {}", save_path.display()))
-        .unwrap();
+    p.send_line(":save it-save.tyr").unwrap();
     p.send_line(":reset").unwrap();
-    p.send_line(&format!(":restore {}", save_path.display()))
-        .unwrap();
-    p.send_line("a").unwrap();
+    p.send_line(":restore it-save").unwrap();
+    p.exp_string("Restored 1 lines").unwrap();
+    // Wait until the replay fully finishes (the echo line followed by the idle
+    // prompt) before sending the next input: a send that races with the restore
+    // can have its Enter swallowed by the prompt's DSR handshake. `:type` then
+    // prints the inferred type, which also synchronizes with the REPL.
+    p.exp_after_last("Restored 1 lines", ";\ntyrus> ").unwrap();
+    p.send_line(":type a").unwrap();
+    p.exp_string("i32").unwrap();
     p.send_line(":exit").unwrap();
     p.exp_eof().unwrap();
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn repl_save_missing_path_shows_error() {
+fn repl_restore_echoes_the_code() {
+    let mut p = spawn_repl();
+    p.send_line(r#"let name = "TitenQ";"#).unwrap();
+    p.send_line(":save it-code.tyr").unwrap();
+    p.send_line(":reset").unwrap();
+    p.send_line(":restore it-code").unwrap();
+    p.exp_string("tyrus> let name = \"TitenQ\";").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_restore_interleaves_output_after_invocation() {
+    let mut p = spawn_repl();
+    p.send_line(r#"let name = "Thomas";"#).unwrap();
+    p.send_line("console.log(name);").unwrap();
+    p.send_line(r#"console.log(`${name}2`);"#).unwrap();
+    p.send_line(":save it-io.tyr").unwrap();
+    p.send_line(":reset").unwrap();
+    p.send_line(":restore it-io").unwrap();
+    // Each invocation is echoed, then its output appears right below it: echo
+    // of console.log(name), then "Thomas" before the second echo is shown, then
+    // "Thomas2" after it. "Thomas\n" uniquely matches the output line (the echo
+    // of the declaration line has `"Thomas";` after it).
+    p.exp_string("tyrus> console.log(name);").unwrap();
+    p.exp_before("Thomas\n", "tyrus> console.log(`${name}2`);")
+        .unwrap();
+    p.exp_string("Thomas2").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_list_shows_saved_sessions() {
+    let mut p = spawn_repl();
+    p.send_line("let a = 100;").unwrap();
+    p.send_line(":save it-list.tyr").unwrap();
+    p.send_line(":list").unwrap();
+    p.exp_string("Saved sessions:").unwrap();
+    p.exp_string("it-list.tyr").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_delete_removes_saved_session() {
+    let mut p = spawn_repl();
+    p.send_line("let a = 100;").unwrap();
+    p.send_line(":save it-del.tyr").unwrap();
+    p.send_line(":delete it-del").unwrap();
+    p.exp_string("File it-del.tyr deleted successfully.")
+        .unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_delete_missing_shows_error() {
+    let mut p = spawn_repl();
+    p.send_line(":delete nonexistent.tyr").unwrap();
+    p.exp_string("error:").unwrap();
+    p.exp_string("not found").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_save_requires_tyr_extension() {
+    let mut p = spawn_repl();
+    p.send_line(":save noext").unwrap();
+    p.exp_string("error:").unwrap();
+    p.exp_string(".tyr").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_save_missing_name_shows_error() {
     let mut p = spawn_repl();
     p.send_line(":save").unwrap();
     p.send_line(":exit").unwrap();
@@ -412,6 +619,111 @@ fn repl_restore_nonexistent_shows_error() {
 fn repl_edit_on_empty_buffer_shows_error() {
     let mut p = spawn_repl();
     p.send_line(":edit").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_auto_close_pair_and_skip() {
+    let mut p = spawn_repl();
+    // Typing `(` auto-inserts the matching `)`; the hand-typed `)` then skips
+    // over the pending one instead of doubling it, so the line evaluates
+    // cleanly. A doubling would leave `console.log(40 + 2))` and fail to parse.
+    p.send_line("console.log(40 + 2)").unwrap();
+    p.exp_string("42").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_enter_removes_pending_closer() {
+    let mut p = spawn_repl();
+    // Typing `(` shows the auto-inserted `)` in the echoed buffer; Enter must
+    // drop it so the unclosed call stays incomplete and the REPL asks for a
+    // continuation line instead of submitting `console.log(40 + 2)` with a
+    // stray closer (which would fail to parse as an incomplete `()`).
+    p.send("console.log(40 + 2").unwrap();
+    p.exp_string("tyrus> console.log(40 + 2)").unwrap();
+    p.send("\r").unwrap();
+    p.exp_string(".... ").unwrap();
+    p.send_line(")").unwrap();
+    p.exp_string("42").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_backspace_undoes_empty_pair() {
+    let mut p = spawn_repl();
+    // `(` auto-closes to `(1)`; backspace first removes the content `1`, then
+    // the second backspace undoes the empty pair instead of leaving a stray `)`.
+    p.send("(1").unwrap();
+    p.exp_string("tyrus> (1)").unwrap();
+    p.send("\x7f").unwrap();
+    p.exp_string("tyrus> ()").unwrap();
+    p.send("\x7f").unwrap();
+    p.send("console.log(40 + 2)").unwrap();
+    p.send("\r").unwrap();
+    p.exp_string("42").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_no_auto_close_inside_string() {
+    let mut p = spawn_repl();
+    // `(` inside a string literal is content, not an opener, so it must not be
+    // auto-closed; only the call parens are paired and skipped.
+    p.send(r#"console.log("a(b"#).unwrap();
+    p.exp_string(r#"tyrus> console.log("a(b"#).unwrap();
+    p.send("x").unwrap();
+    p.send(r#"""#).unwrap();
+    p.send(")").unwrap();
+    p.send("\r").unwrap();
+    p.exp_string("a(bx").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_paste_inserts_as_literal_chunk() {
+    let mut p = spawn_repl();
+    // Bracketed paste arrives as a single literal chunk, bypassing auto-close
+    // entirely; the pasted body must evaluate as-is.
+    p.paste_line(r#"console.log("a(b")"#).unwrap();
+    p.exp_string("a(b").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_auto_close_double_quote_nested_in_call() {
+    let mut p = spawn_repl();
+    // `"` typed inside an auto-closed call opens a nested string pair; it must
+    // not be mistaken for a closer (which would drop the pending `)`).
+    p.send(r#"console.log(""#).unwrap();
+    p.exp_string(r#"tyrus> console.log("")"#).unwrap();
+    p.send("hello").unwrap();
+    p.exp_string(r#"tyrus> console.log("hello")"#).unwrap();
+    p.send(r#"""#).unwrap();
+    p.send(")").unwrap();
+    p.send("\r").unwrap();
+    p.exp_string("hello").unwrap();
+    p.send_line(":exit").unwrap();
+    p.exp_eof().unwrap();
+}
+
+#[test]
+fn repl_auto_close_single_quote_and_backtick() {
+    let mut p = spawn_repl();
+    // `'` and `` ` `` auto-close and skip like the double quote: `'abc'` and
+    // `` `def` `` evaluate cleanly instead of leaving a dangling closer.
+    p.send_line("console.log('abc')").unwrap();
+    p.send("\r").unwrap();
+    p.exp_string("abc").unwrap();
+    p.send_line("console.log(`def`)").unwrap();
+    p.send("\r").unwrap();
+    p.exp_string("def").unwrap();
     p.send_line(":exit").unwrap();
     p.exp_eof().unwrap();
 }
