@@ -46,6 +46,7 @@ age = "0.12"
 bytesize = "2"
 directories = "6"
 figlet-rs = "1"
+hostname = "0.4"
 inquire = "0.9"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
 logos = "0.16"
@@ -71,6 +72,8 @@ getrandom = "0.4"
 aes-gcm = "0.11"
 futures-util = "0.3"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "stream"] }
+sys-locale = "0.3"
+sysinfo = "0.30"
 
 [[bin]]
 name = "tyrus"

@@ -18,6 +18,7 @@ age.workspace = true
 axum.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
+hostname.workspace = true
 inquire.workspace = true
 regex.workspace = true
 tyrus-validators = { path = "../tyrus-validators" }
@@ -38,6 +39,8 @@ getrandom.workspace = true
 aes-gcm.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
+sys-locale.workspace = true
+sysinfo.workspace = true
 
 [dev-dependencies]
 criterion = "0.8.2"

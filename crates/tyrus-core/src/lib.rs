@@ -37,6 +37,7 @@ pub mod http_config;
 pub mod keywords;
 pub mod lexer;
 pub mod module_loader;
+pub mod os;
 pub mod parser;
 pub mod project;
 pub mod span;

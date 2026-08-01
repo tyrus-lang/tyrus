@@ -1,0 +1,174 @@
+//! Shared definitions for the `tyrus:os` builtins.
+
+use crate::ast::*;
+use crate::module_loader::ExportInfo;
+use std::collections::HashMap;
+
+pub fn os_platform_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("Linux".to_string(), Expr::synthetic(ExprKind::IntLit(0))),
+            ("MacOS".to_string(), Expr::synthetic(ExprKind::IntLit(1))),
+            ("Windows".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
+            ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
+        ],
+    }
+}
+
+pub fn os_arch_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("X86_64".to_string(), Expr::synthetic(ExprKind::IntLit(0))),
+            ("Aarch64".to_string(), Expr::synthetic(ExprKind::IntLit(1))),
+            ("X86".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
+            ("Arm".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
+            ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(4))),
+        ],
+    }
+}
+
+pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "EOL".to_string(),
+            ExportInfo {
+                // A native constant: `ty` is a plain value type (not
+                // `Type::Function`), so it type-checks as a read-only import
+                // binding rather than a call. Codegen recognizes `target` in
+                // the identifier fallback and emits the value directly — see
+                // the "native constants" match in
+                // `crates/tyrus-codegen/src/expressions.rs`.
+                target: "__tyrus_os_EOL".to_string(),
+                ty: Type::Str,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "platform".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_platform".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Named("OsPlatform".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "OsPlatform".to_string(),
+            ExportInfo {
+                target: "OsPlatform".to_string(),
+                ty: Type::Named("OsPlatform".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(os_platform_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "arch".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_arch".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Named("OsArch".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "OsArch".to_string(),
+            ExportInfo {
+                target: "OsArch".to_string(),
+                ty: Type::Named("OsArch".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(os_arch_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "hostname".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_hostname".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "release".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_release".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "systemName".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_systemName".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "locale".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_locale".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "language".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_language".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}

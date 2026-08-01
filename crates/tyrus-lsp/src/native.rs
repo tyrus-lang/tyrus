@@ -40,6 +40,23 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .map(tyrus_core::cli::prompt_type),
         ("tyrus:tasks", "cancel") => Some(tyrus_core::tasks::cancel_type()),
         ("tyrus:tasks", "sleep") => Some(tyrus_core::tasks::sleep_type()),
+        ("tyrus:os", "EOL") => Some(Type::Str),
+        ("tyrus:os", "platform") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("OsPlatform".to_string())),
+        }),
+        ("tyrus:os", "OsPlatform") => Some(Type::Named("OsPlatform".to_string())),
+        ("tyrus:os", "arch") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("OsArch".to_string())),
+        }),
+        ("tyrus:os", "OsArch") => Some(Type::Named("OsArch".to_string())),
+        ("tyrus:os", "hostname" | "release" | "systemName" | "locale" | "language") => {
+            Some(Type::Function {
+                params: Vec::new(),
+                ret: Box::new(Type::Str),
+            })
+        }
         _ => None,
     }
 }
@@ -71,6 +88,16 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:cli", "integer") => Some("(options: IntegerOptions) => i64"),
         ("tyrus:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("tyrus:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
+        ("tyrus:os", "EOL") => Some("string"),
+        ("tyrus:os", "platform") => Some("() => OsPlatform"),
+        ("tyrus:os", "OsPlatform") => Some("enum OsPlatform"),
+        ("tyrus:os", "arch") => Some("() => OsArch"),
+        ("tyrus:os", "OsArch") => Some("enum OsArch"),
+        ("tyrus:os", "hostname") => Some("() => string"),
+        ("tyrus:os", "release") => Some("() => string"),
+        ("tyrus:os", "systemName") => Some("() => string"),
+        ("tyrus:os", "locale") => Some("() => string"),
+        ("tyrus:os", "language") => Some("() => string"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -100,6 +127,16 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ) => &["options"][..],
         ("tyrus:tasks", "cancel") => &["promise", "reason"][..],
         ("tyrus:tasks", "sleep") => &["ms"][..],
+        ("tyrus:os", "EOL") => &[][..],
+        ("tyrus:os", "platform") => &[][..],
+        ("tyrus:os", "OsPlatform") => &[][..],
+        ("tyrus:os", "arch") => &[][..],
+        ("tyrus:os", "OsArch") => &[][..],
+        ("tyrus:os", "hostname") => &[][..],
+        ("tyrus:os", "release") => &[][..],
+        ("tyrus:os", "systemName") => &[][..],
+        ("tyrus:os", "locale") => &[][..],
+        ("tyrus:os", "language") => &[][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -142,6 +179,16 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:tasks", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
         ("tyrus:tasks", "sleep") => Some(format!("await {local}(500);")),
+        ("tyrus:os", "EOL") => Some(format!("console.log(`line one${{{local}}}line two`);")),
+        ("tyrus:os", "platform") => Some(format!("const platform: OsPlatform = {local}();")),
+        ("tyrus:os", "OsPlatform") => Some(format!("const platform: {local} = {local}.Linux;")),
+        ("tyrus:os", "arch") => Some(format!("const arch: OsArch = {local}();")),
+        ("tyrus:os", "OsArch") => Some(format!("const arch: {local} = {local}.X86_64;")),
+        ("tyrus:os", "hostname") => Some(format!("const name: string = {local}();")),
+        ("tyrus:os", "release") => Some(format!("const kernel: string = {local}();")),
+        ("tyrus:os", "systemName") => Some(format!("const name: string = {local}();")),
+        ("tyrus:os", "locale") => Some(format!("const locale: string = {local}();")),
+        ("tyrus:os", "language") => Some(format!("const language: string = {local}();")),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -171,6 +218,20 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
     match (module, name) {
         ("tyrus:http", "HttpStatus") => Some(
             tyrus_core::module_loader::http_status_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "OsPlatform") => Some(
+            tyrus_core::os::os_platform_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "OsArch") => Some(
+            tyrus_core::os::os_arch_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -474,11 +535,23 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "rand"),
         ("tyrus:crypto", "argon2"),
         ("tyrus:crypto", "jwt"),
+        ("tyrus:os", "EOL"),
+        ("tyrus:os", "platform"),
+        ("tyrus:os", "OsPlatform"),
+        ("tyrus:os", "arch"),
+        ("tyrus:os", "OsArch"),
+        ("tyrus:os", "hostname"),
+        ("tyrus:os", "release"),
+        ("tyrus:os", "systemName"),
+        ("tyrus:os", "locale"),
+        ("tyrus:os", "language"),
     ]
     .into_iter()
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
+            ("tyrus:os", "OsPlatform") | ("tyrus:os", "OsArch") => SymbolKind::Enum,
+            ("tyrus:os", "EOL") => SymbolKind::Variable,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias

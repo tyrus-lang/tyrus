@@ -2638,6 +2638,32 @@ impl<'ctx> Codegen<'ctx> {
         self.module.add_function("snprintf", ty, None)
     }
 
+    /// Resolves a `tyrus:*` native constant (a plain value export, not a
+    /// function) to its LLVM value. Each constant is known at codegen-build
+    /// time, so it is embedded directly — no runtime call. Add a new arm here
+    /// for every native constant registered in a module's `*_builtins()` in
+    /// `tyrus-core` (`crate::module_loader::ExportInfo` whose `ty` is not
+    /// `Type::Function`), keyed by the same mangled `target` name.
+    pub(super) fn emit_native_constant(&self, target: &str) -> Option<BasicValueEnum<'ctx>> {
+        let value = match target {
+            "__tyrus_os_EOL" => {
+                if cfg!(windows) {
+                    "\r\n"
+                } else {
+                    "\n"
+                }
+            }
+            _ => return None,
+        };
+        Some(
+            self.builder
+                .build_global_string_ptr(value, "native_const")
+                .unwrap()
+                .as_pointer_value()
+                .into(),
+        )
+    }
+
     pub(super) fn declare_libc_fn(
         &self,
         name: &str,

@@ -1919,6 +1919,13 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.materialize_function_value(name) {
                         return result;
                     }
+                    // Native constants exported by `tyrus:*` modules (e.g.
+                    // `os.EOL`) resolve directly to a value here, rather than
+                    // through the `FnCall` dispatch above — they are plain
+                    // identifiers, never called.
+                    if let Some(result) = self.emit_native_constant(name) {
+                        return Ok(result);
+                    }
                     // Crypto namespace identifiers are resolved by name.
                     // Create a dummy global on first use (program.imports is
                     // empty in the codegen, so they're not registered there).
@@ -2230,6 +2237,58 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
+                    "__tyrus_os_platform" => {
+                        let platform = self.declare_libc_fn(
+                            "tyrus_os_platform",
+                            &[],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(platform, &[], "os.platform")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_arch" => {
+                        let arch = self.declare_libc_fn(
+                            "tyrus_os_arch",
+                            &[],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(arch, &[], "os.arch")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_hostname"
+                    | "__tyrus_os_release"
+                    | "__tyrus_os_systemName"
+                    | "__tyrus_os_locale"
+                    | "__tyrus_os_language" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_hostname" => "tyrus_os_hostname",
+                            "__tyrus_os_release" => "tyrus_os_release",
+                            "__tyrus_os_systemName" => "tyrus_os_system_name",
+                            "__tyrus_os_locale" => "tyrus_os_locale",
+                            _ => "tyrus_os_language",
+                        };
+                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.string")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -6679,6 +6738,13 @@ impl<'ctx> Codegen<'ctx> {
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
+                        "__tyrus_os_hostname"
+                        | "__tyrus_os_release"
+                        | "__tyrus_os_systemName"
+                        | "__tyrus_os_locale"
+                        | "__tyrus_os_language" => Some(Type::Str),
+                        "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
+                        "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
                         tyrus_core::crypto::ENCODE_UTF8_TARGET => {
                             Some(Type::Array(Box::new(Type::U8)))
