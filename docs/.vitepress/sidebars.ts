@@ -60,6 +60,15 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
+    osPlatform: 'platform',
+    osArch: 'arch',
+    osEol: 'EOL',
+    osHostname: 'hostname',
+    osRelease: 'release',
+    osSystemName: 'systemName',
+    osLocale: 'locale',
+    osLanguage: 'language',
+    osTypes: 'OsPlatform / OsArch',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -245,7 +254,16 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           text: 'tyrus:os',
           collapsed: true,
           items: [
-            { text: t.guideOverview, link: withLocale('/modules/os/') }
+            { text: t.guideOverview, link: withLocale('/modules/os/') },
+            { text: t.osPlatform, link: withLocale('/modules/os/platform') },
+            { text: t.osArch, link: withLocale('/modules/os/arch') },
+            { text: t.osEol, link: withLocale('/modules/os/eol') },
+            { text: t.osHostname, link: withLocale('/modules/os/hostname') },
+            { text: t.osRelease, link: withLocale('/modules/os/release') },
+            { text: t.osSystemName, link: withLocale('/modules/os/system-name') },
+            { text: t.osLocale, link: withLocale('/modules/os/locale') },
+            { text: t.osLanguage, link: withLocale('/modules/os/language') },
+            { text: t.osTypes, link: withLocale('/modules/os/types') }
           ]
         },
         {

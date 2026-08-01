@@ -15,22 +15,20 @@ description: Cross-platform operating system identification backed by the tyrus 
 
 | Export | Signature | Purpose |
 |--------|-----------|---------|
-| `platform` | `() => OsPlatform` | The target platform: `OsPlatform.Linux`, `.MacOS`, `.Windows`, or `.Other`. |
-| `arch` | `() => OsArch` | The target CPU architecture: `OsArch.X86_64`, `.Aarch64`, `.X86`, `.Arm`, or `.Other`. |
-| `EOL` | `string` | The native line-ending constant: `"\r\n"` on Windows, `"\n"` elsewhere. |
-| `hostname` | `() => string` | The machine's network hostname. |
-| `release` | `() => string` | The kernel release/build version (e.g. `"6.8.0-generic"`). |
-| `systemName` | `() => string` | The POSIX-style (`uname -s`) system name: `"Linux"`, `"Darwin"`, or `"Windows"`. |
-| `locale` | `() => string` | The current locale tag (e.g. `"en-US"`, `"pt-BR"`). |
-| `language` | `() => string` | The current locale's language subtag (e.g. `"en"`, `"pt"`). |
+| [`platform`](./platform.md) | `() => OsPlatform` | The target platform. |
+| [`arch`](./arch.md) | `() => OsArch` | The target CPU architecture. |
+| [`EOL`](./eol.md) | `string` | The native line-ending constant. |
+| [`hostname`](./hostname.md) | `() => string` | The machine's network hostname. |
+| [`release`](./release.md) | `() => string` | The kernel release/build version. |
+| [`systemName`](./system-name.md) | `() => string` | The POSIX-style (`uname -s`) system name. |
+| [`locale`](./locale.md) | `() => string` | The current locale tag. |
+| [`language`](./language.md) | `() => string` | The current locale's language subtag. |
 
-`platform()` and `arch()` reflect the target this binary was compiled for, not a runtime guess. `systemName()` is deliberately not `release`/`hostname`'s Linux distribution name — it is the kernel's own POSIX name, matching Node's `os.type()`.
+See [`OsPlatform` and `OsArch`](./types.md) for the enum members `platform()`/`arch()` return.
 
 ::: tip Unresolved values never abort the program
 `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` and `language()` fall back to `"und"` — the standard "undetermined locale" subtag — if the OS-reported locale cannot be read. None of these functions can fail the program the way a filesystem error does.
 :::
-
-`EOL` is a native constant, not a function call: it resolves to a fixed value when the compiler itself was built, so referencing it never involves a runtime lookup.
 
 ## Example
 

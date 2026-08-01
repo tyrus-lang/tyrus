@@ -1,0 +1,18 @@
+---
+title: platform
+description: Identifique o sistema operacional alvo através do módulo nativo tyrus:os.
+---
+
+# platform
+
+`platform` devolve o sistema operacional alvo como um enum nativo `OsPlatform`. Ele reflete o alvo para o qual este binário foi compilado, não um palpite em tempo de execução.
+
+<!-- @include: ../../../.fragments/modules/os/usage-platform.md -->
+
+## Assinatura
+
+```tyrus
+platform(): OsPlatform
+```
+
+Veja [Enums](./types.md) para a lista completa dos membros de `OsPlatform`.

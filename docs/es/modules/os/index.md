@@ -15,22 +15,20 @@ description: Identificación multiplataforma del sistema operativo respaldada po
 
 | Export | Firma | Propósito |
 |--------|-------|-----------|
-| `platform` | `() => OsPlatform` | La plataforma objetivo: `OsPlatform.Linux`, `.MacOS`, `.Windows`, o `.Other`. |
-| `arch` | `() => OsArch` | La arquitectura de CPU objetivo: `OsArch.X86_64`, `.Aarch64`, `.X86`, `.Arm`, o `.Other`. |
-| `EOL` | `string` | La constante nativa de fin de línea: `"\r\n"` en Windows, `"\n"` en los demás. |
-| `hostname` | `() => string` | El hostname de red de la máquina. |
-| `release` | `() => string` | La versión de release/build del kernel (ej.: `"6.8.0-generic"`). |
-| `systemName` | `() => string` | El nombre del sistema al estilo POSIX (`uname -s`): `"Linux"`, `"Darwin"`, o `"Windows"`. |
-| `locale` | `() => string` | El código de locale actual (ej.: `"en-US"`, `"pt-BR"`). |
-| `language` | `() => string` | El subtag de idioma del locale actual (ej.: `"en"`, `"pt"`). |
+| [`platform`](./platform.md) | `() => OsPlatform` | La plataforma objetivo. |
+| [`arch`](./arch.md) | `() => OsArch` | La arquitectura de CPU objetivo. |
+| [`EOL`](./eol.md) | `string` | La constante nativa de fin de línea. |
+| [`hostname`](./hostname.md) | `() => string` | El hostname de red de la máquina. |
+| [`release`](./release.md) | `() => string` | La versión de release/build del kernel. |
+| [`systemName`](./system-name.md) | `() => string` | El nombre del sistema al estilo POSIX (`uname -s`). |
+| [`locale`](./locale.md) | `() => string` | El código de locale actual. |
+| [`language`](./language.md) | `() => string` | El subtag de idioma del locale actual. |
 
-`platform()` y `arch()` reflejan el objetivo para el cual se compiló este binario, no una suposición en tiempo de ejecución. `systemName()` deliberadamente no es el nombre de la distribución Linux que `release`/`hostname` podrían sugerir — es el nombre POSIX del propio kernel, equivalente al `os.type()` de Node.
+Consulta [`OsPlatform` y `OsArch`](./types.md) para los miembros de los enums que devuelven `platform()`/`arch()`.
 
 ::: tip Los valores no resueltos nunca abortan el programa
 `hostname()`, `release()`, y `systemName()` recurren a `"unknown"` si el sistema operativo no reporta un valor. `locale()` y `language()` recurren a `"und"` — el subtag estándar de "locale indeterminado" — si el locale reportado por el SO no puede leerse. Ninguna de estas funciones puede fallar el programa como lo haría un error de filesystem.
 :::
-
-`EOL` es una constante nativa, no una llamada a función: se resuelve a un valor fijo cuando el propio compilador fue construido, así que referenciarla nunca implica una consulta en tiempo de ejecución.
 
 ## Ejemplo
 
