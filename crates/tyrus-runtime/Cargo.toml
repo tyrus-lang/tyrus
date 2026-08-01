@@ -20,6 +20,7 @@ directories.workspace = true
 figlet-rs.workspace = true
 hostname.workspace = true
 inquire.workspace = true
+libc.workspace = true
 regex.workspace = true
 tyrus-validators = { path = "../tyrus-validators" }
 serde_json.workspace = true

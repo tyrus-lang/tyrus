@@ -1655,6 +1655,12 @@ impl<'ctx> Codegen<'ctx> {
                 if field == "argv" && self.is_process_namespace(object) {
                     return self.emit_process_argv();
                 }
+                if field == "pid" && self.is_process_namespace(object) {
+                    return self.emit_process_pid();
+                }
+                if field == "ppid" && self.is_process_namespace(object) {
+                    return self.emit_process_ppid();
+                }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
                         return Ok(value);
@@ -6592,6 +6598,17 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return Some(Type::Void);
             }
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
+                && self.load_var("process").is_none()
+            {
+                match method.as_str() {
+                    "cwd" => return Some(Type::Str),
+                    "uptime" => return Some(Type::U64),
+                    "memoryUsage" => return Some(Type::Named("MemoryInfo".to_string())),
+                    "cpuUsage" => return Some(Type::Named("CpuUsage".to_string())),
+                    _ => {}
+                }
+            }
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,
@@ -6607,6 +6624,13 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::FieldAccess { object, field } => {
                 if self.is_process_env(object) {
                     return self.env_declared_type(field);
+                }
+                if self.is_process_namespace(object) {
+                    match field.as_str() {
+                        "argv" => return Some(Type::Array(Box::new(Type::Str))),
+                        "pid" | "ppid" => return Some(Type::U32),
+                        _ => {}
+                    }
                 }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {

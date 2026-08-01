@@ -242,6 +242,13 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:os',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/os/') }
+          ]
+        },
+        {
           text: 'tyrus:http',
           collapsed: true,
           items: [

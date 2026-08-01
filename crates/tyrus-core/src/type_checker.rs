@@ -509,240 +509,8 @@ impl TypeChecker {
         let program = &program;
         self.check_entry_point(program);
         self.fn_throws.extend(import_throws.clone());
-        self.interfaces.insert(
-            "ValidationIssue".to_string(),
-            vec![
-                Field {
-                    name: "target".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "validator".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "ValidationError".to_string(),
-            vec![
-                Field {
-                    name: "name".to_string(),
-                    ty: Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
-                        "ValidationError".to_string(),
-                    )))),
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "issues".to_string(),
-                    ty: Type::Readonly(Box::new(Type::Array(Box::new(Type::Named(
-                        "ValidationIssue".to_string(),
-                    ))))),
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "HttpRequest".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "method".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "path".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "body".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "params".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "query".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "headers".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "cookies".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "HttpResponse".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "status".to_string(),
-                    ty: Type::I32,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "body".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "cookies".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "HttpError".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "status".to_string(),
-                    ty: Type::I32,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "error".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "CorsOptions".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "origin".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "methods".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "allowedHeaders".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "exposedHeaders".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "credentials".to_string(),
-                    ty: Type::Bool,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "maxAge".to_string(),
-                    ty: Type::I32,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
+        self.interfaces
+            .extend(crate::builtin_interfaces::builtin_interfaces());
         self.interfaces.insert(
             "DigestStream".to_string(),
             crate::crypto::digest_stream_methods(),
@@ -4417,10 +4185,13 @@ impl TypeChecker {
                     if field == "argv" {
                         return ValueType::Known(Type::Array(Box::new(Type::Str)));
                     }
+                    if field == "pid" || field == "ppid" {
+                        return ValueType::Known(Type::U32);
+                    }
                     if field != "env" {
                         self.error(
                             "env-invalid-process-use",
-                            format!("`process` has no member `{field}`; only `process.env` and `process.argv` are available"),
+                            format!("`process` has no member `{field}`; only `process.env`, `process.argv`, `process.pid`, and `process.ppid` are available"),
                             Some(field),
                         );
                         return ValueType::Error;
@@ -6060,7 +5831,8 @@ impl TypeChecker {
                 )
                 .unwrap_or(ValueType::Error);
         }
-        // `process.exit(code)` terminates the process with an explicit code.
+        // `process.exit(code)`, `process.cwd()`, and `process.uptime()` are
+        // the zero/one-argument process methods.
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
             && !self.has_symbol("process")
         {
@@ -6069,16 +5841,37 @@ impl TypeChecker {
                 ordinal,
                 ty: "process".to_string(),
             });
-            if method != "exit" {
+            if !matches!(
+                method,
+                "exit" | "cwd" | "uptime" | "memoryUsage" | "cpuUsage"
+            ) {
                 self.error(
                     "env-invalid-process-use",
-                    format!("`process` has no method `{method}`; only `process.exit` is available"),
+                    format!("`process` has no method `{method}`; only `process.exit`, `process.cwd`, `process.uptime`, `process.memoryUsage`, and `process.cpuUsage` are available"),
                     Some(method),
                 );
                 for arg in args {
                     self.check_expr(arg);
                 }
                 return ValueType::Error;
+            }
+            if method != "exit" {
+                if !args.is_empty() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`process.{method}` expects 0 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                return ValueType::Known(match method {
+                    "cwd" => Type::Str,
+                    "uptime" => Type::U64,
+                    "memoryUsage" => Type::Named("MemoryInfo".to_string()),
+                    _ => Type::Named("CpuUsage".to_string()),
+                });
             }
             if args.len() != 1 {
                 self.error(
@@ -8087,7 +7880,7 @@ impl TypeChecker {
         if name == "process" {
             self.error(
                 "env-invalid-process-use",
-                "`process` cannot be used as a value; only `process.env`, `process.argv` and `process.exit` are available"
+                "`process` cannot be used as a value; only `process.env`, `process.argv`, `process.pid`, `process.ppid`, `process.exit`, `process.cwd`, `process.uptime`, `process.memoryUsage`, and `process.cpuUsage` are available"
                     .to_string(),
                 None,
             );

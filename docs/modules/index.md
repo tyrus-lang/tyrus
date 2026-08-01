@@ -12,6 +12,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | Module | Purpose |
 |--------|---------|
 | [`tyrus:fs`](./fs/) | Synchronous file reads and writes for native programs. |
+| [`tyrus:os`](./os/) | Cross-platform operating system identification: platform, architecture, hostname, locale. |
 | [`tyrus:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
 | [`tyrus:cli`](./cli/) | Interactive terminal prompt helpers. |
 | [`tyrus:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |

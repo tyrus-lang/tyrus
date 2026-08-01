@@ -318,6 +318,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
 - **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **Operating system** — `tyrus:os` module (`platform`, `arch`, `EOL`, `hostname`, `release`, `systemName`, `locale`, `language`) with cross-platform system identification
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
@@ -1177,6 +1178,21 @@ console.log(message);
 `writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
 
 Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+
+### `os` methods
+
+`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on. `platform()` and `arch()` return native enums; everything else returns `string`:
+
+```typescript
+import { EOL, arch, hostname, language, locale, platform, release, systemName } from "tyrus:os";
+import { OsArch, OsPlatform } from "tyrus:os";
+
+const currentPlatform: OsPlatform = platform();     // OsPlatform.Linux, .MacOS, .Windows, or .Other
+const currentArch: OsArch = arch();                 // OsArch.X86_64, .Aarch64, .X86, .Arm, or .Other
+console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()} (${language()})`);
+```
+
+`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
 
 ### Text styling (`styleText`)
 
@@ -2479,6 +2495,24 @@ const main = (): void => {
     }
 
     console.log("starting");
+};
+```
+
+### Process information
+
+`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`) — tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
+
+```typescript
+const main = (): void => {
+    console.log(`pid ${process.pid}, ppid ${process.ppid}`);
+    console.log(`running from ${process.cwd()}`);
+    console.log(`up for ${process.uptime()}ms`);
+
+    const memory = process.memoryUsage();
+    console.log(`rss ${memory.rss} bytes`);
+
+    const cpu = process.cpuUsage();
+    console.log(`cpu ${cpu.user}us user, ${cpu.system}us system`);
 };
 ```
 

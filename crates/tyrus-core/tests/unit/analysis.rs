@@ -1849,15 +1849,16 @@ fn env_not_configured_diagnostic_anchors_on_process_env() {
 
 #[test]
 fn invalid_process_use_diagnostic_anchors_on_the_access() {
-    let source = "const id = process.pid;\nconsole.log(id);\n";
+    // `bogus` is not a real `process` member (unlike `pid`/`ppid`/`argv`/`env`).
+    let source = "const id = process.bogus;\nconsole.log(id);\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
         .expect("expected env-invalid-process-use");
-    let start = source.find("process.pid").unwrap();
-    assert_eq!(diagnostic.range, start..start + "process.pid".len());
+    let start = source.find("process.bogus").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.bogus".len());
 
     let source = "const p = process;\nconsole.log(p);\n";
     let analysis = analyze(source);
