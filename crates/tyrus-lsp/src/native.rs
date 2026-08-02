@@ -139,6 +139,21 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Optional(Box::new(Type::Str))),
         }),
+        ("tyrus:os", "isDarkMode" | "isScreenLocked" | "isSessionLocked") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:os", "terminalSize") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Tuple(vec![
+                Type::U16,
+                Type::U16,
+            ])))),
+        }),
+        ("tyrus:os", "preventSleep" | "allowSleep") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
         _ => None,
     }
 }
@@ -207,6 +222,12 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "trash") => Some("(path: string) => void throws OsError"),
         ("tyrus:os", "clipboardWrite") => Some("(text: string) => void"),
         ("tyrus:os", "clipboardRead") => Some("() => string?"),
+        ("tyrus:os", "isDarkMode") => Some("() => boolean"),
+        ("tyrus:os", "terminalSize") => Some("() => [u16, u16]?"),
+        ("tyrus:os", "isScreenLocked") => Some("() => boolean"),
+        ("tyrus:os", "isSessionLocked") => Some("() => boolean"),
+        ("tyrus:os", "preventSleep") => Some("() => void throws OsError"),
+        ("tyrus:os", "allowSleep") => Some("() => void throws OsError"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -273,6 +294,12 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "trash") => &["path"][..],
         ("tyrus:os", "clipboardWrite") => &["text"][..],
         ("tyrus:os", "clipboardRead") => &[][..],
+        ("tyrus:os", "isDarkMode") => &[][..],
+        ("tyrus:os", "terminalSize") => &[][..],
+        ("tyrus:os", "isScreenLocked") => &[][..],
+        ("tyrus:os", "isSessionLocked") => &[][..],
+        ("tyrus:os", "preventSleep") => &[][..],
+        ("tyrus:os", "allowSleep") => &[][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -362,6 +389,14 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:os", "trash") => Some(format!("{local}(\"./stale-report.txt\");")),
         ("tyrus:os", "clipboardWrite") => Some(format!("{local}(\"copied text\");")),
         ("tyrus:os", "clipboardRead") => Some(format!("const clipboard: string? = {local}();")),
+        ("tyrus:os", "isDarkMode") => Some(format!("const dark: boolean = {local}();")),
+        ("tyrus:os", "terminalSize") => Some(format!(
+            "const size: [u16, u16]? = {local}();\nif (size) {{\n    console.log(size[0], size[1]);\n}}"
+        )),
+        ("tyrus:os", "isScreenLocked") => Some(format!("const locked: boolean = {local}();")),
+        ("tyrus:os", "isSessionLocked") => Some(format!("const locked: boolean = {local}();")),
+        ("tyrus:os", "preventSleep") => Some(format!("{local}();")),
+        ("tyrus:os", "allowSleep") => Some(format!("{local}();")),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -752,6 +787,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "trash"),
         ("tyrus:os", "clipboardWrite"),
         ("tyrus:os", "clipboardRead"),
+        ("tyrus:os", "isDarkMode"),
+        ("tyrus:os", "terminalSize"),
+        ("tyrus:os", "isScreenLocked"),
+        ("tyrus:os", "isSessionLocked"),
+        ("tyrus:os", "preventSleep"),
+        ("tyrus:os", "allowSleep"),
     ]
     .into_iter()
     .map(|(module, name)| {

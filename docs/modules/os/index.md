@@ -52,6 +52,19 @@ description: Cross-platform operating system identification backed by the tyrus 
 | [`battery`](./battery.md) | `() => BatteryInfo?` | The first battery's info, if any. |
 | [`cpuTemp`](./cpu-temp.md) | `(unit: string) => f32?` | The highest reported sensor temperature. |
 
+## Screen and Session
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| [`isDarkMode`](./is-dark-mode.md) | `() => boolean` | Whether the desktop is in dark mode. |
+| [`terminalSize`](./terminal-size.md) | `() => [u16, u16]?` | The terminal's columns and rows. |
+| [`isScreenLocked`](./is-screen-locked.md) | `() => boolean` | Whether the screensaver/lock screen is active. |
+| [`isSessionLocked`](./is-session-locked.md) | `() => boolean` | Whether the current user session is locked. |
+| [`preventSleep`](./prevent-sleep.md) | `() => void throws OsError` | Inhibit automatic system/display sleep. |
+| [`allowSleep`](./allow-sleep.md) | `() => void throws OsError` | Reverse `preventSleep`. |
+
+`isScreenLocked`/`isSessionLocked` are best effort and Linux-only for now — `false` on other platforms, or when the underlying service cannot be reached.
+
 See [Interfaces and Enums](./types.md) for the shape of `OsPlatform`, `OsArch`, `UserInfo`, `CpuInfo`, and `BatteryInfo`.
 
 ::: tip Unresolved values never abort the program

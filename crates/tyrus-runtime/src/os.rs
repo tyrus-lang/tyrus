@@ -801,6 +801,241 @@ pub extern "C" fn tyrus_os_clipboard_read() -> *mut c_char {
     box_optional_pointer(crate::strings::alloc_string(&text))
 }
 
+/// Returns whether the desktop is currently in dark mode. Best effort: relies
+/// on the platform having a queryable dark-mode setting (Windows registry,
+/// macOS `AppleInterfaceStyle`, or a Linux desktop portal/GNOME setting) —
+/// where none is reachable (headless, unsupported desktop), this
+/// conservatively reports `false` (light) rather than aborting.
+#[no_mangle]
+pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
+    matches!(dark_light::detect(), Ok(dark_light::Mode::Dark))
+}
+
+/// Returns the terminal's `[columns, rows]`, boxed the way the compiler
+/// represents a present `[u16, u16]?`, or null if stdout is not attached to
+/// a terminal (piped, redirected, or a headless process).
+#[no_mangle]
+pub extern "C" fn tyrus_os_terminal_size() -> *mut c_char {
+    let Ok((columns, rows)) = crossterm::terminal::size() else {
+        return std::ptr::null_mut();
+    };
+    let mut bytes = [0u8; 4];
+    bytes[0..2].copy_from_slice(&columns.to_ne_bytes());
+    bytes[2..4].copy_from_slice(&rows.to_ne_bytes());
+    box_bytes(&bytes)
+}
+
+/// Queries `systemd-logind`'s per-session `LockedHint` property via
+/// `loginctl` — the session-level lock flag tracked by every desktop that
+/// registers a session with `logind` (GNOME, KDE, and most others on
+/// Linux). Returns `None` (not `false`) when the query itself could not be
+/// answered, so callers can tell "definitely unlocked" from "unknown" —
+/// distinct from the public `tyrus_os_is_session_locked`, which folds
+/// "unknown" into `false` at the FFI boundary the same way `battery()`
+/// folds "no battery" and "battery API unreachable" into one `None`.
+#[cfg(target_os = "linux")]
+fn logind_locked_hint() -> Option<bool> {
+    let session_id = std::env::var("XDG_SESSION_ID").ok()?;
+    let output = std::process::Command::new("loginctl")
+        .args(["show-session", &session_id, "-p", "LockedHint", "--value"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim() == "yes")
+}
+
+/// Queries the freedesktop screensaver D-Bus interface
+/// (`org.freedesktop.ScreenSaver.GetActive`, implemented by GNOME, KDE, and
+/// most other Linux screensavers/lockers) via `dbus-send`. Distinct from
+/// `logind_locked_hint`: this reflects the screensaver/lock-screen state
+/// specifically, reachable even on setups that never register a `logind`
+/// session; `loginctl`'s `LockedHint` reflects the session-manager's own
+/// notion of "locked", reachable even without a running screensaver service.
+#[cfg(target_os = "linux")]
+fn screensaver_active() -> Option<bool> {
+    let output = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.ScreenSaver",
+            "--type=method_call",
+            "--print-reply",
+            "/org/freedesktop/ScreenSaver",
+            "org.freedesktop.ScreenSaver.GetActive",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).contains("boolean true"))
+}
+
+/// Returns whether the screensaver/lock screen is currently active. Best
+/// effort, Linux-only for now (see `screensaver_active`) — `false` on any
+/// other platform, or when the D-Bus screensaver service cannot be reached
+/// (headless machine, no session bus), the same fallback `notify`/
+/// `revealInFolder` already use for a missing desktop.
+#[no_mangle]
+pub extern "C" fn tyrus_os_is_screen_locked() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        screensaver_active().unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Returns whether the current user session is locked. Best effort,
+/// Linux-only for now (see `logind_locked_hint`) — `false` on any other
+/// platform, or when `logind`'s session state cannot be reached.
+#[no_mangle]
+pub extern "C" fn tyrus_os_is_session_locked() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        logind_locked_hint().unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Holds the long-lived inhibitor child process (`systemd-inhibit` on Linux,
+/// `caffeinate` on macOS) started by `preventSleep`, killed by `allowSleep`.
+/// A `Mutex` rather than a thread-local: sleep prevention is a process-wide
+/// effect, so the handle must be reachable regardless of which thread calls
+/// `allowSleep`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static SLEEP_INHIBIT_CHILD: std::sync::Mutex<Option<std::process::Child>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn SetThreadExecutionState(flags: u32) -> u32;
+}
+
+/// Inhibits automatic system/display sleep until `allowSleep` is called.
+/// Idempotent: calling this again while already inhibited is a no-op success.
+///
+/// - Linux: spawns `systemd-inhibit --mode=block sleep infinity` and holds
+///   the child alive; fails with `OsError` if `systemd-inhibit` is not on
+///   `PATH` (non-systemd distros).
+/// - macOS: spawns `caffeinate -dims`, same shape as the Linux path.
+/// - Windows: calls `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED |
+///   ES_DISPLAY_REQUIRED`; no child process involved.
+#[no_mangle]
+pub extern "C" fn tyrus_os_prevent_sleep() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let mut guard = SLEEP_INHIBIT_CHILD.lock().unwrap();
+        if guard.is_some() {
+            return true;
+        }
+        match std::process::Command::new("systemd-inhibit")
+            .args([
+                "--what=idle:sleep:handle-lid-switch",
+                "--who=tyrus",
+                "--why=tyrus program requested",
+                "--mode=block",
+                "sleep",
+                "infinity",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(child) => {
+                *guard = Some(child);
+                true
+            }
+            Err(_) => os_error!(
+                c"ERR_OS_SLEEP_INHIBIT_FAILED",
+                c"systemd-inhibit is unavailable; cannot prevent sleep",
+                false
+            ),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut guard = SLEEP_INHIBIT_CHILD.lock().unwrap();
+        if guard.is_some() {
+            return true;
+        }
+        match std::process::Command::new("caffeinate")
+            .args(["-dims"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(child) => {
+                *guard = Some(child);
+                true
+            }
+            Err(_) => os_error!(
+                c"ERR_OS_SLEEP_INHIBIT_FAILED",
+                c"caffeinate is unavailable; cannot prevent sleep",
+                false
+            ),
+        }
+    }
+    #[cfg(windows)]
+    {
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+        const ES_DISPLAY_REQUIRED: u32 = 0x0000_0002;
+        let previous = unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
+        };
+        if previous == 0 {
+            os_error!(
+                c"ERR_OS_SLEEP_INHIBIT_FAILED",
+                c"SetThreadExecutionState failed",
+                false
+            )
+        } else {
+            true
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        os_error!(
+            c"ERR_OS_SLEEP_INHIBIT_UNSUPPORTED",
+            c"sleep prevention is not implemented on this platform",
+            false
+        )
+    }
+}
+
+/// Reverses `preventSleep`. Idempotent: calling this with nothing inhibited
+/// is a no-op success, matching `preventSleep`'s own idempotence.
+#[no_mangle]
+pub extern "C" fn tyrus_os_allow_sleep() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut guard = SLEEP_INHIBIT_CHILD.lock().unwrap();
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        true
+    }
+    #[cfg(windows)]
+    {
+        const ES_CONTINUOUS: u32 = 0x8000_0000;
+        unsafe { SetThreadExecutionState(ES_CONTINUOUS) != 0 }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1011,5 +1246,48 @@ mod tests {
             libc::free(celsius_ptr as *mut std::ffi::c_void);
             libc::free(fahrenheit_ptr as *mut std::ffi::c_void);
         }
+    }
+
+    #[test]
+    fn is_dark_mode_does_not_panic() {
+        // No sane assertion on the value itself in a headless test
+        // environment — this only confirms `dark_light::detect()` never
+        // panics or hangs when no desktop is reachable.
+        let _ = tyrus_os_is_dark_mode();
+    }
+
+    #[test]
+    fn terminal_size_is_absent_or_has_two_positive_dimensions() {
+        // `cargo test` output is not a terminal, so absence (null) is the
+        // expected outcome here — a present value must still be sane.
+        let pointer = tyrus_os_terminal_size();
+        if pointer.is_null() {
+            return;
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(pointer as *const u8, 4) };
+        let columns = u16::from_ne_bytes([bytes[0], bytes[1]]);
+        let rows = u16::from_ne_bytes([bytes[2], bytes[3]]);
+        assert!(columns > 0);
+        assert!(rows > 0);
+        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+    }
+
+    #[test]
+    fn is_screen_locked_and_is_session_locked_do_not_panic() {
+        let _ = tyrus_os_is_screen_locked();
+        let _ = tyrus_os_is_session_locked();
+    }
+
+    #[test]
+    fn prevent_sleep_and_allow_sleep_round_trip() {
+        // Best effort: `systemd-inhibit`/`caffeinate` may be unavailable in
+        // this environment (container without systemd, non-Linux CI), which
+        // sets a pending `OsError` rather than panicking — either outcome is
+        // valid here, `allowSleep` must still be safe to call afterward.
+        let prevented = tyrus_os_prevent_sleep();
+        if !prevented {
+            tyrus_os_clear_error();
+        }
+        assert!(tyrus_os_allow_sleep());
     }
 }

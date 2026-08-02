@@ -1262,6 +1262,30 @@ if (clipboard) {
 
 `clipboardWrite(text)` writes to the system clipboard; `clipboardRead()` reads its current text as `string?` — absent, not an error, if the clipboard is empty, holds non-text content, or cannot be reached (e.g. a headless machine). On Linux under X11, unlike Wayland/macOS/Windows, the clipboard is not centrally stored by the OS: the writing program keeps serving its content on request, handing that duty to a short-lived background process once it exits, so reading it back immediately afterward in the same program can transiently see it as absent before that handoff finishes — a real human paste a moment later is never fast enough to hit this.
 
+`tyrus:os` also exposes screen/session state and sleep prevention:
+
+```typescript
+import { OsError, allowSleep, isDarkMode, isScreenLocked, isSessionLocked, preventSleep, terminalSize } from "tyrus:os";
+
+const dark: boolean = isDarkMode();
+const size: [u16, u16]? = terminalSize(); // absent when stdout is not a real terminal
+if (size) {
+  console.log(`${size[0]} columns x ${size[1]} rows`);
+}
+
+const locked: boolean = isScreenLocked() || isSessionLocked();
+
+try {
+  preventSleep(); // e.g. during a long build
+  // ... long-running work ...
+  allowSleep();
+} catch (error: OsError) {
+  console.log(`${error.code}: ${error.message}`);
+}
+```
+
+`isDarkMode()` returns whether the desktop is in dark mode — best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?` — absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep — idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

@@ -2623,6 +2623,62 @@ impl<'ctx> Codegen<'ctx> {
                         self.guard_os_runtime_error()?;
                         return Ok(self.context.i32_type().const_zero().into());
                     }
+                    "__tyrus_os_isDarkMode"
+                    | "__tyrus_os_isScreenLocked"
+                    | "__tyrus_os_isSessionLocked" => {
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_isDarkMode" => "tyrus_os_is_dark_mode",
+                            "__tyrus_os_isScreenLocked" => "tyrus_os_is_screen_locked",
+                            _ => "tyrus_os_is_session_locked",
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[], "os.bool")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_terminalSize" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_terminal_size",
+                            &[],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.terminalSize")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Tuple(vec![Type::U16, Type::U16]))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_preventSleep" | "__tyrus_os_allowSleep" => {
+                        let c_fn_name = if callee == "__tyrus_os_preventSleep" {
+                            "tyrus_os_prevent_sleep"
+                        } else {
+                            "tyrus_os_allow_sleep"
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        self.builder.build_call(fn_val, &[], "os.result").unwrap();
+                        self.guard_os_runtime_error()?;
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -7126,7 +7182,18 @@ impl<'ctx> Codegen<'ctx> {
                         | "__tyrus_os_revealInFolder"
                         | "__tyrus_os_openUrl"
                         | "__tyrus_os_trash"
-                        | "__tyrus_os_clipboardWrite" => Some(Type::Void),
+                        | "__tyrus_os_clipboardWrite"
+                        | "__tyrus_os_preventSleep"
+                        | "__tyrus_os_allowSleep" => Some(Type::Void),
+                        "__tyrus_os_isDarkMode"
+                        | "__tyrus_os_isScreenLocked"
+                        | "__tyrus_os_isSessionLocked" => Some(Type::Bool),
+                        "__tyrus_os_terminalSize" => {
+                            Some(Type::Optional(Box::new(Type::Tuple(vec![
+                                Type::U16,
+                                Type::U16,
+                            ]))))
+                        }
                         "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
                         "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),

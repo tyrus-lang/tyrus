@@ -1,0 +1,26 @@
+---
+title: preventSleep
+description: Inhibit automatic system/display sleep through the native tyrus:os module.
+---
+
+# preventSleep
+
+`preventSleep` inhibits automatic system/display sleep until [`allowSleep`](./allow-sleep.md) is called.
+
+<!-- @include: ../../.fragments/modules/os/usage-prevent-sleep.md -->
+
+## Signature
+
+```tyrus
+preventSleep(): void throws OsError
+```
+
+Idempotent: calling this again while sleep is already inhibited is a no-op success.
+
+Implemented per platform:
+
+- **Linux** — spawns `systemd-inhibit --mode=block sleep infinity` and holds the child process alive.
+- **macOS** — spawns `caffeinate -dims`.
+- **Windows** — calls `SetThreadExecutionState` with `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no child process involved.
+
+Throws `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) if the platform's mechanism is unavailable — e.g. `systemd-inhibit` missing on a non-systemd Linux distribution. See [Interfaces and Enums](./types.md) for `OsError`'s fields.

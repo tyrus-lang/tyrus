@@ -644,5 +644,92 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
+        (
+            "isDarkMode".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_isDarkMode".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Bool),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "terminalSize".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_terminalSize".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Optional(Box::new(Type::Tuple(vec![
+                        Type::U16,
+                        Type::U16,
+                    ])))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "isScreenLocked".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_isScreenLocked".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Bool),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "isSessionLocked".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_isSessionLocked".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Bool),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "preventSleep".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_preventSleep".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("OsError".to_string())],
+            },
+        ),
+        (
+            "allowSleep".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_allowSleep".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("OsError".to_string())],
+            },
+        ),
     ])
 }

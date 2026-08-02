@@ -52,6 +52,19 @@ description: Identificación multiplataforma del sistema operativo respaldada po
 | [`battery`](./battery.md) | `() => BatteryInfo?` | Información de la primera batería, si existe. |
 | [`cpuTemp`](./cpu-temp.md) | `(unit: string) => f32?` | La mayor temperatura de sensor reportada. |
 
+## Pantalla y Sesión
+
+| Export | Firma | Propósito |
+|--------|-----------|---------|
+| [`isDarkMode`](./is-dark-mode.md) | `() => boolean` | Si el escritorio está en modo oscuro. |
+| [`terminalSize`](./terminal-size.md) | `() => [u16, u16]?` | Las columnas y filas del terminal. |
+| [`isScreenLocked`](./is-screen-locked.md) | `() => boolean` | Si el salvapantallas/pantalla de bloqueo está activo. |
+| [`isSessionLocked`](./is-session-locked.md) | `() => boolean` | Si la sesión del usuario actual está bloqueada. |
+| [`preventSleep`](./prevent-sleep.md) | `() => void throws OsError` | Inhibe la suspensión automática del sistema/pantalla. |
+| [`allowSleep`](./allow-sleep.md) | `() => void throws OsError` | Revierte `preventSleep`. |
+
+`isScreenLocked`/`isSessionLocked` son de mejor esfuerzo y, por ahora, solo Linux — `false` en otras plataformas, o cuando el servicio subyacente no se puede alcanzar.
+
 Consulta [Interfaces y Enums](./types.md) para la forma de `OsPlatform`, `OsArch`, `UserInfo`, `CpuInfo`, y `BatteryInfo`.
 
 ::: tip Los valores no resueltos nunca abortan el programa
