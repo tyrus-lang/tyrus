@@ -767,6 +767,40 @@ pub unsafe extern "C" fn tyrus_os_notify(
     let _ = notification.show();
 }
 
+/// Writes `text` to the system clipboard, replacing whatever was there.
+/// Silently does nothing if the clipboard cannot be reached (no clipboard
+/// service, e.g. a headless machine) — the same fallback `notify`/
+/// `revealInFolder` already use for a missing desktop.
+///
+/// # Safety
+///
+/// `text` must be a valid NUL-terminated C string, or null (a no-op).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_clipboard_write(text: *const c_char) {
+    if text.is_null() {
+        return;
+    }
+    let text = unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned();
+    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+        let _ = clipboard.set_text(text);
+    }
+}
+
+/// Reads the system clipboard's current text, boxed as `string?` — absent if
+/// the clipboard is empty, holds non-text content, or cannot be reached.
+#[no_mangle]
+pub extern "C" fn tyrus_os_clipboard_read() -> *mut c_char {
+    let Ok(mut clipboard) = arboard::Clipboard::new() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(text) = clipboard.get_text() else {
+        return std::ptr::null_mut();
+    };
+    box_optional_pointer(crate::strings::alloc_string(&text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

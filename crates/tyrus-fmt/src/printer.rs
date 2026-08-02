@@ -3173,6 +3173,31 @@ const value: used = Local();
     }
 
     #[test]
+    fn a_type_only_used_in_a_catch_clause_annotation_is_not_removed() {
+        // `catch (error: OsError)` is the only place `OsError` appears —
+        // dropping it here breaks the build, since `catch` type annotations
+        // are exactly where this matters most (a thrown interface almost
+        // never appears anywhere else in the function).
+        let mut config = Config::default();
+        config.remove_unused_imports = true;
+        let source = r#"import { OsError, openUrl } from "tyrus:os";
+
+const main = (): void => {
+    try {
+        openUrl("https://example.com");
+    } catch (error: OsError) {
+        console.log(error.code);
+    }
+};
+"#;
+        let result = crate::format_source(source, &config);
+        assert!(
+            result.contains("OsError"),
+            "OsError is used in the catch clause and must not be removed, got: {result:?}"
+        );
+    }
+
+    #[test]
     fn removes_unused_imports_without_leading_blank_line() {
         let mut config = Config::default();
         config.remove_unused_imports = true;

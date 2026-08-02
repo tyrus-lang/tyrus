@@ -15,6 +15,7 @@ benchmarking = []
 
 [dependencies]
 age.workspace = true
+arboard.workspace = true
 axum.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true

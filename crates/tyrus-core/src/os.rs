@@ -616,5 +616,33 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 throws: vec![Type::Named("OsError".to_string())],
             },
         ),
+        (
+            "clipboardWrite".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_clipboardWrite".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "clipboardRead".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_clipboardRead".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Optional(Box::new(Type::Str))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
     ])
 }

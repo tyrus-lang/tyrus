@@ -2307,12 +2307,16 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::Str);
                         return Ok(result);
                     }
-                    "__tyrus_os_desktopDir" | "__tyrus_os_documentsDir" | "__tyrus_os_whoami" => {
+                    "__tyrus_os_desktopDir"
+                    | "__tyrus_os_documentsDir"
+                    | "__tyrus_os_whoami"
+                    | "__tyrus_os_clipboardRead" => {
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let c_fn_name = match callee.as_str() {
                             "__tyrus_os_desktopDir" => "tyrus_os_desktop_dir",
                             "__tyrus_os_documentsDir" => "tyrus_os_documents_dir",
-                            _ => "tyrus_os_whoami",
+                            "__tyrus_os_whoami" => "tyrus_os_whoami",
+                            _ => "tyrus_os_clipboard_read",
                         };
                         let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
                         let result = self
@@ -2566,6 +2570,25 @@ impl<'ctx> Codegen<'ctx> {
                             None,
                         );
                         self.builder.build_call(fn_val, &[path.into()], "").unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_clipboardWrite" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `clipboardWrite` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let text = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_clipboard_write",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[text.into()], "").unwrap();
                         return Ok(self.context.i32_type().const_zero().into());
                     }
                     "__tyrus_os_openUrl" | "__tyrus_os_trash" => {
@@ -7081,7 +7104,8 @@ impl<'ctx> Codegen<'ctx> {
                         | "__tyrus_os_appDataDir" => Some(Type::Str),
                         "__tyrus_os_desktopDir"
                         | "__tyrus_os_documentsDir"
-                        | "__tyrus_os_whoami" => Some(Type::Optional(Box::new(Type::Str))),
+                        | "__tyrus_os_whoami"
+                        | "__tyrus_os_clipboardRead" => Some(Type::Optional(Box::new(Type::Str))),
                         "__tyrus_os_userInfo" => Some(Type::Named("UserInfo".to_string())),
                         "__tyrus_os_cpus" => {
                             Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))
@@ -7101,7 +7125,8 @@ impl<'ctx> Codegen<'ctx> {
                         | "__tyrus_os_requestAttention"
                         | "__tyrus_os_revealInFolder"
                         | "__tyrus_os_openUrl"
-                        | "__tyrus_os_trash" => Some(Type::Void),
+                        | "__tyrus_os_trash"
+                        | "__tyrus_os_clipboardWrite" => Some(Type::Void),
                         "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
                         "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),

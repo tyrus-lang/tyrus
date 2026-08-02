@@ -1248,6 +1248,20 @@ try {
 
 `notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency` — `Low`/`Normal`/`Critical` — `timeout?: u32` in milliseconds) — a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory — best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure — `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
 
+`tyrus:os` also exposes the system clipboard:
+
+```typescript
+import { clipboardRead, clipboardWrite } from "tyrus:os";
+
+clipboardWrite("Copied from a tyrus program!");
+const clipboard: string? = clipboardRead();
+if (clipboard) {
+  console.log(clipboard);
+}
+```
+
+`clipboardWrite(text)` writes to the system clipboard; `clipboardRead()` reads its current text as `string?` — absent, not an error, if the clipboard is empty, holds non-text content, or cannot be reached (e.g. a headless machine). On Linux under X11, unlike Wayland/macOS/Windows, the clipboard is not centrally stored by the OS: the writing program keeps serving its content on request, handing that duty to a short-lived background process once it exits, so reading it back immediately afterward in the same program can transiently see it as absent before that handoff finishes — a real human paste a moment later is never fast enough to hit this.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

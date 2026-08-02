@@ -43,6 +43,7 @@ repository = "https://github.com/titenq/tyrus"
 [workspace.dependencies]
 anstyle = "1"
 age = "0.12"
+arboard = { version = "3", default-features = false }
 bytesize = "2"
 directories = "6"
 figlet-rs = "1"

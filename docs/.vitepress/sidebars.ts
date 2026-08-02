@@ -81,6 +81,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osRevealInFolder: 'revealInFolder',
     osOpenUrl: 'openUrl',
     osTrash: 'trash',
+    osClipboardWrite: 'clipboardWrite',
+    osClipboardRead: 'clipboardRead',
     osTypes: 'Interfaces / Enums',
     osUserInfo: 'userInfo',
     osUserName: 'userName',
@@ -311,6 +313,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.osRevealInFolder, link: withLocale('/modules/os/reveal-in-folder') },
             { text: t.osOpenUrl, link: withLocale('/modules/os/open-url') },
             { text: t.osTrash, link: withLocale('/modules/os/trash') },
+            { text: t.osClipboardWrite, link: withLocale('/modules/os/clipboard-write') },
+            { text: t.osClipboardRead, link: withLocale('/modules/os/clipboard-read') },
             { text: t.osTypes, link: withLocale('/modules/os/types') }
           ]
         },

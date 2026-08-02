@@ -131,6 +131,14 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Str],
             ret: Box::new(Type::Void),
         }),
+        ("tyrus:os", "clipboardWrite") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "clipboardRead") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
         _ => None,
     }
 }
@@ -197,6 +205,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "revealInFolder") => Some("(path: string) => void"),
         ("tyrus:os", "openUrl") => Some("(url: string) => void throws OsError"),
         ("tyrus:os", "trash") => Some("(path: string) => void throws OsError"),
+        ("tyrus:os", "clipboardWrite") => Some("(text: string) => void"),
+        ("tyrus:os", "clipboardRead") => Some("() => string?"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -261,6 +271,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "revealInFolder") => &["path"][..],
         ("tyrus:os", "openUrl") => &["url"][..],
         ("tyrus:os", "trash") => &["path"][..],
+        ("tyrus:os", "clipboardWrite") => &["text"][..],
+        ("tyrus:os", "clipboardRead") => &[][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -348,6 +360,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:os", "revealInFolder") => Some(format!("{local}(\"./report.txt\");")),
         ("tyrus:os", "openUrl") => Some(format!("{local}(\"https://example.com\");")),
         ("tyrus:os", "trash") => Some(format!("{local}(\"./stale-report.txt\");")),
+        ("tyrus:os", "clipboardWrite") => Some(format!("{local}(\"copied text\");")),
+        ("tyrus:os", "clipboardRead") => Some(format!("const clipboard: string? = {local}();")),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -736,6 +750,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "revealInFolder"),
         ("tyrus:os", "openUrl"),
         ("tyrus:os", "trash"),
+        ("tyrus:os", "clipboardWrite"),
+        ("tyrus:os", "clipboardRead"),
     ]
     .into_iter()
     .map(|(module, name)| {
