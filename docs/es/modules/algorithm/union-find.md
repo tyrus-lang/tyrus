@@ -26,9 +26,8 @@ Solo se permiten tipos de enteros sin signo como tipo de elemento.
 | `union` | `(T, T) => boolean` | `boolean` | Fusiona conjuntos; retorna `true` si hubo fusión |
 | `connected` | `(T, T) => boolean` | `boolean` | Si `x` e `y` pertenecen al mismo conjunto |
 | `setCount` | `() => T` | `T` | Número de conjuntos disjuntos |
-| `dispose` | `() => void` | `void` | Libera el handle nativo |
 
-Los elementos son enteros indexados desde `0` hasta `n - 1`. El handle nativo no se libera automáticamente; llame a `dispose()` determinísticamente o asegúrese de que la variable salga del ámbito.
+Los elementos son enteros indexados desde `0` hasta `n - 1`. El handle nativo se libera automáticamente cuando la variable sale del ámbito.
 
 ## Complejidad
 
@@ -64,7 +63,6 @@ uf.union(1, 2);
 
 console.log(uf.find(2));  // 0
 
-uf.dispose();
 ```
 
 ### union
@@ -76,7 +74,6 @@ console.log(uf.union(0, 1));  // true
 console.log(uf.union(2, 3));  // true
 console.log(uf.union(0, 1));  // false
 
-uf.dispose();
 ```
 
 ### connected
@@ -91,7 +88,6 @@ console.log(uf.connected(0, 1));  // true
 console.log(uf.connected(0, 3));  // false
 console.log(uf.connected(2, 3));  // true
 
-uf.dispose();
 ```
 
 ### setCount
@@ -106,12 +102,5 @@ uf.union(2, 3);
 
 console.log(uf.setCount());  // 3
 
-uf.dispose();
 ```
 
-### dispose
-
-```tyrus
-const uf = UnionFind<u32>(5);
-uf.dispose();
-```

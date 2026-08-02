@@ -428,6 +428,9 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::Counter(_)
                 | Type::Deque(_)
                 | Type::FenwickTree
+                | Type::BitSet
+                | Type::LinkedList(_)
+                | Type::DoubleLinkedList(_)
                 | Type::Range(_) => param_name,
             }
         })

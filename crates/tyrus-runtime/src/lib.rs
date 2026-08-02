@@ -24,6 +24,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 mod arrays;
 mod async_payload;
 mod binary_heap;
+mod bitset;
 mod cli;
 mod closure;
 mod cors;
@@ -34,12 +35,14 @@ pub mod crypto_bench;
 #[cfg(feature = "fuzzing")]
 pub mod crypto_fuzz;
 mod deque;
+mod double_linked_list;
 mod env;
 mod executor;
 mod fenwick_tree;
 mod figlet;
 mod http;
 mod json;
+mod linked_list;
 mod map;
 mod panic;
 mod path;

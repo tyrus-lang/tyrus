@@ -831,6 +831,31 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::BitSet => {
+                let free = self.declare_libc_fn("tyrus_bit_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bitset.drop")
+                    .unwrap();
+                return;
+            }
+            Type::LinkedList(_) => {
+                let free = self.declare_libc_fn("tyrus_linked_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "linked_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::DoubleLinkedList(_) => {
+                let free = self.declare_libc_fn(
+                    "tyrus_double_linked_list_free",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(free, &[value.into()], "double_linked_list.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -2270,7 +2295,10 @@ impl<'ctx> Codegen<'ctx> {
             | Type::UnionFind(_)
             | Type::Counter(_)
             | Type::Deque(_)
-            | Type::FenwickTree => self
+            | Type::FenwickTree
+            | Type::BitSet
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2367,7 +2395,10 @@ impl<'ctx> Codegen<'ctx> {
             | Type::UnionFind(_)
             | Type::Counter(_)
             | Type::Deque(_)
-            | Type::FenwickTree => (8, 8),
+            | Type::FenwickTree
+            | Type::BitSet
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -15457,7 +15488,10 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::UnionFind(value) => validate_codegen_type(value),
         Type::Counter(value) => validate_codegen_type(value),
         Type::Deque(value) => validate_codegen_type(value),
+        Type::LinkedList(value) => validate_codegen_type(value),
+        Type::DoubleLinkedList(value) => validate_codegen_type(value),
         Type::FenwickTree
+        | Type::BitSet
         | Type::Infer
         | Type::Char
         | Type::I8

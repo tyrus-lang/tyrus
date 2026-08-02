@@ -1,11 +1,11 @@
 ---
 title: Algorithm
-description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, and Fenwick trees."
+description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, Fenwick trees, bit sets, and linked lists."
 ---
 
 # Algorithm
 
-Import algorithm data structures from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures. All types are generic and must be explicitly freed with `dispose()` or via automatic scope cleanup.
+Import algorithm data structures from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures. All types are generic except `FenwickTree` and `BitSet`. Native handles are released automatically when their binding goes out of scope.
 
 | Algorithm | Description | Page |
 |-----------|-------------|------|
@@ -14,3 +14,6 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `Counter<T>` | Frequency counter with insertion-order preservation | [Counter](./counter) |
 | `Deque<T>` | Double-ended queue | [Deque](./deque) |
 | `FenwickTree` | Fenwick tree (binary indexed tree) for prefix sums | [FenwickTree](./fenwick-tree) |
+| `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
+| `LinkedList<T>` | Singly linked list | [LinkedList](./linked-list) |
+| `DoubleLinkedList<T>` | Doubly linked list | [DoubleLinkedList](./double-linked-list) |

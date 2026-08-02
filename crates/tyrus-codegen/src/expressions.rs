@@ -478,6 +478,127 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
+    fn emit_algorithm_static_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let ExprKind::Ident(object_name) = object.kind() else {
+            return None;
+        };
+        let type_name = match object_name.as_str() {
+            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => "BitSet",
+            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => "LinkedList",
+            "DoubleLinkedList" | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                "DoubleLinkedList"
+            }
+            _ => return None,
+        };
+        if self.load_var(object_name).is_some() || method != "fromArray" {
+            return None;
+        }
+        Some((|| {
+            if args.len() != 1 {
+                return Err(format!(
+                    "error: `{type_name}.fromArray` expects 1 argument, but {} were provided",
+                    args.len()
+                ));
+            }
+            let source = &args[0];
+            let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                format!("error: cannot infer source type of `{type_name}.fromArray`")
+            })?;
+            let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                return Err(format!(
+                    "error: `{type_name}.fromArray` requires an array argument"
+                ));
+            };
+            let element = element.as_ref().clone();
+            let array = self
+                .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                .into_struct_value();
+            let data = self
+                .builder
+                .build_extract_value(array, 0, "from_array.data")
+                .unwrap()
+                .into_pointer_value();
+            let length = self
+                .builder
+                .build_extract_value(array, 1, "from_array.length")
+                .unwrap()
+                .into_int_value();
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let result = match type_name {
+                "BitSet" => {
+                    let fn_val = self.declare_libc_fn(
+                        "tyrus_bit_set_from_array",
+                        &[pointer.into(), self.usize_type().into()],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(fn_val, &[data.into(), length.into()], "bitset.from_array")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("error: bit_set_from_array did not return a value")?
+                }
+                "LinkedList" => {
+                    let element_size = self.type_size(&element)?;
+                    let fn_val = self.declare_libc_fn(
+                        "tyrus_linked_list_from_array",
+                        &[
+                            self.usize_type().into(),
+                            pointer.into(),
+                            self.usize_type().into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(
+                            fn_val,
+                            &[element_size.into(), data.into(), length.into()],
+                            "ll.from_array",
+                        )
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("error: linked_list_from_array did not return a value")?
+                }
+                "DoubleLinkedList" => {
+                    let element_size = self.type_size(&element)?;
+                    let fn_val = self.declare_libc_fn(
+                        "tyrus_double_linked_list_from_array",
+                        &[
+                            self.usize_type().into(),
+                            pointer.into(),
+                            self.usize_type().into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    self.builder
+                        .build_call(
+                            fn_val,
+                            &[element_size.into(), data.into(), length.into()],
+                            "dll.from_array",
+                        )
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("error: double_linked_list_from_array did not return a value")?
+                }
+                _ => unreachable!(),
+            };
+            let result_ty = match type_name {
+                "BitSet" => Type::BitSet,
+                "LinkedList" => Type::LinkedList(Box::new(element)),
+                _ => Type::DoubleLinkedList(Box::new(element)),
+            };
+            self.record_owned_native_result(result, result_ty);
+            Ok(result)
+        })())
+    }
+
     fn emit_promise_settled_array_drop(
         &mut self,
         settled: &Type,
@@ -2192,6 +2313,28 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::FenwickTree);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None)?;
+                        self.record_owned_native_result(result, Type::BitSet);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let ll_ty = Type::LinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, ll_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let dll_ty =
+                            Type::DoubleLinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, dll_ty);
+                        return Ok(result);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -2481,6 +2624,9 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(result) =
                     self.emit_promise_static_method(object, method, type_args, args)
                 {
+                    return result;
+                }
+                if let Some(result) = self.emit_algorithm_static_method(object, method, args) {
                     return result;
                 }
                 if let Some(result) = self.emit_http_error_method(object, method, args) {
@@ -6342,6 +6488,55 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return Some(Type::Void);
             }
+            // `BitSet.fromArray(arr)`, `LinkedList.fromArray(arr)`, and
+            // `DoubleLinkedList.fromArray(arr)` produce the corresponding native
+            // collection with the array's element type.
+            if method == "fromArray" {
+                let static_type = match object.as_ref().kind() {
+                    ExprKind::Ident(name)
+                        if matches!(
+                            name.as_str(),
+                            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET
+                        ) =>
+                    {
+                        Some(Type::BitSet)
+                    }
+                    ExprKind::Ident(name)
+                        if matches!(
+                            name.as_str(),
+                            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET
+                        ) =>
+                    {
+                        args.first()
+                            .and_then(|source| self.expr_type_hint(source))
+                            .and_then(|ty| match transparent_codegen_type(&ty) {
+                                Type::Array(element) => {
+                                    Some(Type::LinkedList(Box::new(element.as_ref().clone())))
+                                }
+                                _ => None,
+                            })
+                    }
+                    ExprKind::Ident(name)
+                        if matches!(
+                            name.as_str(),
+                            "DoubleLinkedList" | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET
+                        ) =>
+                    {
+                        args.first()
+                            .and_then(|source| self.expr_type_hint(source))
+                            .and_then(|ty| match transparent_codegen_type(&ty) {
+                                Type::Array(element) => {
+                                    Some(Type::DoubleLinkedList(Box::new(element.as_ref().clone())))
+                                }
+                                _ => None,
+                            })
+                    }
+                    _ => None,
+                };
+                if let Some(static_type) = static_type {
+                    return Some(static_type);
+                }
+            }
             // Algorithm module method return types for `console.log` type hints.
             if let Some(obj_ty) = self.expr_type_hint(object) {
                 match (&obj_ty, method.as_str()) {
@@ -6423,6 +6618,41 @@ impl<'ctx> Codegen<'ctx> {
                         return Some(Type::Usize);
                     }
                     (Type::FenwickTree, "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::BitSet, "set" | "flip" | "clear") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::BitSet, "get") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::BitSet, "count") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::BitSet, "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::BitSet, "isSubset" | "isSuperset") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::BitSet, "union" | "intersection" | "difference" | "complement") => {
+                        return Some(Type::BitSet);
+                    }
+                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "pushFront" | "pushBack" | "clear") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "popFront" | "popBack" | "front" | "back") => {
+                        let inner = match &obj_ty {
+                            Type::LinkedList(e) => e.as_ref().clone(),
+                            Type::DoubleLinkedList(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "isEmpty") => {
                         return Some(Type::Bool);
                     }
                     _ => {}
@@ -6602,6 +6832,17 @@ impl<'ctx> Codegen<'ctx> {
                             .map(|t| Type::Deque(Box::new(t)))
                             .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => Some(Type::FenwickTree),
+                        tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
+                        tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::LinkedList(Box::new(t)))
+                            .or_else(|| Some(Type::LinkedList(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::DoubleLinkedList(Box::new(t)))
+                            .or_else(|| Some(Type::DoubleLinkedList(Box::new(Type::Unknown)))),
                         _ => None,
                     }
                 }),
@@ -6785,6 +7026,32 @@ impl<'ctx> Codegen<'ctx> {
                     return match method.as_str() {
                         "add" => Some(Type::Void),
                         "sum" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::BitSet = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "set" | "flip" | "clear" => Some(Type::Void),
+                        "get" | "isSubset" | "isSuperset" => Some(Type::Bool),
+                        "count" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "union" | "intersection" | "difference" | "complement" => {
+                            Some(Type::BitSet)
+                        }
+                        _ => None,
+                    };
+                }
+                if let Type::LinkedList(element) | Type::DoubleLinkedList(element) =
+                    transparent_codegen_type(&object_type)
+                {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pushFront" | "pushBack" | "clear" => Some(Type::Void),
+                        "popFront" | "popBack" | "front" | "back" => {
+                            Some(Type::Optional(Box::new(element)))
+                        }
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),
                         _ => None,

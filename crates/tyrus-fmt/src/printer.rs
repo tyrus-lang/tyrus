@@ -814,6 +814,19 @@ impl Printer {
             Type::FenwickTree => {
                 self.push("FenwickTree");
             }
+            Type::BitSet => {
+                self.push("BitSet");
+            }
+            Type::LinkedList(value) => {
+                self.push("LinkedList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::DoubleLinkedList(value) => {
+                self.push("DoubleLinkedList<");
+                self.print_type(value);
+                self.push(">");
+            }
             Type::Range(element) => {
                 self.push("Range<");
                 self.print_type(element);
@@ -2654,6 +2667,9 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Counter(value) => 9 + type_inline_len(value),
         Type::Deque(value) => 7 + type_inline_len(value),
         Type::FenwickTree => 11,
+        Type::BitSet => 6,
+        Type::LinkedList(value) => 13 + type_inline_len(value),
+        Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
         Type::Range(element) => 8 + type_inline_len(element),
     }
 }

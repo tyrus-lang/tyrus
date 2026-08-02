@@ -66,7 +66,10 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     binaryHeap: 'BinaryHeap',
     counter: 'Counter',
     deque: 'Deque',
-    fenwickTree: 'FenwickTree'
+    fenwickTree: 'FenwickTree',
+    bitSet: 'BitSet',
+    linkedList: 'LinkedList',
+    doubleLinkedList: 'DoubleLinkedList'
   },
   pt: {
     docs: 'Docs',
@@ -131,7 +134,10 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     binaryHeap: 'BinaryHeap',
     counter: 'Counter',
     deque: 'Deque',
-    fenwickTree: 'FenwickTree'
+    fenwickTree: 'FenwickTree',
+    bitSet: 'BitSet',
+    linkedList: 'LinkedList',
+    doubleLinkedList: 'DoubleLinkedList'
   },
   es: {
     docs: 'Docs',
@@ -195,7 +201,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     unionFind: 'UnionFind',
     binaryHeap: 'BinaryHeap',
     counter: 'Counter',
-    deque: 'Deque'
+    deque: 'Deque',
+    fenwickTree: 'FenwickTree',
+    bitSet: 'BitSet',
+    linkedList: 'LinkedList',
+    doubleLinkedList: 'DoubleLinkedList'
   }
 }
 
@@ -319,7 +329,10 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.binaryHeap, link: withLocale('/modules/algorithm/binary-heap') },
             { text: t.counter, link: withLocale('/modules/algorithm/counter') },
             { text: t.deque, link: withLocale('/modules/algorithm/deque') },
-            { text: t.fenwickTree, link: withLocale('/modules/algorithm/fenwick-tree') }
+            { text: t.fenwickTree, link: withLocale('/modules/algorithm/fenwick-tree') },
+            { text: t.bitSet, link: withLocale('/modules/algorithm/bit-set') },
+            { text: t.linkedList, link: withLocale('/modules/algorithm/linked-list') },
+            { text: t.doubleLinkedList, link: withLocale('/modules/algorithm/double-linked-list') }
           ]
         }
       ]

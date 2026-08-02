@@ -543,6 +543,8 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         Type::UnionFind(value) => collect_type_names(value, used),
         Type::Counter(value) => collect_type_names(value, used),
         Type::Deque(value) => collect_type_names(value, used),
+        Type::LinkedList(value) => collect_type_names(value, used),
+        Type::DoubleLinkedList(value) => collect_type_names(value, used),
         Type::Range(value) => collect_type_names(value, used),
         Type::Conditional {
             check,
@@ -580,7 +582,8 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Void
         | Type::Unknown
         | Type::Never
-        | Type::FenwickTree => {}
+        | Type::FenwickTree
+        | Type::BitSet => {}
     }
 }
 

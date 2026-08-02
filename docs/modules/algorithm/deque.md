@@ -28,11 +28,10 @@ The type parameter `T` determines the element type. `T` can be a scalar value ty
 | `len` | `() => usize` | `usize` | Number of elements |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the deque has no elements |
 | `clear` | `() => void` | `void` | Remove all elements |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
 `popFront`, `popBack`, `peekFront`, and `peekBack` return `T?` — call with a presence check or default value.
 
-The native handle is not released automatically; call `dispose()` deterministically or ensure the variable goes out of scope.
+The native handle is released automatically when the binding goes out of scope.
 
 ## Complexity
 
@@ -69,7 +68,6 @@ dq.pushFront(1);
 
 console.log(dq.len());  // 3
 
-dq.dispose();
 ```
 
 ### popFront
@@ -81,12 +79,24 @@ dq.pushBack(1);
 dq.pushBack(2);
 dq.pushBack(3);
 
-console.log(dq.popFront());  // 1
-console.log(dq.popFront());  // 2
-console.log(dq.popFront());  // 3
-console.log(dq.popFront());  // empty
+const p1: i32? = dq.popFront();
+if (p1) {
+    console.log(p1);  // 1
+}
 
-dq.dispose();
+const p2: i32? = dq.popFront();
+if (p2) {
+    console.log(p2);  // 2
+}
+
+const p3: i32? = dq.popFront();
+if (p3) {
+    console.log(p3);  // 3
+}
+
+const p4: i32? = dq.popFront();
+console.log(p4 ?? -1);  // -1
+
 ```
 
 ### popBack
@@ -98,12 +108,24 @@ dq.pushBack(1);
 dq.pushBack(2);
 dq.pushBack(3);
 
-console.log(dq.popBack());  // 3
-console.log(dq.popBack());  // 2
-console.log(dq.popBack());  // 1
-console.log(dq.popBack());  // empty
+const p1: i32? = dq.popBack();
+if (p1) {
+    console.log(p1);  // 3
+}
 
-dq.dispose();
+const p2: i32? = dq.popBack();
+if (p2) {
+    console.log(p2);  // 2
+}
+
+const p3: i32? = dq.popBack();
+if (p3) {
+    console.log(p3);  // 1
+}
+
+const p4: i32? = dq.popBack();
+console.log(p4 ?? -1);  // -1
+
 ```
 
 ### peekFront and peekBack
@@ -114,12 +136,18 @@ const dq = Deque<i32>();
 dq.pushBack(10);
 dq.pushBack(20);
 
-console.log(dq.peekFront());  // 10
-console.log(dq.peekBack());   // 20
+const f: i32? = dq.peekFront();
+if (f) {
+    console.log(f);  // 10
+}
+
+const b: i32? = dq.peekBack();
+if (b) {
+    console.log(b);  // 20
+}
 
 console.log(dq.len());  // 2
 
-dq.dispose();
 ```
 
 ### len
@@ -134,7 +162,6 @@ dq.pushFront(2);
 
 console.log(dq.len());  // 2
 
-dq.dispose();
 ```
 
 ### isEmpty
@@ -148,7 +175,6 @@ dq.pushBack(1);
 
 console.log(dq.isEmpty());  // false
 
-dq.dispose();
 ```
 
 ### clear
@@ -167,7 +193,6 @@ dq.clear();
 console.log(dq.isEmpty());  // true
 console.log(dq.len());      // 0
 
-dq.dispose();
 ```
 
 ### Mixed pushFront and popBack (queue behavior)
@@ -179,17 +204,22 @@ dq.pushBack(1);
 dq.pushBack(2);
 dq.pushFront(0);
 
-console.log(dq.popBack());   // 2
-console.log(dq.popFront());  // 0
-console.log(dq.popBack());   // 1
-console.log(dq.isEmpty());   // true
+const p1: i32? = dq.popBack();
+if (p1) {
+    console.log(p1);  // 2
+}
 
-dq.dispose();
+const p2: i32? = dq.popFront();
+if (p2) {
+    console.log(p2);  // 0
+}
+
+const p3: i32? = dq.popBack();
+if (p3) {
+    console.log(p3);  // 1
+}
+
+console.log(dq.isEmpty());  // true
+
 ```
 
-### dispose
-
-```tyrus
-const dq = Deque<i32>();
-dq.dispose();
-```

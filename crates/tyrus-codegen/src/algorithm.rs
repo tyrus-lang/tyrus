@@ -15,13 +15,21 @@ impl<'ctx> Codegen<'ctx> {
             Type::UnionFind(element) => ("UnionFind".to_string(), Some(element.as_ref().clone())),
             Type::Counter(element) => ("Counter".to_string(), Some(element.as_ref().clone())),
             Type::Deque(element) => ("Deque".to_string(), Some(element.as_ref().clone())),
+            Type::LinkedList(element) => ("LinkedList".to_string(), Some(element.as_ref().clone())),
+            Type::DoubleLinkedList(element) => {
+                ("DoubleLinkedList".to_string(), Some(element.as_ref().clone()))
+            }
             Type::FenwickTree => ("FenwickTree".to_string(), None),
+            Type::BitSet => ("BitSet".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
                     || name == "UnionFind"
                     || name == "Counter"
                     || name == "Deque"
-                    || name == "FenwickTree" =>
+                    || name == "LinkedList"
+                    || name == "DoubleLinkedList"
+                    || name == "FenwickTree"
+                    || name == "BitSet" =>
             {
                 (name.clone(), None)
             }
@@ -31,7 +39,23 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(target) = tyrus_core::algorithm::algorithm_method_target(&ty_name, method) {
             let mut full_args = vec![object.clone()];
             full_args.extend(args.iter().cloned());
-            return Some(self.emit_algorithm_runtime_call(target, &full_args, element_ty.as_ref()));
+            let result = self.emit_algorithm_runtime_call(target, &full_args, element_ty.as_ref());
+            // Set operations build a fresh `BitSet`; the caller owns it. The
+            // pending entry is what lets `VarDecl` transfer it to the binding
+            // (freed at scope exit) or `discard_owned_native_result` release
+            // it as a temporary when the result is never bound.
+            if matches!(
+                target,
+                tyrus_core::algorithm::BIT_SET_UNION_TARGET
+                    | tyrus_core::algorithm::BIT_SET_INTERSECTION_TARGET
+                    | tyrus_core::algorithm::BIT_SET_DIFFERENCE_TARGET
+                    | tyrus_core::algorithm::BIT_SET_COMPLEMENT_TARGET
+            ) {
+                if let Ok(value) = result {
+                    self.record_owned_native_result(value, Type::BitSet);
+                }
+            }
+            return Some(result);
         }
 
         None
@@ -830,6 +854,699 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: fenwick_tree_is_empty did not return a value")?
+            }
+            // BitSet.new(size) -> *mut TyrusBitSet
+            tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `BitSet` expects 1 argument".into());
+                }
+                let size = self.emit_expr_as(&args[0], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_new",
+                    &[self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[size.into()], "bitset.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_new did not return a value")?
+            }
+            // BitSet.set(index, value = true) -> void
+            tyrus_core::algorithm::BIT_SET_SET_TARGET => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err("error: `set` expects 1 or 2 arguments".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let index = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let value = if args.len() > 2 {
+                    self.emit_expr_as(&args[2], &Type::Bool)?
+                } else {
+                    self.context.bool_type().const_int(1, false).into()
+                };
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_set",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.context.bool_type().into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), index.into(), value.into()], "bitset.set")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // BitSet.flip(index) -> void
+            tyrus_core::algorithm::BIT_SET_FLIP_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `flip` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let index = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_flip",
+                    &[pointer.into(), self.usize_type().into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), index.into()], "bitset.flip")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // BitSet.clear() -> void
+            tyrus_core::algorithm::BIT_SET_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn("tyrus_bit_set_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[bitset.into()], "bitset.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // BitSet.get(index) -> bool
+            tyrus_core::algorithm::BIT_SET_GET_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `get` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let index = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_get",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), index.into()], "bitset.get")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_get did not return a value")?
+            }
+            // BitSet.count() -> usize
+            tyrus_core::algorithm::BIT_SET_COUNT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `count` expects 0 arguments".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_count",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into()], "bitset.count")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_count did not return a value")?
+            }
+            // BitSet.isEmpty() -> bool
+            tyrus_core::algorithm::BIT_SET_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into()], "bitset.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_is_empty did not return a value")?
+            }
+            // BitSet.isSubset(other) -> bool
+            tyrus_core::algorithm::BIT_SET_IS_SUBSET_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `isSubset` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let other = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_is_subset",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), other.into()], "bitset.is_subset")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_is_subset did not return a value")?
+            }
+            // BitSet.isSuperset(other) -> bool
+            tyrus_core::algorithm::BIT_SET_IS_SUPERSET_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `isSuperset` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let other = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_is_superset",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), other.into()], "bitset.is_superset")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_is_superset did not return a value")?
+            }
+            // BitSet.union(other) -> BitSet
+            tyrus_core::algorithm::BIT_SET_UNION_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `union` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let other = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_union",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), other.into()], "bitset.union")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_union did not return a value")?
+            }
+            // BitSet.intersection(other) -> BitSet
+            tyrus_core::algorithm::BIT_SET_INTERSECTION_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `intersection` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let other = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_intersection",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[bitset.into(), other.into()],
+                        "bitset.intersection",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_intersection did not return a value")?
+            }
+            // BitSet.difference(other) -> BitSet
+            tyrus_core::algorithm::BIT_SET_DIFFERENCE_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `difference` expects 1 argument".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let other = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_difference",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into(), other.into()], "bitset.difference")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_difference did not return a value")?
+            }
+            // BitSet.complement() -> BitSet
+            tyrus_core::algorithm::BIT_SET_COMPLEMENT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `complement` expects 0 arguments".into());
+                }
+                let bitset = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bit_set_complement",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bitset.into()], "bitset.complement")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bit_set_complement did not return a value")?
+            }
+            // LinkedList.new(element_size) -> *mut TyrusLinkedList
+            tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `LinkedList`".to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_new",
+                    &[self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[element_size.into()], "ll.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_new did not return a value")?
+            }
+            // LinkedList.pushFront(item) -> void
+            tyrus_core::algorithm::LINKED_LIST_PUSH_FRONT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `pushFront` expects 1 argument".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `pushFront`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_push_front",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into(), slot.into()], "ll.push_front")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // LinkedList.pushBack(item) -> void
+            tyrus_core::algorithm::LINKED_LIST_PUSH_BACK_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `pushBack` expects 1 argument".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `pushBack`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_push_back",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into(), slot.into()], "ll.push_back")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // LinkedList.popFront() -> T?
+            tyrus_core::algorithm::LINKED_LIST_POP_FRONT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `popFront` expects 0 arguments".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `popFront`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "ll.pop_front.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_pop_front",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "ll.pop_front")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_pop_front did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "ll.pop_front")?
+            }
+            // LinkedList.popBack() -> T?
+            tyrus_core::algorithm::LINKED_LIST_POP_BACK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `popBack` expects 0 arguments".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `popBack`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "ll.pop_back.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_pop_back",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "ll.pop_back")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_pop_back did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "ll.pop_back")?
+            }
+            // LinkedList.front() -> T?
+            tyrus_core::algorithm::LINKED_LIST_FRONT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `front` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `front`".to_string())?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "ll.front.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_front",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "ll.front")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_front did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "ll.front")?
+            }
+            // LinkedList.back() -> T?
+            tyrus_core::algorithm::LINKED_LIST_BACK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `back` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `back`".to_string())?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "ll.back.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_back",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "ll.back")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_back did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "ll.back")?
+            }
+            // LinkedList.len() -> usize
+            tyrus_core::algorithm::LINKED_LIST_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "ll.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_len did not return a value")?
+            }
+            // LinkedList.isEmpty() -> bool
+            tyrus_core::algorithm::LINKED_LIST_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_linked_list_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "ll.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: linked_list_is_empty did not return a value")?
+            }
+            // LinkedList.clear() -> void
+            tyrus_core::algorithm::LINKED_LIST_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn("tyrus_linked_list_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[list.into()], "ll.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // DoubleLinkedList.new(element_size) -> *mut TyrusDoubleLinkedList
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `DoubleLinkedList`".to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_new",
+                    &[self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[element_size.into()], "dll.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_new did not return a value")?
+            }
+            // DoubleLinkedList.pushFront(item) -> void
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `pushFront` expects 1 argument".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `pushFront`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_push_front",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into(), slot.into()], "dll.push_front")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // DoubleLinkedList.pushBack(item) -> void
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_PUSH_BACK_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `pushBack` expects 1 argument".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `pushBack`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_push_back",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into(), slot.into()], "dll.push_back")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // DoubleLinkedList.popFront() -> T?
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_POP_FRONT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `popFront` expects 0 arguments".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `popFront`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "dll.pop_front.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_pop_front",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "dll.pop_front")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_pop_front did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "dll.pop_front")?
+            }
+            // DoubleLinkedList.popBack() -> T?
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_POP_BACK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `popBack` expects 0 arguments".into());
+                }
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `popBack`".to_string()
+                })?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "dll.pop_back.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_pop_back",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "dll.pop_back")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_pop_back did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "dll.pop_back")?
+            }
+            // DoubleLinkedList.front() -> T?
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_FRONT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `front` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `front`".to_string())?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "dll.front.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_front",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "dll.front")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_front did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "dll.front")?
+            }
+            // DoubleLinkedList.back() -> T?
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_BACK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `back` expects 0 arguments".into());
+                }
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `back`".to_string())?;
+                let list = self.emit_expr(&args[0])?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "dll.back.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_back",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[list.into(), output.into()], "dll.back")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_back did not return a value")?
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "dll.back")?
+            }
+            // DoubleLinkedList.len() -> usize
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "dll.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_len did not return a value")?
+            }
+            // DoubleLinkedList.isEmpty() -> bool
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "dll.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: double_linked_list_is_empty did not return a value")?
+            }
+            // DoubleLinkedList.clear() -> void
+            tyrus_core::algorithm::DOUBLE_LINKED_LIST_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_double_linked_list_clear",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "dll.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
             }
             _ => {
                 return Err(format!(

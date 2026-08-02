@@ -504,6 +504,9 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Counter(_) => Some(counter_completion_items()),
         Type::Deque(_) => Some(deque_completion_items()),
         Type::FenwickTree => Some(fenwick_tree_completion_items()),
+        Type::BitSet => Some(bit_set_completion_items()),
+        Type::LinkedList(_) => Some(linked_list_completion_items()),
+        Type::DoubleLinkedList(_) => Some(double_linked_list_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -672,6 +675,23 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     }
     if source.trim() == "FenwickTree" {
         return Some(Type::FenwickTree);
+    }
+    if source.trim() == "BitSet" {
+        return Some(Type::BitSet);
+    }
+    if let Some(inner) = source
+        .strip_prefix("LinkedList<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::LinkedList(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("DoubleLinkedList<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::DoubleLinkedList(Box::new(element)));
     }
     if let Some(inner) = source
         .strip_prefix("Promise<")
@@ -1689,6 +1709,51 @@ pub(super) fn fenwick_tree_completion_items() -> Vec<CompletionItem> {
         ("sum", "(index: usize) => i32", &["index"]),
         ("len", "() => usize", &[]),
         ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn bit_set_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("set", "(index: usize, value?: boolean) => void", &["index", "value"]),
+        ("flip", "(index: usize) => void", &["index"]),
+        ("clear", "() => void", &[]),
+        ("get", "(index: usize) => boolean", &["index"]),
+        ("count", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("isSubset", "(other: BitSet) => boolean", &["other"]),
+        ("isSuperset", "(other: BitSet) => boolean", &["other"]),
+        ("union", "(other: BitSet) => BitSet", &["other"]),
+        ("intersection", "(other: BitSet) => BitSet", &["other"]),
+        ("difference", "(other: BitSet) => BitSet", &["other"]),
+        ("complement", "() => BitSet", &[]),
+    ])
+}
+
+pub(super) fn linked_list_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("pushFront", "(item: T) => void", &["item"]),
+        ("pushBack", "(item: T) => void", &["item"]),
+        ("popFront", "() => T?", &[]),
+        ("popBack", "() => T?", &[]),
+        ("front", "() => T?", &[]),
+        ("back", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn double_linked_list_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("pushFront", "(item: T) => void", &["item"]),
+        ("pushBack", "(item: T) => void", &["item"]),
+        ("popFront", "() => T?", &[]),
+        ("popBack", "() => T?", &[]),
+        ("front", "() => T?", &[]),
+        ("back", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
     ])
 }
 

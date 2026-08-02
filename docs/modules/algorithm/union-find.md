@@ -26,9 +26,8 @@ Only unsigned integer types are allowed as the element type.
 | `union` | `(T, T) => boolean` | `boolean` | Merge sets; returns `true` if a merge occurred |
 | `connected` | `(T, T) => boolean` | `boolean` | Whether `x` and `y` belong to the same set |
 | `setCount` | `() => T` | `T` | Number of disjoint sets |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
-Elements are zero-indexed integers from `0` to `n - 1`. The native handle is not released automatically; call `dispose()` deterministically or ensure the variable goes out of scope.
+Elements are zero-indexed integers from `0` to `n - 1`. The native handle is released automatically when the binding goes out of scope.
 
 ## Complexity
 
@@ -64,7 +63,6 @@ uf.union(1, 2);
 
 console.log(uf.find(2));  // 0
 
-uf.dispose();
 ```
 
 ### union
@@ -76,7 +74,6 @@ console.log(uf.union(0, 1));  // true
 console.log(uf.union(2, 3));  // true
 console.log(uf.union(0, 1));  // false
 
-uf.dispose();
 ```
 
 ### connected
@@ -91,7 +88,6 @@ console.log(uf.connected(0, 1));  // true
 console.log(uf.connected(0, 3));  // false
 console.log(uf.connected(2, 3));  // true
 
-uf.dispose();
 ```
 
 ### setCount
@@ -106,12 +102,5 @@ uf.union(2, 3);
 
 console.log(uf.setCount());  // 3
 
-uf.dispose();
 ```
 
-### dispose
-
-```tyrus
-const uf = UnionFind<u32>(5);
-uf.dispose();
-```

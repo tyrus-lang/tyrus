@@ -756,6 +756,9 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::Counter(_)
                     | Type::Deque(_)
                     | Type::FenwickTree
+                    | Type::BitSet
+                    | Type::LinkedList(_)
+                    | Type::DoubleLinkedList(_)
             );
             if is_algorithm {
                 if let Some(result) = self.emit_algorithm_method_call(object, method, args) {

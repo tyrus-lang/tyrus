@@ -1596,3 +1596,621 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+// ─── BitSet ───
+
+#[test]
+fn bit_set_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { BitSet } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bs = BitSet(100);
+    console.log(bs.isEmpty());
+    console.log("assert:", true);
+    console.log(bs.count());
+    console.log("assert:", 0);
+
+    bs.set(5);
+    bs.set(10, true);
+    bs.set(3, false);
+    console.log(bs.get(5));
+    console.log("assert:", true);
+    console.log(bs.get(3));
+    console.log("assert:", false);
+    console.log(bs.count());
+    console.log("assert:", 2);
+    console.log(bs.isEmpty());
+    console.log("assert:", false);
+
+    bs.flip(3);
+    console.log(bs.get(3));
+    console.log("assert:", true);
+    console.log(bs.count());
+    console.log("assert:", 3);
+    bs.flip(3);
+    console.log(bs.get(3));
+    console.log("assert:", false);
+
+    bs.clear();
+    console.log(bs.isEmpty());
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         true\nassert: true\nfalse\nassert: false\n2\nassert: 2\nfalse\nassert: false\n\
+         true\nassert: true\n3\nassert: 3\nfalse\nassert: false\n\
+         true\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn bit_set_set_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { BitSet } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const a = BitSet(100);
+    a.set(1);
+    a.set(3);
+    a.set(5);
+    const b = BitSet(100);
+    b.set(3);
+    b.set(5);
+    b.set(7);
+
+    console.log(a.isSubset(b));
+    console.log("assert:", false);
+    console.log(b.isSuperset(a));
+    console.log("assert:", false);
+
+    const sub = BitSet(100);
+    sub.set(3);
+    sub.set(5);
+    console.log(sub.isSubset(b));
+    console.log("assert:", true);
+    console.log(b.isSuperset(sub));
+    console.log("assert:", true);
+
+    const u = a.union(b);
+    console.log(u.count());
+    console.log("assert:", 4);
+    console.log(u.get(1));
+    console.log("assert:", true);
+    console.log(u.get(7));
+    console.log("assert:", true);
+
+    const i = a.intersection(b);
+    console.log(i.count());
+    console.log("assert:", 2);
+    console.log(i.get(3));
+    console.log("assert:", true);
+    console.log(i.get(1));
+    console.log("assert:", false);
+
+    const d = a.difference(b);
+    console.log(d.count());
+    console.log("assert:", 1);
+    console.log(d.get(1));
+    console.log("assert:", true);
+    console.log(d.get(3));
+    console.log("assert:", false);
+
+    const c = a.complement();
+    console.log(c.get(1));
+    console.log("assert:", false);
+    console.log(c.get(0));
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "false\nassert: false\nfalse\nassert: false\n\
+         true\nassert: true\ntrue\nassert: true\n\
+         4\nassert: 4\ntrue\nassert: true\ntrue\nassert: true\n\
+         2\nassert: 2\ntrue\nassert: true\nfalse\nassert: false\n\
+         1\nassert: 1\ntrue\nassert: true\nfalse\nassert: false\n\
+         false\nassert: false\ntrue\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn bit_set_from_array() {
+    let project = AlgorithmProject::new(
+        r#"import { BitSet } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const indices: usize[] = [2, 4, 6];
+    const bs = BitSet.fromArray(indices);
+    console.log(bs.count());
+    console.log("assert:", 3);
+    console.log(bs.get(2));
+    console.log("assert:", true);
+    console.log(bs.get(4));
+    console.log("assert:", true);
+    console.log(bs.get(6));
+    console.log("assert:", true);
+    console.log(bs.get(5));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\ntrue\nassert: true\ntrue\nassert: true\ntrue\nassert: true\nfalse\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn bit_set_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { BitSet } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const bs = BitSet(64);
+        bs.set(3);
+        bs.set(9);
+        const other = BitSet(64);
+        other.set(3);
+        const u = bs.union(other);
+        u.count();
+        const i2 = bs.intersection(other);
+        i2.count();
+        const d = bs.difference(other);
+        d.count();
+        const c = bs.complement();
+        c.count();
+        bs.isSubset(other);
+        other.isSuperset(bs);
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── LinkedList ───
+
+#[test]
+fn linked_list_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { LinkedList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const ll = LinkedList<i64>();
+    console.log(ll.isEmpty());
+    console.log("assert:", true);
+    console.log(ll.len());
+    console.log("assert:", 0);
+
+    ll.pushFront(10);
+    ll.pushBack(20);
+    ll.pushBack(30);
+    console.log(ll.len());
+    console.log("assert:", 3);
+    console.log(ll.isEmpty());
+    console.log("assert:", false);
+
+    const f: i64? = ll.front();
+    if (f) { console.log(f); }
+    console.log("assert:", 10);
+    const b: i64? = ll.back();
+    if (b) { console.log(b); }
+    console.log("assert:", 30);
+
+    const p: i64? = ll.popFront();
+    if (p) { console.log(p); }
+    console.log("assert:", 10);
+    console.log(ll.len());
+    console.log("assert:", 2);
+
+    const q: i64? = ll.popBack();
+    if (q) { console.log(q); }
+    console.log("assert:", 30);
+    console.log(ll.len());
+    console.log("assert:", 1);
+
+    ll.clear();
+    console.log(ll.isEmpty());
+    console.log("assert:", true);
+    console.log(ll.len());
+    console.log("assert:", 0);
+
+    const e: i64? = ll.front();
+    console.log(e ?? -1);
+    console.log("assert:", -1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         3\nassert: 3\nfalse\nassert: false\n\
+         10\nassert: 10\n30\nassert: 30\n\
+         10\nassert: 10\n2\nassert: 2\n\
+         30\nassert: 30\n1\nassert: 1\n\
+         true\nassert: true\n0\nassert: 0\n\
+         -1\nassert: -1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn linked_list_from_array() {
+    let project = AlgorithmProject::new(
+        r#"import { LinkedList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const vals: i32[] = [7, 8, 9];
+    const ll = LinkedList.fromArray(vals);
+    console.log(ll.len());
+    console.log("assert:", 3);
+    const f: i32? = ll.front();
+    if (f) { console.log(f); }
+    console.log("assert:", 7);
+    const b: i32? = ll.back();
+    if (b) { console.log(b); }
+    console.log("assert:", 9);
+    const p: i32? = ll.popFront();
+    if (p) { console.log(p); }
+    console.log("assert:", 7);
+    console.log(ll.len());
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\n7\nassert: 7\n9\nassert: 9\n7\nassert: 7\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn linked_list_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { LinkedList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const ll = LinkedList<i64>();
+        ll.pushBack(10);
+        ll.pushFront(20);
+        ll.pushBack(30);
+        ll.front();
+        ll.back();
+        ll.popFront();
+        ll.popBack();
+        ll.len();
+        ll.isEmpty();
+        ll.clear();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── DoubleLinkedList ───
+
+#[test]
+fn double_linked_list_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { DoubleLinkedList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const dll = DoubleLinkedList<u8>();
+    console.log(dll.isEmpty());
+    console.log("assert:", true);
+    console.log(dll.len());
+    console.log("assert:", 0);
+
+    dll.pushBack(1);
+    dll.pushFront(0);
+    dll.pushBack(2);
+    console.log(dll.len());
+    console.log("assert:", 3);
+
+    const df: u8? = dll.front();
+    if (df) { console.log(df); }
+    console.log("assert:", 0);
+    const db: u8? = dll.back();
+    if (db) { console.log(db); }
+    console.log("assert:", 2);
+
+    const pf: u8? = dll.popFront();
+    if (pf) { console.log(pf); }
+    console.log("assert:", 0);
+    console.log(dll.len());
+    console.log("assert:", 2);
+
+    const pb: u8? = dll.popBack();
+    if (pb) { console.log(pb); }
+    console.log("assert:", 2);
+    console.log(dll.len());
+    console.log("assert:", 1);
+
+    dll.clear();
+    console.log(dll.isEmpty());
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         3\nassert: 3\n\
+         0\nassert: 0\n2\nassert: 2\n\
+         0\nassert: 0\n2\nassert: 2\n\
+         2\nassert: 2\n1\nassert: 1\n\
+         true\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn double_linked_list_from_array() {
+    let project = AlgorithmProject::new(
+        r#"import { DoubleLinkedList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const floats: f64[] = [1.5, 2.5];
+    const dll = DoubleLinkedList.fromArray(floats);
+    console.log(dll.len());
+    console.log("assert:", 2);
+    const f: f64? = dll.front();
+    if (f) { console.log(f); }
+    console.log("assert:", 1.5);
+    const b: f64? = dll.back();
+    if (b) { console.log(b); }
+    console.log("assert:", 2.5);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "2\nassert: 2\n1.5\nassert: 1.5\n2.5\nassert: 2.5\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn double_linked_list_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { DoubleLinkedList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const dll = DoubleLinkedList<i32>();
+        dll.pushBack(10);
+        dll.pushFront(20);
+        dll.pushBack(30);
+        dll.front();
+        dll.back();
+        dll.popFront();
+        dll.popBack();
+        dll.len();
+        dll.isEmpty();
+        dll.clear();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}

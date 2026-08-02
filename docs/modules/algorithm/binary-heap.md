@@ -25,9 +25,8 @@ The type parameter `T` determines the element type. `T` must be an ordered numer
 | `len` | `() => usize` | `usize` | Number of elements |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the heap has no elements |
 | `clear` | `() => void` | `void` | Remove all elements |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
-The native handle is not released automatically; call `dispose()` deterministically or ensure the variable goes out of scope.
+The native handle is released automatically when the binding goes out of scope.
 
 ## Complexity
 
@@ -61,7 +60,6 @@ bh.push(7);
 
 console.log(bh.len());  // 3
 
-bh.dispose();
 ```
 
 ### pop
@@ -73,12 +71,24 @@ bh.push(10);
 bh.push(3);
 bh.push(7);
 
-console.log(bh.pop());  // 10
-console.log(bh.pop());  // 7
-console.log(bh.pop());  // 3
-console.log(bh.pop());  // empty
+const p1: i32? = bh.pop();
+if (p1) {
+    console.log(p1);  // 10
+}
 
-bh.dispose();
+const p2: i32? = bh.pop();
+if (p2) {
+    console.log(p2);  // 7
+}
+
+const p3: i32? = bh.pop();
+if (p3) {
+    console.log(p3);  // 3
+}
+
+const p4: i32? = bh.pop();
+console.log(p4 ?? -1);  // -1
+
 ```
 
 ### peek
@@ -89,9 +99,11 @@ const bh = BinaryHeap<i32>();
 bh.push(10);
 bh.push(3);
 
-console.log(bh.peek());  // 10
+const top: i32? = bh.peek();
+if (top) {
+    console.log(top);  // 10
+}
 
-bh.dispose();
 ```
 
 ### len
@@ -106,7 +118,6 @@ bh.push(1);
 
 console.log(bh.len());  // 2
 
-bh.dispose();
 ```
 
 ### isEmpty
@@ -120,7 +131,6 @@ bh.push(1);
 
 console.log(bh.isEmpty());  // false
 
-bh.dispose();
 ```
 
 ### clear
@@ -139,12 +149,5 @@ bh.clear();
 console.log(bh.isEmpty());  // true
 console.log(bh.len());      // 0
 
-bh.dispose();
 ```
 
-### dispose
-
-```tyrus
-const bh = BinaryHeap<i32>();
-bh.dispose();
-```

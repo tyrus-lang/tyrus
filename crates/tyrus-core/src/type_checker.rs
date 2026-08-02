@@ -6528,15 +6528,18 @@ impl TypeChecker {
         }
         let source = args.first();
         let source_ty = source.map(|arg| self.check_expr(arg));
-        let array_element = source_ty
+        // Array literals surface as `ValueType::Array`, declared arrays as
+        // `Known(Type::Array(_))`; `value_type_to_type` normalizes both so
+        // `[1, 2, 3]` and `xs: usize[]` are treated alike.
+        let source_as_type = source_ty.as_ref().and_then(value_type_to_type);
+        let array_element = source_as_type
             .as_ref()
-            .and_then(transparent_value_type)
             .and_then(|ty| match ty {
                 Type::Array(element) => Some(element.as_ref().clone()),
                 _ => None,
             });
         if let Some(ty) = &source_ty {
-            if !matches!(transparent_value_type(ty), Some(Type::Array(_))) {
+            if !matches!(value_type_to_type(ty), Some(Type::Array(_))) {
                 self.error(
                     "E0277",
                     format!("`{type_name}.fromArray` requires an array argument"),

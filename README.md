@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), and `FenwickTree` (binary indexed tree for prefix sums) backed by Rust implementations
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `BitSet` (compact bit set with set-theoretic operations), `LinkedList<T>` (singly linked list), and `DoubleLinkedList<T>` (doubly linked list) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,10 +2122,19 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree` and must be explicitly freed with `dispose()` or via automatic scope cleanup.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree` and `BitSet`. Native handles are released automatically when their binding goes out of scope.
 
 ```typescript
-import { UnionFind, BinaryHeap, Counter, Deque, FenwickTree } from "tyrus:algorithm";
+import {
+    UnionFind,
+    BinaryHeap,
+    Counter,
+    Deque,
+    FenwickTree,
+    BitSet,
+    LinkedList,
+    DoubleLinkedList,
+} from "tyrus:algorithm";
 ```
 
 #### UnionFind
@@ -2139,7 +2148,6 @@ uf.union(2, 3);
 uf.union(0, 2);
 console.log(uf.connected(0, 3)); // true
 console.log(uf.setCount());      // 7
-uf.dispose();
 ```
 
 ##### Construction
@@ -2161,7 +2169,6 @@ Only unsigned integer types are allowed as the element type. The size argument i
 | `union` | `(T, T) => boolean` | `boolean` | Merge sets; returns `true` if a merge occurred |
 | `connected` | `(T, T) => boolean` | `boolean` | Whether `x` and `y` belong to the same set |
 | `setCount` | `() => T` | `T` | Number of disjoint sets |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
 ```typescript
 const uf: UnionFind<u32> = UnionFind<u32>(5);
@@ -2177,7 +2184,6 @@ console.log(uf.connected(0, 2)); // false
 console.log(uf.connected(2, 3)); // true
 
 console.log(uf.setCount()); // 3
-uf.dispose();
 ```
 
 ##### Complexity — UnionFind
@@ -2197,12 +2203,11 @@ Where α is the inverse Ackermann function, which is effectively constant for al
 
 ```typescript
 const c: Counter<i32> = Counter<i32>();
-c.add("apple");
-c.add("apple");
-c.add("banana");
-console.log(c.count("apple")); // 2
-console.log(c.total());        // 3
-c.dispose();
+c.add(1);
+c.add(1);
+c.add(2);
+console.log(c.count(1)); // 2
+console.log(c.total());  // 3
 ```
 
 ##### Construction
@@ -2225,7 +2230,6 @@ The type parameter `T` determines the element type. `T` can be a scalar value ty
 | `unique` | `() => usize` | `usize` | Number of distinct elements with count > 0 |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the counter has no entries |
 | `clear` | `() => void` | `void` | Remove all entries |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
 ```typescript
 const c: Counter<i32> = Counter<i32>();
@@ -2241,7 +2245,6 @@ console.log(c.count(7)); // 6
 
 console.log(c.total());  // 6
 console.log(c.unique()); // 1
-c.dispose();
 ```
 
 ##### Complexity — Counter
@@ -2268,7 +2271,6 @@ dq.pushFront(0);
 console.log(dq.popFront()); // 0
 console.log(dq.popBack());  // 2
 console.log(dq.len());      // 1
-dq.dispose();
 ```
 
 ##### Construction
@@ -2292,7 +2294,6 @@ The type parameter `T` determines the element type. `T` can be a scalar value ty
 | `len` | `() => usize` | `usize` | Number of elements |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the deque has no elements |
 | `clear` | `() => void` | `void` | Remove all elements |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
 `popFront`, `popBack`, `peekFront`, and `peekBack` return `T?` — call with a presence check or default value:
 
@@ -2311,8 +2312,8 @@ if (val) {
     console.log(val); // 20
 }
 
-console.log(dq.popBack()); // empty
-dq.dispose();
+const empty: i32? = dq.popBack();
+console.log(empty ?? -1); // -1
 ```
 
 ##### Complexity — Deque
@@ -2342,7 +2343,6 @@ console.log(bh.peek()); // 4
 console.log(bh.pop());  // 4
 console.log(bh.pop());  // 3
 console.log(bh.len());  // 1
-bh.dispose();
 ```
 
 ##### Construction
@@ -2363,7 +2363,6 @@ The type parameter `T` determines the element type. `T` can be an ordered numeri
 | `len` | `() => usize` | `usize` | Number of elements |
 | `isEmpty` | `() => boolean` | `boolean` | Whether the heap has no elements |
 | `clear` | `() => void` | `void` | Remove all elements |
-| `dispose` | `() => void` | `void` | Free the native handle |
 
 `pop()` and `peek()` return `T?` — call with a presence check or default value:
 
@@ -2382,8 +2381,8 @@ if (val) {
     console.log(val); // 20
 }
 
-console.log(bh.pop()); // empty
-bh.dispose();
+const empty: i32? = bh.pop();
+console.log(empty ?? -1); // -1
 ```
 
 ##### Complexity — BinaryHeap
@@ -2458,6 +2457,247 @@ console.log(bit.sum(2)); // 10 + 15
 | `sum` | O(log n) |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
+
+#### BitSet
+
+`BitSet` implements a compact set of bits with set-theoretic operations, backed by an array of 64-bit words. It is non-generic: `BitSet(size)` allocates capacity for `size` bits, all initially cleared.
+
+```typescript
+const bs = BitSet(100);
+
+bs.set(5);
+bs.set(10, true);
+bs.set(3, false);
+
+console.log(bs.get(5));  // true
+console.log(bs.count()); // 2
+
+bs.flip(3);
+
+console.log(bs.get(3)); // true
+
+const other = BitSet(100);
+other.set(3);
+other.set(5);
+other.set(7);
+
+console.log(bs.union(other).count());        // 4
+console.log(bs.intersection(other).count()); // 2
+console.log(bs.difference(other).count());   // 1
+console.log(other.complement().count());     // 97
+```
+
+##### Construction — BitSet
+
+| Syntax | Description |
+|--------|-------------|
+| `BitSet(n)` | Create a bit set with capacity for `n` bits, all cleared |
+| `BitSet.fromArray(arr)` | Create a bit set with the bits at the positions in `arr` set |
+
+`fromArray` requires a `usize[]` argument. Bit positions are zero-indexed from `0` to `n - 1`.
+
+##### Methods — BitSet
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `set` | `(index: usize, value?: boolean) => void` | `void` | Set, clear, or conditionally set the bit at `index` (default: `true`) |
+| `flip` | `(index: usize) => void` | `void` | Toggle the bit at `index` |
+| `get` | `(index: usize) => boolean` | `boolean` | Whether the bit at `index` is set |
+| `count` | `() => usize` | `usize` | Number of set bits |
+| `isEmpty` | `() => boolean` | `boolean` | Whether no bits are set |
+| `isSubset` | `(other: BitSet) => boolean` | `boolean` | Whether every set bit is also set in `other` |
+| `isSuperset` | `(other: BitSet) => boolean` | `boolean` | Whether every set bit in `other` is also set |
+| `union` | `(other: BitSet) => BitSet` | `BitSet` | Bit set with all bits from both sets |
+| `intersection` | `(other: BitSet) => BitSet` | `BitSet` | Bit set with bits set in both sets |
+| `difference` | `(other: BitSet) => BitSet` | `BitSet` | Bit set with bits set here but not in `other` |
+| `complement` | `() => BitSet` | `BitSet` | Bit set with every bit flipped over the capacity |
+| `clear` | `() => void` | `void` | Clear all bits |
+
+`union`, `intersection`, `difference`, and `complement` return a fresh `BitSet` owned by the caller.
+
+```typescript
+const indexes: usize[] = [3, 5, 10];
+const bs = BitSet.fromArray(indexes);
+
+console.log(bs.count());  // 3
+console.log(bs.get(10));  // true
+console.log(bs.get(4));   // false
+```
+
+##### Complexity — BitSet
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `set` | O(1) |
+| `flip` | O(1) |
+| `get` | O(1) |
+| `count` | O(n) — number of machine words |
+| `isEmpty` | O(n) — number of machine words |
+| `isSubset` | O(n) — number of machine words |
+| `isSuperset` | O(n) — number of machine words |
+| `union` | O(n) — number of machine words |
+| `intersection` | O(n) — number of machine words |
+| `difference` | O(n) — number of machine words |
+| `complement` | O(n) — number of machine words |
+| `clear` | O(n) — number of machine words |
+
+#### LinkedList
+
+`LinkedList<T>` implements a singly linked list with O(1) insertion and removal at the front and O(n) traversal to the back.
+
+```typescript
+const ll: LinkedList<i32> = LinkedList<i32>();
+
+ll.pushFront(10);
+ll.pushBack(20);
+ll.pushBack(30);
+
+console.log(ll.len());  // 3
+
+const front: i32? = ll.popFront();
+if (front) {
+    console.log(front); // 10
+}
+
+console.log(ll.len()); // 2
+```
+
+##### Construction — LinkedList
+
+| Syntax | Description |
+|--------|-------------|
+| `LinkedList<T>()` | Create a new empty linked list |
+| `LinkedList.fromArray(arr)` | Create a linked list with the elements of `arr` in order |
+
+The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
+
+##### Methods — LinkedList
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `pushFront` | `(T) => void` | `void` | Add an element to the front |
+| `pushBack` | `(T) => void` | `void` | Add an element to the back |
+| `popFront` | `() => T?` | `T?` | Remove and return the front element, or empty if empty |
+| `popBack` | `() => T?` | `T?` | Remove and return the back element, or empty if empty |
+| `front` | `() => T?` | `T?` | Return the front element without removing it, or empty if empty |
+| `back` | `() => T?` | `T?` | Return the back element without removing it, or empty if empty |
+| `len` | `() => usize` | `usize` | Number of elements |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the list has no elements |
+| `clear` | `() => void` | `void` | Remove all elements |
+
+`popFront`, `popBack`, `front`, and `back` return `T?` — call with a presence check or default value:
+
+```typescript
+const ll: LinkedList<i32> = LinkedList<i32>();
+
+ll.pushBack(7);
+ll.pushBack(8);
+ll.pushBack(9);
+
+const first: i32? = ll.front();
+if (first) {
+    console.log(first); // 7
+}
+
+const last: i32? = ll.back();
+if (last) {
+    console.log(last); // 9
+}
+```
+
+##### Complexity — LinkedList
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `pushFront` | O(1) |
+| `pushBack` | O(n) |
+| `popFront` | O(1) |
+| `popBack` | O(n) |
+| `front` | O(1) |
+| `back` | O(n) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(n) |
+
+#### DoubleLinkedList
+
+`DoubleLinkedList<T>` implements a doubly linked list with O(1) insertion and removal at both ends.
+
+```typescript
+const dll: DoubleLinkedList<u8> = DoubleLinkedList<u8>();
+
+dll.pushBack(1);
+dll.pushFront(0);
+dll.pushBack(2);
+
+console.log(dll.len()); // 3
+
+const first: u8? = dll.front();
+if (first) {
+    console.log(first); // 0
+}
+
+const last: u8? = dll.back();
+if (last) {
+    console.log(last); // 2
+}
+```
+
+##### Construction — DoubleLinkedList
+
+| Syntax | Description |
+|--------|-------------|
+| `DoubleLinkedList<T>()` | Create a new empty doubly linked list |
+| `DoubleLinkedList.fromArray(arr)` | Create a doubly linked list with the elements of `arr` in order |
+
+The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
+
+##### Methods — DoubleLinkedList
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `pushFront` | `(T) => void` | `void` | Add an element to the front |
+| `pushBack` | `(T) => void` | `void` | Add an element to the back |
+| `popFront` | `() => T?` | `T?` | Remove and return the front element, or empty if empty |
+| `popBack` | `() => T?` | `T?` | Remove and return the back element, or empty if empty |
+| `front` | `() => T?` | `T?` | Return the front element without removing it, or empty if empty |
+| `back` | `() => T?` | `T?` | Return the back element without removing it, or empty if empty |
+| `len` | `() => usize` | `usize` | Number of elements |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the list has no elements |
+| `clear` | `() => void` | `void` | Remove all elements |
+
+`popFront`, `popBack`, `front`, and `back` return `T?` — call with a presence check or default value:
+
+```typescript
+const dll: DoubleLinkedList<u8> = DoubleLinkedList<u8>();
+
+dll.pushFront(3);
+dll.pushBack(4);
+
+const first: u8? = dll.front();
+if (first) {
+    console.log(first); // 3
+}
+
+const last: u8? = dll.back();
+if (last) {
+    console.log(last); // 4
+}
+```
+
+##### Complexity — DoubleLinkedList
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `pushFront` | O(1) |
+| `pushBack` | O(1) |
+| `popFront` | O(1) |
+| `popBack` | O(1) |
+| `front` | O(1) |
+| `back` | O(1) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(n) |
 
 ### RegExp
 
