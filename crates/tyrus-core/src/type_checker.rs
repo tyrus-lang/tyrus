@@ -12901,6 +12901,7 @@ fn is_builtin_type_name(name: &str) -> bool {
         name,
         "Promise"
             | "Tuple"
+            | "Optional"
             | "Range"
             | "Error"
             | "AggregateError"

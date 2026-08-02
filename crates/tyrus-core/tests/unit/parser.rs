@@ -293,9 +293,9 @@ fn parses_typescript_style_tuple_types() {
 }
 
 #[test]
-fn parses_generic_tuple_and_range_types() {
+fn parses_generic_tuple_optional_and_range_types() {
     let program = parse(
-        "const main = (): void => { const pair: Tuple<string, i32> = [\"one\", 1]; const span: Range<i32> = 1..4; };",
+        "const main = (): void => { const pair: Tuple<string, i32> = [\"one\", 1]; const count: Optional<i32> = 1; const span: Range<i32> = 1..4; };",
     );
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -306,6 +306,10 @@ fn parses_generic_tuple_and_range_types() {
     );
     assert!(
         matches!(body[1].kind(), StmtKind::VarDecl { ty: Type::Apply { name, args }, .. }
+        if name == "Optional" && args.as_slice() == [Type::I32])
+    );
+    assert!(
+        matches!(body[2].kind(), StmtKind::VarDecl { ty: Type::Apply { name, args }, .. }
         if name == "Range" && args.as_slice() == [Type::I32])
     );
 }

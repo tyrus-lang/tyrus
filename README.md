@@ -1000,7 +1000,7 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
+`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?` or the equivalent `Optional<T>`; absence is produced by optional fields, optional parameters, and external boundaries:
 
 ```typescript
 interface Profile {

@@ -582,14 +582,16 @@ fn accepts_typed_arrays_indexing_and_length() {
 }
 
 #[test]
-fn accepts_generic_tuple_and_range_type_annotations() {
+fn accepts_generic_tuple_optional_and_range_type_annotations() {
     assert_well_typed(
         r#"
             const pair: Tuple<string, i32> = ["one", 1];
             const first: string = pair[0];
+            const count: Optional<i32> = 1;
             const span: Range<i32> = 1..4;
             const containsTwo: boolean = 2 in span;
             console.log(first);
+            console.log(count ?? 0);
             console.log(containsTwo);
         "#,
     );

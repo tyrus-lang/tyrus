@@ -249,6 +249,20 @@ impl GenericDefs {
             // `Array<T>` is lowered by the parser because it also has the `T[]`
             // spelling; the remaining constructors are normalized here.
             "Tuple" => return Type::Tuple(args),
+            "Optional" if args.len() == 1 => {
+                return Type::Optional(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Optional" => {
+                diags.push(ResolveDiag {
+                    code: "generic-arity",
+                    message: format!(
+                        "type `Optional` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             "Range" if args.len() == 1 => {
                 return Type::Range(Box::new(args.into_iter().next().unwrap()))
             }
@@ -1280,6 +1294,10 @@ mod tests {
         assert_eq!(
             resolve_ok(&defs, &apply("Tuple", vec![Type::Str, Type::I32])),
             Type::Tuple(vec![Type::Str, Type::I32])
+        );
+        assert_eq!(
+            resolve_ok(&defs, &apply("Optional", vec![Type::I32])),
+            Type::Optional(Box::new(Type::I32))
         );
         assert_eq!(
             resolve_ok(&defs, &apply("Range", vec![Type::I32])),

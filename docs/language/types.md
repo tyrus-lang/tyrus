@@ -123,6 +123,23 @@ Object literals are checked structurally against interface declarations. Optiona
 
 Arrays hold a repeated element type. Tuples hold a fixed shape with a known type per position.
 
+## Generic Type Constructors
+
+Use angle brackets to supply type arguments to named type constructors. `Array<T>` is equivalent to `T[]`, and `Tuple<T, ...>` is equivalent to `[T, ...]`; choose the spelling that makes the surrounding type easier to read.
+
+| Form | Arguments | Meaning |
+| --- | --- | --- |
+| `Array<T>` | one | A mutable or immutable sequence of `T`; equivalent to `T[]`. |
+| `Tuple<T, ...>` | zero or more | A fixed-length sequence with one type per position; equivalent to `[T, ...]`. |
+| `Optional<T>` | one | A value that may be absent; equivalent to `T?`. |
+| `Range<T>` | one | A numeric range produced by `a..b` or `a..=b`. |
+| `Set<T>` | one | A collection of unique values of `T`. |
+| `Map<K, V>` | two | A keyed collection from `K` to `V`. |
+| `Record<K, V>` | two | An object with keys `K` and values `V`; `Record<string, V>` is a dynamic map. |
+| `Promise<T>` | one | The result of asynchronous work that resolves to `T`. |
+
+The object type utilities are also generic: `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>`, and `Parameters<T>`. See [Collections](./collections), [Objects and Interfaces](./objects), and [Async and Await](./async-await) for their operations and constraints.
+
 ## Function Types
 
 <!-- @include: ../.fragments/language/types/function-types.md -->
