@@ -1,14 +1,14 @@
 ---
 title: Interfaces y Enums
-description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, UserInfo, CpuInfo, BatteryInfo y NetworkInterface.
+description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError y NotifyOptions.
 ---
 
 # Interfaces y Enums
 
-`tyrus:os` exporta dos enums nativos y cuatro interfaces nativas.
+`tyrus:os` exporta tres enums nativos y seis interfaces nativas.
 
 ::: tip Las interfaces deben importarse por su nombre
-A diferencia de los enums de arriba, `UserInfo`, `CpuInfo`, `BatteryInfo` y `NetworkInterface` no están disponibles hasta que el archivo las importe explícitamente — `import { CpuInfo, cpus } from "tyrus:os";`, no solo `cpus`. Esto aplica incluso sin escribir el nombre del tipo en una anotación: `const cores = cpus(); cores[0].model` igual requiere que `CpuInfo` esté importado, ya que resolver `.model` necesita su lista de campos.
+A diferencia de los enums de abajo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError` y `NotifyOptions` no están disponibles hasta que el archivo las importe explícitamente — `import { CpuInfo, cpus } from "tyrus:os";`, no solo `cpus`. Esto aplica incluso sin escribir el nombre del tipo en una anotación: `const cores = cpus(); cores[0].model` igual requiere que `CpuInfo` esté importado, ya que resolver `.model` necesita su lista de campos.
 :::
 
 ## OsPlatform y OsArch
@@ -35,6 +35,18 @@ A diferencia de los enums de arriba, `UserInfo`, `CpuInfo`, `BatteryInfo` y `Net
 | `X86` | x86 de 32 bits |
 | `Arm` | ARM de 32 bits |
 | `Other` | Cualquier otro objetivo |
+
+## NotifyUrgency
+
+`NotifyUrgency` es el campo `urgency` de [`NotifyOptions`](#notifyoptions), pasado a [`notify()`](./notify.md).
+
+### Miembros de NotifyUrgency
+
+| Miembro | Significado |
+|---------|-------------|
+| `Low` | Prioridad baja — el entorno de escritorio puede no mostrarla en modo "no molestar". |
+| `Normal` | Prioridad predeterminada. |
+| `Critical` | Prioridad alta — algunos entornos de escritorio la mantienen en pantalla hasta que se descarta. |
 
 ## UserInfo
 
@@ -92,3 +104,26 @@ A diferencia de los enums de arriba, `UserInfo`, `CpuInfo`, `BatteryInfo` y `Net
 | `address` | `string` | La dirección IP local. |
 | `netmask` | `string` | La máscara de subred de `address`. |
 | `family` | `string` | `"IPv4"` o `"IPv6"`. |
+
+## OsError
+
+`OsError` es lanzado por [`openUrl()`](./open-url.md) y [`trash()`](./trash.md) cuando la operación subyacente falla — un `code` estable y estructurado junto a un `message` legible, la misma forma que usa [`HttpError`](../http/http-error.md).
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Un identificador estable y legible por máquina (ej.: `"ERR_OS_NO_HANDLER"`). |
+| `message` | `string` | Una descripción legible de lo que salió mal. |
+
+## NotifyOptions
+
+`NotifyOptions` es el tercer argumento opcional de [`notify()`](./notify.md). Todo campo es opcional; un campo omitido usa el valor predeterminado de la propia plataforma.
+
+### Campos de NotifyOptions
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `icon` | `string?` | El nombre o ruta de un ícono para mostrar junto a la notificación. |
+| `urgency` | `NotifyUrgency?` | Consulta [NotifyUrgency](#notifyurgency). El valor predeterminado es `Normal`. |
+| `timeout` | `u32?` | Cuánto tiempo permanece visible la notificación, en milisegundos, antes de que el entorno de escritorio la descarte automáticamente. |

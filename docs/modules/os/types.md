@@ -1,14 +1,14 @@
 ---
 title: Interfaces and Enums
-description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, UserInfo, CpuInfo, BatteryInfo, and NetworkInterface.
+description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, and NotifyOptions.
 ---
 
 # Interfaces and Enums
 
-`tyrus:os` exports two native enums and four native interfaces.
+`tyrus:os` exports three native enums and six native interfaces.
 
 ::: tip Interfaces must be imported by name
-Unlike the enums above, `UserInfo`, `CpuInfo`, `BatteryInfo`, and `NetworkInterface` are not available until the file imports them explicitly — `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
+Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, and `NotifyOptions` are not available until the file imports them explicitly — `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
 :::
 
 ## OsPlatform and OsArch
@@ -35,6 +35,18 @@ Unlike the enums above, `UserInfo`, `CpuInfo`, `BatteryInfo`, and `NetworkInterf
 | `X86` | 32-bit x86 |
 | `Arm` | 32-bit ARM |
 | `Other` | Any other target |
+
+## NotifyUrgency
+
+`NotifyUrgency` is [`NotifyOptions`](#notifyoptions)'s `urgency` field, passed to [`notify()`](./notify.md).
+
+### NotifyUrgency Members
+
+| Member | Meaning |
+|--------|---------|
+| `Low` | Low priority — the desktop environment may not show it at all in "do not disturb" mode. |
+| `Normal` | Default priority. |
+| `Critical` | High priority — some desktop environments keep it on screen until dismissed. |
 
 ## UserInfo
 
@@ -92,3 +104,26 @@ Unlike the enums above, `UserInfo`, `CpuInfo`, `BatteryInfo`, and `NetworkInterf
 | `address` | `string` | The local IP address. |
 | `netmask` | `string` | The subnet mask for `address`. |
 | `family` | `string` | Either `"IPv4"` or `"IPv6"`. |
+
+## OsError
+
+`OsError` is thrown by [`openUrl()`](./open-url.md) and [`trash()`](./trash.md) when the underlying operation fails — a stable, structured `code` alongside a human-readable `message`, the same shape [`HttpError`](../http/http-error.md) uses.
+
+### OsError Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `code` | `string` | A stable, machine-readable identifier (e.g. `"ERR_OS_NO_HANDLER"`). |
+| `message` | `string` | A human-readable description of what went wrong. |
+
+## NotifyOptions
+
+`NotifyOptions` is [`notify()`](./notify.md)'s optional third argument. Every field is optional; an omitted field uses the platform's own default.
+
+### NotifyOptions Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `icon` | `string?` | The name or path of an icon to show alongside the notification. |
+| `urgency` | `NotifyUrgency?` | See [NotifyUrgency](#notifyurgency). Defaults to `Normal`. |
+| `timeout` | `u32?` | How long the notification stays visible, in milliseconds, before the desktop environment dismisses it automatically. |

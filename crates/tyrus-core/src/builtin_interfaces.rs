@@ -50,6 +50,18 @@ fn readonly_field(name: &str, ty: Type) -> Field {
     }
 }
 
+/// An omittable field in an options-style object literal (`NotifyOptions`'s
+/// `icon`/`urgency`/`timeout`): `ty` is the plain, present-value type — the
+/// `optional` flag alone is what lets a literal leave it out, and codegen's
+/// `field_storage_type` derives the boxed `Optional<ty>` storage from it
+/// (the same convention `tyrus:cli`'s prompt options already use).
+fn optional_field(name: &str, ty: Type) -> Field {
+    Field {
+        optional: true,
+        ..field(name, ty)
+    }
+}
+
 pub fn user_info_fields() -> Vec<Field> {
     vec![
         readonly_field("username", Type::Str),
@@ -80,6 +92,21 @@ pub fn network_interface_fields() -> Vec<Field> {
         readonly_field("address", Type::Str),
         readonly_field("netmask", Type::Str),
         readonly_field("family", Type::Str),
+    ]
+}
+
+pub fn os_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn notify_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("icon", Type::Str),
+        optional_field("urgency", Type::Named("NotifyUrgency".to_string())),
+        optional_field("timeout", Type::U32),
     ]
 }
 
@@ -182,5 +209,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
+    interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("NotifyOptions".to_string(), notify_options_fields());
     interfaces
 }

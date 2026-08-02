@@ -11276,6 +11276,7 @@ fn native_function_type(name: &str) -> Option<Type> {
 fn native_optional_trailing_param_count(callee: &str) -> usize {
     match callee {
         "cpuTemp" => 1,
+        "notify" => 1,
         _ => 0,
     }
 }

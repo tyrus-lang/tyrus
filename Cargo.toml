@@ -52,6 +52,8 @@ inquire = "0.9"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
 libc = "0.2"
 logos = "0.16"
+notify-rust = "4"
+open = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 regex = "1"
@@ -77,6 +79,7 @@ reqwest = { version = "0.13.4", default-features = false, features = ["rustls", 
 starship-battery = "0.10"
 sys-locale = "0.3"
 sysinfo = "0.30"
+trash = "5"
 uom = "0.37"
 whoami = "1"
 

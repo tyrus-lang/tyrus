@@ -522,6 +522,251 @@ pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray)
     }
 }
 
+thread_local! {
+    static LAST_OS_ERROR: std::cell::Cell<Option<(&'static CStr, &'static CStr)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn set_os_error(code: &'static CStr, message: &'static CStr) {
+    LAST_OS_ERROR.with(|slot| slot.set(Some((code, message))));
+}
+
+/// Sets the pending `tyrus:os` error and returns `$fallback` (or, with the
+/// unit form, returns from a `void` function) — mirrors `crypto_error!` in
+/// `crypto.rs`, the established pattern for a native call that fails
+/// recoverably instead of aborting the process.
+macro_rules! os_error {
+    ($code:expr, $message:expr, ()) => {{
+        set_os_error($code, $message);
+        return;
+    }};
+    ($code:expr, $message:expr, $fallback:expr) => {{
+        set_os_error($code, $message);
+        return $fallback;
+    }};
+}
+
+#[no_mangle]
+pub extern "C" fn tyrus_os_clear_error() {
+    LAST_OS_ERROR.with(|slot| slot.set(None));
+}
+
+/// Field layout mirrors `OsError` (`crates/tyrus-core/src/builtin_interfaces.rs`)
+/// exactly: `code` and `message`, each a pointer into immutable
+/// process-lifetime storage (a string literal) that the generated caller may
+/// retain but must not free — the same convention `tyrus_crypto_take_error`
+/// already uses for `Error.message`.
+#[repr(C)]
+pub struct OsErrorTaken {
+    pub code: *mut c_char,
+    pub message: *mut c_char,
+}
+
+/// Consumes the current thread's pending `tyrus:os` error, if any, filling
+/// `out`. Leaves `out` untouched (the caller's own pre-zeroed slot) when
+/// nothing is pending — the caller checks `out->code` for null rather than
+/// this function's return value, sidestepping any doubt about how `bool`
+/// crosses the `extern "C"` boundary for a 1-byte return.
+///
+/// # Safety
+///
+/// `out` must point at a writable, zeroed `OsErrorTaken`, or be null (the
+/// error is still consumed either way; a null `out` just discards it).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
+    LAST_OS_ERROR.with(|slot| match slot.take() {
+        Some((code, message)) => {
+            if !out.is_null() {
+                unsafe {
+                    (*out).code = code.as_ptr().cast_mut();
+                    (*out).message = message.as_ptr().cast_mut();
+                }
+            }
+        }
+        None => {}
+    })
+}
+
+/// Opens `url` with the platform's default handler (browser, mail client,
+/// etc.) — the same effect as double-clicking a link. Returns `false` and
+/// sets the pending error if no handler could be launched.
+///
+/// # Safety
+///
+/// `url` must be a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_open_url(url: *const c_char) -> bool {
+    if url.is_null() {
+        os_error!(c"ERR_OS_INVALID_ARGUMENT", c"url must not be null", false);
+    }
+    let url = unsafe { CStr::from_ptr(url) }
+        .to_string_lossy()
+        .into_owned();
+    match open::that(&url) {
+        Ok(()) => true,
+        Err(_) => os_error!(
+            c"ERR_OS_NO_HANDLER",
+            c"no application is registered to open this URL",
+            false
+        ),
+    }
+}
+
+/// Moves `path` to the platform trash/recycle bin (recoverable), rather than
+/// deleting it outright. Returns `false` and sets the pending error if the
+/// path does not exist or cannot be moved.
+///
+/// # Safety
+///
+/// `path` must be a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_trash(path: *const c_char) -> bool {
+    if path.is_null() {
+        os_error!(c"ERR_OS_INVALID_ARGUMENT", c"path must not be null", false);
+    }
+    let path = unsafe { CStr::from_ptr(path) }
+        .to_string_lossy()
+        .into_owned();
+    match trash::delete(&path) {
+        Ok(()) => true,
+        Err(_) => os_error!(
+            c"ERR_OS_TRASH_FAILED",
+            c"path does not exist, or the trash service is unavailable",
+            false
+        ),
+    }
+}
+
+/// "Requests attention" the way a terminal program can: rings the terminal
+/// bell (`BEL`, `\x07`) on stderr — Tyrus has no GUI window of its own to
+/// flash a taskbar icon on, so the bell is the closest cross-platform
+/// equivalent for a CLI/server binary. `critical` rings it three times
+/// instead of once.
+#[no_mangle]
+pub extern "C" fn tyrus_os_request_attention(critical: bool) {
+    use std::io::Write;
+    let bell: &[u8] = if critical { b"\x07\x07\x07" } else { b"\x07" };
+    let _ = std::io::stderr().write_all(bell);
+    let _ = std::io::stderr().flush();
+}
+
+/// Opens the platform's file manager at `path`'s containing directory (or at
+/// `path` itself, if it is already a directory). Best effort: unlike a
+/// native Explorer/Finder integration, this does not guarantee `path` itself
+/// ends up pre-selected — no cross-platform crate exposes that, and each
+/// desktop's "select in file manager" mechanism is a different,
+/// undocumented command-line flag. Silently does nothing if `path` cannot be
+/// opened; revealing a file is not something a program should abort over.
+///
+/// # Safety
+///
+/// `path` must be a valid NUL-terminated C string, or null (a no-op).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: *const c_char) {
+    if path.is_null() {
+        return;
+    }
+    let path = unsafe { CStr::from_ptr(path) }
+        .to_string_lossy()
+        .into_owned();
+    let target = std::path::Path::new(&path);
+    let dir = if target.is_dir() {
+        target
+    } else {
+        target.parent().unwrap_or(target)
+    };
+    let _ = open::that(dir);
+}
+
+/// Field layout mirrors `NotifyOptions` (`crates/tyrus-core/src/builtin_interfaces.rs`):
+/// each field is `Optional<_>`, represented the way the compiler boxes any
+/// `T?` — a `malloc`'d slot holding a copy of the present value, or a null
+/// pointer for absence (see `box_optional_pointer`/`box_optional_u32` above,
+/// the same convention in the opposite, output, direction). `icon` boxes a
+/// `*mut c_char`; `urgency` boxes an `i32` `NotifyUrgency` ordinal; `timeout`
+/// boxes a `u32` (milliseconds).
+#[repr(C)]
+pub struct NotifyOptionsFfi {
+    pub icon: *mut c_char,
+    pub urgency: *mut c_char,
+    pub timeout: *mut c_char,
+}
+
+unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
+    if boxed.is_null() {
+        return None;
+    }
+    let inner = unsafe { *(boxed as *mut *mut c_char) };
+    if inner.is_null() {
+        return None;
+    }
+    Some(
+        unsafe { CStr::from_ptr(inner) }
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+unsafe fn unbox_i32(boxed: *mut c_char) -> Option<i32> {
+    if boxed.is_null() {
+        None
+    } else {
+        Some(unsafe { *(boxed as *mut i32) })
+    }
+}
+
+unsafe fn unbox_u32(boxed: *mut c_char) -> Option<u32> {
+    if boxed.is_null() {
+        None
+    } else {
+        Some(unsafe { *(boxed as *mut u32) })
+    }
+}
+
+/// Shows a native desktop notification. `options` may be null (every field
+/// defaults to the platform's own default: no icon, normal urgency, the
+/// desktop environment's own timeout).
+///
+/// # Safety
+///
+/// `title`/`body` must be valid NUL-terminated C strings. `options`, if not
+/// null, must point at a readable `NotifyOptionsFfi` whose boxed fields (if
+/// not null) point at a `*mut c_char`/`i32`/`u32` respectively.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_notify(
+    title: *const c_char,
+    body: *const c_char,
+    options: *const NotifyOptionsFfi,
+) {
+    if title.is_null() || body.is_null() {
+        return;
+    }
+    let title = unsafe { CStr::from_ptr(title) }
+        .to_string_lossy()
+        .into_owned();
+    let body = unsafe { CStr::from_ptr(body) }
+        .to_string_lossy()
+        .into_owned();
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(&title).body(&body);
+    if let Some(options) = unsafe { options.as_ref() } {
+        if let Some(icon) = unsafe { unbox_str(options.icon) } {
+            notification.icon(&icon);
+        }
+        if let Some(urgency) = unsafe { unbox_i32(options.urgency) } {
+            notification.urgency(match urgency {
+                0 => notify_rust::Urgency::Low,
+                2 => notify_rust::Urgency::Critical,
+                _ => notify_rust::Urgency::Normal,
+            });
+        }
+        if let Some(timeout) = unsafe { unbox_u32(options.timeout) } {
+            notification.timeout(notify_rust::Timeout::Milliseconds(timeout));
+        }
+    }
+    let _ = notification.show();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

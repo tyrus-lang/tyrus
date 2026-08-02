@@ -110,6 +110,27 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ])],
             ret: Box::new(Type::Optional(Box::new(Type::F32))),
         }),
+        ("tyrus:os", "notify") => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Str,
+                Type::Named("NotifyOptions".to_string()),
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "NotifyUrgency") => Some(Type::Named("NotifyUrgency".to_string())),
+        ("tyrus:os", "requestAttention") => Some(Type::Function {
+            params: vec![Type::Bool],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "revealInFolder") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "openUrl" | "trash") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
         _ => None,
     }
 }
@@ -170,6 +191,12 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "loadAvg") => Some("() => f64[]"),
         ("tyrus:os", "battery") => Some("() => BatteryInfo?"),
         ("tyrus:os", "cpuTemp") => Some("(unit?: \"celsius\" | \"fahrenheit\") => f32?"),
+        ("tyrus:os", "notify") => Some("(title: string, body: string, options?: NotifyOptions) => void"),
+        ("tyrus:os", "NotifyUrgency") => Some("enum NotifyUrgency"),
+        ("tyrus:os", "requestAttention") => Some("(critical: boolean) => void"),
+        ("tyrus:os", "revealInFolder") => Some("(path: string) => void"),
+        ("tyrus:os", "openUrl") => Some("(url: string) => void throws OsError"),
+        ("tyrus:os", "trash") => Some("(path: string) => void throws OsError"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -228,6 +255,12 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "loadAvg") => &[][..],
         ("tyrus:os", "battery") => &[][..],
         ("tyrus:os", "cpuTemp") => &["unit"][..],
+        ("tyrus:os", "NotifyUrgency") => &[][..],
+        ("tyrus:os", "notify") => &["title", "body", "options"][..],
+        ("tyrus:os", "requestAttention") => &["critical"][..],
+        ("tyrus:os", "revealInFolder") => &["path"][..],
+        ("tyrus:os", "openUrl") => &["url"][..],
+        ("tyrus:os", "trash") => &["path"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -305,6 +338,16 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const battery: BatteryInfo? = {local}();\nif (battery) {{\n    console.log(battery.level);\n}}"
         )),
         ("tyrus:os", "cpuTemp") => Some(format!("const celsius: f32? = {local}();")),
+        ("tyrus:os", "NotifyUrgency") => Some(format!(
+            "const urgency: {local} = {local}.Critical;"
+        )),
+        ("tyrus:os", "notify") => Some(format!(
+            "{local}(\"Build complete\", \"All 42 tests passed.\");"
+        )),
+        ("tyrus:os", "requestAttention") => Some(format!("{local}(false);")),
+        ("tyrus:os", "revealInFolder") => Some(format!("{local}(\"./report.txt\");")),
+        ("tyrus:os", "openUrl") => Some(format!("{local}(\"https://example.com\");")),
+        ("tyrus:os", "trash") => Some(format!("{local}(\"./stale-report.txt\");")),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -348,6 +391,13 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
         ),
         ("tyrus:os", "OsArch") => Some(
             tyrus_core::os::os_arch_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "NotifyUrgency") => Some(
+            tyrus_core::os::notify_urgency_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -680,12 +730,18 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "loadAvg"),
         ("tyrus:os", "battery"),
         ("tyrus:os", "cpuTemp"),
+        ("tyrus:os", "notify"),
+        ("tyrus:os", "NotifyUrgency"),
+        ("tyrus:os", "requestAttention"),
+        ("tyrus:os", "revealInFolder"),
+        ("tyrus:os", "openUrl"),
+        ("tyrus:os", "trash"),
     ]
     .into_iter()
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
-            ("tyrus:os", "OsPlatform") | ("tyrus:os", "OsArch") => SymbolKind::Enum,
+            ("tyrus:os", "OsPlatform" | "OsArch" | "NotifyUrgency") => SymbolKind::Enum,
             ("tyrus:os", "EOL") => SymbolKind::Variable,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {

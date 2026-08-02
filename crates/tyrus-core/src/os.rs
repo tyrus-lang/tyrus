@@ -31,6 +31,18 @@ pub fn os_arch_enum() -> ResolvedEnum {
     }
 }
 
+pub fn notify_urgency_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("Low".to_string(), Expr::synthetic(ExprKind::IntLit(0))),
+            ("Normal".to_string(), Expr::synthetic(ExprKind::IntLit(1))),
+            ("Critical".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
+        ],
+    }
+}
+
 pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (
@@ -492,6 +504,116 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
+            },
+        ),
+        (
+            "OsError".to_string(),
+            ExportInfo {
+                target: "OsError".to_string(),
+                ty: Type::Named("OsError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::os_error_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "NotifyOptions".to_string(),
+            ExportInfo {
+                target: "NotifyOptions".to_string(),
+                ty: Type::Named("NotifyOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::notify_options_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "NotifyUrgency".to_string(),
+            ExportInfo {
+                target: "NotifyUrgency".to_string(),
+                ty: Type::Named("NotifyUrgency".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(notify_urgency_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "notify".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_notify".to_string(),
+                // `options` is optional (omitted = every field defaults);
+                // the type checker special-cases this native's arity in
+                // `mandatory_count`, the same mechanism `cpuTemp` uses.
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Str,
+                        Type::Named("NotifyOptions".to_string()),
+                    ],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "requestAttention".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_requestAttention".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Bool],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "revealInFolder".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_revealInFolder".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "openUrl".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_openUrl".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("OsError".to_string())],
+            },
+        ),
+        (
+            "trash".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_trash".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("OsError".to_string())],
             },
         ),
     ])

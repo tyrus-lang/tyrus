@@ -2494,6 +2494,112 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
+                    "__tyrus_os_notify" => {
+                        if !(2..=3).contains(&args.len()) {
+                            return Err(format!(
+                                "error: `notify` expects 2 or 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let title = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let body = self
+                            .emit_expr_as(&args[1], &Type::Str)?
+                            .into_pointer_value();
+                        let default_options = Expr::synthetic(ExprKind::ObjectLit(Vec::new()));
+                        let options_arg = args.get(2).unwrap_or(&default_options);
+                        let options_type = Type::Named("NotifyOptions".to_string());
+                        let options = self.emit_expr_as(options_arg, &options_type)?;
+                        let options_slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&options_type), "os.notify.options")
+                            .unwrap();
+                        self.builder.build_store(options_slot, options).unwrap();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_notify",
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[title.into(), body.into(), options_slot.into()],
+                                "",
+                            )
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_requestAttention" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `requestAttention` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let critical = self.emit_expr_as(&args[0], &Type::Bool)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_request_attention",
+                            &[self.context.bool_type().into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(fn_val, &[critical.into()], "")
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_revealInFolder" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `revealInFolder` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let path = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_reveal_in_folder",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[path.into()], "").unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_openUrl" | "__tyrus_os_trash" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                if callee == "__tyrus_os_openUrl" {
+                                    "openUrl"
+                                } else {
+                                    "trash"
+                                },
+                                args.len()
+                            ));
+                        }
+                        let target = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = if callee == "__tyrus_os_openUrl" {
+                            "tyrus_os_open_url"
+                        } else {
+                            "tyrus_os_trash"
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        self.builder
+                            .build_call(fn_val, &[target.into()], "os.result")
+                            .unwrap();
+                        self.guard_os_runtime_error()?;
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -6991,6 +7097,11 @@ impl<'ctx> Codegen<'ctx> {
                             "BatteryInfo".to_string(),
                         )))),
                         "__tyrus_os_cpuTemp" => Some(Type::Optional(Box::new(Type::F32))),
+                        "__tyrus_os_notify"
+                        | "__tyrus_os_requestAttention"
+                        | "__tyrus_os_revealInFolder"
+                        | "__tyrus_os_openUrl"
+                        | "__tyrus_os_trash" => Some(Type::Void),
                         "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
                         "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
@@ -7814,6 +7925,93 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Ok(result)
+    }
+
+    /// Checks for a pending `tyrus:os` error right after a call that may have
+    /// set one (`openUrl`/`trash`), and throws an `OsError` built from it if
+    /// so. Mirrors `guard_crypto_runtime_error` in `crypto.rs` — the
+    /// established pattern for a native call that fails recoverably instead
+    /// of aborting, just with two fields (`code`, `message`) instead of one.
+    fn guard_os_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[pointer.into(), pointer.into()], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_ty, "os.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(taken_slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_os_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[taken_slot.into()], "")
+            .unwrap();
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 0, "os.error.code_field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(pointer, code_field, "os.error.code")
+            .unwrap()
+            .into_pointer_value();
+        let failed = self
+            .builder
+            .build_is_not_null(code, "os.error.present")
+            .map_err(|error| error.to_string())?;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: os call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "os.error");
+        let success = self.context.append_basic_block(function, "os.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 1, "os.error.message_field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(pointer, message_field, "os.error.message")
+            .unwrap();
+        let error_type = Type::Named("OsError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "os.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "os.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message));
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+
+        self.builder.position_at_end(success);
+        Ok(())
     }
 
     pub(super) fn emit_regex_field_access(

@@ -76,6 +76,11 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osLoadAvg: 'loadAvg',
     osBattery: 'battery',
     osCpuTemp: 'cpuTemp',
+    osNotify: 'notify',
+    osRequestAttention: 'requestAttention',
+    osRevealInFolder: 'revealInFolder',
+    osOpenUrl: 'openUrl',
+    osTrash: 'trash',
     osTypes: 'Interfaces / Enums',
     osUserInfo: 'userInfo',
     osUserName: 'userName',
@@ -301,6 +306,11 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.osBattery, link: withLocale('/modules/os/battery') },
             { text: t.osCpuTemp, link: withLocale('/modules/os/cpu-temp') },
             { text: t.osNetworkInterfaces, link: withLocale('/modules/os/network-interfaces') },
+            { text: t.osNotify, link: withLocale('/modules/os/notify') },
+            { text: t.osRequestAttention, link: withLocale('/modules/os/request-attention') },
+            { text: t.osRevealInFolder, link: withLocale('/modules/os/reveal-in-folder') },
+            { text: t.osOpenUrl, link: withLocale('/modules/os/open-url') },
+            { text: t.osTrash, link: withLocale('/modules/os/trash') },
             { text: t.osTypes, link: withLocale('/modules/os/types') }
           ]
         },

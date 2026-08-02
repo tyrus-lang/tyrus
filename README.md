@@ -1226,6 +1226,28 @@ console.log(`${interfaces[0].name}: ${interfaces[0].address} (${interfaces[0].fa
 
 All native interfaces above (`UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`) must be imported by name to use their fields — importing only the function that returns one (e.g. `cpus` without `CpuInfo`) is not enough, even when the type is never spelled out in an annotation.
 
+`tyrus:os` also exposes notifications and desktop interaction:
+
+```typescript
+import { NotifyOptions, NotifyUrgency, OsError, notify, openUrl, requestAttention, revealInFolder, trash } from "tyrus:os";
+
+notify("Build complete", "All 42 tests passed.");
+const options: NotifyOptions = { urgency: NotifyUrgency.Critical, timeout: 5000 };
+notify("Build failed", "3 tests failed.", options);
+
+requestAttention(false); // rings the terminal bell — Tyrus has no GUI window of its own
+revealInFolder("./report.txt"); // opens the file manager at the containing directory
+
+try {
+  openUrl("https://example.com");
+  trash("./stale-report.txt"); // moves to the trash/recycle bin, not a permanent delete
+} catch (error: OsError) {
+  console.log(`${error.code}: ${error.message}`);
+}
+```
+
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency` — `Low`/`Normal`/`Critical` — `timeout?: u32` in milliseconds) — a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory — best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure — `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:
