@@ -154,6 +154,19 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Void),
         }),
+        ("tyrus:os", "FontInfo") => Some(Type::Named("FontInfo".to_string())),
+        ("tyrus:os", "systemFonts") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::Named("FontInfo".to_string())))),
+        }),
+        ("tyrus:os", "Color") => Some(Type::Named("Color".to_string())),
+        ("tyrus:os", "accessibleColorContrast") => Some(Type::Function {
+            params: vec![
+                Type::Named("Color".to_string()),
+                Type::Named("Color".to_string()),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
         _ => None,
     }
 }
@@ -228,6 +241,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "isSessionLocked") => Some("() => boolean"),
         ("tyrus:os", "preventSleep") => Some("() => void throws OsError"),
         ("tyrus:os", "allowSleep") => Some("() => void throws OsError"),
+        ("tyrus:os", "FontInfo") => Some("{ name: string, style: string, path: string }"),
+        ("tyrus:os", "systemFonts") => Some("() => FontInfo[]"),
+        ("tyrus:os", "Color") => Some("{ r: u8, g: u8, b: u8 }"),
+        ("tyrus:os", "accessibleColorContrast") => Some("(fg: Color, bg: Color) => boolean"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -300,6 +317,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "isSessionLocked") => &[][..],
         ("tyrus:os", "preventSleep") => &[][..],
         ("tyrus:os", "allowSleep") => &[][..],
+        ("tyrus:os", "FontInfo") => &[][..],
+        ("tyrus:os", "systemFonts") => &[][..],
+        ("tyrus:os", "Color") => &[][..],
+        ("tyrus:os", "accessibleColorContrast") => &["fg", "bg"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -397,6 +418,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:os", "isSessionLocked") => Some(format!("const locked: boolean = {local}();")),
         ("tyrus:os", "preventSleep") => Some(format!("{local}();")),
         ("tyrus:os", "allowSleep") => Some(format!("{local}();")),
+        ("tyrus:os", "systemFonts") => Some(format!("const fonts: FontInfo[] = {local}();")),
+        ("tyrus:os", "accessibleColorContrast") => Some(format!(
+            "const readable: boolean = {local}({{ r: 0, g: 0, b: 0 }}, {{ r: 255, g: 255, b: 255 }});"
+        )),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -793,6 +818,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "isSessionLocked"),
         ("tyrus:os", "preventSleep"),
         ("tyrus:os", "allowSleep"),
+        ("tyrus:os", "FontInfo"),
+        ("tyrus:os", "systemFonts"),
+        ("tyrus:os", "Color"),
+        ("tyrus:os", "accessibleColorContrast"),
     ]
     .into_iter()
     .map(|(module, name)| {

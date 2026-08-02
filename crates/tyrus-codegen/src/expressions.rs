@@ -2679,6 +2679,66 @@ impl<'ctx> Codegen<'ctx> {
                         self.guard_os_runtime_error()?;
                         return Ok(self.context.i32_type().const_zero().into());
                     }
+                    "__tyrus_os_systemFonts" => {
+                        let array_ty = self
+                            .llvm_type(&Type::Array(Box::new(Type::Named("FontInfo".to_string()))));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "os.systemFonts")
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_system_fonts", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.systemFonts.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("FontInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_accessibleColorContrast" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `accessibleColorContrast` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let color_type = Type::Named("Color".to_string());
+                        let color_llvm_type = self.llvm_type(&color_type);
+                        let fg = self.emit_expr_as(&args[0], &color_type)?;
+                        let fg_slot = self
+                            .builder
+                            .build_alloca(color_llvm_type, "os.accessibleColorContrast.fg")
+                            .unwrap();
+                        self.builder.build_store(fg_slot, fg).unwrap();
+                        let bg = self.emit_expr_as(&args[1], &color_type)?;
+                        let bg_slot = self
+                            .builder
+                            .build_alloca(color_llvm_type, "os.accessibleColorContrast.bg")
+                            .unwrap();
+                        self.builder.build_store(bg_slot, bg).unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_accessible_color_contrast",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[fg_slot.into(), bg_slot.into()],
+                                "os.accessibleColorContrast",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -7187,7 +7247,11 @@ impl<'ctx> Codegen<'ctx> {
                         | "__tyrus_os_allowSleep" => Some(Type::Void),
                         "__tyrus_os_isDarkMode"
                         | "__tyrus_os_isScreenLocked"
-                        | "__tyrus_os_isSessionLocked" => Some(Type::Bool),
+                        | "__tyrus_os_isSessionLocked"
+                        | "__tyrus_os_accessibleColorContrast" => Some(Type::Bool),
+                        "__tyrus_os_systemFonts" => {
+                            Some(Type::Array(Box::new(Type::Named("FontInfo".to_string()))))
+                        }
                         "__tyrus_os_terminalSize" => {
                             Some(Type::Optional(Box::new(Type::Tuple(vec![
                                 Type::U16,

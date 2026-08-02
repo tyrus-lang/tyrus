@@ -110,6 +110,27 @@ pub fn notify_options_fields() -> Vec<Field> {
     ]
 }
 
+pub fn font_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("style", Type::Str),
+        readonly_field("path", Type::Str),
+    ]
+}
+
+/// `Color`'s fields are plain (not `readonly`): unlike every other
+/// `tyrus:os` interface, this one is consumed as an argument
+/// (`accessibleColorContrast(fg: Color, bg: Color)`), not returned, so a
+/// caller constructs it as an object literal (`{ r: 255, g: 0, b: 0 }`) the
+/// same way `tyrus:os`'s own `NotifyOptions` is built by the caller.
+pub fn color_fields() -> Vec<Field> {
+    vec![
+        field("r", Type::U8),
+        field("g", Type::U8),
+        field("b", Type::U8),
+    ]
+}
+
 /// The interfaces the type checker registers in every file, whether or not
 /// it imports anything: each is tied to a language feature or an ambient
 /// namespace, not to an explicit `tyrus:x` module import, so there is
@@ -211,5 +232,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
     interfaces.insert("NotifyOptions".to_string(), notify_options_fields());
+    interfaces.insert("FontInfo".to_string(), font_info_fields());
+    interfaces.insert("Color".to_string(), color_fields());
     interfaces
 }

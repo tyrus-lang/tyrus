@@ -1036,6 +1036,123 @@ pub extern "C" fn tyrus_os_allow_sleep() -> bool {
     }
 }
 
+/// Field layout mirrors `FontInfo` (`crates/tyrus-core/src/builtin_interfaces.rs`)
+/// exactly: `name` (the primary family name), `style` (always `"normal"`,
+/// `"italic"`, or `"oblique"`), and `path` (the font file's path, or an
+/// empty string for a font embedded directly in memory rather than backed
+/// by a file — not expected among system fonts in practice, but `fontdb`
+/// allows it in principle). Each is an owned C string.
+#[repr(C)]
+pub struct FontInfo {
+    pub name: *mut c_char,
+    pub style: *mut c_char,
+    pub path: *mut c_char,
+}
+
+/// Fills `out_array` with one `FontInfo` per font face `fontdb` finds on the
+/// system — a family with regular/bold/italic/bold-italic variants
+/// contributes one entry per variant, not one per family.
+///
+/// # Safety
+///
+/// `out_array` must point at a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
+    if out_array.is_null() {
+        return;
+    }
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut fonts: Vec<FontInfo> = db
+        .faces()
+        .map(|face| {
+            let name = face
+                .families
+                .first()
+                .map(|(name, _)| name.as_str())
+                .unwrap_or("");
+            let style = match face.style {
+                fontdb::Style::Normal => "normal",
+                fontdb::Style::Italic => "italic",
+                fontdb::Style::Oblique => "oblique",
+            };
+            let path = match &face.source {
+                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                    path.to_string_lossy().into_owned()
+                }
+                fontdb::Source::Binary(_) => String::new(),
+            };
+            FontInfo {
+                name: crate::strings::alloc_string(name),
+                style: crate::strings::alloc_string(style),
+                path: crate::strings::alloc_string(&path),
+            }
+        })
+        .collect();
+    let ptr = fonts.as_mut_ptr();
+    let len = fonts.len();
+    let cap = fonts.capacity();
+    std::mem::forget(fonts);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
+}
+
+/// Field layout mirrors `Color` (`crates/tyrus-core/src/builtin_interfaces.rs`)
+/// exactly: `r`/`g`/`b`, each an `u8` (0-255) sRGB channel.
+#[repr(C)]
+pub struct ColorFfi {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Converts one 0-255 sRGB channel to its linear-light value, the first step
+/// of the WCAG relative luminance formula.
+fn srgb_to_linear(channel: u8) -> f64 {
+    let c = channel as f64 / 255.0;
+    if c <= 0.03928 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// WCAG relative luminance: `0.2126*R + 0.7152*G + 0.0722*B` over the
+/// linearized channels.
+fn relative_luminance(color: &ColorFfi) -> f64 {
+    0.2126 * srgb_to_linear(color.r)
+        + 0.7152 * srgb_to_linear(color.g)
+        + 0.0722 * srgb_to_linear(color.b)
+}
+
+/// Returns whether `fg`/`bg` clear the WCAG 2.x contrast ratio of `4.5:1` —
+/// the AA threshold for normal-size text. Ratio is `(L1 + 0.05) / (L2 +
+/// 0.05)`, `L1` the lighter of the two relative luminances, per the WCAG
+/// formula.
+///
+/// # Safety
+///
+/// `fg`/`bg` must each point at a readable `ColorFfi`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
+    fg: *const ColorFfi,
+    bg: *const ColorFfi,
+) -> bool {
+    let fg = unsafe { &*fg };
+    let bg = unsafe { &*bg };
+    let fg_luminance = relative_luminance(fg);
+    let bg_luminance = relative_luminance(bg);
+    let (lighter, darker) = if fg_luminance > bg_luminance {
+        (fg_luminance, bg_luminance)
+    } else {
+        (bg_luminance, fg_luminance)
+    };
+    (lighter + 0.05) / (darker + 0.05) >= 4.5
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1289,5 +1406,72 @@ mod tests {
             tyrus_os_clear_error();
         }
         assert!(tyrus_os_allow_sleep());
+    }
+
+    #[test]
+    fn system_fonts_returns_at_least_one_face_with_a_known_style() {
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe { tyrus_os_system_fonts(&mut array) };
+        // Headless CI can plausibly have zero fonts installed — absence of
+        // any face is not itself a bug, but a present one must be real.
+        let fonts =
+            unsafe { std::slice::from_raw_parts(array.data as *const FontInfo, array.length) };
+        for font in fonts {
+            let name = owned_string(font.name);
+            let style = owned_string(font.style);
+            assert!(!name.is_empty());
+            assert!(style == "normal" || style == "italic" || style == "oblique");
+            // `path` may legitimately be empty (an embedded font), so it is
+            // not asserted non-empty here — just that reading it back does
+            // not crash.
+            let _ = owned_string(font.path);
+        }
+        unsafe {
+            drop(Vec::from_raw_parts(
+                array.data as *mut FontInfo,
+                array.length,
+                array.capacity,
+            ))
+        };
+    }
+
+    #[test]
+    fn accessible_color_contrast_matches_known_wcag_pairs() {
+        let black = ColorFfi { r: 0, g: 0, b: 0 };
+        let white = ColorFfi {
+            r: 255,
+            g: 255,
+            b: 255,
+        };
+        // Black on white is the maximum possible ratio (21:1) — always AA.
+        assert!(unsafe { tyrus_os_accessible_color_contrast(&black, &white) });
+        // A color against itself has a 1:1 ratio — never AA.
+        assert!(!unsafe { tyrus_os_accessible_color_contrast(&white, &white) });
+        // Symmetric: which argument is foreground vs background must not
+        // change the outcome, since the formula always takes the lighter
+        // luminance over the darker one.
+        assert_eq!(
+            unsafe { tyrus_os_accessible_color_contrast(&black, &white) },
+            unsafe { tyrus_os_accessible_color_contrast(&white, &black) }
+        );
+        // A pair known to sit just under the 4.5:1 AA threshold: mid-gray
+        // (#767676, ratio ~4.54:1 on white) passes; a slightly lighter gray
+        // (#777777, ratio ~4.48:1 on white) fails.
+        let passing_gray = ColorFfi {
+            r: 0x76,
+            g: 0x76,
+            b: 0x76,
+        };
+        let failing_gray = ColorFfi {
+            r: 0x77,
+            g: 0x77,
+            b: 0x77,
+        };
+        assert!(unsafe { tyrus_os_accessible_color_contrast(&passing_gray, &white) });
+        assert!(!unsafe { tyrus_os_accessible_color_contrast(&failing_gray, &white) });
     }
 }

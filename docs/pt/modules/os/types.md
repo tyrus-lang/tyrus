@@ -1,14 +1,14 @@
 ---
 title: Interfaces e Enums
-description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError e NotifyOptions.
+description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo e Color.
 ---
 
 # Interfaces e Enums
 
-`tyrus:os` exporta três enums nativos e seis interfaces nativas.
+`tyrus:os` exporta três enums nativos e oito interfaces nativas.
 
 ::: tip Interfaces precisam ser importadas pelo nome
-Diferente dos enums abaixo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError` e `NotifyOptions` não ficam disponíveis até o arquivo importá-las explicitamente — `import { CpuInfo, cpus } from "tyrus:os";`, não só `cpus`. Isso vale mesmo sem escrever o nome do tipo numa anotação: `const cores = cpus(); cores[0].model` ainda exige `CpuInfo` importado, já que resolver `.model` precisa da lista de campos dela.
+Diferente dos enums abaixo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, `NotifyOptions`, `FontInfo` e `Color` não ficam disponíveis até o arquivo importá-las explicitamente — `import { CpuInfo, cpus } from "tyrus:os";`, não só `cpus`. Isso vale mesmo sem escrever o nome do tipo numa anotação: `const cores = cpus(); cores[0].model` ainda exige `CpuInfo` importado, já que resolver `.model` precisa da lista de campos dela.
 :::
 
 ## OsPlatform e OsArch
@@ -127,3 +127,29 @@ Diferente dos enums abaixo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterf
 | `icon` | `string?` | O nome ou caminho de um ícone para mostrar junto da notificação. |
 | `urgency` | `NotifyUrgency?` | Veja [NotifyUrgency](#notifyurgency). Padrão é `Normal`. |
 | `timeout` | `u32?` | Por quanto tempo a notificação fica visível, em milissegundos, antes do ambiente de desktop dispensá-la automaticamente. |
+
+## FontInfo
+
+`FontInfo` é o tipo do elemento do array retornado por [`systemFonts()`](./system-fonts.md): uma entrada por face de fonte, então uma família com variantes regular/bold/italic/bold-italic contribui com uma entrada por variante.
+
+<!-- @include: ../../../.fragments/modules/os/usage-system-fonts.md -->
+
+### Campos de FontInfo
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `name` | `string` | O nome de família primário da face. |
+| `style` | `string` | `"normal"`, `"italic"`, ou `"oblique"`. |
+| `path` | `string` | O caminho do arquivo de fonte, ou uma string vazia para uma fonte embutida em memória em vez de apoiada por um arquivo. |
+
+## Color
+
+`Color` é o tipo do argumento de [`accessibleColorContrast()`](./accessible-color-contrast.md) — construído como um object literal simples, do mesmo jeito que [`NotifyOptions`](#notifyoptions).
+
+### Campos de Color
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `r` | `u8` | O canal vermelho, de `0` a `255`. |
+| `g` | `u8` | O canal verde, de `0` a `255`. |
+| `b` | `u8` | O canal azul, de `0` a `255`. |

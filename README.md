@@ -1286,6 +1286,21 @@ try {
 
 `isDarkMode()` returns whether the desktop is in dark mode — best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?` — absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep — idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
 
+`tyrus:os` also exposes system fonts and a color-contrast check:
+
+```typescript
+import { Color, FontInfo, accessibleColorContrast, systemFonts } from "tyrus:os";
+
+const fonts: FontInfo[] = systemFonts(); // one entry per font face
+console.log(`${fonts.length} faces, first: ${fonts[0].name} (${fonts[0].style})`);
+
+const black: Color = { r: 0, g: 0, b: 0 };
+const white: Color = { r: 255, g: 255, b: 255 };
+console.log(accessibleColorContrast(black, white)); // true — 21:1, the maximum possible ratio
+```
+
+`systemFonts()` returns one `FontInfo` (`name: string`, `style: string` — `"normal"`, `"italic"`, or `"oblique"` — `path: string`, empty for a font embedded in memory rather than backed by a file) per font face installed on the system; a family with regular/bold/italic/bold-italic variants contributes one entry per variant. `accessibleColorContrast(fg, bg)` returns whether the pair clears the WCAG 2.x AA contrast ratio (`4.5:1`) for normal-size text, computed from each color's relative luminance; `Color` (`r`/`g`/`b: u8`, each `0`-`255`) is built as a plain object literal, the same way `NotifyOptions` is.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

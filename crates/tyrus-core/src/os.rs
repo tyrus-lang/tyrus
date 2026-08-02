@@ -731,5 +731,58 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 throws: vec![Type::Named("OsError".to_string())],
             },
         ),
+        (
+            "FontInfo".to_string(),
+            ExportInfo {
+                target: "FontInfo".to_string(),
+                ty: Type::Named("FontInfo".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::font_info_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "systemFonts".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_systemFonts".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Array(Box::new(Type::Named("FontInfo".to_string())))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "Color".to_string(),
+            ExportInfo {
+                target: "Color".to_string(),
+                ty: Type::Named("Color".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::color_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "accessibleColorContrast".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_accessibleColorContrast".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Named("Color".to_string()),
+                        Type::Named("Color".to_string()),
+                    ],
+                    ret: Box::new(Type::Bool),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
     ])
 }

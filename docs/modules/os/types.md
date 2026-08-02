@@ -1,14 +1,14 @@
 ---
 title: Interfaces and Enums
-description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, and NotifyOptions.
+description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo, and Color.
 ---
 
 # Interfaces and Enums
 
-`tyrus:os` exports three native enums and six native interfaces.
+`tyrus:os` exports three native enums and eight native interfaces.
 
 ::: tip Interfaces must be imported by name
-Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, and `NotifyOptions` are not available until the file imports them explicitly — `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
+Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, `NotifyOptions`, `FontInfo`, and `Color` are not available until the file imports them explicitly — `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
 :::
 
 ## OsPlatform and OsArch
@@ -127,3 +127,29 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 | `icon` | `string?` | The name or path of an icon to show alongside the notification. |
 | `urgency` | `NotifyUrgency?` | See [NotifyUrgency](#notifyurgency). Defaults to `Normal`. |
 | `timeout` | `u32?` | How long the notification stays visible, in milliseconds, before the desktop environment dismisses it automatically. |
+
+## FontInfo
+
+`FontInfo` is the element type of the array returned by [`systemFonts()`](./system-fonts.md): one entry per font face, so a family with regular/bold/italic/bold-italic variants contributes one entry per variant.
+
+<!-- @include: ../../.fragments/modules/os/usage-system-fonts.md -->
+
+### FontInfo Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `name` | `string` | The face's primary family name. |
+| `style` | `string` | Either `"normal"`, `"italic"`, or `"oblique"`. |
+| `path` | `string` | The font file's path, or an empty string for a font embedded in memory rather than backed by a file. |
+
+## Color
+
+`Color` is [`accessibleColorContrast()`](./accessible-color-contrast.md)'s argument type — built as a plain object literal, the same way [`NotifyOptions`](#notifyoptions) is.
+
+### Color Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `r` | `u8` | The red channel, `0` to `255`. |
+| `g` | `u8` | The green channel, `0` to `255`. |
+| `b` | `u8` | The blue channel, `0` to `255`. |

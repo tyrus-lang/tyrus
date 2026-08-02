@@ -101,6 +101,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osIsSessionLocked: 'isSessionLocked',
     osPreventSleep: 'preventSleep',
     osAllowSleep: 'allowSleep',
+    osSystemFonts: 'systemFonts',
+    osAccessibleColorContrast: 'accessibleColorContrast',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -203,6 +205,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osIsSessionLocked: 'isSessionLocked',
     osPreventSleep: 'preventSleep',
     osAllowSleep: 'allowSleep',
+    osSystemFonts: 'systemFonts',
+    osAccessibleColorContrast: 'accessibleColorContrast',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -305,6 +309,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osIsSessionLocked: 'isSessionLocked',
     osPreventSleep: 'preventSleep',
     osAllowSleep: 'allowSleep',
+    osSystemFonts: 'systemFonts',
+    osAccessibleColorContrast: 'accessibleColorContrast',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
     runtimeApiExamples: 'Ejemplos de la API de Runtime'
@@ -409,6 +415,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.osIsSessionLocked, link: withLocale('/modules/os/is-session-locked') },
             { text: t.osPreventSleep, link: withLocale('/modules/os/prevent-sleep') },
             { text: t.osAllowSleep, link: withLocale('/modules/os/allow-sleep') },
+            { text: t.osSystemFonts, link: withLocale('/modules/os/system-fonts') },
+            { text: t.osAccessibleColorContrast, link: withLocale('/modules/os/accessible-color-contrast') },
             { text: t.osTypes, link: withLocale('/modules/os/types') }
           ]
         },
