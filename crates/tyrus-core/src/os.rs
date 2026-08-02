@@ -434,5 +434,65 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
+        (
+            "networkInterfaces".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_networkInterfaces".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Array(Box::new(Type::Named(
+                        "NetworkInterface".to_string(),
+                    )))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "UserInfo".to_string(),
+            ExportInfo {
+                target: "UserInfo".to_string(),
+                ty: Type::Named("UserInfo".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::user_info_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "CpuInfo".to_string(),
+            ExportInfo {
+                target: "CpuInfo".to_string(),
+                ty: Type::Named("CpuInfo".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::cpu_info_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "BatteryInfo".to_string(),
+            ExportInfo {
+                target: "BatteryInfo".to_string(),
+                ty: Type::Named("BatteryInfo".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::battery_info_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "NetworkInterface".to_string(),
+            ExportInfo {
+                target: "NetworkInterface".to_string(),
+                ty: Type::Named("NetworkInterface".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::network_interface_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
     ])
 }

@@ -79,6 +79,12 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Array(Box::new(Type::Named("CpuInfo".to_string())))),
         }),
+        ("tyrus:os", "networkInterfaces") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::Named(
+                "NetworkInterface".to_string(),
+            )))),
+        }),
         ("tyrus:os", "totalMem" | "freeMem" | "uptime") => Some(Type::Function {
             params: Vec::new(),
             ret: Box::new(Type::U64),
@@ -157,6 +163,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "documentsDir") => Some("() => string?"),
         ("tyrus:os", "appDataDir") => Some("(app: string) => string"),
         ("tyrus:os", "cpus") => Some("() => CpuInfo[]"),
+        ("tyrus:os", "networkInterfaces") => Some("() => NetworkInterface[]"),
         ("tyrus:os", "totalMem") => Some("() => u64"),
         ("tyrus:os", "freeMem") => Some("() => u64"),
         ("tyrus:os", "uptime") => Some("() => u64"),
@@ -214,6 +221,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "documentsDir") => &[][..],
         ("tyrus:os", "appDataDir") => &["app"][..],
         ("tyrus:os", "cpus") => &[][..],
+        ("tyrus:os", "networkInterfaces") => &[][..],
         ("tyrus:os", "totalMem") => &[][..],
         ("tyrus:os", "freeMem") => &[][..],
         ("tyrus:os", "uptime") => &[][..],
@@ -286,6 +294,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             Some(format!("const dir: string = {local}(\"my-app\");"))
         }
         ("tyrus:os", "cpus") => Some(format!("const cores: CpuInfo[] = {local}();")),
+        ("tyrus:os", "networkInterfaces") => Some(format!(
+            "const interfaces: NetworkInterface[] = {local}();"
+        )),
         ("tyrus:os", "totalMem") => Some(format!("const total: u64 = {local}();")),
         ("tyrus:os", "freeMem") => Some(format!("const free: u64 = {local}();")),
         ("tyrus:os", "uptime") => Some(format!("const seconds: u64 = {local}();")),
@@ -662,6 +673,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "documentsDir"),
         ("tyrus:os", "appDataDir"),
         ("tyrus:os", "cpus"),
+        ("tyrus:os", "networkInterfaces"),
         ("tyrus:os", "totalMem"),
         ("tyrus:os", "freeMem"),
         ("tyrus:os", "uptime"),

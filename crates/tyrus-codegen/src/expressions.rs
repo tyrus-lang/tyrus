@@ -2388,6 +2388,31 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
+                    "__tyrus_os_networkInterfaces" => {
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        ))));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "os.networkInterfaces")
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_network_interfaces",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.networkInterfaces.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("NetworkInterface".to_string()))),
+                        );
+                        return Ok(result);
+                    }
                     "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
                         let c_fn_name = match callee.as_str() {
                             "__tyrus_os_totalMem" => "tyrus_os_total_mem",
@@ -6955,6 +6980,9 @@ impl<'ctx> Codegen<'ctx> {
                         "__tyrus_os_cpus" => {
                             Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))
                         }
+                        "__tyrus_os_networkInterfaces" => Some(Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        )))),
                         "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
                             Some(Type::U64)
                         }

@@ -1692,7 +1692,21 @@ impl Printer {
                 self.print_expr(inner);
             }
             ExprKind::TypeAssert { value, ty } => {
+                // `as` parses at postfix precedence (`parser.rs`'s postfix
+                // loop, alongside `.`/`[]`/`()`/`!`) — tighter than every
+                // binary operator. `value` printed bare would silently
+                // rebind `as` to only its rightmost operand on the next
+                // parse (`a * b as T` reads back as `a * (b as T)`, not
+                // `(a * b) as T`), corrupting the program while looking
+                // like a no-op reformat.
+                let needs_parens = expr_precedence(value).is_some();
+                if needs_parens {
+                    self.push("(");
+                }
                 self.print_expr(value);
+                if needs_parens {
+                    self.push(")");
+                }
                 self.push(" as ");
                 self.print_type(ty);
             }
@@ -3225,6 +3239,26 @@ const printUser = (user: User): void => {
         assert_eq!(
             result,
             "import { x } from \"mod\";\n\nconst a: i32 = 1;\nconst b: i32 = 2;"
+        );
+    }
+
+    #[test]
+    fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
+        // `as` parses at postfix precedence — tighter than every binary
+        // operator. Printing `value` bare here would let `as u64` silently
+        // rebind to just the trailing `60` on the next parse instead of the
+        // whole product, changing the program while looking like a no-op
+        // reformat.
+        let source =
+            "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
+        let result = crate::format_source(source, &Config::default());
+        assert!(
+            result.contains(") as u64"),
+            "expected the whole product still wrapped before `as u64`, got: {result:?}"
+        );
+        assert!(
+            !result.contains("* 60 as u64"),
+            "the cast must not bind to only the trailing operand, got: {result:?}"
         );
     }
 

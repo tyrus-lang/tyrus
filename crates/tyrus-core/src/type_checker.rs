@@ -510,7 +510,7 @@ impl TypeChecker {
         self.check_entry_point(program);
         self.fn_throws.extend(import_throws.clone());
         self.interfaces
-            .extend(crate::builtin_interfaces::builtin_interfaces());
+            .extend(crate::builtin_interfaces::ambient_builtin_interfaces());
         self.interfaces.insert(
             "DigestStream".to_string(),
             crate::crypto::digest_stream_methods(),

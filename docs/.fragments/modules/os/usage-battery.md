@@ -1,5 +1,5 @@
 ```tyrus
-import { battery } from "tyrus:os";
+import { BatteryInfo, battery } from "tyrus:os";
 
 const info: BatteryInfo? = battery();
 if (info) {

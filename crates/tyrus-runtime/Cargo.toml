@@ -19,6 +19,7 @@ axum.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
 hostname.workspace = true
+if-addrs.workspace = true
 inquire.workspace = true
 libc.workspace = true
 regex.workspace = true

@@ -1184,20 +1184,17 @@ Every path is resolved transparently before it reaches the operating system: sep
 `tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on. `platform()` and `arch()` return native enums; everything else returns `string`:
 
 ```typescript
-import { EOL, arch, hostname, language, locale, platform, release, systemName } from "tyrus:os";
-import { OsArch, OsPlatform } from "tyrus:os";
+import {
+    BatteryInfo, CpuInfo, EOL, NetworkInterface, OsArch, OsPlatform, UserInfo,
+    appDataDir, arch, battery, cacheDir, configDir, cpuTemp, cpus, dataDir,
+    desktopDir, documentsDir, freeMem, homeDir, hostname, language, loadAvg,
+    locale, networkInterfaces, platform, release, systemName, tempDir,
+    totalMem, uptime, userInfo, userName, whoami,
+} from "tyrus:os";
 
 const currentPlatform: OsPlatform = platform();     // OsPlatform.Linux, .MacOS, .Windows, or .Other
 const currentArch: OsArch = arch();                 // OsArch.X86_64, .Aarch64, .X86, .Arm, or .Other
 console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()} (${language()})`);
-```
-
-`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
-
-`tyrus:os` also exposes the active user and standard directories:
-
-```typescript
-import { userInfo, userName, whoami, homeDir, cacheDir, configDir, dataDir, tempDir, desktopDir, documentsDir, appDataDir } from "tyrus:os";
 
 const info: UserInfo = userInfo(); // { username, homedir, shell }
 console.log(`${userName()} at ${homeDir()}`);
@@ -1207,14 +1204,6 @@ const desktop: string? = desktopDir(); // absent on headless systems
 
 console.log(`cache: ${cacheDir()}, config: ${configDir()}, data: ${dataDir()}, temp: ${tempDir()}`);
 console.log(appDataDir("my-app"));
-```
-
-`userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
-
-`tyrus:os` also exposes hardware and performance information:
-
-```typescript
-import { battery, cpuTemp, cpus, freeMem, loadAvg, totalMem, uptime } from "tyrus:os";
 
 const cores: CpuInfo[] = cpus(); // one entry per logical core: { model, speed }
 console.log(`${cores.length} cores, ${cores[0].model}`);
@@ -1222,11 +1211,20 @@ console.log(`${cores.length} cores, ${cores[0].model}`);
 console.log(`${freeMem()} of ${totalMem()} bytes free, up for ${uptime()}s`);
 
 const load: f64[] = loadAvg(); // [one, five, fifteen] — [0.0, 0.0, 0.0] on Windows
-const info: BatteryInfo? = battery(); // absent on desktops/servers
+const batteryInfo: BatteryInfo? = battery(); // absent on desktops/servers
 const celsius: f32? = cpuTemp(); // defaults to "celsius"; or cpuTemp("fahrenheit")
+
+const interfaces: NetworkInterface[] = networkInterfaces(); // one entry per local IP address
+console.log(`${interfaces[0].name}: ${interfaces[0].address} (${interfaces[0].family})`);
 ```
 
-`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime — see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds) — absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?` — an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error.
+`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
+
+`userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
+
+`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime — see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds) — absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?` — an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error. `networkInterfaces()` returns one `NetworkInterface` (`name: string`, `address: string`, `netmask: string`, `family: string` — `"IPv4"` or `"IPv6"`) per local IP address; an adapter with both an IPv4 and an IPv6 address contributes two entries.
+
+All native interfaces above (`UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`) must be imported by name to use their fields — importing only the function that returns one (e.g. `cpus` without `CpuInfo`) is not enough, even when the type is never spelled out in an annotation.
 
 ### Text styling (`styleText`)
 

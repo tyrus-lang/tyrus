@@ -69,6 +69,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osLocale: 'locale',
     osLanguage: 'language',
     osCpus: 'cpus',
+    osNetworkInterfaces: 'networkInterfaces',
     osTotalMem: 'totalMem',
     osFreeMem: 'freeMem',
     osUptime: 'uptime',
@@ -299,6 +300,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.osLoadAvg, link: withLocale('/modules/os/load-avg') },
             { text: t.osBattery, link: withLocale('/modules/os/battery') },
             { text: t.osCpuTemp, link: withLocale('/modules/os/cpu-temp') },
+            { text: t.osNetworkInterfaces, link: withLocale('/modules/os/network-interfaces') },
             { text: t.osTypes, link: withLocale('/modules/os/types') }
           ]
         },

@@ -7,13 +7,26 @@
 //! what the runtime's `#[repr(C)]` FFI structs (or, for `HttpRequest`, the
 //! native HTTP server) actually produce. A single source keeps the two from
 //! drifting out of sync — see `crates/tyrus-core/src/type_checker.rs` and
-//! `crates/tyrus-codegen/src/core.rs`, which both call [`builtin_interfaces`].
+//! `crates/tyrus-codegen/src/core.rs`.
 //!
 //! An interface whose fields are themselves parameterized by another native
 //! module (e.g. crypto's namespace interfaces, CLI's prompt option
 //! interfaces) is not here — each of those already has its own dedicated,
 //! already-shared function (`crypto::crypto_namespace_interface_fields`,
 //! `cli::option_interfaces`) that both consumers call directly.
+//!
+//! Codegen calls [`builtin_interfaces`] and always gets every interface
+//! here: it needs a native call's full struct layout to generate correct IR
+//! regardless of which type names the file being compiled happens to
+//! import. The type checker calls [`ambient_builtin_interfaces`] instead —
+//! a deliberately smaller set. An interface tied to a language feature
+//! (`@validate`'s `ValidationIssue`/`ValidationError`) or an ambient
+//! namespace (`process`'s `MemoryInfo`/`CpuUsage`) has nothing to import, so
+//! it stays ambient; `tyrus:os`'s own interfaces (`UserInfo`, `CpuInfo`,
+//! `BatteryInfo`, `NetworkInterface`) do not — the checker only accepts
+//! those by name once the file imports them, registered as importable
+//! exports in `os_builtins` (`os.rs`), which calls the same per-interface
+//! field functions below to avoid a second, divergent field list.
 
 use crate::ast::{Expr, ExprKind, Field, Type};
 use crate::span::Span;
@@ -37,7 +50,44 @@ fn readonly_field(name: &str, ty: Type) -> Field {
     }
 }
 
-pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
+pub fn user_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("username", Type::Str),
+        readonly_field("homedir", Type::Str),
+        readonly_field("shell", Type::Str),
+    ]
+}
+
+pub fn cpu_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("model", Type::Str),
+        readonly_field("speed", Type::U32),
+    ]
+}
+
+pub fn battery_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("level", Type::F32),
+        readonly_field("charging", Type::Bool),
+        readonly_field("timeToFull", Type::Optional(Box::new(Type::U32))),
+        readonly_field("timeToEmpty", Type::Optional(Box::new(Type::U32))),
+    ]
+}
+
+pub fn network_interface_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("address", Type::Str),
+        readonly_field("netmask", Type::Str),
+        readonly_field("family", Type::Str),
+    ]
+}
+
+/// The interfaces the type checker registers in every file, whether or not
+/// it imports anything: each is tied to a language feature or an ambient
+/// namespace, not to an explicit `tyrus:x` module import, so there is
+/// nothing to require importing.
+pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
     HashMap::from([
         (
             "HttpRequest".to_string(),
@@ -121,29 +171,16 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 readonly_field("system", Type::U64),
             ],
         ),
-        (
-            "UserInfo".to_string(),
-            vec![
-                readonly_field("username", Type::Str),
-                readonly_field("homedir", Type::Str),
-                readonly_field("shell", Type::Str),
-            ],
-        ),
-        (
-            "CpuInfo".to_string(),
-            vec![
-                readonly_field("model", Type::Str),
-                readonly_field("speed", Type::U32),
-            ],
-        ),
-        (
-            "BatteryInfo".to_string(),
-            vec![
-                readonly_field("level", Type::F32),
-                readonly_field("charging", Type::Bool),
-                readonly_field("timeToFull", Type::Optional(Box::new(Type::U32))),
-                readonly_field("timeToEmpty", Type::Optional(Box::new(Type::U32))),
-            ],
-        ),
     ])
+}
+
+/// Every built-in interface, ambient or import-required. Codegen is the only
+/// caller — see the module docs for why it needs the full set unconditionally.
+pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
+    let mut interfaces = ambient_builtin_interfaces();
+    interfaces.insert("UserInfo".to_string(), user_info_fields());
+    interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
+    interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
+    interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
+    interfaces
 }

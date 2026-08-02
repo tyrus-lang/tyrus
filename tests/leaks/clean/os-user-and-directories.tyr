@@ -12,6 +12,7 @@
 // and the exact case that originally crashed (segfault) before
 // `box_optional_pointer` in `crates/tyrus-runtime/src/os.rs` fixed it.
 import {
+    UserInfo,
     userInfo,
     userName,
     whoami,
@@ -30,7 +31,7 @@ const main = (): void => {
     for (let i: i32 = 0; i < 200; i += 1) {
         console.log(userName().length);
 
-        const info = userInfo();
+        const info: UserInfo = userInfo();
         total += info.username.length;
         total += info.homedir.length;
         total += info.shell.length;

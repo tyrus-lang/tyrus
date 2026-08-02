@@ -1,11 +1,15 @@
 ---
 title: Interfaces y Enums
-description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, UserInfo, CpuInfo y BatteryInfo.
+description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, UserInfo, CpuInfo, BatteryInfo y NetworkInterface.
 ---
 
 # Interfaces y Enums
 
-`tyrus:os` exporta dos enums nativos y tres interfaces nativas.
+`tyrus:os` exporta dos enums nativos y cuatro interfaces nativas.
+
+::: tip Las interfaces deben importarse por su nombre
+A diferencia de los enums de arriba, `UserInfo`, `CpuInfo`, `BatteryInfo` y `NetworkInterface` no están disponibles hasta que el archivo las importe explícitamente — `import { CpuInfo, cpus } from "tyrus:os";`, no solo `cpus`. Esto aplica incluso sin escribir el nombre del tipo en una anotación: `const cores = cpus(); cores[0].model` igual requiere que `CpuInfo` esté importado, ya que resolver `.model` necesita su lista de campos.
+:::
 
 ## OsPlatform y OsArch
 
@@ -73,3 +77,18 @@ description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, User
 | `charging` | `boolean` | Si la batería está cargando en este momento. |
 | `timeToFull` | `u32?` | Segundos hasta completar la carga, ausente a menos que esté cargando. |
 | `timeToEmpty` | `u32?` | Segundos hasta agotarse, ausente a menos que esté descargando. |
+
+## NetworkInterface
+
+`NetworkInterface` es el tipo de los elementos del array devuelto por [`networkInterfaces()`](./network-interfaces.md): una entrada por dirección IP local, así que un adaptador con dirección IPv4 e IPv6 aporta dos entradas.
+
+<!-- @include: ../../../.fragments/modules/os/usage-network-interfaces.md -->
+
+### Campos de NetworkInterface
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `name` | `string` | El nombre del adaptador (ej.: `"eth0"`, `"en0"`, `"Wi-Fi"`). |
+| `address` | `string` | La dirección IP local. |
+| `netmask` | `string` | La máscara de subred de `address`. |
+| `family` | `string` | `"IPv4"` o `"IPv6"`. |

@@ -467,6 +467,61 @@ pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: *const c_char) -> *mut c_char {
     box_bytes(&value.to_ne_bytes())
 }
 
+/// Field layout mirrors `NetworkInterface`
+/// (`crates/tyrus-core/src/builtin_interfaces.rs`) exactly: `name`,
+/// `address`, `netmask`, and `family` (`"IPv4"` or `"IPv6"`), each an owned
+/// C string.
+#[repr(C)]
+pub struct NetworkInterface {
+    pub name: *mut c_char,
+    pub address: *mut c_char,
+    pub netmask: *mut c_char,
+    pub family: *mut c_char,
+}
+
+/// Fills `out_array` with one `NetworkInterface` per local IP address found
+/// on every active network adapter — an adapter with both an IPv4 and an
+/// IPv6 address contributes two entries.
+///
+/// # Safety
+///
+/// `out_array` must point at a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_network_interfaces(out_array: *mut TyrusArray) {
+    if out_array.is_null() {
+        return;
+    }
+    let mut interfaces: Vec<NetworkInterface> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|interface| {
+            let (address, netmask, family) = match interface.addr {
+                if_addrs::IfAddr::V4(addr) => {
+                    (addr.ip.to_string(), addr.netmask.to_string(), "IPv4")
+                }
+                if_addrs::IfAddr::V6(addr) => {
+                    (addr.ip.to_string(), addr.netmask.to_string(), "IPv6")
+                }
+            };
+            NetworkInterface {
+                name: crate::strings::alloc_string(&interface.name),
+                address: crate::strings::alloc_string(&address),
+                netmask: crate::strings::alloc_string(&netmask),
+                family: crate::strings::alloc_string(family),
+            }
+        })
+        .collect();
+    let ptr = interfaces.as_mut_ptr();
+    let len = interfaces.len();
+    let cap = interfaces.capacity();
+    std::mem::forget(interfaces);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

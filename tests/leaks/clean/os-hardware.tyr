@@ -9,7 +9,7 @@
 // further nested `u32?` fields (`timeToFull`/`timeToEmpty`), each boxed
 // again on its own. `cpuTemp()` returns a boxed `f32?`, the simplest
 // optional-of-scalar case.
-import { battery, cpuTemp, cpus, freeMem, loadAvg, totalMem, uptime } from "tyrus:os";
+import { BatteryInfo, CpuInfo, battery, cpuTemp, cpus, freeMem, loadAvg, totalMem, uptime } from "tyrus:os";
 
 const main = (): void => {
     let total: usize = 0;
