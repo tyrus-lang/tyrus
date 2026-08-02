@@ -917,6 +917,21 @@ impl<'ctx> Codegen<'ctx> {
         Some(plan)
     }
 
+    /// Like [`Self::take_owned_native_result`], but also returns the type —
+    /// needed by a caller (a ternary's merge point) that re-records ownership
+    /// against a different value (a phi) than the one that was recorded.
+    pub(super) fn take_owned_native_result_with_type(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Option<(Type, ReleasePlan)> {
+        let index = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())?;
+        let (_, ty, plan) = self.pending_owned_native_results.remove(index);
+        Some((ty, plan))
+    }
+
     pub(super) fn forget_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) -> bool {
         if let Some(index) = self
             .pending_owned_native_results

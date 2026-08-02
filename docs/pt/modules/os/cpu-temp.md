@@ -20,3 +20,11 @@ cpuTemp(unit?: "celsius" | "fahrenheit"): f32?
 ::: tip Ausência é um resultado válido
 Devolve ausência, não um programa abortado, quando nenhum sensor térmico está disponível — comum em VMs, containers e plataformas sem backend de sensores.
 :::
+
+::: warning Um valor vindo de fora precisa ser tratado antes
+`unit` só aceita os literais `"celsius"` e `"fahrenheit"` — um `string` genérico lido de um arquivo de configuração, uma variável de ambiente ou uma resposta HTTP não satisfaz esse tipo e falha ao compilar se passado direto. Ramifique sobre o valor externo e chame `cpuTemp` com um literal em cada ramo:
+:::
+
+<!-- @include: ../../../.fragments/modules/os/external-unit-cpu-temp.md -->
+
+Qualquer valor diferente de `"fahrenheit"` cai no ramo `else` acima e é tratado como Celsius; rejeite-o explicitamente ali caso o padrão silencioso não seja o que você quer.

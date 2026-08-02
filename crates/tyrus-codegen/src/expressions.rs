@@ -7744,12 +7744,19 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let then_val = self.emit_expr(then_expr)?;
+        // A native call result recorded here is tracked against `then_val`,
+        // an SSA value local to `then_bb` — it would not dominate a later
+        // use once control reaches `merge_bb` (reachable through `else_bb`
+        // too). Detach it now so nothing downstream tries to read it there;
+        // re-attached to the phi below, which does dominate every later use.
+        let then_owned = self.take_owned_native_result_with_type(then_val);
         self.pop_scope();
         let then_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(else_bb);
         let else_val = self.emit_expr(else_expr)?;
+        let else_owned = self.take_owned_native_result_with_type(else_val);
         let else_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -7759,7 +7766,26 @@ impl<'ctx> Codegen<'ctx> {
             .build_phi(then_val.get_type(), "tern.phi")
             .unwrap();
         phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
-        Ok(phi.as_basic_value())
+        let result = phi.as_basic_value();
+
+        match (then_owned, else_owned) {
+            (Some((ty, plan)), Some(_)) => {
+                // Both branches allocate: ownership moves to the merged
+                // value, whichever branch actually ran.
+                self.record_owned_native_result_with(result, ty, plan);
+            }
+            (None, None) => {}
+            (Some(_), None) | (None, Some(_)) => {
+                // Only one branch allocates; the other is a borrow that must
+                // not be freed. Tracking that correctly needs a runtime
+                // "owned" bit merged through the phi, the same mechanism
+                // `conditionally_owned` already gives function returns — not
+                // wired up for ternaries yet, so this mixed case is left
+                // untracked (leaked) rather than risk a double free.
+            }
+        }
+
+        Ok(result)
     }
 
     pub(super) fn emit_regex_field_access(
