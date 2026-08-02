@@ -115,7 +115,7 @@ Los parámetros rest recogen argumentos trailing en un array:
 
 `in` y `not in` comprueban si un valor pertenece a un array, un `Range`, un `Map` o un `Set`, reemplazando llamadas a `.includes()`/`!.includes()` y `.has()`/`!.has()`. `not in` es la forma negada, escrita con la palabra clave `not` en vez de un operador separado.
 
-`a..b` es un `Range` de `a` hasta `b`, excluyendo `b`; `a..=b` incluye `b`. Un `Range` tiene su propio método `.contains(x)` — `x in a..b` y `(a..b).contains(x)` son la misma comprobación.
+`a..b` es un `Range` de `a` hasta `b`, excluyendo `b`; `a..=b` incluye `b`. Un range puede anotarse como `Range<T>`, por ejemplo `const ids: Range<i32> = 1..4;`. Un `Range` tiene su propio método `.contains(x)` — `x in a..b` y `(a..b).contains(x)` son la misma comprobación.
 
 <!-- @include: ../../.fragments/language/operators/membership-and-ranges.md -->
 

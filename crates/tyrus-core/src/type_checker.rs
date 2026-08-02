@@ -12900,6 +12900,8 @@ fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
         "Promise"
+            | "Tuple"
+            | "Range"
             | "Error"
             | "AggregateError"
             | "HttpRouter"

@@ -582,6 +582,20 @@ fn accepts_typed_arrays_indexing_and_length() {
 }
 
 #[test]
+fn accepts_generic_tuple_and_range_type_annotations() {
+    assert_well_typed(
+        r#"
+            const pair: Tuple<string, i32> = ["one", 1];
+            const first: string = pair[0];
+            const span: Range<i32> = 1..4;
+            const containsTwo: boolean = 2 in span;
+            console.log(first);
+            console.log(containsTwo);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_in_bounds_and_unprovable_array_indices() {
     // In-bounds constant, dynamic index, a mutated array (length no longer
     // statically known), a reassigned binding, and an array parameter must all

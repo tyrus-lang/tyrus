@@ -2523,7 +2523,7 @@ failures: 0
 
 ### Tuples
 
-Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal syntax. They compile to native LLVM structs (`{ T, U, … }`) and support heterogeneous elements, constant index access, destructuring, nesting, and use as function parameters and return types:
+Tuples use TypeScript-style `[T, U]` type syntax or the equivalent generic `Tuple<T, U>` spelling, with fixed-length array literal syntax. They compile to native LLVM structs (`{ T, U, … }`) and support heterogeneous elements, constant index access, destructuring, nesting, and use as function parameters and return types:
 
 ```typescript
 const point: [f64, f64] = [3.0, 4.0];
@@ -2533,6 +2533,7 @@ const y: f64 = point[1];
 const [left, right] = point;
 
 const pair: [i32, string] = [1, "one"];
+const namedPair: Tuple<i32, string> = [1, "one"];
 const nested: [[i32, i32], boolean] = [[3, 4], true];
 
 const lengthSquared = (point: [f64, f64]): f64 => {

@@ -245,7 +245,24 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
-            // Runtime collections written with generic syntax.
+            // Built-in type constructors written with generic syntax.
+            // `Array<T>` is lowered by the parser because it also has the `T[]`
+            // spelling; the remaining constructors are normalized here.
+            "Tuple" => return Type::Tuple(args),
+            "Range" if args.len() == 1 => {
+                return Type::Range(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Range" => {
+                diags.push(ResolveDiag {
+                    code: "generic-arity",
+                    message: format!(
+                        "type `Range` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             "Set" if args.len() == 1 => {
                 return Type::Set(Box::new(args.into_iter().next().unwrap()))
             }
@@ -1250,6 +1267,24 @@ mod tests {
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].name, "value");
         assert_eq!(fields[0].ty, Type::Str);
+    }
+
+    #[test]
+    fn resolves_builtin_generic_type_constructors() {
+        let (defs, _) = defs("");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+
+        assert_eq!(
+            resolve_ok(&defs, &apply("Tuple", vec![Type::Str, Type::I32])),
+            Type::Tuple(vec![Type::Str, Type::I32])
+        );
+        assert_eq!(
+            resolve_ok(&defs, &apply("Range", vec![Type::I32])),
+            Type::Range(Box::new(Type::I32))
+        );
     }
 
     #[test]
