@@ -1211,6 +1211,23 @@ console.log(appDataDir("my-app"));
 
 `userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
 
+`tyrus:os` also exposes hardware and performance information:
+
+```typescript
+import { battery, cpuTemp, cpus, freeMem, loadAvg, totalMem, uptime } from "tyrus:os";
+
+const cores: CpuInfo[] = cpus(); // one entry per logical core: { model, speed }
+console.log(`${cores.length} cores, ${cores[0].model}`);
+
+console.log(`${freeMem()} of ${totalMem()} bytes free, up for ${uptime()}s`);
+
+const load: f64[] = loadAvg(); // [one, five, fifteen] — [0.0, 0.0, 0.0] on Windows
+const info: BatteryInfo? = battery(); // absent on desktops/servers
+const celsius: f32? = cpuTemp(); // defaults to "celsius"; or cpuTemp("fahrenheit")
+```
+
+`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime — see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds) — absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?` — an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

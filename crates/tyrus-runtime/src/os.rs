@@ -4,6 +4,7 @@
 //! `crates/tyrus-core/src/os.rs`, which is what the compiler and the LSP show
 //! to the user as `OsPlatform`/`OsArch` members.
 
+use super::types::TyrusArray;
 use std::ffi::{c_char, CStr};
 
 /// Returns the `OsPlatform` ordinal for the target this binary was compiled for.
@@ -256,6 +257,216 @@ pub extern "C" fn tyrus_os_whoami() -> *mut c_char {
     box_optional_pointer(crate::strings::alloc_string(&name))
 }
 
+/// Field layout mirrors `CpuInfo` (`crates/tyrus-core/src/builtin_interfaces.rs`)
+/// exactly: `model` (an owned C string) and `speed` (MHz).
+#[repr(C)]
+pub struct CpuInfo {
+    pub model: *mut c_char,
+    pub speed: u32,
+}
+
+/// Fills `out_array` with one `CpuInfo` per logical CPU core.
+///
+/// # Safety
+///
+/// `out_array` must point at a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_cpus(out_array: *mut TyrusArray) {
+    if out_array.is_null() {
+        return;
+    }
+    let system = sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new().with_cpu(sysinfo::CpuRefreshKind::everything()),
+    );
+    let mut cpus: Vec<CpuInfo> = system
+        .cpus()
+        .iter()
+        .map(|cpu| CpuInfo {
+            model: crate::strings::alloc_string(cpu.brand()),
+            speed: cpu.frequency() as u32,
+        })
+        .collect();
+    let ptr = cpus.as_mut_ptr();
+    let len = cpus.len();
+    let cap = cpus.capacity();
+    std::mem::forget(cpus);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
+}
+
+fn memory_snapshot() -> sysinfo::System {
+    sysinfo::System::new_with_specifics(
+        sysinfo::RefreshKind::new().with_memory(sysinfo::MemoryRefreshKind::everything()),
+    )
+}
+
+/// Returns the total system memory, in bytes.
+#[no_mangle]
+pub extern "C" fn tyrus_os_total_mem() -> u64 {
+    memory_snapshot().total_memory()
+}
+
+/// Returns the free system memory, in bytes.
+#[no_mangle]
+pub extern "C" fn tyrus_os_free_mem() -> u64 {
+    memory_snapshot().free_memory()
+}
+
+/// Returns the seconds elapsed since the system itself last booted (not the
+/// current process's own uptime — see `tyrus_process_uptime` in
+/// `crates/tyrus-runtime/src/process.rs`).
+#[no_mangle]
+pub extern "C" fn tyrus_os_uptime() -> u64 {
+    sysinfo::System::uptime()
+}
+
+/// Fills `out_array` with the 1/5/15-minute load averages. On Windows, where
+/// the OS has no such concept, all three are `0.0`.
+///
+/// # Safety
+///
+/// `out_array` must point at a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
+    if out_array.is_null() {
+        return;
+    }
+    let load = sysinfo::System::load_average();
+    let mut values: Vec<f64> = vec![load.one, load.five, load.fifteen];
+    let ptr = values.as_mut_ptr();
+    let len = values.len();
+    let cap = values.capacity();
+    std::mem::forget(values);
+    unsafe {
+        (*out_array).data = ptr as *mut u8;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
+    }
+}
+
+/// Allocates a `malloc`-backed copy of `bytes`, matching the compiler's
+/// boxed-`T?` layout for an arbitrary size — a generalization of
+/// `box_optional_pointer` for values larger than one pointer.
+fn box_bytes(bytes: &[u8]) -> *mut c_char {
+    let storage = unsafe { libc::malloc(bytes.len().max(1)) } as *mut u8;
+    if storage.is_null() {
+        return std::ptr::null_mut();
+    }
+    unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage, bytes.len()) };
+    storage as *mut c_char
+}
+
+fn box_optional_u32(value: Option<u32>) -> *mut c_char {
+    match value {
+        None => std::ptr::null_mut(),
+        Some(value) => box_bytes(&value.to_ne_bytes()),
+    }
+}
+
+/// Field layout mirrors `BatteryInfo`
+/// (`crates/tyrus-core/src/builtin_interfaces.rs`) exactly: `level` and
+/// `charging` are plain values, `timeToFull`/`timeToEmpty` are each boxed as
+/// `u32?` the way the compiler represents a present optional.
+#[repr(C)]
+pub struct BatteryInfo {
+    pub level: f32,
+    pub charging: bool,
+    pub time_to_full: *mut c_char,
+    pub time_to_empty: *mut c_char,
+}
+
+/// Returns the first battery's info, boxed as `BatteryInfo?`, or null if the
+/// system has no battery (desktops, most servers) or the platform's battery
+/// API cannot be reached.
+#[no_mangle]
+pub extern "C" fn tyrus_os_battery() -> *mut c_char {
+    let Ok(manager) = starship_battery::Manager::new() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(mut batteries) = manager.batteries() else {
+        return std::ptr::null_mut();
+    };
+    let Some(Ok(battery)) = batteries.next() else {
+        return std::ptr::null_mut();
+    };
+
+    let level = battery.state_of_charge().get::<uom::si::ratio::ratio>();
+    let charging = battery.state() == starship_battery::State::Charging;
+    let time_to_full = battery
+        .time_to_full()
+        .map(|time| time.get::<uom::si::time::second>() as u32);
+    let time_to_empty = battery
+        .time_to_empty()
+        .map(|time| time.get::<uom::si::time::second>() as u32);
+
+    let info = BatteryInfo {
+        level,
+        charging,
+        time_to_full: box_optional_u32(time_to_full),
+        time_to_empty: box_optional_u32(time_to_empty),
+    };
+    let bytes = unsafe {
+        std::slice::from_raw_parts(
+            (&info as *const BatteryInfo).cast::<u8>(),
+            std::mem::size_of::<BatteryInfo>(),
+        )
+    };
+    box_bytes(bytes)
+}
+
+fn invalid_cpu_temp_unit(unit: &str) -> ! {
+    let message = std::ffi::CString::new(format!(
+        "os.cpuTemp: invalid unit `{unit}` (expected \"celsius\" or \"fahrenheit\")"
+    ))
+    .unwrap_or_else(|_| std::ffi::CString::new("os.cpuTemp: invalid unit").unwrap());
+    unsafe { crate::tyrus_panic(message.as_ptr()) }
+}
+
+/// Returns the highest reported sensor temperature (an approximation of the
+/// CPU package temperature — `sysinfo` does not label components reliably
+/// as "CPU" across platforms), boxed as `f32?`, or null if no sensor is
+/// available (common in VMs, containers, and on platforms without a
+/// `sysinfo` components backend). `unit` is `"celsius"` (default, absent) or
+/// `"fahrenheit"`; any other value aborts the program.
+///
+/// # Safety
+///
+/// `unit` must be either null or a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: *const c_char) -> *mut c_char {
+    let fahrenheit = if unit.is_null() {
+        false
+    } else {
+        match unsafe { CStr::from_ptr(unit) }.to_str() {
+            Ok("celsius") => false,
+            Ok("fahrenheit") => true,
+            Ok(other) => invalid_cpu_temp_unit(other),
+            Err(_) => invalid_cpu_temp_unit("<invalid utf-8>"),
+        }
+    };
+
+    let components = sysinfo::Components::new_with_refreshed_list();
+    let celsius = components
+        .iter()
+        .map(sysinfo::Component::temperature)
+        .filter(|value| !value.is_nan())
+        .fold(None::<f32>, |highest, value| {
+            Some(highest.map_or(value, |current| current.max(value)))
+        });
+    let Some(celsius) = celsius else {
+        return std::ptr::null_mut();
+    };
+    let value = if fahrenheit {
+        celsius * 9.0 / 5.0 + 32.0
+    } else {
+        celsius
+    };
+    box_bytes(&value.to_ne_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,6 +570,112 @@ mod tests {
         // be a valid outcome, but a present value must be real.
         if let Some(name) = optional_owned_string(tyrus_os_whoami()) {
             assert!(!name.is_empty());
+        }
+    }
+
+    #[test]
+    fn cpus_returns_at_least_one_core_with_a_model_and_speed() {
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe { tyrus_os_cpus(&mut array) };
+        assert!(array.length >= 1);
+        let cpus =
+            unsafe { std::slice::from_raw_parts(array.data as *const CpuInfo, array.length) };
+        for cpu in cpus {
+            assert!(!owned_string(cpu.model).is_empty());
+        }
+        unsafe {
+            drop(Vec::from_raw_parts(
+                array.data as *mut CpuInfo,
+                array.length,
+                array.capacity,
+            ))
+        };
+    }
+
+    #[test]
+    fn total_mem_is_greater_than_free_mem_is_non_negative() {
+        assert!(tyrus_os_total_mem() > 0);
+        // `>= 0` is always true for `u64`; the real assertion is that this
+        // does not panic and stays sane relative to the total.
+        assert!(tyrus_os_free_mem() <= tyrus_os_total_mem());
+    }
+
+    #[test]
+    fn system_uptime_is_a_sane_number_of_seconds() {
+        // The test machine has been up at least a few seconds, and (barring
+        // a multi-century uptime) this also catches a garbage value.
+        assert!(tyrus_os_uptime() < 100 * 365 * 24 * 60 * 60);
+    }
+
+    #[test]
+    fn load_avg_has_exactly_three_non_negative_values() {
+        let mut array = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe { tyrus_os_load_avg(&mut array) };
+        assert_eq!(array.length, 3);
+        let values = unsafe { std::slice::from_raw_parts(array.data as *const f64, 3) };
+        for value in values {
+            assert!(*value >= 0.0);
+        }
+        unsafe {
+            drop(Vec::from_raw_parts(
+                array.data as *mut f64,
+                array.length,
+                array.capacity,
+            ))
+        };
+    }
+
+    #[test]
+    fn battery_is_absent_or_has_a_sane_level() {
+        // This test environment (a container/CI) commonly has no battery —
+        // absence (null) must be a valid outcome, but a present value must
+        // be a real 0.0..=1.0 fraction, not garbage.
+        let pointer = tyrus_os_battery();
+        if pointer.is_null() {
+            return;
+        }
+        let info = unsafe { &*(pointer as *const BatteryInfo) };
+        assert!((0.0..=1.0).contains(&info.level));
+        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+    }
+
+    #[test]
+    fn cpu_temp_defaults_to_celsius_and_is_absent_or_sane() {
+        let pointer = unsafe { tyrus_os_cpu_temp(std::ptr::null()) };
+        if pointer.is_null() {
+            return;
+        }
+        let celsius = unsafe { *(pointer as *const f32) };
+        // A sane range for a running machine: well above absolute zero,
+        // well below anything a running CPU could report.
+        assert!((-40.0..200.0).contains(&celsius));
+        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+    }
+
+    #[test]
+    fn cpu_temp_fahrenheit_is_32_degrees_above_freezing_relationship() {
+        let celsius_ptr = unsafe { tyrus_os_cpu_temp(std::ptr::null()) };
+        let fahrenheit_unit = std::ffi::CString::new("fahrenheit").unwrap();
+        let fahrenheit_ptr = unsafe { tyrus_os_cpu_temp(fahrenheit_unit.as_ptr()) };
+        if celsius_ptr.is_null() || fahrenheit_ptr.is_null() {
+            return;
+        }
+        let celsius = unsafe { *(celsius_ptr as *const f32) };
+        let fahrenheit = unsafe { *(fahrenheit_ptr as *const f32) };
+        // Two independent sensor reads, not one atomic snapshot — allow for
+        // real thermal drift between the calls, not just float precision.
+        assert!((fahrenheit - (celsius * 9.0 / 5.0 + 32.0)).abs() < 2.0);
+        unsafe {
+            libc::free(celsius_ptr as *mut std::ffi::c_void);
+            libc::free(fahrenheit_ptr as *mut std::ffi::c_void);
         }
     }
 }

@@ -40,8 +40,10 @@ getrandom.workspace = true
 aes-gcm.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
+starship-battery.workspace = true
 sys-locale.workspace = true
 sysinfo.workspace = true
+uom.workspace = true
 whoami.workspace = true
 
 [dev-dependencies]

@@ -2371,6 +2371,104 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
+                    "__tyrus_os_cpus" => {
+                        let array_ty = self
+                            .llvm_type(&Type::Array(Box::new(Type::Named("CpuInfo".to_string()))));
+                        let slot = self.builder.build_alloca(array_ty, "os.cpus").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn("tyrus_os_cpus", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.cpus.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("CpuInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_totalMem" => "tyrus_os_total_mem",
+                            "__tyrus_os_freeMem" => "tyrus_os_free_mem",
+                            _ => "tyrus_os_uptime",
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.i64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[], "os.u64")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_loadAvg" => {
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::F64)));
+                        let slot = self.builder.build_alloca(array_ty, "os.loadAvg").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_load_avg", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.loadAvg.value")
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Array(Box::new(Type::F64)));
+                        return Ok(result);
+                    }
+                    "__tyrus_os_battery" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_battery", &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.battery")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Named("BatteryInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_cpuTemp" => {
+                        if args.len() > 1 {
+                            return Err(format!(
+                                "error: `cpuTemp` expects at most 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let default_unit = Expr::synthetic(ExprKind::StrLit("celsius".to_string()));
+                        let unit_arg = args.first().unwrap_or(&default_unit);
+                        let unit = self
+                            .emit_expr_as(unit_arg, &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_cpu_temp",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[unit.into()], "os.cpuTemp")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::F32)),
+                        );
+                        return Ok(result);
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -6854,6 +6952,17 @@ impl<'ctx> Codegen<'ctx> {
                         | "__tyrus_os_documentsDir"
                         | "__tyrus_os_whoami" => Some(Type::Optional(Box::new(Type::Str))),
                         "__tyrus_os_userInfo" => Some(Type::Named("UserInfo".to_string())),
+                        "__tyrus_os_cpus" => {
+                            Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))
+                        }
+                        "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
+                            Some(Type::U64)
+                        }
+                        "__tyrus_os_loadAvg" => Some(Type::Array(Box::new(Type::F64))),
+                        "__tyrus_os_battery" => Some(Type::Optional(Box::new(Type::Named(
+                            "BatteryInfo".to_string(),
+                        )))),
+                        "__tyrus_os_cpuTemp" => Some(Type::Optional(Box::new(Type::F32))),
                         "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
                         "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),

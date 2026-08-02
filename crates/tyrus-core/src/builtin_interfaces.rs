@@ -129,5 +129,21 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
                 readonly_field("shell", Type::Str),
             ],
         ),
+        (
+            "CpuInfo".to_string(),
+            vec![
+                readonly_field("model", Type::Str),
+                readonly_field("speed", Type::U32),
+            ],
+        ),
+        (
+            "BatteryInfo".to_string(),
+            vec![
+                readonly_field("level", Type::F32),
+                readonly_field("charging", Type::Bool),
+                readonly_field("timeToFull", Type::Optional(Box::new(Type::U32))),
+                readonly_field("timeToEmpty", Type::Optional(Box::new(Type::U32))),
+            ],
+        ),
     ])
 }

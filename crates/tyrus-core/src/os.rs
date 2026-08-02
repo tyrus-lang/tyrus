@@ -324,5 +324,115 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
+        (
+            "cpus".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_cpus".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Array(Box::new(Type::Named("CpuInfo".to_string())))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "totalMem".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_totalMem".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::U64),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "freeMem".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_freeMem".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::U64),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "uptime".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_uptime".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::U64),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "loadAvg".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_loadAvg".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Array(Box::new(Type::F64))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "battery".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_battery".to_string(),
+                ty: Type::Function {
+                    params: Vec::new(),
+                    ret: Box::new(Type::Optional(Box::new(Type::Named(
+                        "BatteryInfo".to_string(),
+                    )))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "cpuTemp".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_cpuTemp".to_string(),
+                // `unit` is optional (omitted = "celsius"); the type checker
+                // special-cases this native's arity in `mandatory_count`
+                // since native imports carry no `fn_param_metadata`.
+                ty: Type::Function {
+                    params: vec![Type::Union(vec![
+                        Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                            "celsius".to_string(),
+                        )))),
+                        Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                            "fahrenheit".to_string(),
+                        )))),
+                    ])],
+                    ret: Box::new(Type::Optional(Box::new(Type::F32))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
     ])
 }

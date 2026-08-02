@@ -1,7 +1,7 @@
 //! Native module signatures, parameter names, and usage examples.
 
 use super::*;
-use tyrus_core::ast::{expr_display, lit_display};
+use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
@@ -75,6 +75,35 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Named("UserInfo".to_string())),
         }),
+        ("tyrus:os", "cpus") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::Named("CpuInfo".to_string())))),
+        }),
+        ("tyrus:os", "totalMem" | "freeMem" | "uptime") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::U64),
+        }),
+        ("tyrus:os", "loadAvg") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::F64))),
+        }),
+        ("tyrus:os", "battery") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Named(
+                "BatteryInfo".to_string(),
+            )))),
+        }),
+        ("tyrus:os", "cpuTemp") => Some(Type::Function {
+            params: vec![Type::Union(vec![
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "celsius".to_string(),
+                )))),
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "fahrenheit".to_string(),
+                )))),
+            ])],
+            ret: Box::new(Type::Optional(Box::new(Type::F32))),
+        }),
         _ => None,
     }
 }
@@ -127,6 +156,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "desktopDir") => Some("() => string?"),
         ("tyrus:os", "documentsDir") => Some("() => string?"),
         ("tyrus:os", "appDataDir") => Some("(app: string) => string"),
+        ("tyrus:os", "cpus") => Some("() => CpuInfo[]"),
+        ("tyrus:os", "totalMem") => Some("() => u64"),
+        ("tyrus:os", "freeMem") => Some("() => u64"),
+        ("tyrus:os", "uptime") => Some("() => u64"),
+        ("tyrus:os", "loadAvg") => Some("() => f64[]"),
+        ("tyrus:os", "battery") => Some("() => BatteryInfo?"),
+        ("tyrus:os", "cpuTemp") => Some("(unit?: \"celsius\" | \"fahrenheit\") => f32?"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -177,6 +213,13 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "desktopDir") => &[][..],
         ("tyrus:os", "documentsDir") => &[][..],
         ("tyrus:os", "appDataDir") => &["app"][..],
+        ("tyrus:os", "cpus") => &[][..],
+        ("tyrus:os", "totalMem") => &[][..],
+        ("tyrus:os", "freeMem") => &[][..],
+        ("tyrus:os", "uptime") => &[][..],
+        ("tyrus:os", "loadAvg") => &[][..],
+        ("tyrus:os", "battery") => &[][..],
+        ("tyrus:os", "cpuTemp") => &["unit"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -242,6 +285,15 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:os", "appDataDir") => {
             Some(format!("const dir: string = {local}(\"my-app\");"))
         }
+        ("tyrus:os", "cpus") => Some(format!("const cores: CpuInfo[] = {local}();")),
+        ("tyrus:os", "totalMem") => Some(format!("const total: u64 = {local}();")),
+        ("tyrus:os", "freeMem") => Some(format!("const free: u64 = {local}();")),
+        ("tyrus:os", "uptime") => Some(format!("const seconds: u64 = {local}();")),
+        ("tyrus:os", "loadAvg") => Some(format!("const load: f64[] = {local}();")),
+        ("tyrus:os", "battery") => Some(format!(
+            "const battery: BatteryInfo? = {local}();\nif (battery) {{\n    console.log(battery.level);\n}}"
+        )),
+        ("tyrus:os", "cpuTemp") => Some(format!("const celsius: f32? = {local}();")),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -609,6 +661,13 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "desktopDir"),
         ("tyrus:os", "documentsDir"),
         ("tyrus:os", "appDataDir"),
+        ("tyrus:os", "cpus"),
+        ("tyrus:os", "totalMem"),
+        ("tyrus:os", "freeMem"),
+        ("tyrus:os", "uptime"),
+        ("tyrus:os", "loadAvg"),
+        ("tyrus:os", "battery"),
+        ("tyrus:os", "cpuTemp"),
     ]
     .into_iter()
     .map(|(module, name)| {

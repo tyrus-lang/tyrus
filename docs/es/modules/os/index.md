@@ -40,10 +40,22 @@ description: Identificación multiplataforma del sistema operativo respaldada po
 | [`documentsDir`](./documents-dir.md) | `() => string?` | El directorio de documentos, si existe. |
 | [`appDataDir`](./app-data-dir.md) | `(app: string) => string` | Un subdirectorio específico de aplicación dentro de `dataDir`. |
 
-Consulta [Interfaces y Enums](./types.md) para la forma de `OsPlatform`, `OsArch`, y `UserInfo`.
+## Hardware y Rendimiento
+
+| Export | Firma | Propósito |
+|--------|-------|-----------|
+| [`cpus`](./cpus.md) | `() => CpuInfo[]` | Una entrada por núcleo lógico de CPU. |
+| [`totalMem`](./total-mem.md) | `() => u64` | Memoria total del sistema, en bytes. |
+| [`freeMem`](./free-mem.md) | `() => u64` | Memoria libre del sistema, en bytes. |
+| [`uptime`](./uptime.md) | `() => u64` | Segundos desde la última vez que arrancó el sistema. |
+| [`loadAvg`](./load-avg.md) | `() => f64[]` | Los promedios de carga de 1/5/15 minutos. |
+| [`battery`](./battery.md) | `() => BatteryInfo?` | Información de la primera batería, si existe. |
+| [`cpuTemp`](./cpu-temp.md) | `(unit: string) => f32?` | La mayor temperatura de sensor reportada. |
+
+Consulta [Interfaces y Enums](./types.md) para la forma de `OsPlatform`, `OsArch`, `UserInfo`, `CpuInfo`, y `BatteryInfo`.
 
 ::: tip Los valores no resueltos nunca abortan el programa
-`hostname()`, `release()`, `systemName()`, `userName()`, y cada función de directorio recurren a `"unknown"` o una cadena vacía si el sistema operativo no reporta un valor. `locale()` y `language()` recurren a `"und"` — el subtag estándar de "locale indeterminado". `whoami()`, `desktopDir()`, y `documentsDir()` devuelven `string?` porque la ausencia es un resultado normal (un sistema headless, una cuenta sin nombre real configurado) — ninguna de estas funciones puede fallar el programa como lo haría un error de filesystem.
+`hostname()`, `release()`, `systemName()`, `userName()`, y cada función de directorio recurren a `"unknown"` o una cadena vacía si el sistema operativo no reporta un valor. `locale()` y `language()` recurren a `"und"` — el subtag estándar de "locale indeterminado". `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, y `cpuTemp()` devuelven un tipo opcional porque la ausencia es un resultado normal (un sistema headless, una cuenta sin nombre real configurado, un escritorio sin batería, un contenedor sin sensor térmico) — ninguna de estas funciones puede fallar el programa como lo haría un error de filesystem. La única excepción es el argumento `unit` de `cpuTemp`: `"celsius"`/`"fahrenheit"` son los únicos valores válidos, y cualquier otro aborta el programa.
 :::
 
 ## Ejemplo

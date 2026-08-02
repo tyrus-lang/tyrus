@@ -5231,7 +5231,11 @@ impl TypeChecker {
                     .filter(|p| !p.optional && p.default_value.is_none() && !p.rest)
                     .count()
             })
-            .unwrap_or(sig_params.len());
+            .unwrap_or_else(|| {
+                sig_params
+                    .len()
+                    .saturating_sub(native_optional_trailing_param_count(callee))
+            });
 
         let max_args = if has_rest {
             usize::MAX
@@ -11263,6 +11267,16 @@ fn native_function_type(name: &str) -> Option<Type> {
             ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
         _ => None,
+    }
+}
+
+/// Number of trailing parameters a native (non-`fn_param_metadata`) import
+/// may omit. Native imports carry no `Param` AST nodes, so this is the only
+/// place that can express "this native's last N parameters are optional."
+fn native_optional_trailing_param_count(callee: &str) -> usize {
+    match callee {
+        "cpuTemp" => 1,
+        _ => 0,
     }
 }
 

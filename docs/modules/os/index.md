@@ -40,10 +40,22 @@ description: Cross-platform operating system identification backed by the tyrus 
 | [`documentsDir`](./documents-dir.md) | `() => string?` | The user's documents directory, if any. |
 | [`appDataDir`](./app-data-dir.md) | `(app: string) => string` | An application-specific subdirectory of `dataDir`. |
 
-See [Interfaces and Enums](./types.md) for the shape of `OsPlatform`, `OsArch`, and `UserInfo`.
+## Hardware and Performance
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| [`cpus`](./cpus.md) | `() => CpuInfo[]` | One entry per logical CPU core. |
+| [`totalMem`](./total-mem.md) | `() => u64` | Total system memory, in bytes. |
+| [`freeMem`](./free-mem.md) | `() => u64` | Free system memory, in bytes. |
+| [`uptime`](./uptime.md) | `() => u64` | Seconds since the system itself last booted. |
+| [`loadAvg`](./load-avg.md) | `() => f64[]` | The 1/5/15-minute load averages. |
+| [`battery`](./battery.md) | `() => BatteryInfo?` | The first battery's info, if any. |
+| [`cpuTemp`](./cpu-temp.md) | `(unit: string) => f32?` | The highest reported sensor temperature. |
+
+See [Interfaces and Enums](./types.md) for the shape of `OsPlatform`, `OsArch`, `UserInfo`, `CpuInfo`, and `BatteryInfo`.
 
 ::: tip Unresolved values never abort the program
-`hostname()`, `release()`, `systemName()`, `userName()`, and every directory function fall back to `"unknown"` or an empty string if the operating system does not report a value. `locale()` and `language()` fall back to `"und"` — the standard "undetermined locale" subtag. `whoami()`, `desktopDir()`, and `documentsDir()` return `string?` because absence is a normal outcome (a headless system, an account with no real name set) — none of these functions can fail the program the way a filesystem error does.
+`hostname()`, `release()`, `systemName()`, `userName()`, and every directory function fall back to `"unknown"` or an empty string if the operating system does not report a value. `locale()` and `language()` fall back to `"und"` — the standard "undetermined locale" subtag. `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, and `cpuTemp()` return an optional type because absence is a normal outcome (a headless system, an account with no real name set, a desktop with no battery, a container with no thermal sensor) — none of these functions can fail the program the way a filesystem error does. The one exception is `cpuTemp`'s `unit` argument: `"celsius"`/`"fahrenheit"` are the only valid values, and anything else aborts the program.
 :::
 
 ## Example

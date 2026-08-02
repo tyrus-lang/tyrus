@@ -1,11 +1,11 @@
 ---
 title: Interfaces and Enums
-description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, and UserInfo.
+description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, UserInfo, CpuInfo, and BatteryInfo.
 ---
 
 # Interfaces and Enums
 
-`tyrus:os` exports two native enums and one native interface.
+`tyrus:os` exports two native enums and three native interfaces.
 
 ## OsPlatform and OsArch
 
@@ -45,3 +45,31 @@ description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, a
 | `username` | `string` | The login name (same as [`userName()`](./user-name.md)). |
 | `homedir` | `string` | The home directory (same as [`homeDir()`](./home-dir.md)). |
 | `shell` | `string` | The user's default shell. |
+
+## CpuInfo
+
+`CpuInfo` is the element type of the array returned by [`cpus()`](./cpus.md): one entry per logical CPU core.
+
+<!-- @include: ../../.fragments/modules/os/usage-cpus.md -->
+
+### CpuInfo Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `model` | `string` | The CPU model name (e.g. `"Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz"`). |
+| `speed` | `u32` | The core's frequency, in MHz. |
+
+## BatteryInfo
+
+`BatteryInfo` is returned by [`battery()`](./battery.md).
+
+<!-- @include: ../../.fragments/modules/os/usage-battery.md -->
+
+### BatteryInfo Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `level` | `f32` | State of charge, from `0.0` to `1.0`. |
+| `charging` | `boolean` | Whether the battery is currently charging. |
+| `timeToFull` | `u32?` | Seconds until full, absent unless currently charging. |
+| `timeToEmpty` | `u32?` | Seconds until empty, absent unless currently discharging. |
