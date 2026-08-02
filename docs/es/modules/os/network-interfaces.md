@@ -15,4 +15,11 @@ description: Lista las interfaces de red activas y sus direcciones IP locales me
 networkInterfaces(): NetworkInterface[]
 ```
 
-Consulta [Interfaces y Enums](./types.md) para los campos de `NetworkInterface`.
+### Campos de NetworkInterface
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `name` | `string` | El nombre del adaptador (ej.: `"eth0"`, `"en0"`, `"Wi-Fi"`). |
+| `address` | `string` | La dirección IP local. |
+| `netmask` | `string` | La máscara de subred de `address`. |
+| `family` | `string` | `"IPv4"` o `"IPv6"`. |

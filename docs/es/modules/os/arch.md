@@ -15,4 +15,12 @@ description: Identifica la arquitectura de CPU objetivo mediante el módulo nati
 arch(): OsArch
 ```
 
-Consulta [Interfaces y Enums](./types.md) para la lista completa de miembros de `OsArch`.
+### Miembros de OsArch
+
+| Miembro | Significado |
+|---------|-------------|
+| `X86_64` | x86 de 64 bits |
+| `Aarch64` | ARM de 64 bits |
+| `X86` | x86 de 32 bits |
+| `Arm` | ARM de 32 bits |
+| `Other` | Cualquier otro objetivo |

@@ -72,7 +72,13 @@ description: Identificação multiplataforma do sistema operacional baseada no r
 | [`systemFonts`](./system-fonts.md) | `() => FontInfo[]` | Uma entrada por face de fonte instalada no sistema. |
 | [`accessibleColorContrast`](./accessible-color-contrast.md) | `(fg: Color, bg: Color) => boolean` | Se um par de cores atende à proporção de contraste AA do WCAG. |
 
-Veja [Interfaces e Enums](./types.md) para o formato de `OsPlatform`, `OsArch`, `UserInfo`, `CpuInfo`, `BatteryInfo`, `FontInfo`, e `Color`.
+## Utilitários
+
+| Export | Assinatura | Propósito |
+|--------|-----------|---------|
+| [`hasCapability`](./has-capability.md) | `(cap: SystemCapability) => boolean` | Se uma dada capacidade está disponível neste sistema. |
+
+Veja [Interfaces e Enums](./types.md) para o formato de `OsPlatform`, `OsArch`, `SystemCapability`, `UserInfo`, `CpuInfo`, `BatteryInfo`, `FontInfo`, e `Color`.
 
 ::: tip Valores não resolvidos nunca abortam o programa
 `hostname()`, `release()`, `systemName()`, `userName()`, e toda função de diretório caem para `"unknown"` ou uma string vazia se o sistema operacional não reportar um valor. `locale()` e `language()` caem para `"und"` — o subtag padrão de "locale indeterminado". `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, e `cpuTemp()` devolvem um tipo opcional porque ausência é um resultado normal (um sistema headless, uma conta sem nome real configurado, um desktop sem bateria, um container sem sensor térmico) — nenhuma dessas funções pode falhar o programa como um erro de filesystem falharia. A única exceção é o argumento `unit` de `cpuTemp`: `"celsius"`/`"fahrenheit"` são os únicos valores válidos, e qualquer outro aborta o programa.

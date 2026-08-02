@@ -15,4 +15,12 @@ description: Identifique a arquitetura de CPU alvo através do módulo nativo ty
 arch(): OsArch
 ```
 
-Veja [Interfaces e Enums](./types.md) para a lista completa dos membros de `OsArch`.
+### Membros de OsArch
+
+| Membro | Significado |
+|--------|-------------|
+| `X86_64` | x86 64-bit |
+| `Aarch64` | ARM 64-bit |
+| `X86` | x86 32-bit |
+| `Arm` | ARM 32-bit |
+| `Other` | Qualquer outro alvo |

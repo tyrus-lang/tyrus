@@ -15,4 +15,12 @@ description: Identify the target CPU architecture through the native tyrus:os mo
 arch(): OsArch
 ```
 
-See [Interfaces and Enums](./types.md) for the full list of `OsArch` members.
+### OsArch Members
+
+| Member | Meaning |
+|--------|---------|
+| `X86_64` | 64-bit x86 |
+| `Aarch64` | 64-bit ARM |
+| `X86` | 32-bit x86 |
+| `Arm` | 32-bit ARM |
+| `Other` | Any other target |

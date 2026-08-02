@@ -2739,6 +2739,29 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
+                    "__tyrus_os_hasCapability" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `hasCapability` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let capability = self
+                            .emit_expr_as(&args[0], &Type::Named("SystemCapability".to_string()))?
+                            .into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_has_capability",
+                            &[self.context.i32_type().into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[capability.into()], "os.hasCapability")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -7248,7 +7271,8 @@ impl<'ctx> Codegen<'ctx> {
                         "__tyrus_os_isDarkMode"
                         | "__tyrus_os_isScreenLocked"
                         | "__tyrus_os_isSessionLocked"
-                        | "__tyrus_os_accessibleColorContrast" => Some(Type::Bool),
+                        | "__tyrus_os_accessibleColorContrast"
+                        | "__tyrus_os_hasCapability" => Some(Type::Bool),
                         "__tyrus_os_systemFonts" => {
                             Some(Type::Array(Box::new(Type::Named("FontInfo".to_string()))))
                         }

@@ -1,11 +1,11 @@
 ---
 title: Interfaces and Enums
-description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo, and Color.
+description: Native enums and interfaces from tyrus:os — OsPlatform, OsArch, NotifyUrgency, SystemCapability, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo, and Color.
 ---
 
 # Interfaces and Enums
 
-`tyrus:os` exports three native enums and eight native interfaces.
+`tyrus:os` exports four native enums and eight native interfaces.
 
 ::: tip Interfaces must be imported by name
 Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, `NotifyOptions`, `FontInfo`, and `Color` are not available until the file imports them explicitly — `import { CpuInfo, cpus } from "tyrus:os";`, not just `cpus`. This applies even without writing the type name in an annotation: `const cores = cpus(); cores[0].model` still requires `CpuInfo` to be imported, since resolving `.model` needs its field list.
@@ -47,6 +47,23 @@ Unlike the enums below, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`
 | `Low` | Low priority — the desktop environment may not show it at all in "do not disturb" mode. |
 | `Normal` | Default priority. |
 | `Critical` | High priority — some desktop environments keep it on screen until dismissed. |
+
+## SystemCapability
+
+`SystemCapability` is [`hasCapability()`](./has-capability.md)'s argument type: each member answers "can I find out?"/"would this work?" for one corner of `tyrus:os`, without triggering the real effect.
+
+### SystemCapability Members
+
+| Member | Meaning |
+|--------|---------|
+| `Notification` | Whether a desktop notification could plausibly be shown. |
+| `Clipboard` | Whether the system clipboard can be reached. |
+| `Battery` | Whether this machine reports at least one battery. |
+| `DarkMode` | Whether the desktop's dark-mode setting is queryable at all. |
+| `ScreenLock` | Whether the screensaver/lock-screen state is queryable at all (Linux only). |
+| `SessionLock` | Whether the session-lock state is queryable at all (Linux only). |
+| `SleepPrevention` | Whether `preventSleep()`/`allowSleep()` would actually work. |
+| `Fonts` | Whether `systemFonts()` would return anything. |
 
 ## UserInfo
 

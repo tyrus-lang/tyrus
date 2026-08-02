@@ -15,4 +15,11 @@ description: List active network interfaces and their local IP addresses through
 networkInterfaces(): NetworkInterface[]
 ```
 
-See [Interfaces and Enums](./types.md) for `NetworkInterface`'s fields.
+### NetworkInterface Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `name` | `string` | The adapter's name (e.g. `"eth0"`, `"en0"`, `"Wi-Fi"`). |
+| `address` | `string` | The local IP address. |
+| `netmask` | `string` | The subnet mask for `address`. |
+| `family` | `string` | Either `"IPv4"` or `"IPv6"`. |

@@ -15,4 +15,11 @@ description: Open a URL with the platform's default handler through the native t
 openUrl(url: string): void throws OsError
 ```
 
-Throws `OsError` (`code: "ERR_OS_NO_HANDLER"`) if no application is registered to open `url`. See [Interfaces and Enums](./types.md) for `OsError`'s fields.
+Throws `OsError` (`code: "ERR_OS_NO_HANDLER"`) if no application is registered to open `url`.
+
+### OsError Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `code` | `string` | A stable, machine-readable identifier (e.g. `"ERR_OS_NO_HANDLER"`). |
+| `message` | `string` | A human-readable description of what went wrong. |

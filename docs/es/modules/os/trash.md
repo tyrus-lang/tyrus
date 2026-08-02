@@ -15,4 +15,11 @@ description: Mueve una ruta a la papelera de la plataforma mediante el módulo n
 trash(path: string): void throws OsError
 ```
 
-Lanza `OsError` (`code: "ERR_OS_TRASH_FAILED"`) si `path` no existe o no se puede mover a la papelera. Consulta [Interfaces y Enums](./types.md) para los campos de `OsError`.
+Lanza `OsError` (`code: "ERR_OS_TRASH_FAILED"`) si `path` no existe o no se puede mover a la papelera.
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Un identificador estable y legible por máquina (ej.: `"ERR_OS_TRASH_FAILED"`). |
+| `message` | `string` | Una descripción legible de lo que salió mal. |

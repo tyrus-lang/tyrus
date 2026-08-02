@@ -16,3 +16,10 @@ allowSleep(): void throws OsError
 ```
 
 Idempotente: llamar a esto sin nada inhibido es un éxito sin efecto, en el mismo espíritu que la idempotencia de `preventSleep`.
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Un identificador estable y legible por máquina. |
+| `message` | `string` | Una descripción legible de lo que salió mal. |

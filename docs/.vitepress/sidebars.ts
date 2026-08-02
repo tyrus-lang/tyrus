@@ -103,6 +103,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osAllowSleep: 'allowSleep',
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
+    osHasCapability: 'hasCapability',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -207,6 +208,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osAllowSleep: 'allowSleep',
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
+    osHasCapability: 'hasCapability',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -311,6 +313,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osAllowSleep: 'allowSleep',
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
+    osHasCapability: 'hasCapability',
     examples: 'Ejemplos',
     markdownExamples: 'Ejemplos de Markdown',
     runtimeApiExamples: 'Ejemplos de la API de Runtime'
@@ -417,6 +420,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.osAllowSleep, link: withLocale('/modules/os/allow-sleep') },
             { text: t.osSystemFonts, link: withLocale('/modules/os/system-fonts') },
             { text: t.osAccessibleColorContrast, link: withLocale('/modules/os/accessible-color-contrast') },
+            { text: t.osHasCapability, link: withLocale('/modules/os/has-capability') },
             { text: t.osTypes, link: withLocale('/modules/os/types') }
           ]
         },

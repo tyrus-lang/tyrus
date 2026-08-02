@@ -167,6 +167,11 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ],
             ret: Box::new(Type::Bool),
         }),
+        ("tyrus:os", "SystemCapability") => Some(Type::Named("SystemCapability".to_string())),
+        ("tyrus:os", "hasCapability") => Some(Type::Function {
+            params: vec![Type::Named("SystemCapability".to_string())],
+            ret: Box::new(Type::Bool),
+        }),
         _ => None,
     }
 }
@@ -245,6 +250,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "systemFonts") => Some("() => FontInfo[]"),
         ("tyrus:os", "Color") => Some("{ r: u8, g: u8, b: u8 }"),
         ("tyrus:os", "accessibleColorContrast") => Some("(fg: Color, bg: Color) => boolean"),
+        ("tyrus:os", "SystemCapability") => Some("enum SystemCapability"),
+        ("tyrus:os", "hasCapability") => Some("(cap: SystemCapability) => boolean"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -321,6 +328,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:os", "systemFonts") => &[][..],
         ("tyrus:os", "Color") => &[][..],
         ("tyrus:os", "accessibleColorContrast") => &["fg", "bg"][..],
+        ("tyrus:os", "SystemCapability") => &[][..],
+        ("tyrus:os", "hasCapability") => &["cap"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -422,6 +431,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:os", "accessibleColorContrast") => Some(format!(
             "const readable: boolean = {local}({{ r: 0, g: 0, b: 0 }}, {{ r: 255, g: 255, b: 255 }});"
         )),
+        ("tyrus:os", "SystemCapability") => Some(format!(
+            "const cap: {local} = {local}.Clipboard;"
+        )),
+        ("tyrus:os", "hasCapability") => Some(format!(
+            "const canClip: boolean = {local}(SystemCapability.Clipboard);"
+        )),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -472,6 +487,13 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
         ),
         ("tyrus:os", "NotifyUrgency") => Some(
             tyrus_core::os::notify_urgency_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "SystemCapability") => Some(
+            tyrus_core::os::system_capability_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -822,12 +844,16 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "systemFonts"),
         ("tyrus:os", "Color"),
         ("tyrus:os", "accessibleColorContrast"),
+        ("tyrus:os", "SystemCapability"),
+        ("tyrus:os", "hasCapability"),
     ]
     .into_iter()
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
-            ("tyrus:os", "OsPlatform" | "OsArch" | "NotifyUrgency") => SymbolKind::Enum,
+            ("tyrus:os", "OsPlatform" | "OsArch" | "NotifyUrgency" | "SystemCapability") => {
+                SymbolKind::Enum
+            }
             ("tyrus:os", "EOL") => SymbolKind::Variable,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {

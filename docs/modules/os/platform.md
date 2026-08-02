@@ -15,4 +15,11 @@ description: Identify the target operating system through the native tyrus:os mo
 platform(): OsPlatform
 ```
 
-See [Interfaces and Enums](./types.md) for the full list of `OsPlatform` members.
+### OsPlatform Members
+
+| Member | Meaning |
+|--------|---------|
+| `Linux` | Linux |
+| `MacOS` | macOS |
+| `Windows` | Windows |
+| `Other` | Any other target |

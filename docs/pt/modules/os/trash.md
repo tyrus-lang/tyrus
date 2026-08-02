@@ -15,4 +15,11 @@ description: Mova um caminho para a lixeira da plataforma através do módulo na
 trash(path: string): void throws OsError
 ```
 
-Lança `OsError` (`code: "ERR_OS_TRASH_FAILED"`) se `path` não existe ou não pode ser movido para a lixeira. Veja [Interfaces e Enums](./types.md) para os campos de `OsError`.
+Lança `OsError` (`code: "ERR_OS_TRASH_FAILED"`) se `path` não existe ou não pode ser movido para a lixeira.
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Um identificador estável e legível por máquina (ex.: `"ERR_OS_TRASH_FAILED"`). |
+| `message` | `string` | Uma descrição legível do que deu errado. |

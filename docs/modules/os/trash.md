@@ -15,4 +15,11 @@ description: Move a path to the platform trash or recycle bin through the native
 trash(path: string): void throws OsError
 ```
 
-Throws `OsError` (`code: "ERR_OS_TRASH_FAILED"`) if `path` does not exist or cannot be moved to the trash. See [Interfaces and Enums](./types.md) for `OsError`'s fields.
+Throws `OsError` (`code: "ERR_OS_TRASH_FAILED"`) if `path` does not exist or cannot be moved to the trash.
+
+### OsError Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `code` | `string` | A stable, machine-readable identifier (e.g. `"ERR_OS_TRASH_FAILED"`). |
+| `message` | `string` | A human-readable description of what went wrong. |

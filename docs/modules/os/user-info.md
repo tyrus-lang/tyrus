@@ -15,4 +15,10 @@ description: Read the active user's login, home directory, and shell through the
 userInfo(): UserInfo
 ```
 
-See [Interfaces and Enums](./types.md) for `UserInfo`'s fields.
+### UserInfo Fields
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `username` | `string` | The login name (same as [`userName()`](./user-name.md)). |
+| `homedir` | `string` | The home directory (same as [`homeDir()`](./home-dir.md)). |
+| `shell` | `string` | The user's default shell. |

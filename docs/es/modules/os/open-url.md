@@ -15,4 +15,11 @@ description: Abre una URL con el manejador predeterminado de la plataforma media
 openUrl(url: string): void throws OsError
 ```
 
-Lanza `OsError` (`code: "ERR_OS_NO_HANDLER"`) si no hay ninguna aplicación registrada para abrir `url`. Consulta [Interfaces y Enums](./types.md) para los campos de `OsError`.
+Lanza `OsError` (`code: "ERR_OS_NO_HANDLER"`) si no hay ninguna aplicación registrada para abrir `url`.
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Un identificador estable y legible por máquina (ej.: `"ERR_OS_NO_HANDLER"`). |
+| `message` | `string` | Una descripción legible de lo que salió mal. |

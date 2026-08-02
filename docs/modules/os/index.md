@@ -72,7 +72,13 @@ description: Cross-platform operating system identification backed by the tyrus 
 | [`systemFonts`](./system-fonts.md) | `() => FontInfo[]` | One entry per font face installed on the system. |
 | [`accessibleColorContrast`](./accessible-color-contrast.md) | `(fg: Color, bg: Color) => boolean` | Whether a color pair meets the WCAG AA contrast ratio. |
 
-See [Interfaces and Enums](./types.md) for the shape of `OsPlatform`, `OsArch`, `UserInfo`, `CpuInfo`, `BatteryInfo`, `FontInfo`, and `Color`.
+## Utilities
+
+| Export | Signature | Purpose |
+|--------|-----------|---------|
+| [`hasCapability`](./has-capability.md) | `(cap: SystemCapability) => boolean` | Whether a given capability is available on this system. |
+
+See [Interfaces and Enums](./types.md) for the shape of `OsPlatform`, `OsArch`, `SystemCapability`, `UserInfo`, `CpuInfo`, `BatteryInfo`, `FontInfo`, and `Color`.
 
 ::: tip Unresolved values never abort the program
 `hostname()`, `release()`, `systemName()`, `userName()`, and every directory function fall back to `"unknown"` or an empty string if the operating system does not report a value. `locale()` and `language()` fall back to `"und"` — the standard "undetermined locale" subtag. `whoami()`, `desktopDir()`, `documentsDir()`, `battery()`, and `cpuTemp()` return an optional type because absence is a normal outcome (a headless system, an account with no real name set, a desktop with no battery, a container with no thermal sensor) — none of these functions can fail the program the way a filesystem error does. The one exception is `cpuTemp`'s `unit` argument: `"celsius"`/`"fahrenheit"` are the only valid values, and anything else aborts the program.

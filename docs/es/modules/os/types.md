@@ -1,11 +1,11 @@
 ---
 title: Interfaces y Enums
-description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, NotifyUrgency, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo y Color.
+description: Enums e interfaces nativos de tyrus:os — OsPlatform, OsArch, NotifyUrgency, SystemCapability, UserInfo, CpuInfo, BatteryInfo, NetworkInterface, OsError, NotifyOptions, FontInfo y Color.
 ---
 
 # Interfaces y Enums
 
-`tyrus:os` exporta tres enums nativos y ocho interfaces nativas.
+`tyrus:os` exporta cuatro enums nativos y ocho interfaces nativas.
 
 ::: tip Las interfaces deben importarse por su nombre
 A diferencia de los enums de abajo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`, `OsError`, `NotifyOptions`, `FontInfo` y `Color` no están disponibles hasta que el archivo las importe explícitamente — `import { CpuInfo, cpus } from "tyrus:os";`, no solo `cpus`. Esto aplica incluso sin escribir el nombre del tipo en una anotación: `const cores = cpus(); cores[0].model` igual requiere que `CpuInfo` esté importado, ya que resolver `.model` necesita su lista de campos.
@@ -47,6 +47,23 @@ A diferencia de los enums de abajo, `UserInfo`, `CpuInfo`, `BatteryInfo`, `Netwo
 | `Low` | Prioridad baja — el entorno de escritorio puede no mostrarla en modo "no molestar". |
 | `Normal` | Prioridad predeterminada. |
 | `Critical` | Prioridad alta — algunos entornos de escritorio la mantienen en pantalla hasta que se descarta. |
+
+## SystemCapability
+
+`SystemCapability` es el tipo del argumento de [`hasCapability()`](./has-capability.md): cada miembro responde "¿se puede saber?"/"¿esto funcionaría?" para un rincón de `tyrus:os`, sin activar el efecto real.
+
+### Miembros de SystemCapability
+
+| Miembro | Significado |
+|---------|-------------|
+| `Notification` | Si una notificación de escritorio podría mostrarse plausiblemente. |
+| `Clipboard` | Si el portapapeles del sistema se puede alcanzar. |
+| `Battery` | Si esta máquina reporta al menos una batería. |
+| `DarkMode` | Si la configuración de modo oscuro del escritorio es consultable. |
+| `ScreenLock` | Si el estado del salvapantallas/pantalla de bloqueo es consultable (solo Linux). |
+| `SessionLock` | Si el estado de bloqueo de sesión es consultable (solo Linux). |
+| `SleepPrevention` | Si `preventSleep()`/`allowSleep()` realmente funcionarían. |
+| `Fonts` | Si `systemFonts()` devolvería algo. |
 
 ## UserInfo
 

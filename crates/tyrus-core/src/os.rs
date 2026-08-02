@@ -43,6 +43,40 @@ pub fn notify_urgency_enum() -> ResolvedEnum {
     }
 }
 
+/// Ordinals must stay in sync with the `match` in
+/// `tyrus_os_has_capability` (`crates/tyrus-runtime/src/os.rs`).
+pub fn system_capability_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            (
+                "Notification".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0)),
+            ),
+            (
+                "Clipboard".to_string(),
+                Expr::synthetic(ExprKind::IntLit(1)),
+            ),
+            ("Battery".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
+            ("DarkMode".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
+            (
+                "ScreenLock".to_string(),
+                Expr::synthetic(ExprKind::IntLit(4)),
+            ),
+            (
+                "SessionLock".to_string(),
+                Expr::synthetic(ExprKind::IntLit(5)),
+            ),
+            (
+                "SleepPrevention".to_string(),
+                Expr::synthetic(ExprKind::IntLit(6)),
+            ),
+            ("Fonts".to_string(), Expr::synthetic(ExprKind::IntLit(7))),
+        ],
+    }
+}
+
 pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (
@@ -776,6 +810,31 @@ pub(crate) fn os_builtins() -> HashMap<String, ExportInfo> {
                         Type::Named("Color".to_string()),
                         Type::Named("Color".to_string()),
                     ],
+                    ret: Box::new(Type::Bool),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "SystemCapability".to_string(),
+            ExportInfo {
+                target: "SystemCapability".to_string(),
+                ty: Type::Named("SystemCapability".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(system_capability_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "hasCapability".to_string(),
+            ExportInfo {
+                target: "__tyrus_os_hasCapability".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Named("SystemCapability".to_string())],
                     ret: Box::new(Type::Bool),
                 },
                 interface_fields: None,

@@ -1301,6 +1301,18 @@ console.log(accessibleColorContrast(black, white)); // true — 21:1, the maximu
 
 `systemFonts()` returns one `FontInfo` (`name: string`, `style: string` — `"normal"`, `"italic"`, or `"oblique"` — `path: string`, empty for a font embedded in memory rather than backed by a file) per font face installed on the system; a family with regular/bold/italic/bold-italic variants contributes one entry per variant. `accessibleColorContrast(fg, bg)` returns whether the pair clears the WCAG 2.x AA contrast ratio (`4.5:1`) for normal-size text, computed from each color's relative luminance; `Color` (`r`/`g`/`b: u8`, each `0`-`255`) is built as a plain object literal, the same way `NotifyOptions` is.
 
+`tyrus:os` also exposes a capability check:
+
+```typescript
+import { SystemCapability, hasCapability } from "tyrus:os";
+
+if (hasCapability(SystemCapability.Notification)) {
+  // safe to call notify() — the notification service is reachable
+}
+```
+
+`hasCapability(cap)` answers "can I find out?"/"would this work?" for a `SystemCapability` (`Notification`, `Clipboard`, `Battery`, `DarkMode`, `ScreenLock`, `SessionLock`, `SleepPrevention`, `Fonts`) without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
+
 ### Text styling (`styleText`)
 
 The native `tyrus:utils` module exports `styleText`, which wraps text in ANSI escape sequences. It is polymorphic and accepts three syntaxes, all resolved by the compiler to the same result:

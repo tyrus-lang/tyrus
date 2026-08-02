@@ -23,4 +23,11 @@ Implementado por plataforma:
 - **macOS** — inicia `caffeinate -dims`.
 - **Windows** — llama a `SetThreadExecutionState` con `ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED`; no hay proceso hijo involucrado.
 
-Lanza `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) si el mecanismo de la plataforma no está disponible — por ejemplo, `systemd-inhibit` ausente en una distribución Linux sin systemd. Consulta [Interfaces y Enums](./types.md) para los campos de `OsError`.
+Lanza `OsError` (`code: "ERR_OS_SLEEP_INHIBIT_FAILED"`) si el mecanismo de la plataforma no está disponible — por ejemplo, `systemd-inhibit` ausente en una distribución Linux sin systemd.
+
+### Campos de OsError
+
+| Campo | Tipo | Significado |
+|-------|------|-------------|
+| `code` | `string` | Un identificador estable y legible por máquina (ej.: `"ERR_OS_SLEEP_INHIBIT_FAILED"`). |
+| `message` | `string` | Una descripción legible de lo que salió mal. |

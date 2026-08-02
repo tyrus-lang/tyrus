@@ -15,4 +15,11 @@ description: Identifique o sistema operacional alvo através do módulo nativo t
 platform(): OsPlatform
 ```
 
-Veja [Interfaces e Enums](./types.md) para a lista completa dos membros de `OsPlatform`.
+### Membros de OsPlatform
+
+| Membro | Significado |
+|--------|-------------|
+| `Linux` | Linux |
+| `MacOS` | macOS |
+| `Windows` | Windows |
+| `Other` | Qualquer outro alvo |

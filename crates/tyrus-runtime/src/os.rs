@@ -104,10 +104,21 @@ fn env_username() -> String {
         .unwrap_or_else(|_| "unknown".to_string())
 }
 
+/// Returns the user's default shell. Tries `SHELL` (Unix) or `COMSPEC`
+/// (Windows) first; on Unix, when that is unset (e.g. some cron/service
+/// contexts), additionally consults the user database's own shell field via
+/// `passwd_shell()` before falling back to the literal string `"unknown"`.
 fn env_shell() -> String {
-    std::env::var("SHELL")
-        .or_else(|_| std::env::var("COMSPEC"))
-        .unwrap_or_else(|_| "unknown".to_string())
+    #[cfg(unix)]
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(passwd_shell);
+    #[cfg(windows)]
+    let shell = std::env::var("COMSPEC")
+        .ok()
+        .filter(|value| !value.is_empty());
+    shell.unwrap_or_else(|| "unknown".to_string())
 }
 
 fn base_dirs_home() -> String {
@@ -1153,6 +1164,176 @@ pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
     (lighter + 0.05) / (darker + 0.05) >= 4.5
 }
 
+/// Consults the user database's own shell field via `getpwuid_r` — the
+/// reentrant form. Plain `getpwuid` writes through a single static buffer
+/// shared by the whole process, so a concurrent call from another thread
+/// (e.g. another test in this same suite, or `whoami()`'s own internal
+/// lookup) can overwrite it mid-read; `getpwuid_r` avoids that by writing
+/// into a buffer this call owns. Used by `env_shell()` as a fallback when
+/// `SHELL` is unset.
+#[cfg(unix)]
+fn passwd_shell() -> Option<String> {
+    let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut buffer = [0 as libc::c_char; 4096];
+    let mut result: *mut libc::passwd = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut passwd,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if status != 0 || result.is_null() || passwd.pw_shell.is_null() {
+        return None;
+    }
+    let shell = unsafe { CStr::from_ptr(passwd.pw_shell) }
+        .to_string_lossy()
+        .into_owned();
+    if shell.is_empty() {
+        None
+    } else {
+        Some(shell)
+    }
+}
+
+/// Spawns `command --version` purely to test whether `command` exists on
+/// `PATH` — the exit status is irrelevant (many tools reject `--version`),
+/// only whether the process could be spawned at all (`Ok`) versus not found
+/// (`Err`) is checked.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn command_exists(command: &str) -> bool {
+    std::process::Command::new(command)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok()
+}
+
+/// Whether a desktop notification could plausibly be shown: on Linux, asks
+/// the session D-Bus itself (`org.freedesktop.DBus.NameHasOwner`) whether
+/// anything currently owns the well-known `org.freedesktop.Notifications`
+/// name — the same freedesktop convention `notify()`/`isScreenLocked()`
+/// already rely on, just a different D-Bus method. macOS/Windows have their
+/// own always-present native notification API, so this is unconditionally
+/// `true` there.
+#[cfg(target_os = "linux")]
+fn has_notification_capability() -> bool {
+    let output = std::process::Command::new("dbus-send")
+        .args([
+            "--session",
+            "--dest=org.freedesktop.DBus",
+            "--type=method_call",
+            "--print-reply",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus.NameHasOwner",
+            "string:org.freedesktop.Notifications",
+        ])
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).contains("boolean true")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn has_notification_capability() -> bool {
+    true
+}
+
+/// Whether this machine reports at least one battery — the same check
+/// `battery()` itself performs, without materializing a `BatteryInfo`.
+fn has_battery_capability() -> bool {
+    let Ok(manager) = starship_battery::Manager::new() else {
+        return false;
+    };
+    let Ok(mut batteries) = manager.batteries() else {
+        return false;
+    };
+    matches!(batteries.next(), Some(Ok(_)))
+}
+
+/// Whether the screensaver/session-lock state is queryable at all — Linux
+/// only, mirroring `isScreenLocked`/`isSessionLocked`'s own platform
+/// limitation. Distinct from those functions' own return value: this asks
+/// "can I find out?", not "is it currently locked?".
+#[cfg(target_os = "linux")]
+fn has_screen_lock_capability() -> bool {
+    screensaver_active().is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn has_screen_lock_capability() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+fn has_session_lock_capability() -> bool {
+    logind_locked_hint().is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn has_session_lock_capability() -> bool {
+    false
+}
+
+/// Whether `preventSleep`/`allowSleep` would actually work on this machine —
+/// Linux/macOS depend on an external binary (`systemd-inhibit`/`caffeinate`)
+/// that may not be installed; Windows' `SetThreadExecutionState` is a system
+/// call always present.
+#[cfg(target_os = "linux")]
+fn has_sleep_prevention_capability() -> bool {
+    command_exists("systemd-inhibit")
+}
+
+#[cfg(target_os = "macos")]
+fn has_sleep_prevention_capability() -> bool {
+    command_exists("caffeinate")
+}
+
+#[cfg(windows)]
+fn has_sleep_prevention_capability() -> bool {
+    true
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn has_sleep_prevention_capability() -> bool {
+    false
+}
+
+/// Whether `systemFonts()` would return anything — a full enumeration, the
+/// same real cost `systemFonts()` itself pays, since there is no cheaper way
+/// to know without asking `fontdb` directly.
+fn has_fonts_capability() -> bool {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let has_faces = db.faces().next().is_some();
+    has_faces
+}
+
+/// Returns whether `capability` (a `SystemCapability` ordinal) is available
+/// on this system. Ordinals must stay in sync with `system_capability_enum`
+/// in `crates/tyrus-core/src/os.rs`.
+#[no_mangle]
+pub extern "C" fn tyrus_os_has_capability(capability: i32) -> bool {
+    match capability {
+        0 => has_notification_capability(),
+        1 => arboard::Clipboard::new().is_ok(),
+        2 => has_battery_capability(),
+        3 => dark_light::detect().is_ok(),
+        4 => has_screen_lock_capability(),
+        5 => has_session_lock_capability(),
+        6 => has_sleep_prevention_capability(),
+        7 => has_fonts_capability(),
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1214,6 +1395,14 @@ mod tests {
             owned_string(tyrus_os_home_dir())
         );
         assert_eq!(owned_string(info.shell), env_shell());
+    }
+
+    #[test]
+    fn env_shell_is_never_empty_even_without_the_shell_variable() {
+        // `env_shell()` always has an answer: `SHELL`/`COMSPEC`, the passwd
+        // database on Unix, or the literal `"unknown"` fallback — never an
+        // empty string.
+        assert!(!env_shell().is_empty());
     }
 
     #[test]
@@ -1473,5 +1662,25 @@ mod tests {
         };
         assert!(unsafe { tyrus_os_accessible_color_contrast(&passing_gray, &white) });
         assert!(!unsafe { tyrus_os_accessible_color_contrast(&failing_gray, &white) });
+    }
+
+    #[test]
+    fn has_capability_covers_every_ordinal_without_panicking() {
+        for ordinal in 0..8 {
+            let _ = tyrus_os_has_capability(ordinal);
+        }
+        // An ordinal outside the known range is not a known capability.
+        assert!(!tyrus_os_has_capability(99));
+    }
+
+    #[test]
+    fn has_capability_matches_the_direct_checks_it_mirrors() {
+        assert_eq!(
+            tyrus_os_has_capability(1),
+            arboard::Clipboard::new().is_ok()
+        );
+        assert_eq!(tyrus_os_has_capability(2), has_battery_capability());
+        assert_eq!(tyrus_os_has_capability(3), dark_light::detect().is_ok());
+        assert_eq!(tyrus_os_has_capability(7), has_fonts_capability());
     }
 }

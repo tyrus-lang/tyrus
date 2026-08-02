@@ -15,4 +15,11 @@ description: Identifica el sistema operativo objetivo mediante el módulo nativo
 platform(): OsPlatform
 ```
 
-Consulta [Interfaces y Enums](./types.md) para la lista completa de miembros de `OsPlatform`.
+### Miembros de OsPlatform
+
+| Miembro | Significado |
+|---------|-------------|
+| `Linux` | Linux |
+| `MacOS` | macOS |
+| `Windows` | Windows |
+| `Other` | Cualquier otro objetivo |
