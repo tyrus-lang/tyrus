@@ -26,6 +26,7 @@ hostname.workspace = true
 if-addrs.workspace = true
 inquire.workspace = true
 libc.workspace = true
+mimalloc.workspace = true
 notify-rust.workspace = true
 open.workspace = true
 regex.workspace = true

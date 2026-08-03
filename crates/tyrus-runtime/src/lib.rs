@@ -21,6 +21,15 @@ use std::ptr;
 use std::time::Duration;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, ExposeHeaders};
 
+// This crate is linked as a staticlib into both the `tyrus` compiler binary and every binary
+// generated for a user program, so declaring the global allocator once here covers both. The
+// `override` feature is required: without it, mimalloc only replaces Rust's `GlobalAlloc` (this
+// crate's own `Vec`/`String`/`HashMap` usage), not the raw libc `malloc`/`free`/`calloc`/`realloc`
+// symbols that the LLVM IR generated for a tyrus program's `string`/array types calls directly
+// (see `declare_libc_fn` in `crates/tyrus-codegen`, which never goes through Rust's allocator API).
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod arrays;
 mod async_payload;
 mod cli;
