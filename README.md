@@ -318,7 +318,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
 - **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
-- **Operating system** — `tyrus:os` module (`platform`, `arch`, `EOL`, `hostname`, `release`, `systemName`, `locale`, `language`) with cross-platform system identification
+- **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification

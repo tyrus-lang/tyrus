@@ -1,7 +1,12 @@
 # Leak corpus
 
 Every program here is compiled and run under valgrind by `scripts/leak-check`,
-which `scripts/validate` calls.
+which `scripts/validate` calls. The REPL's own leak regression
+(`repl_leak_loop`) and the JIT engine's (`jit_leak_loop`) are separate Rust
+unit tests, not `.tyr` files here — run them with `scripts/leak-check-repl`/
+`scripts/leak-check-jit` (also part of `scripts/validate`) when
+`src/repl.rs`/`src/compile.rs` change; they take ~9 minutes each regardless
+of what changed, so they are not bundled into this script.
 
 - **`clean/`** — must report `definitely lost: 0 bytes`. A category that has
   been fixed lives here, and any regression fails the run.

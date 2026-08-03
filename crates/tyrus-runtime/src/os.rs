@@ -98,6 +98,20 @@ pub struct UserInfo {
     pub shell: *mut c_char,
 }
 
+/// Serializes every call into `whoami`/`directories`'s user/passwd lookups
+/// (`whoami::fallible::realname()`, `directories::BaseDirs`/`UserDirs::new()`,
+/// `passwd_shell()`'s own `getpwuid_r`). Added while chasing what first
+/// looked like a concurrency bug in this test suite; the actual root causes
+/// turned out to be elsewhere (a test helper that misread a boxed `string?`
+/// as the string itself, and a test mutating the real process environment
+/// via `std::env::set_var` — both fixed directly, see `optional_owned_string`
+/// and `env.rs`'s `real_environment_wins_over_file_values`). Kept as cheap,
+/// harmless defense in depth now that every call site it covers already
+/// uses a reentrant (`_r`) libc call on its own — real compiled binaries
+/// call these only a handful of times, so any contention here is not a
+/// production concern.
+static PASSWD_LOOKUP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn env_username() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -122,6 +136,7 @@ fn env_shell() -> String {
 }
 
 fn base_dirs_home() -> String {
+    let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
     directories::BaseDirs::new()
         .map(|dirs| dirs.home_dir().to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -162,9 +177,12 @@ pub extern "C" fn tyrus_os_home_dir() -> *mut c_char {
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_cache_dir() -> *mut c_char {
-    let dir = directories::BaseDirs::new()
-        .map(|dirs| dirs.cache_dir().to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let dir = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        directories::BaseDirs::new()
+            .map(|dirs| dirs.cache_dir().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
     crate::strings::alloc_string(&dir)
 }
 
@@ -172,9 +190,12 @@ pub extern "C" fn tyrus_os_cache_dir() -> *mut c_char {
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_config_dir() -> *mut c_char {
-    let dir = directories::BaseDirs::new()
-        .map(|dirs| dirs.config_dir().to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let dir = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        directories::BaseDirs::new()
+            .map(|dirs| dirs.config_dir().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
     crate::strings::alloc_string(&dir)
 }
 
@@ -182,9 +203,12 @@ pub extern "C" fn tyrus_os_config_dir() -> *mut c_char {
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
 pub extern "C" fn tyrus_os_data_dir() -> *mut c_char {
-    let dir = directories::BaseDirs::new()
-        .map(|dirs| dirs.data_dir().to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let dir = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        directories::BaseDirs::new()
+            .map(|dirs| dirs.data_dir().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
     crate::strings::alloc_string(&dir)
 }
 
@@ -214,10 +238,14 @@ fn box_optional_pointer(value: *mut c_char) -> *mut c_char {
 /// platform has no such directory.
 #[no_mangle]
 pub extern "C" fn tyrus_os_desktop_dir() -> *mut c_char {
-    let Some(path) = directories::UserDirs::new().and_then(|dirs| {
-        dirs.desktop_dir()
-            .map(|path| path.to_string_lossy().into_owned())
-    }) else {
+    let found = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        directories::UserDirs::new().and_then(|dirs| {
+            dirs.desktop_dir()
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+    };
+    let Some(path) = found else {
         return std::ptr::null_mut();
     };
     box_optional_pointer(crate::strings::alloc_string(&path))
@@ -227,10 +255,14 @@ pub extern "C" fn tyrus_os_desktop_dir() -> *mut c_char {
 /// the platform has no such directory.
 #[no_mangle]
 pub extern "C" fn tyrus_os_documents_dir() -> *mut c_char {
-    let Some(path) = directories::UserDirs::new().and_then(|dirs| {
-        dirs.document_dir()
-            .map(|path| path.to_string_lossy().into_owned())
-    }) else {
+    let found = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        directories::UserDirs::new().and_then(|dirs| {
+            dirs.document_dir()
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+    };
+    let Some(path) = found else {
         return std::ptr::null_mut();
     };
     box_optional_pointer(crate::strings::alloc_string(&path))
@@ -251,9 +283,12 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: *const c_char) -> *mut c_cha
     let Ok(app) = unsafe { CStr::from_ptr(app) }.to_str() else {
         return crate::strings::alloc_string("");
     };
-    let dir = directories::ProjectDirs::from("", "", app)
-        .map(|dirs| dirs.data_dir().to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let dir = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        directories::ProjectDirs::from("", "", app)
+            .map(|dirs| dirs.data_dir().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
     crate::strings::alloc_string(&dir)
 }
 
@@ -262,7 +297,11 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: *const c_char) -> *mut c_cha
 /// or a platform where a real name is not a distinct concept from the login.
 #[no_mangle]
 pub extern "C" fn tyrus_os_whoami() -> *mut c_char {
-    let Ok(name) = whoami::fallible::realname() else {
+    let result = {
+        let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
+        whoami::fallible::realname()
+    };
+    let Ok(name) = result else {
         return std::ptr::null_mut();
     };
     box_optional_pointer(crate::strings::alloc_string(&name))
@@ -1173,6 +1212,7 @@ pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(
 /// `SHELL` is unset.
 #[cfg(unix)]
 fn passwd_shell() -> Option<String> {
+    let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
     let mut passwd: libc::passwd = unsafe { std::mem::zeroed() };
     let mut buffer = [0 as libc::c_char; 4096];
     let mut result: *mut libc::passwd = std::ptr::null_mut();
@@ -1367,15 +1407,32 @@ mod tests {
         assert!(locale.starts_with(language.as_str()));
     }
 
+    /// Unboxes a `string?` the way the compiler represents a present value:
+    /// `pointer` is a `libc::malloc`'d slot (from `box_optional_pointer`)
+    /// holding the *inner* string pointer, not the string itself — reading
+    /// `pointer` directly as a `CString` (skipping this dereference) would
+    /// decode the raw bytes of a heap address as if they were the string's
+    /// contents. Frees both allocations with the allocator each was made
+    /// with: `libc::free` for the outer box (`libc::malloc`), `CString::
+    /// from_raw` for the inner string (`CString::into_raw` in
+    /// `alloc_string`) — freeing the box via `CString::from_raw` instead, as
+    /// an earlier version of this helper did, mixes allocators and is UB.
     fn optional_owned_string(pointer: *mut c_char) -> Option<String> {
         if pointer.is_null() {
             return None;
         }
-        Some(
-            unsafe { std::ffi::CString::from_raw(pointer) }
-                .to_string_lossy()
-                .into_owned(),
-        )
+        let inner = unsafe { *(pointer as *mut *mut c_char) };
+        let result = if inner.is_null() {
+            None
+        } else {
+            Some(
+                unsafe { std::ffi::CString::from_raw(inner) }
+                    .to_string_lossy()
+                    .into_owned(),
+            )
+        };
+        unsafe { libc::free(pointer as *mut std::ffi::c_void) };
+        result
     }
 
     #[test]
