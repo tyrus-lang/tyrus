@@ -68,11 +68,7 @@ pub unsafe extern "C" fn tyrus_bit_set_from_array(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_bit_set_set(
-    bitset: *mut TyrusBitSet,
-    index: usize,
-    value: bool,
-) {
+pub unsafe extern "C" fn tyrus_bit_set_set(bitset: *mut TyrusBitSet, index: usize, value: bool) {
     let bitset = &mut *bitset;
     if index >= bitset.size {
         out_of_bounds();
@@ -114,7 +110,11 @@ pub unsafe extern "C" fn tyrus_bit_set_get(bitset: *const TyrusBitSet, index: us
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_bit_set_count(bitset: *const TyrusBitSet) -> usize {
     let bitset = &*bitset;
-    bitset.words.iter().map(|word| word.count_ones() as usize).sum()
+    bitset
+        .words
+        .iter()
+        .map(|word| word.count_ones() as usize)
+        .sum()
 }
 
 #[no_mangle]

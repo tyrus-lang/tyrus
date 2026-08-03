@@ -432,6 +432,281 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+// ─── SegmentTree ───
+
+#[test]
+fn segment_tree_range_sums() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const data: i32[] = [1, 3, 5, 7, 9, 11];
+    const st = SegmentTree(data);
+
+    console.log(st.isEmpty());
+    console.log("assert:", false);
+    console.log(st.len());
+    console.log("assert:", 6);
+
+    console.log(st.query(0, 6));
+    console.log("assert:", 36);
+    console.log(st.query(0, 3));
+    console.log("assert:", 9);
+    console.log(st.query(2, 5));
+    console.log("assert:", 21);
+    console.log(st.query(1, 2));
+    console.log("assert:", 3);
+    console.log(st.query(0, 0));
+    console.log("assert:", 0);
+    console.log(st.query(6, 6));
+    console.log("assert:", 0);
+    console.log(st.query(3, 6));
+    console.log("assert:", 27);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "false\nassert: false\n6\nassert: 6\n36\nassert: 36\n9\nassert: 9\n21\nassert: 21\n3\nassert: 3\n0\nassert: 0\n0\nassert: 0\n27\nassert: 27\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn segment_tree_negative_values_and_updates() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const data: i32[] = [10, -4, 7, -2, 5];
+    const st = SegmentTree(data);
+
+    console.log(st.query(0, 5));
+    console.log("assert:", 16);
+    console.log(st.query(1, 4));
+    console.log("assert:", 1);
+
+    st.update(1, 100);
+    console.log(st.query(0, 5));
+    console.log("assert:", 120);
+    console.log(st.query(0, 2));
+    console.log("assert:", 110);
+    console.log(st.query(1, 2));
+    console.log("assert:", 100);
+
+    st.update(4, -5);
+    console.log(st.query(0, 5));
+    console.log("assert:", 110);
+    console.log(st.query(3, 5));
+    console.log("assert:", -7);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "16\nassert: 16\n1\nassert: 1\n120\nassert: 120\n110\nassert: 110\n100\nassert: 100\n110\nassert: 110\n-7\nassert: -7\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn segment_tree_zero_length() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const empty: i32[] = [];
+    const st = SegmentTree(empty);
+
+    console.log(st.isEmpty());
+    console.log("assert:", true);
+    console.log(st.len());
+    console.log("assert:", 0);
+    console.log(st.query(0, 0));
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn segment_tree_update_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTree(data);
+    st.update(3, 5);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SegmentTree index is out of bounds"));
+}
+
+#[test]
+fn segment_tree_query_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTree(data);
+    st.query(1, 4);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SegmentTree range is out of bounds"));
+}
+
+#[test]
+fn segment_tree_query_reversed_range_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTree(data);
+    st.query(2, 1);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SegmentTree range is out of bounds"));
+}
+
+#[test]
+fn segment_tree_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 512; i++) {
+        const data: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
+        const st = SegmentTree(data);
+        st.query(0, 8);
+        st.query(2, 6);
+        st.update(3, 10);
+        st.query(0, 8);
+        st.len();
+        st.isEmpty();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn union_find_all_methods_comprehensive() {
     let project = AlgorithmProject::new(

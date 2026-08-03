@@ -756,6 +756,7 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::Counter(_)
                     | Type::Deque(_)
                     | Type::FenwickTree
+                    | Type::SegmentTree
                     | Type::BitSet
                     | Type::LinkedList(_)
                     | Type::DoubleLinkedList(_)

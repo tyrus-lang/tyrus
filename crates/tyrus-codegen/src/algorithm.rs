@@ -16,10 +16,12 @@ impl<'ctx> Codegen<'ctx> {
             Type::Counter(element) => ("Counter".to_string(), Some(element.as_ref().clone())),
             Type::Deque(element) => ("Deque".to_string(), Some(element.as_ref().clone())),
             Type::LinkedList(element) => ("LinkedList".to_string(), Some(element.as_ref().clone())),
-            Type::DoubleLinkedList(element) => {
-                ("DoubleLinkedList".to_string(), Some(element.as_ref().clone()))
-            }
+            Type::DoubleLinkedList(element) => (
+                "DoubleLinkedList".to_string(),
+                Some(element.as_ref().clone()),
+            ),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
+            Type::SegmentTree => ("SegmentTree".to_string(), None),
             Type::BitSet => ("BitSet".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
@@ -29,6 +31,7 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "LinkedList"
                     || name == "DoubleLinkedList"
                     || name == "FenwickTree"
+                    || name == "SegmentTree"
                     || name == "BitSet" =>
             {
                 (name.clone(), None)
@@ -855,6 +858,92 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .ok_or("error: fenwick_tree_is_empty did not return a value")?
             }
+            // SegmentTree.update(index, value) -> void
+            tyrus_core::algorithm::SEGMENT_TREE_UPDATE_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `update` expects 2 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let index = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let value = self.emit_expr_as(&args[2], &Type::I32)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_update",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.context.i32_type().into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[st.into(), index.into(), value.into()],
+                        "st.update",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // SegmentTree.query(from, to) -> i32
+            tyrus_core::algorithm::SEGMENT_TREE_QUERY_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `query` expects 2 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let from = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let to = self.emit_expr_as(&args[2], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_query",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into(), from.into(), to.into()], "st.query")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: segment_tree_query did not return a value")?
+            }
+            // SegmentTree.len() -> usize
+            tyrus_core::algorithm::SEGMENT_TREE_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into()], "st.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: segment_tree_len did not return a value")?
+            }
+            // SegmentTree.isEmpty() -> bool
+            tyrus_core::algorithm::SEGMENT_TREE_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into()], "st.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: segment_tree_is_empty did not return a value")?
+            }
             // BitSet.new(size) -> *mut TyrusBitSet
             tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
                 if args.len() != 1 {
@@ -895,7 +984,11 @@ impl<'ctx> Codegen<'ctx> {
                     None,
                 );
                 self.builder
-                    .build_call(fn_val, &[bitset.into(), index.into(), value.into()], "bitset.set")
+                    .build_call(
+                        fn_val,
+                        &[bitset.into(), index.into(), value.into()],
+                        "bitset.set",
+                    )
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
@@ -1144,9 +1237,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 2 {
                     return Err("error: `pushBack` expects 1 argument".into());
                 }
-                let elem_ty = element_type.ok_or_else(|| {
-                    "error: cannot infer element type for `pushBack`".to_string()
-                })?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `pushBack`".to_string())?;
                 let list = self.emit_expr(&args[0])?;
                 let item = self.emit_expr_as(&args[1], elem_ty)?;
                 let slot = self.emit_value_slot(item, elem_ty);
@@ -1165,9 +1257,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err("error: `popFront` expects 0 arguments".into());
                 }
-                let elem_ty = element_type.ok_or_else(|| {
-                    "error: cannot infer element type for `popFront`".to_string()
-                })?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `popFront`".to_string())?;
                 let list = self.emit_expr(&args[0])?;
                 let llvm_elem_ty = self.llvm_type(elem_ty);
                 let output = self
@@ -1194,9 +1285,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err("error: `popBack` expects 0 arguments".into());
                 }
-                let elem_ty = element_type.ok_or_else(|| {
-                    "error: cannot infer element type for `popBack`".to_string()
-                })?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `popBack`".to_string())?;
                 let list = self.emit_expr(&args[0])?;
                 let llvm_elem_ty = self.llvm_type(elem_ty);
                 let output = self
@@ -1316,7 +1406,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `clear` expects 0 arguments".into());
                 }
                 let list = self.emit_expr(&args[0])?;
-                let fn_val = self.declare_libc_fn("tyrus_linked_list_clear", &[pointer.into()], None);
+                let fn_val =
+                    self.declare_libc_fn("tyrus_linked_list_clear", &[pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[list.into()], "ll.clear")
                     .map_err(|e| e.to_string())?;
@@ -1366,9 +1457,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 2 {
                     return Err("error: `pushBack` expects 1 argument".into());
                 }
-                let elem_ty = element_type.ok_or_else(|| {
-                    "error: cannot infer element type for `pushBack`".to_string()
-                })?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `pushBack`".to_string())?;
                 let list = self.emit_expr(&args[0])?;
                 let item = self.emit_expr_as(&args[1], elem_ty)?;
                 let slot = self.emit_value_slot(item, elem_ty);
@@ -1387,9 +1477,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err("error: `popFront` expects 0 arguments".into());
                 }
-                let elem_ty = element_type.ok_or_else(|| {
-                    "error: cannot infer element type for `popFront`".to_string()
-                })?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `popFront`".to_string())?;
                 let list = self.emit_expr(&args[0])?;
                 let llvm_elem_ty = self.llvm_type(elem_ty);
                 let output = self
@@ -1416,9 +1505,8 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err("error: `popBack` expects 0 arguments".into());
                 }
-                let elem_ty = element_type.ok_or_else(|| {
-                    "error: cannot infer element type for `popBack`".to_string()
-                })?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `popBack`".to_string())?;
                 let list = self.emit_expr(&args[0])?;
                 let llvm_elem_ty = self.llvm_type(elem_ty);
                 let output = self
@@ -1538,11 +1626,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `clear` expects 0 arguments".into());
                 }
                 let list = self.emit_expr(&args[0])?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_double_linked_list_clear",
-                    &[pointer.into()],
-                    None,
-                );
+                let fn_val =
+                    self.declare_libc_fn("tyrus_double_linked_list_clear", &[pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[list.into()], "dll.clear")
                     .map_err(|e| e.to_string())?;

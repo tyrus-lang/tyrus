@@ -1462,6 +1462,7 @@ impl Renamer {
             | Type::Never
             | Type::InferVar(_)
             | Type::FenwickTree
+            | Type::SegmentTree
             | Type::BitSet => {}
         }
     }

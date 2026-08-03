@@ -814,6 +814,9 @@ impl Printer {
             Type::FenwickTree => {
                 self.push("FenwickTree");
             }
+            Type::SegmentTree => {
+                self.push("SegmentTree");
+            }
             Type::BitSet => {
                 self.push("BitSet");
             }
@@ -2667,6 +2670,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Counter(value) => 9 + type_inline_len(value),
         Type::Deque(value) => 7 + type_inline_len(value),
         Type::FenwickTree => 11,
+        Type::SegmentTree => 12,
         Type::BitSet => 6,
         Type::LinkedList(value) => 13 + type_inline_len(value),
         Type::DoubleLinkedList(value) => 20 + type_inline_len(value),

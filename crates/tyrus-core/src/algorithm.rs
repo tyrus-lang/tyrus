@@ -54,6 +54,13 @@ pub const FENWICK_TREE_LEN_TARGET: &str = "__tyrus_algorithm_fenwick_tree_len";
 pub const FENWICK_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_fenwick_tree_is_empty";
 pub const FENWICK_TREE_FREE_TARGET: &str = "__tyrus_algorithm_fenwick_tree_free";
 
+pub const SEGMENT_TREE_NEW_TARGET: &str = "__tyrus_algorithm_segment_tree_new";
+pub const SEGMENT_TREE_UPDATE_TARGET: &str = "__tyrus_algorithm_segment_tree_update";
+pub const SEGMENT_TREE_QUERY_TARGET: &str = "__tyrus_algorithm_segment_tree_query";
+pub const SEGMENT_TREE_LEN_TARGET: &str = "__tyrus_algorithm_segment_tree_len";
+pub const SEGMENT_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_segment_tree_is_empty";
+pub const SEGMENT_TREE_FREE_TARGET: &str = "__tyrus_algorithm_segment_tree_free";
+
 pub const BIT_SET_NEW_TARGET: &str = "__tyrus_algorithm_bit_set_new";
 pub const BIT_SET_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_bit_set_from_array";
 pub const BIT_SET_SET_TARGET: &str = "__tyrus_algorithm_bit_set_set";
@@ -365,6 +372,45 @@ pub fn fenwick_tree_interface_fields() -> Vec<Field> {
             "sum",
             Type::Function {
                 params: vec![Type::Usize],
+                ret: Box::new(Type::I32),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
+// ─── SegmentTree interface fields ───
+//
+// SegmentTree is non-generic: it stores `i32` leaves and tracks a `usize` size.
+// It is built from an array of `i32` values. All methods operate on the opaque
+// handle.
+
+pub fn segment_tree_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "update",
+            Type::Function {
+                params: vec![Type::Usize, Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "query",
+            Type::Function {
+                params: vec![Type::Usize, Type::Usize],
                 ret: Box::new(Type::I32),
             },
         ),
@@ -703,6 +749,20 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         },
     );
     builtins.insert(
+        "SegmentTree".to_string(),
+        ExportInfo {
+            target: SEGMENT_TREE_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Array(Box::new(Type::I32))],
+                ret: Box::new(Type::Named("SegmentTree".to_string())),
+            },
+            interface_fields: Some(segment_tree_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
         "BitSet".to_string(),
         ExportInfo {
             target: BIT_SET_NEW_TARGET.to_string(),
@@ -755,6 +815,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("Counter".to_string(), counter_interface_fields()),
         ("Deque".to_string(), deque_interface_fields()),
         ("FenwickTree".to_string(), fenwick_tree_interface_fields()),
+        ("SegmentTree".to_string(), segment_tree_interface_fields()),
         ("BitSet".to_string(), bit_set_interface_fields()),
         ("LinkedList".to_string(), linked_list_interface_fields()),
         (
@@ -798,6 +859,10 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("FenwickTree", "sum") => Some(FENWICK_TREE_SUM_TARGET),
         ("FenwickTree", "len") => Some(FENWICK_TREE_LEN_TARGET),
         ("FenwickTree", "isEmpty") => Some(FENWICK_TREE_IS_EMPTY_TARGET),
+        ("SegmentTree", "update") => Some(SEGMENT_TREE_UPDATE_TARGET),
+        ("SegmentTree", "query") => Some(SEGMENT_TREE_QUERY_TARGET),
+        ("SegmentTree", "len") => Some(SEGMENT_TREE_LEN_TARGET),
+        ("SegmentTree", "isEmpty") => Some(SEGMENT_TREE_IS_EMPTY_TARGET),
         ("BitSet", "set") => Some(BIT_SET_SET_TARGET),
         ("BitSet", "flip") => Some(BIT_SET_FLIP_TARGET),
         ("BitSet", "clear") => Some(BIT_SET_CLEAR_TARGET),
@@ -874,6 +939,10 @@ pub fn algorithm_method_parameter_names(
         ("FenwickTree", "sum") => Some(&["index"]),
         ("FenwickTree", "len") => Some(&[]),
         ("FenwickTree", "isEmpty") => Some(&[]),
+        ("SegmentTree", "update") => Some(&["index", "value"]),
+        ("SegmentTree", "query") => Some(&["from", "to"]),
+        ("SegmentTree", "len") => Some(&[]),
+        ("SegmentTree", "isEmpty") => Some(&[]),
         ("BitSet", "set") => Some(&["index", "value"]),
         ("BitSet", "flip") => Some(&["index"]),
         ("BitSet", "clear") => Some(&[]),

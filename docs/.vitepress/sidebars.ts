@@ -67,6 +67,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     counter: 'Counter',
     deque: 'Deque',
     fenwickTree: 'FenwickTree',
+    segmentTree: 'SegmentTree',
     bitSet: 'BitSet',
     linkedList: 'LinkedList',
     doubleLinkedList: 'DoubleLinkedList'
@@ -135,6 +136,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     counter: 'Counter',
     deque: 'Deque',
     fenwickTree: 'FenwickTree',
+    segmentTree: 'SegmentTree',
     bitSet: 'BitSet',
     linkedList: 'LinkedList',
     doubleLinkedList: 'DoubleLinkedList'
@@ -203,6 +205,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     counter: 'Counter',
     deque: 'Deque',
     fenwickTree: 'FenwickTree',
+    segmentTree: 'SegmentTree',
     bitSet: 'BitSet',
     linkedList: 'LinkedList',
     doubleLinkedList: 'DoubleLinkedList'
@@ -330,6 +333,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.counter, link: withLocale('/modules/algorithm/counter') },
             { text: t.deque, link: withLocale('/modules/algorithm/deque') },
             { text: t.fenwickTree, link: withLocale('/modules/algorithm/fenwick-tree') },
+            { text: t.segmentTree, link: withLocale('/modules/algorithm/segment-tree') },
             { text: t.bitSet, link: withLocale('/modules/algorithm/bit-set') },
             { text: t.linkedList, link: withLocale('/modules/algorithm/linked-list') },
             { text: t.doubleLinkedList, link: withLocale('/modules/algorithm/double-linked-list') }

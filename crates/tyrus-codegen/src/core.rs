@@ -831,6 +831,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::SegmentTree => {
+                let free = self.declare_libc_fn("tyrus_segment_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "segment_tree.drop")
+                    .unwrap();
+                return;
+            }
             Type::BitSet => {
                 let free = self.declare_libc_fn("tyrus_bit_set_free", &[pointer.into()], None);
                 self.builder
@@ -846,11 +853,8 @@ impl<'ctx> Codegen<'ctx> {
                 return;
             }
             Type::DoubleLinkedList(_) => {
-                let free = self.declare_libc_fn(
-                    "tyrus_double_linked_list_free",
-                    &[pointer.into()],
-                    None,
-                );
+                let free =
+                    self.declare_libc_fn("tyrus_double_linked_list_free", &[pointer.into()], None);
                 self.builder
                     .build_call(free, &[value.into()], "double_linked_list.drop")
                     .unwrap();
@@ -2296,6 +2300,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Counter(_)
             | Type::Deque(_)
             | Type::FenwickTree
+            | Type::SegmentTree
             | Type::BitSet
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_) => self
@@ -2396,6 +2401,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Counter(_)
             | Type::Deque(_)
             | Type::FenwickTree
+            | Type::SegmentTree
             | Type::BitSet
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_) => (8, 8),
@@ -15491,6 +15497,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::LinkedList(value) => validate_codegen_type(value),
         Type::DoubleLinkedList(value) => validate_codegen_type(value),
         Type::FenwickTree
+        | Type::SegmentTree
         | Type::BitSet
         | Type::Infer
         | Type::Char

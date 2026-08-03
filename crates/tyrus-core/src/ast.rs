@@ -94,6 +94,8 @@ pub enum Type {
     Deque(Box<Type>),
     /// `FenwickTree` — a runtime binary indexed tree for prefix sums.
     FenwickTree,
+    /// `SegmentTree` — a runtime segment tree for range sums.
+    SegmentTree,
     /// `BitSet` — a compact runtime set of bits.
     BitSet,
     /// `LinkedList<T>` — a runtime singly linked list.
@@ -235,6 +237,7 @@ impl std::fmt::Display for Type {
             Type::Counter(value) => write!(f, "Counter<{value}>"),
             Type::Deque(value) => write!(f, "Deque<{value}>"),
             Type::FenwickTree => write!(f, "FenwickTree"),
+            Type::SegmentTree => write!(f, "SegmentTree"),
             Type::BitSet => write!(f, "BitSet"),
             Type::LinkedList(value) => write!(f, "LinkedList<{value}>"),
             Type::DoubleLinkedList(value) => write!(f, "DoubleLinkedList<{value}>"),

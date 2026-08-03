@@ -60,6 +60,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Usize],
             ret: Box::new(Type::Named("FenwickTree".to_string())),
         }),
+        ("tyrus:algorithm", "SegmentTree") => Some(Type::Function {
+            params: vec![Type::Array(Box::new(Type::I32))],
+            ret: Box::new(Type::Named("SegmentTree".to_string())),
+        }),
         _ => None,
     }
 }
@@ -105,6 +109,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "Counter") => Some("<T>() => Counter<T> — frequency counter (hash map T → i32)"),
         ("tyrus:algorithm", "Deque") => Some("<T>() => Deque<T> — double-ended queue (pushFront, pushBack, popFront, popBack)"),
         ("tyrus:algorithm", "FenwickTree") => Some("(n: usize) => FenwickTree — binary indexed tree for prefix sums (add, sum, len, isEmpty)"),
+        ("tyrus:algorithm", "SegmentTree") => Some("(data: i32[]) => SegmentTree — segment tree for range queries and point updates (update, query, len, isEmpty)"),
         _ => None,
     }
 }
@@ -134,6 +139,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "Counter") => &[][..],
         ("tyrus:algorithm", "Deque") => &[][..],
         ("tyrus:algorithm", "FenwickTree") => &["n"][..],
+        ("tyrus:algorithm", "SegmentTree") => &["data"][..],
         _ => return None,
     };
     Some(
@@ -207,6 +213,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:algorithm", "FenwickTree") => Some(format!(
             "const bit: {local} = {local}(10);"
+        )),
+        ("tyrus:algorithm", "SegmentTree") => Some(format!(
+            "const st: {local} = {local}([1, 2, 3]);"
         )),
         _ => None,
     }
@@ -428,6 +437,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::Counter(_)
                 | Type::Deque(_)
                 | Type::FenwickTree
+                | Type::SegmentTree
                 | Type::BitSet
                 | Type::LinkedList(_)
                 | Type::DoubleLinkedList(_)
@@ -532,6 +542,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "Counter"),
         ("tyrus:algorithm", "Deque"),
         ("tyrus:algorithm", "FenwickTree"),
+        ("tyrus:algorithm", "SegmentTree"),
     ]
     .into_iter()
     .map(|(module, name)| {

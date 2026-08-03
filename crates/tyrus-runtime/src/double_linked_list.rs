@@ -163,11 +163,7 @@ pub unsafe extern "C" fn tyrus_double_linked_list_front(
     if list.head.is_null() {
         return false;
     }
-    std::ptr::copy_nonoverlapping(
-        (*list.head).value.as_ptr(),
-        output,
-        list.element_size,
-    );
+    std::ptr::copy_nonoverlapping((*list.head).value.as_ptr(), output, list.element_size);
     true
 }
 
@@ -180,18 +176,12 @@ pub unsafe extern "C" fn tyrus_double_linked_list_back(
     if list.tail.is_null() {
         return false;
     }
-    std::ptr::copy_nonoverlapping(
-        (*list.tail).value.as_ptr(),
-        output,
-        list.element_size,
-    );
+    std::ptr::copy_nonoverlapping((*list.tail).value.as_ptr(), output, list.element_size);
     true
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_double_linked_list_len(
-    list: *const TyrusDoubleLinkedList,
-) -> usize {
+pub unsafe extern "C" fn tyrus_double_linked_list_len(list: *const TyrusDoubleLinkedList) -> usize {
     (*list).len
 }
 
@@ -203,9 +193,7 @@ pub unsafe extern "C" fn tyrus_double_linked_list_is_empty(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_double_linked_list_clear(
-    list: *mut TyrusDoubleLinkedList,
-) {
+pub unsafe extern "C" fn tyrus_double_linked_list_clear(list: *mut TyrusDoubleLinkedList) {
     let list = &mut *list;
     let mut cursor = list.head;
     while !cursor.is_null() {
@@ -218,9 +206,7 @@ pub unsafe extern "C" fn tyrus_double_linked_list_clear(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_double_linked_list_free(
-    list: *mut TyrusDoubleLinkedList,
-) {
+pub unsafe extern "C" fn tyrus_double_linked_list_free(list: *mut TyrusDoubleLinkedList) {
     if !list.is_null() {
         let list = Box::from_raw(list);
         let mut cursor = list.head;

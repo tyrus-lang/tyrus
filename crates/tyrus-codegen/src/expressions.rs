@@ -2313,6 +2313,47 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::FenwickTree);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `SegmentTree` expects 1 argument".into());
+                        }
+                        let source = &args[0];
+                        let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                            "error: cannot infer source type of `SegmentTree`".to_string()
+                        })?;
+                        let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                            return Err("error: `SegmentTree` requires an array argument".into());
+                        };
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "segment_tree.data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "segment_tree.length")
+                            .unwrap()
+                            .into_int_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_segment_tree_new",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[data.into(), length.into()], "segment_tree.new")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: segment_tree_new did not return a value")?;
+                        self.record_owned_native_result(result, Type::SegmentTree);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None)?;
                         self.record_owned_native_result(result, Type::BitSet);
@@ -6519,7 +6560,8 @@ impl<'ctx> Codegen<'ctx> {
                     ExprKind::Ident(name)
                         if matches!(
                             name.as_str(),
-                            "DoubleLinkedList" | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET
+                            "DoubleLinkedList"
+                                | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET
                         ) =>
                     {
                         args.first()
@@ -6620,6 +6662,18 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::FenwickTree, "isEmpty") => {
                         return Some(Type::Bool);
                     }
+                    (Type::SegmentTree, "update") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::SegmentTree, "query") => {
+                        return Some(Type::I32);
+                    }
+                    (Type::SegmentTree, "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::SegmentTree, "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
                     (Type::BitSet, "set" | "flip" | "clear") => {
                         return Some(Type::Void);
                     }
@@ -6638,10 +6692,16 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::BitSet, "union" | "intersection" | "difference" | "complement") => {
                         return Some(Type::BitSet);
                     }
-                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "pushFront" | "pushBack" | "clear") => {
+                    (
+                        Type::LinkedList(_) | Type::DoubleLinkedList(_),
+                        "pushFront" | "pushBack" | "clear",
+                    ) => {
                         return Some(Type::Void);
                     }
-                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "popFront" | "popBack" | "front" | "back") => {
+                    (
+                        Type::LinkedList(_) | Type::DoubleLinkedList(_),
+                        "popFront" | "popBack" | "front" | "back",
+                    ) => {
                         let inner = match &obj_ty {
                             Type::LinkedList(e) => e.as_ref().clone(),
                             Type::DoubleLinkedList(e) => e.as_ref().clone(),
@@ -6832,6 +6892,7 @@ impl<'ctx> Codegen<'ctx> {
                             .map(|t| Type::Deque(Box::new(t)))
                             .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => Some(Type::FenwickTree),
+                        tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => Some(Type::SegmentTree),
                         tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
                         tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => type_args
                             .first()
@@ -7026,6 +7087,15 @@ impl<'ctx> Codegen<'ctx> {
                     return match method.as_str() {
                         "add" => Some(Type::Void),
                         "sum" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::SegmentTree = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "update" => Some(Type::Void),
+                        "query" => Some(Type::I32),
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),
                         _ => None,

@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `BitSet` (compact bit set with set-theoretic operations), `LinkedList<T>` (singly linked list), and `DoubleLinkedList<T>` (doubly linked list) backed by Rust implementations
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `BitSet` (compact bit set with set-theoretic operations), `LinkedList<T>` (singly linked list), and `DoubleLinkedList<T>` (doubly linked list) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,7 +2122,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree` and `BitSet`. Native handles are released automatically when their binding goes out of scope.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
 
 ```typescript
 import {
@@ -2131,6 +2131,7 @@ import {
     Counter,
     Deque,
     FenwickTree,
+    SegmentTree,
     BitSet,
     LinkedList,
     DoubleLinkedList,
@@ -2455,6 +2456,58 @@ console.log(bit.sum(2)); // 10 + 15
 |-----------|-----------------|
 | `add` | O(log n) |
 | `sum` | O(log n) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+
+#### SegmentTree
+
+`SegmentTree` implements a segment tree over a fixed-size array of 32-bit integers, supporting range queries and point updates in O(log n).
+
+```typescript
+const st = SegmentTree([1, 3, 5, 7, 9, 11]);
+
+console.log(st.query(0, 6)); // 1 + 3 + 5 + 7 + 9 + 11
+console.log(st.query(2, 5)); // 5 + 7 + 9
+
+st.update(2, 0);
+
+console.log(st.query(0, 6)); // 1 + 3 + 0 + 7 + 9 + 11
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `SegmentTree(data)` | Create a tree over the values in `data` |
+
+The tree is built from a non-generic array of `i32` values. Positions are zero-indexed from `0` to `len - 1`. The length may be zero.
+
+##### Methods — SegmentTree
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `update` | `(index: usize, value: i32) => void` | `void` | Replace the element at `index` with `value` |
+| `query` | `(from: usize, to: usize) => i32` | `i32` | Sum of the range `[from, to)` |
+| `len` | `() => usize` | `usize` | Number of positions |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the tree has no positions |
+
+Ranges use an exclusive upper bound: `query(from, to)` sums the elements at positions `from` through `to - 1`, so `query(0, len)` is the total over all positions and `query(k, k)` is `0`. `update` aborts with a runtime error when `index >= len`; `query` aborts when `from > to` or `to > len`.
+
+```typescript
+const st = SegmentTree([10, 20, 30]);
+
+st.update(1, -5);
+
+console.log(st.query(0, 2)); // 10 + (-5)
+console.log(st.query(0, 3)); // 10 + (-5) + 30
+```
+
+##### Complexity — SegmentTree
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `update` | O(log n) |
+| `query` | O(log n) |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
 

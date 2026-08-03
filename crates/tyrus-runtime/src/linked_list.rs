@@ -152,11 +152,7 @@ pub unsafe extern "C" fn tyrus_linked_list_front(
     if list.head.is_null() {
         return false;
     }
-    std::ptr::copy_nonoverlapping(
-        (*list.head).value.as_ptr(),
-        output,
-        list.element_size,
-    );
+    std::ptr::copy_nonoverlapping((*list.head).value.as_ptr(), output, list.element_size);
     true
 }
 
@@ -169,11 +165,7 @@ pub unsafe extern "C" fn tyrus_linked_list_back(
     if list.tail.is_null() {
         return false;
     }
-    std::ptr::copy_nonoverlapping(
-        (*list.tail).value.as_ptr(),
-        output,
-        list.element_size,
-    );
+    std::ptr::copy_nonoverlapping((*list.tail).value.as_ptr(), output, list.element_size);
     true
 }
 

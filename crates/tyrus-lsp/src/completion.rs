@@ -504,6 +504,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Counter(_) => Some(counter_completion_items()),
         Type::Deque(_) => Some(deque_completion_items()),
         Type::FenwickTree => Some(fenwick_tree_completion_items()),
+        Type::SegmentTree => Some(segment_tree_completion_items()),
         Type::BitSet => Some(bit_set_completion_items()),
         Type::LinkedList(_) => Some(linked_list_completion_items()),
         Type::DoubleLinkedList(_) => Some(double_linked_list_completion_items()),
@@ -675,6 +676,9 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     }
     if source.trim() == "FenwickTree" {
         return Some(Type::FenwickTree);
+    }
+    if source.trim() == "SegmentTree" {
+        return Some(Type::SegmentTree);
     }
     if source.trim() == "BitSet" {
         return Some(Type::BitSet);
@@ -1712,9 +1716,26 @@ pub(super) fn fenwick_tree_completion_items() -> Vec<CompletionItem> {
     ])
 }
 
+pub(super) fn segment_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        (
+            "update",
+            "(index: usize, value: i32) => void",
+            &["index", "value"],
+        ),
+        ("query", "(from: usize, to: usize) => i32", &["from", "to"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
 pub(super) fn bit_set_completion_items() -> Vec<CompletionItem> {
     algorithm_completion_items(&[
-        ("set", "(index: usize, value?: boolean) => void", &["index", "value"]),
+        (
+            "set",
+            "(index: usize, value?: boolean) => void",
+            &["index", "value"],
+        ),
         ("flip", "(index: usize) => void", &["index"]),
         ("clear", "() => void", &[]),
         ("get", "(index: usize) => boolean", &["index"]),
