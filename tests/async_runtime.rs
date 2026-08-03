@@ -2524,6 +2524,130 @@ async function main(): Promise<void> {
     assert!(output.stderr.is_empty());
 }
 
+/// Regression test: a `for` loop's own loop variable used to become
+/// unresolvable ("`r` not in codegen scope") once an `await` inside a
+/// *nested* loop forced the outer `for` through the async recursive-control
+/// codegen path. The outer `for`'s init scope (where `r` lives) was popped
+/// alongside its body scope before `update` (`r++`) ran, instead of staying
+/// open through it -- `while`/`do-while`/`for...of` never hit this because
+/// they only ever push one scope, not two. Covers `for`+`for`, `while`+`for`
+/// and `for`+`while` nesting, since the bug's presence depended on which
+/// nesting level (if any) was a `for`.
+#[test]
+fn nested_for_loops_keep_the_outer_loop_variable_in_scope_across_an_inner_await() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    for (let r: i32 = 0; r < 3; r += 1) {
+        for (let i: i32 = 0; i < 2; i += 1) {
+            await pause();
+            total += r * 10 + i;
+        }
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "63\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_while_loop_nesting_an_inner_for_loop_keeps_the_inner_variable_in_scope_across_await() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    let r: i32 = 0;
+    while (r < 3) {
+        for (let i: i32 = 0; i < 2; i += 1) {
+            await pause();
+            total += r * 10 + i;
+        }
+        r += 1;
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "63\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_for_loop_nesting_an_inner_while_loop_keeps_the_outer_variable_in_scope_across_await() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    for (let r: i32 = 0; r < 3; r += 1) {
+        let i: i32 = 0;
+        while (i < 2) {
+            await pause();
+            total += r * 10 + i;
+            i += 1;
+        }
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "63\n");
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn recursive_async_try_preserves_return_rejection_and_finally_completion() {
     let project = AsyncProject::new(

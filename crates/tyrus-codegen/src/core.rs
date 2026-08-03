@@ -10753,9 +10753,18 @@ impl<'ctx> Codegen<'ctx> {
                         blocks,
                         poll,
                     )?;
-                    if matches!(context, AsyncControlContext::For { .. }) {
-                        self.pop_scope();
-                    }
+                    // Only the *body* scope is popped here. A `For` context's
+                    // *init* scope (where the loop variable itself lives,
+                    // e.g. `r` in `for (let r = 0; ...; r++)`) must stay open
+                    // through `update` below, which reads and writes it --
+                    // popping it first (as this used to do, unconditionally,
+                    // right alongside the body scope) made the loop variable
+                    // unresolvable ("`r` not in codegen scope") the moment a
+                    // nested loop put an `await` inside an outer `for`. The
+                    // non-async `emit_for` never has this problem because its
+                    // init scope is popped once, after the whole loop -- this
+                    // mirrors that ordering instead of popping both scopes up
+                    // front.
                     self.pop_scope();
                     if !self.current_block_terminated() {
                         self.builder
@@ -10815,6 +10824,15 @@ impl<'ctx> Codegen<'ctx> {
                         | AsyncControlContext::Try { .. } => {
                             unreachable!()
                         }
+                    }
+                    // Now that `update` (if any) is done reading the loop
+                    // variable, the `For` context's init scope can finally go
+                    // -- the builder is already positioned past a terminator
+                    // in the common case, so `pop_scope`'s own
+                    // `current_block_terminated` guard skips emitting any
+                    // cleanup into a block that already has one.
+                    if matches!(context, AsyncControlContext::For { .. }) {
+                        self.pop_scope();
                     }
                     self.builder.position_at_end(loop_after);
                     self.bind_async_frame_locals();
