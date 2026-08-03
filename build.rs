@@ -16,6 +16,16 @@ fn main() {
     // available to JIT-compiled code, we extract all object files from the
     // tyrus-runtime staticlib and link each one directly.
     if let Some(ref staticlib) = find_staticlib() {
+        // Without this, Cargo only reruns this script when a file inside
+        // this crate's own package changes -- it has no way to know this
+        // script also reads `libtyrus_runtime.a`, a build artifact of a
+        // different crate. A `tyrus-runtime` change that touches nothing in
+        // this package (adding a new `#[no_mangle]` runtime function, say)
+        // would then leave the objects extracted below stale: the new
+        // symbol exists in the staticlib but never gets force-linked into
+        // this binary, so `dlsym(3)` finds nothing and the JIT calls through
+        // a null function pointer the first time generated code reaches it.
+        println!("cargo:rerun-if-changed={}", staticlib.display());
         let out_dir = std::env::var("OUT_DIR").unwrap();
         let extract_dir = std::path::Path::new(&out_dir).join("runtime_objects");
         std::fs::create_dir_all(&extract_dir).unwrap();

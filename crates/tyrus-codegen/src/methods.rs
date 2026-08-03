@@ -9,6 +9,21 @@ enum ConsoleOutput {
     Stderr,
 }
 
+/// A piece of a print line prepared by `Codegen::collect_print_pieces`:
+/// either a folded run of static text, or an already-evaluated argument
+/// value still waiting to be printed.
+enum PrintPiece<'ctx> {
+    Literal {
+        text: String,
+        name: &'static str,
+    },
+    Value {
+        val: BasicValueEnum<'ctx>,
+        type_hint: Type,
+        arg_index: usize,
+    },
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_regex_method(
         &mut self,
@@ -1012,6 +1027,13 @@ impl<'ctx> Codegen<'ctx> {
     /// respecting `NO_COLOR`/`FORCE_COLOR`/TTY detection on stderr itself);
     /// the ANSI sequences themselves are compile-time literals, so this adds
     /// no allocation, only a boolean read and two conditional branches.
+    ///
+    /// When the single-lock fast path applies (see `emit_print_line`), the
+    /// open sequence, the content, the reset sequence, and the trailing `\n`
+    /// all sit *inside* the same lock/unlock pair -- releasing the lock
+    /// between the content and the reset sequence would let another
+    /// thread's line interleave right there, uncolored text included, which
+    /// would defeat the color entirely.
     fn emit_colored_console_line(
         &mut self,
         args: &[Expr],
@@ -1020,9 +1042,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let open = tyrus_core::style_text::ansi_open(&[color.to_string()])
             .map_err(|name| format!("internal: unknown text style `{name}`"))?;
-
-        let function = self
-            .builder
+        self.builder
             .get_insert_block()
             .and_then(|block| block.get_parent())
             .ok_or_else(|| "internal: colored console line outside a function".to_string())?;
@@ -1040,46 +1060,71 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
 
-        let open_bb = self
-            .context
-            .append_basic_block(function, "console.color.open");
-        let after_open_bb = self
-            .context
-            .append_basic_block(function, "console.color.after_open");
-        self.builder
-            .build_conditional_branch(enabled, open_bb, after_open_bb)
-            .unwrap();
-        self.builder.position_at_end(open_bb);
-        self.emit_literal_to(&open, "console.color.open.seq", output);
-        self.builder
-            .build_unconditional_branch(after_open_bb)
-            .unwrap();
-        self.builder.position_at_end(after_open_bb);
+        if self.print_line_has_union_arg(args) {
+            // The union runtime dispatch (`emit_console_log_union`) was never
+            // adapted to run under the single-line lock -- see
+            // `emit_print_line` for why that is an acceptable, deliberately
+            // narrow exception rather than something to force through.
+            self.emit_color_branch(enabled, &open, "console.color.open.seq", output);
+            self.emit_print_line_unlocked(args, output, false)?;
+            self.emit_color_branch(
+                enabled,
+                tyrus_core::style_text::ANSI_RESET,
+                "console.color.reset.seq",
+                output,
+            );
+            self.emit_literal_to("\n", "console.newline", output);
+            return Ok(());
+        }
 
-        self.emit_print_line(args, output, false)?;
-
-        let reset_bb = self
-            .context
-            .append_basic_block(function, "console.color.reset");
-        let after_reset_bb = self
-            .context
-            .append_basic_block(function, "console.color.after_reset");
-        self.builder
-            .build_conditional_branch(enabled, reset_bb, after_reset_bb)
-            .unwrap();
-        self.builder.position_at_end(reset_bb);
-        self.emit_literal_to(
+        // Pass 1 (unlocked, may call user code that can `throw`): compute
+        // every argument's value before the lock is ever taken.
+        let pieces = self.collect_print_pieces(args)?;
+        // Pass 2 (locked, never calls user code, so it can never `throw`):
+        // write the color open sequence, the already-computed values, the
+        // color reset sequence, and the newline as one atomic line.
+        self.emit_lock_begin(output);
+        self.emit_color_branch(enabled, &open, "console.color.open.seq", output);
+        self.emit_print_pieces(&pieces, args, output)?;
+        self.emit_color_branch(
+            enabled,
             tyrus_core::style_text::ANSI_RESET,
             "console.color.reset.seq",
             output,
         );
-        self.builder
-            .build_unconditional_branch(after_reset_bb)
-            .unwrap();
-        self.builder.position_at_end(after_reset_bb);
-
         self.emit_literal_to("\n", "console.newline", output);
+        self.emit_lock_end(output);
         Ok(())
+    }
+
+    /// Emits `if enabled { write(text) }` as two basic blocks that merge back
+    /// into the caller's insertion point, used for the ANSI open/reset
+    /// sequences around a colored console line.
+    fn emit_color_branch(
+        &mut self,
+        enabled: IntValue<'ctx>,
+        text: &str,
+        name: &str,
+        output: ConsoleOutput,
+    ) {
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
+            return;
+        };
+        let then_bb = self.context.append_basic_block(function, name);
+        let after_bb = self
+            .context
+            .append_basic_block(function, &format!("{name}.after"));
+        self.builder
+            .build_conditional_branch(enabled, then_bb, after_bb)
+            .unwrap();
+        self.builder.position_at_end(then_bb);
+        self.emit_literal_to(text, name, output);
+        self.builder.build_unconditional_branch(after_bb).unwrap();
+        self.builder.position_at_end(after_bb);
     }
 
     /// `print(...)` and `printRaw(...)`: ambient global aliases sharing the
@@ -1101,22 +1146,80 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     /// Shared emission path for `print`, `printRaw`, `console.log`,
-    /// `console.warn` and `console.error`: space-joins every argument's
-    /// printed form, resolving each one's type hint to pick the fast literal
-    /// path (`emit_literal_to`) over the general expression path
-    /// (`emit_expr` + `emit_print_value_inline_to`) whenever an argument is a
-    /// string literal known at compile time — no heap allocation, no runtime
-    /// string concatenation.
+    /// `console.warn` and `console.error`. Two passes, in this order:
     ///
-    /// Consecutive string-literal arguments (and the separating spaces
-    /// between them) are folded into a single `literal_run` buffer and
-    /// flushed as one `emit_literal_to` call -- one static string, one
-    /// `printf`/`dprintf` call -- instead of one call per literal argument
-    /// plus one per separator. This is the same trick `println!`'s
-    /// `format_args!` plays in Rust: the compiler already knows the whole
-    /// run is fixed at compile time, so there is no reason to route it
-    /// through separate runtime writes.
+    /// 1. **Evaluate** (`collect_print_pieces`, unlocked): compute every
+    ///    argument's value, folding consecutive string literals into single
+    ///    static runs along the way. This may call arbitrary user code
+    ///    (`emit_expr`), which in tyrus can `throw` -- and `throw` unwinds
+    ///    via `longjmp` (see `crates/tyrus-core/src/parser.rs`'s
+    ///    `catch_ctx_type` docs), which can jump clean out of this function.
+    /// 2. **Write** (`emit_print_pieces`, locked via
+    ///    `tyrus_stdout_lock_begin`/`tyrus_stderr_lock_begin`): print the
+    ///    already-computed values. Nothing in this phase calls into user
+    ///    code -- only `printf`/`dprintf` and internal formatting/cleanup
+    ///    helpers -- so it can never `throw` and the matching `*_lock_end`
+    ///    is always reached.
+    ///
+    /// Because the lock is never acquired until every argument is already
+    /// evaluated, a `throw` triggered by evaluating an argument (e.g.
+    /// `print("a", risky(), "b")`) always happens *before* the lock is
+    /// taken, so a `longjmp` escaping this function never leaves a lock
+    /// behind for another thread to deadlock on.
+    ///
+    /// A union-typed argument (`emit_console_log_union`'s runtime dispatch)
+    /// is the one deliberate exception: its own branchy control flow was
+    /// never adapted to run under this lock, so a print line containing one
+    /// falls back to the older, unlocked `emit_print_line_unlocked` in full
+    /// -- correct and safe (identical to the pre-Fase-3 behavior), simply
+    /// without the single-lock-per-line optimization for that line.
     fn emit_print_line(
+        &mut self,
+        args: &[Expr],
+        output: ConsoleOutput,
+        newline: bool,
+    ) -> Result<(), String> {
+        if self.print_line_has_union_arg(args) {
+            return self.emit_print_line_unlocked(args, output, newline);
+        }
+        let pieces = self.collect_print_pieces(args)?;
+        self.emit_lock_begin(output);
+        self.emit_print_pieces(&pieces, args, output)?;
+        if newline {
+            self.emit_literal_to("\n", "print.newline", output);
+        }
+        self.emit_lock_end(output);
+        Ok(())
+    }
+
+    /// Whether any argument of a `print`/`console.log`-family call would hit
+    /// the union runtime-dispatch path -- checked ahead of time, with no
+    /// codegen emitted, so the caller can pick the unlocked fallback before
+    /// committing to the locked fast path. A pure query (`&self`): both
+    /// `expr_type_hint`/`resolve_type` and `load_var` only read already
+    /// computed metadata, so calling this ahead of the real emission changes
+    /// nothing about it.
+    fn print_line_has_union_arg(&self, args: &[Expr]) -> bool {
+        args.iter().any(|arg| {
+            if matches!(arg.kind(), ExprKind::StrLit(_)) {
+                return false;
+            }
+            let type_hint = self
+                .expr_type_hint(arg)
+                .map(|hint| self.resolve_type(&hint));
+            let is_union = matches!(
+                type_hint.as_ref().map(transparent_codegen_type).cloned(),
+                Some(Type::Union(_))
+            );
+            is_union && matches!(arg.kind(), ExprKind::Ident(name) if self.load_var(name).is_some())
+        })
+    }
+
+    /// The pre-Fase-3 emission path, kept verbatim as the fallback for a
+    /// print line containing a union-typed argument (see
+    /// `print_line_has_union_arg`). Still does the Fase-2 literal folding;
+    /// just never takes the single-line lock.
+    fn emit_print_line_unlocked(
         &mut self,
         args: &[Expr],
         output: ConsoleOutput,
@@ -1182,6 +1285,113 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_literal_to("\n", "print.newline", output);
         }
         Ok(())
+    }
+
+    /// Pass 1 of the locked fast path: evaluates every argument (may call
+    /// user code, may `throw`) and folds consecutive string literals into
+    /// single runs, same as `emit_print_line_unlocked`, but *without*
+    /// writing anything yet -- writing is `emit_print_pieces`'s job, run
+    /// only after the caller has taken the print lock.
+    fn collect_print_pieces(&mut self, args: &[Expr]) -> Result<Vec<PrintPiece<'ctx>>, String> {
+        let mut pieces = Vec::new();
+        let mut literal_run = String::new();
+        for (index, arg) in args.iter().enumerate() {
+            match arg.kind() {
+                ExprKind::StrLit(s) => {
+                    if index > 0 {
+                        literal_run.push(' ');
+                    }
+                    literal_run.push_str(s);
+                }
+                _ => {
+                    if !literal_run.is_empty() {
+                        pieces.push(PrintPiece::Literal {
+                            text: std::mem::take(&mut literal_run),
+                            name: "print.str",
+                        });
+                    }
+                    if index > 0 {
+                        pieces.push(PrintPiece::Literal {
+                            text: " ".to_string(),
+                            name: "print.arg.space",
+                        });
+                    }
+                    let type_hint = self
+                        .expr_type_hint(arg)
+                        .map(|hint| self.resolve_type(&hint))
+                        .unwrap_or(Type::Unknown);
+                    let val = self.emit_expr(arg)?;
+                    pieces.push(PrintPiece::Value {
+                        val,
+                        type_hint,
+                        arg_index: index,
+                    });
+                }
+            }
+        }
+        if !literal_run.is_empty() {
+            pieces.push(PrintPiece::Literal {
+                text: literal_run,
+                name: "print.str",
+            });
+        }
+        Ok(pieces)
+    }
+
+    /// Pass 2 of the locked fast path: writes pieces already computed by
+    /// `collect_print_pieces`. Never calls user code -- only
+    /// `emit_literal_to` (`printf`/`dprintf`) and internal formatting/
+    /// cleanup helpers -- so it can never `throw`, which is exactly what
+    /// lets the caller safely wrap this in a lock.
+    fn emit_print_pieces(
+        &mut self,
+        pieces: &[PrintPiece<'ctx>],
+        args: &[Expr],
+        output: ConsoleOutput,
+    ) -> Result<(), String> {
+        for piece in pieces {
+            match piece {
+                PrintPiece::Literal { text, name } => self.emit_literal_to(text, name, output),
+                PrintPiece::Value {
+                    val,
+                    type_hint,
+                    arg_index,
+                } => {
+                    self.emit_print_value_inline_to(*val, type_hint, false, output);
+                    if !self.async_results.is_empty() && self.async_owned_value_supported(type_hint)
+                    {
+                        self.emit_async_cleanup_source_expression(
+                            *val,
+                            type_hint,
+                            &args[*arg_index],
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Declares (if needed) and calls `tyrus_stdout_lock_begin`/
+    /// `tyrus_stderr_lock_begin` (`crates/tyrus-runtime/src/print_lock.rs`).
+    fn emit_lock_begin(&mut self, output: ConsoleOutput) {
+        let name = match output {
+            ConsoleOutput::Stdout => "tyrus_stdout_lock_begin",
+            ConsoleOutput::Stderr => "tyrus_stderr_lock_begin",
+        };
+        let f = self.declare_libc_fn(name, &[], None);
+        self.builder.build_call(f, &[], "").unwrap();
+    }
+
+    /// Declares (if needed) and calls `tyrus_stdout_lock_end`/
+    /// `tyrus_stderr_lock_end` (`crates/tyrus-runtime/src/print_lock.rs`).
+    fn emit_lock_end(&mut self, output: ConsoleOutput) {
+        let name = match output {
+            ConsoleOutput::Stdout => "tyrus_stdout_lock_end",
+            ConsoleOutput::Stderr => "tyrus_stderr_lock_end",
+        };
+        let f = self.declare_libc_fn(name, &[], None);
+        self.builder.build_call(f, &[], "").unwrap();
     }
 
     /// Emit a runtime dispatch over union variants for `console.log`.

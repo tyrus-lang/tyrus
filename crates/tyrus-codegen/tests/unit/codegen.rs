@@ -3518,18 +3518,15 @@ fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
         "expected exactly one color-enabled check per console.warn/console.error call"
     );
     assert_eq!(
-        ir.matches("console.color.open.seq").count(),
-        // Each colorized call contributes one global-constant definition and
-        // one reference to it (LLVM disambiguates the second call's globals
-        // with a numeric suffix, which still contains this substring), so
-        // two calls -> four matches, not two.
-        4,
-        "expected one ANSI-open sequence per colorized line, not per argument"
+        ir.matches("tyrus_stderr_lock_begin").count(),
+        // One `declare` plus one `call` per colorized line (warn + error).
+        3,
+        "expected exactly one stderr lock acquired per console.warn/console.error call, not per argument"
     );
     assert_eq!(
-        ir.matches("console.color.reset.seq").count(),
-        4,
-        "expected one ANSI-reset sequence per colorized line, not per argument"
+        ir.matches("tyrus_stderr_lock_end").count(),
+        3,
+        "expected exactly one stderr lock released per console.warn/console.error call, not per argument"
     );
     // 33m = yellow (warn), 31m = red (error).
     assert!(
@@ -3713,6 +3710,111 @@ fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
     assert!(
         !ir.contains("@dprintf"),
         "print/printRaw must never route through stderr's dprintf"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_and_console_log_each_take_the_stdout_lock_exactly_once() {
+    let source = r#"
+        const main = (): void => {
+            print("a", 1, "b");
+            console.log("c", 2, "d");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-lock-{}", std::process::id()));
+    compile(&program, "print_lock", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_stdout_lock_begin").count(),
+        // One `declare` plus one `call` per line (print + console.log).
+        3,
+        "expected exactly one stdout lock acquired per call, not per argument"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stdout_lock_end").count(),
+        3,
+        "expected exactly one stdout lock released per call, not per argument"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_union_typed_argument_falls_back_to_the_unlocked_print_path() {
+    // The union runtime dispatch was never adapted to run under the
+    // single-line lock (see `Codegen::print_line_has_union_arg`), so a line
+    // containing one must skip locking entirely, not just for that argument.
+    let source = r#"
+        function show(value: string | i32): void {
+            print("value:", value);
+        }
+        const main = (): void => { show(42); };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-union-nolock-{}", std::process::id()));
+    compile(
+        &program,
+        "print_union_nolock",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_stdout_lock_begin"),
+        "a union-typed argument must keep the unlocked fallback path"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_throwing_argument_is_evaluated_before_the_stdout_lock_is_taken() {
+    // The whole point of the two-pass design: if evaluating an argument
+    // triggers a `throw` (which unwinds via `longjmp`, jumping clean out of
+    // this function), that must happen strictly *before* the lock is
+    // acquired -- otherwise the matching `tyrus_stdout_lock_end` would never
+    // run and every other thread's next print would deadlock forever.
+    let source = r#"
+        function risky(): i32 throws string {
+            throw "boom";
+        }
+        const main = (): void => {
+            try {
+                print("a", risky(), "b");
+            } catch (e: string) {
+                console.log("caught:", e);
+            }
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-throw-order-{}", std::process::id()));
+    compile(
+        &program,
+        "print_throw_order",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    let risky_call = ir
+        .find("call i32 @risky()")
+        .expect("expected a call to `risky`");
+    let lock_begin = ir
+        .find("call void @tyrus_stdout_lock_begin()")
+        .expect("expected a stdout lock acquisition");
+    assert!(
+        risky_call < lock_begin,
+        "`risky()` must be called before the stdout lock is taken, so a throw \
+         mid-argument never leaves the lock held"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
