@@ -1,11 +1,11 @@
 ---
 title: Console / Print
-description: Escrevendo em stdout e stderr com console.log, console.error, console.warn, print e printRaw.
+description: Escrevendo em stdout e stderr com console.log, console.error, console.warn, print, printRaw e printCR.
 ---
 
 # Console / Print
 
-O tyrus oferece duas formas equivalentes de escrever no terminal: o objeto `console`, familiar de TypeScript/JavaScript, e as funções ambientes `print`/`printRaw`, disponíveis sem nenhum import.
+O tyrus oferece duas formas equivalentes de escrever no terminal: o objeto `console`, familiar de TypeScript/JavaScript, e as funções ambientes `print`/`printRaw`/`printCR`, disponíveis sem nenhum import.
 
 ## console.log, console.error, console.warn
 
@@ -40,6 +40,20 @@ A decisão de colorir é tomada uma vez por processo a partir da detecção de t
 `printRaw` é `print` sem o `\n` final. Chamadas consecutivas caem na mesma linha do terminal, o que é útil para indicadores de progresso ou para montar a saída aos poucos:
 
 <!-- @include: ../../.fragments/language/console-print/print-raw.md -->
+
+::: tip printRaw dá flush explícito
+`print`/`console.log` nunca precisam: eles sempre terminam em `\n`, e o line buffering do próprio SO já descarrega o buffer sozinho nisso. `printRaw` não termina em `\n`, então o tyrus dá flush explícito no stdout logo depois -- sem isso, o texto poderia ficar parado no buffer, invisível, até algo mais acabar dando flush depois.
+:::
+
+## printCR
+
+`printCR` é `printRaw` que também apaga o que a chamada *anterior* de `printCR` deixou na linha atual primeiro -- útil pra barra de progresso, spinner ou qualquer saída que atualiza no lugar em vez de rolar:
+
+<!-- @include: ../../.fragments/language/console-print/print-cr.md -->
+
+::: tip Sem estado, e seguro fora de um terminal
+Apagar funciona escrevendo `\r` (volta pra coluna 0) seguido do escape ANSI "limpar até o fim da linha" (`\x1B[K`), depois o texto novo -- sem nenhum controle em runtime de quanto media a linha anterior. Essa sequência de escape é pulada inteiramente quando o stdout não é um terminal de verdade (um pipe, um log de CI): ela não limparia nada ali, só corromperia o log com bytes de escape crus, então o `printCR` degrada pra escrever o texto puro, igual `printRaw`, nesse caso.
+:::
 
 ## Nomes reservados
 

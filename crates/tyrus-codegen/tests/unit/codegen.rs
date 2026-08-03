@@ -3623,6 +3623,56 @@ fn print_raw_omits_the_trailing_newline() {
 }
 
 #[test]
+fn only_print_raw_and_print_cr_flush_stdout() {
+    let source = r#"
+        const main = (): void => {
+            print("a");
+            printRaw("b");
+            printCR("c");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-flush-{}", std::process::id()));
+    compile(&program, "print_flush", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("call i32 @fflush(ptr null)").count(),
+        // One for printRaw, one for printCR; print never flushes.
+        2,
+        "expected exactly one fflush for printRaw and one for printCR, none for print"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_cr_clears_the_line_only_when_stdout_is_a_terminal() {
+    let source = r#"const main = (): void => { printCR("=====>"); printCR("=>"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-cr-{}", std::process::id()));
+    compile(&program, "print_cr", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_stdout_is_terminal").count(),
+        // One `declare` plus one `call` per `printCR` call.
+        3,
+        "expected exactly one is-terminal check per printCR call"
+    );
+    assert!(
+        ir.contains(r#"c"\0D\1B[K\00""#),
+        "expected the clear-line sequence to be `\\r\\x1B[K` as a single static string"
+    );
+    assert!(
+        !ir.contains("print.newline"),
+        "printCR must not append `\\n`"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn consecutive_string_literals_fold_into_a_single_printf_call() {
     // `print("a", "b", "c")` must compile to one static string and one
     // `printf` call for the literal run, not one call per literal plus one

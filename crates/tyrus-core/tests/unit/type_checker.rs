@@ -2799,6 +2799,26 @@ fn print_raw_rejects_a_non_printable_argument() {
 }
 
 #[test]
+fn print_cr_accepts_any_printable_argument_count() {
+    let source = r#"
+        const main = (): void => {
+            printCR();
+            printCR("Loading", 42, true);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn print_cr_rejects_a_non_printable_argument() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const main = (): void => { printCR(add); };
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
 fn print_console_and_assert_cannot_be_redeclared() {
     // `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` and
     // `assertThrows` are ambient builtins, not language keywords -- but a

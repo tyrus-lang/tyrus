@@ -210,3 +210,35 @@ const main = (): void => { print("hello"); };
 
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A `Command`'s captured stdout is always a pipe, never a TTY -- exactly
+/// the case `printCR` must degrade for: no `\r`/`\x1B[K` bytes, just the
+/// text written plainly, like `printRaw`. The ANSI-clearing behavior itself
+/// is exercised manually (a real terminal is needed to observe it) and at
+/// the codegen/IR level in `crates/tyrus-codegen/tests/unit/codegen.rs`.
+#[test]
+fn print_cr_writes_plain_text_when_stdout_is_not_a_terminal() {
+    let root = project_root("print-cr-non-tty");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    printCR("=====>");
+    printCR("=>");
+    print("");
+};
+"#,
+    )
+    .unwrap();
+
+    let output = build_and_run(&root, "print-cr-non-tty");
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout, "=====>=>\n",
+        "piped stdout must never contain \\r or ANSI clear-line bytes"
+    );
+    assert!(!stdout.contains('\r'));
+    assert!(!stdout.contains("\x1b["));
+
+    fs::remove_dir_all(root).unwrap();
+}

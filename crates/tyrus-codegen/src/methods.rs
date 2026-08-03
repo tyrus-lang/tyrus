@@ -1136,13 +1136,75 @@ impl<'ctx> Codegen<'ctx> {
         callee: &str,
         args: &[Expr],
     ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
-        let newline = match callee {
-            "print" => true,
-            "printRaw" => false,
+        match callee {
+            "print" => {
+                self.emit_print_line(args, ConsoleOutput::Stdout, true)?;
+            }
+            "printRaw" => {
+                self.emit_print_line(args, ConsoleOutput::Stdout, false)?;
+                // Neither `print` nor `console.log` need this: they always
+                // end in `\n`, which the OS already flushes on its own (line
+                // buffering). `printRaw` doesn't, so without an explicit
+                // flush its text can sit in the stdio buffer, invisible,
+                // until something else happens to flush it later.
+                self.emit_stdout_flush();
+            }
+            "printCR" => {
+                self.emit_print_cr(args)?;
+            }
             _ => return Ok(None),
-        };
-        self.emit_print_line(args, ConsoleOutput::Stdout, newline)?;
+        }
         Ok(Some(self.context.i32_type().const_int(0, false).into()))
+    }
+
+    /// `printCR(...)`: `printRaw(...)` that first erases whatever the
+    /// previous `printCR` call left on the current line -- `\r` (return to
+    /// column 0) followed by the ANSI "clear to end of line" escape
+    /// (`\x1B[K`), stateless (no runtime bookkeeping of the previous line's
+    /// length, unlike the alternative of re-writing it over with spaces).
+    /// Skipped entirely when stdout is not a real terminal
+    /// (`tyrus_stdout_is_terminal`, decided once per process): in a pipe or
+    /// CI log, `\r\x1B[K` would not clear a line, it would just corrupt the
+    /// log with raw escape bytes, so a non-TTY `printCR` degrades to writing
+    /// its text plainly, like `printRaw`.
+    fn emit_print_cr(&mut self, args: &[Expr]) -> Result<(), String> {
+        let is_terminal_fn = self.declare_libc_fn(
+            "tyrus_stdout_is_terminal",
+            &[],
+            Some(self.context.bool_type().into()),
+        );
+        let is_terminal = self
+            .builder
+            .build_call(is_terminal_fn, &[], "printcr.is_terminal")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_color_branch(
+            is_terminal,
+            "\r\x1B[K",
+            "printcr.clear.seq",
+            ConsoleOutput::Stdout,
+        );
+        self.emit_print_line(args, ConsoleOutput::Stdout, false)?;
+        self.emit_stdout_flush();
+        Ok(())
+    }
+
+    /// Declares (if needed) and calls `fflush(NULL)`, which flushes every
+    /// open output stream the process has -- simpler and just as effective
+    /// as looking up the `stdout` `FILE*` global specifically, since
+    /// `printRaw`/`printCR` only ever write to stdout in the first place.
+    fn emit_stdout_flush(&mut self) {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let f = self.declare_libc_fn(
+            "fflush",
+            &[ptr_ty.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let null = ptr_ty.const_null();
+        self.builder.build_call(f, &[null.into()], "").unwrap();
     }
 
     /// Shared emission path for `print`, `printRaw`, `console.log`,

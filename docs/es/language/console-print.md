@@ -1,11 +1,11 @@
 ---
 title: Console / Print
-description: Escribiendo en stdout y stderr con console.log, console.error, console.warn, print y printRaw.
+description: Escribiendo en stdout y stderr con console.log, console.error, console.warn, print, printRaw y printCR.
 ---
 
 # Console / Print
 
-tyrus ofrece dos formas equivalentes de escribir en la terminal: el objeto `console`, familiar de TypeScript/JavaScript, y las funciones ambiente `print`/`printRaw`, disponibles sin ningún import.
+tyrus ofrece dos formas equivalentes de escribir en la terminal: el objeto `console`, familiar de TypeScript/JavaScript, y las funciones ambiente `print`/`printRaw`/`printCR`, disponibles sin ningún import.
 
 ## console.log, console.error, console.warn
 
@@ -40,6 +40,20 @@ La decisión de colorear se toma una vez por proceso a partir de la detección d
 `printRaw` es `print` sin el `\n` final. Llamadas consecutivas caen en la misma línea de la terminal, lo cual es útil para indicadores de progreso o para construir la salida poco a poco:
 
 <!-- @include: ../../.fragments/language/console-print/print-raw.md -->
+
+::: tip printRaw hace flush explícito
+`print`/`console.log` nunca lo necesitan: siempre terminan en `\n`, y el line buffering del propio SO ya descarga el buffer por su cuenta con eso. `printRaw` no termina en `\n`, así que tyrus hace flush explícito de stdout justo después -- sin eso, el texto podría quedarse en el buffer, invisible, hasta que algo más terminara haciendo flush después.
+:::
+
+## printCR
+
+`printCR` es `printRaw` que además borra lo que la llamada *anterior* a `printCR` dejó en la línea actual primero -- útil para barras de progreso, spinners, o cualquier salida que se actualiza en el lugar en vez de desplazarse:
+
+<!-- @include: ../../.fragments/language/console-print/print-cr.md -->
+
+::: tip Sin estado, y seguro fuera de una terminal
+Borrar funciona escribiendo `\r` (vuelve a la columna 0) seguido del escape ANSI "limpiar hasta el final de línea" (`\x1B[K`), luego el texto nuevo -- sin ningún control en runtime de cuánto medía la línea anterior. Esa secuencia de escape se omite por completo cuando stdout no es una terminal real (un pipe, un log de CI): no limpiaría nada ahí, solo corrompería el log con bytes de escape crudos, así que `printCR` degrada a escribir su texto sin más, como `printRaw`, en ese caso.
+:::
 
 ## Nombres reservados
 

@@ -1167,9 +1167,9 @@ All accept `string`, `i32`, `i64`, `f32`, `f64`, or `boolean`.
 
 In a terminal, `console.warn` colors its whole line yellow and `console.error` colors it red — opened before the first argument and reset after the last, so inter-argument spaces stay colored too. The decision to colorize is made once per process from `stderr`'s own terminal detection, respecting `NO_COLOR` (wins if non-empty) and `FORCE_COLOR`, the same precedence [`styleText`](#text-styling-styletext) already documents. `console.log` never colorizes.
 
-### `print`, `printRaw`
+### `print`, `printRaw`, `printCR`
 
-`print` and `printRaw` are ambient global functions — no import needed, just like `assert`. `print(...)` is `console.log(...)`'s sibling: identical space-joined arguments, identical trailing `\n`, identical accepted argument types. `printRaw(...)` is `print(...)` without the trailing `\n`, useful for building output on a single line across several calls (progress indicators, prompts):
+`print`, `printRaw`, and `printCR` are ambient global functions — no import needed, just like `assert`. `print(...)` is `console.log(...)`'s sibling: identical space-joined arguments, identical trailing `\n`, identical accepted argument types. `printRaw(...)` is `print(...)` without the trailing `\n`, useful for building output on a single line across several calls (progress indicators, prompts). Because `printRaw` doesn't end in `\n`, tyrus flushes stdout explicitly after it — without a `\n`, the OS's own line buffering never gets a chance to flush it on its own, which would otherwise leave the text sitting in the buffer, invisible, until something else happened to flush it later:
 
 ```typescript
 print("Year:", 2026);        // stdout, same as console.log("Year:", 2026)
@@ -1178,6 +1178,15 @@ printRaw(".");
 printRaw(".");
 printRaw(".\n");              // "Loading...\n" on one line, no gaps between calls
 ```
+
+`printCR(...)` is `printRaw(...)` that also erases whatever the previous `printCR` call left on the current line first — `\r` (return to column 0) followed by the ANSI "clear to end of line" escape (`\x1B[K`), then the new text, then the same explicit flush as `printRaw`:
+
+```typescript
+printCR("=====>");  // prints "=====>"
+printCR("=>");       // erases it in place, prints "=>"
+```
+
+The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real terminal — a pipe, a CI log — since it would not clear anything there, only corrupt the log with raw escape bytes; `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
 
 `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names — a function, variable, type, parameter, catch binding, import alias, or destructured name — is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
 

@@ -75,6 +75,17 @@ pub extern "C" fn tyrus_stderr_lock_end() {
     lock_end(&STDERR_GUARD);
 }
 
+/// Whether stdout is attached to a real terminal, decided once per process.
+/// `printCR` uses this to skip the ANSI "clear line" escape
+/// (`\r\x1B[K`) when stdout is redirected to a file or pipe (CI logs,
+/// `tyrus run > out.txt`) -- writing those raw control bytes there would not
+/// clear anything, just corrupt the log with escape sequences.
+#[no_mangle]
+pub extern "C" fn tyrus_stdout_is_terminal() -> bool {
+    static IS_TERMINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS_TERMINAL.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
