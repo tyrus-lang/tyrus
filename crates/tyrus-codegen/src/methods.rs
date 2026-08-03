@@ -1107,21 +1107,38 @@ impl<'ctx> Codegen<'ctx> {
     /// (`emit_expr` + `emit_print_value_inline_to`) whenever an argument is a
     /// string literal known at compile time — no heap allocation, no runtime
     /// string concatenation.
+    ///
+    /// Consecutive string-literal arguments (and the separating spaces
+    /// between them) are folded into a single `literal_run` buffer and
+    /// flushed as one `emit_literal_to` call -- one static string, one
+    /// `printf`/`dprintf` call -- instead of one call per literal argument
+    /// plus one per separator. This is the same trick `println!`'s
+    /// `format_args!` plays in Rust: the compiler already knows the whole
+    /// run is fixed at compile time, so there is no reason to route it
+    /// through separate runtime writes.
     fn emit_print_line(
         &mut self,
         args: &[Expr],
         output: ConsoleOutput,
         newline: bool,
     ) -> Result<(), String> {
+        let mut literal_run = String::new();
         for (index, arg) in args.iter().enumerate() {
-            if index > 0 {
-                self.emit_literal_to(" ", "print.arg.space", output);
-            }
             match arg.kind() {
                 ExprKind::StrLit(s) => {
-                    self.emit_literal_to(s, "print.str", output);
+                    if index > 0 {
+                        literal_run.push(' ');
+                    }
+                    literal_run.push_str(s);
                 }
                 _ => {
+                    if !literal_run.is_empty() {
+                        self.emit_literal_to(&literal_run, "print.str", output);
+                        literal_run.clear();
+                    }
+                    if index > 0 {
+                        self.emit_literal_to(" ", "print.arg.space", output);
+                    }
                     // Resolve enum/alias hints to their underlying representation
                     // so an enum-typed value prints by its repr (e.g. bool enums
                     // print `true`/`false`, not `1`/`0`).
@@ -1157,6 +1174,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+        if !literal_run.is_empty() {
+            self.emit_literal_to(&literal_run, "print.str", output);
         }
         if newline {
             self.emit_literal_to("\n", "print.newline", output);

@@ -3626,6 +3626,76 @@ fn print_raw_omits_the_trailing_newline() {
 }
 
 #[test]
+fn consecutive_string_literals_fold_into_a_single_printf_call() {
+    // `print("a", "b", "c")` must compile to one static string and one
+    // `printf` call for the literal run, not one call per literal plus one
+    // per separating space (five calls, the naive count).
+    let source = r#"const main = (): void => { print("a", "b", "c"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-fold-{}", std::process::id()));
+    compile(&program, "print_fold", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains(r#"c"a b c\00""#),
+        "expected the three literals and their separators folded into one \"a b c\" constant, got:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("@print.str").count(),
+        // One global-constant definition for the folded run, plus one
+        // reference to it in the single `printf` call.
+        2,
+        "expected exactly one printf call for the whole folded literal run"
+    );
+    assert_eq!(
+        ir.matches("print.arg.space").count(),
+        0,
+        "an all-literal argument list must never emit separate space literals"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_non_literal_argument_still_flushes_the_literal_run_around_it() {
+    // `print("a", x, "b")`: the literal run before `x` and the one after it
+    // are each folded on their own, but a runtime value in between still
+    // breaks the run into two separate flushes plus its own separator.
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = 1;
+            print("a", x, "b");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-fold-split-{}", std::process::id()));
+    compile(
+        &program,
+        "print_fold_split",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains(r#"c"a\00""#),
+        "expected the leading \"a\" run on its own"
+    );
+    assert!(
+        ir.contains(r#"c" b\00""#),
+        "expected the trailing run to fold its leading separator space into \" b\""
+    );
+    assert!(
+        ir.contains("print.arg.space"),
+        "expected the separator before the non-literal argument `x` to stay its own call"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
     let source = r#"
         const main = (): void => {
