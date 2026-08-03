@@ -1,0 +1,48 @@
+---
+title: Console / Print
+description: Escrevendo em stdout e stderr com console.log, console.error, console.warn, print e printRaw.
+---
+
+# Console / Print
+
+O tyrus oferece duas formas equivalentes de escrever no terminal: o objeto `console`, familiar de TypeScript/JavaScript, e as funções ambientes `print`/`printRaw`, disponíveis sem nenhum import.
+
+## console.log, console.error, console.warn
+
+<!-- @include: ../../.fragments/language/console-print/console-methods.md -->
+
+`console.log` escreve em stdout. `console.error` e `console.warn` escrevem em stderr. Todo argumento precisa ser imprimível: primitivos (`string`, os tipos numéricos, `boolean`, `char`), expressões regulares, arrays e tuplas de valores imprimíveis, e interfaces/objetos, que imprimem como `{ campo: valor, ... }`.
+
+Múltiplos argumentos são unidos por um único espaço na mesma linha, com um `\n` final sempre incluído.
+
+## Cor em `warn` e `error`
+
+Em um terminal, `console.warn` colore a linha inteira de amarelo e `console.error` colore de vermelho -- aberto antes do primeiro argumento e resetado depois do último, então os espaços entre argumentos também ficam coloridos:
+
+<!-- @include: ../../.fragments/language/console-print/color.md -->
+
+::: tip Mesma precedência do styleText
+A decisão de colorir é tomada uma vez por processo a partir da detecção de terminal do próprio `stderr`. `NO_COLOR` (não-vazio) vence, depois `FORCE_COLOR`, senão detecção de TTY -- a mesma precedência que [styleText](/pt/modules/utils/style-text) já documenta. `console.log`, `print` e `printRaw` nunca colorem.
+:::
+
+## print
+
+`print` é uma função global ambiente — não precisa de import, do mesmo jeito que `assert` está sempre disponível. Ela se comporta exatamente como `console.log`: os mesmos tipos de argumento aceitos, os mesmos argumentos unidos por espaço, o mesmo `\n` final e o mesmo destino (stdout).
+
+<!-- @include: ../../.fragments/language/console-print/print.md -->
+
+::: tip print e console.log compartilham o mesmo caminho de código
+`print` e `console.log` compilam para exatamente a mesma sequência de escritas. Nenhum dos dois é mais rápido que o outro -- escolha o que ler melhor no ponto de chamada.
+:::
+
+## printRaw
+
+`printRaw` é `print` sem o `\n` final. Chamadas consecutivas caem na mesma linha do terminal, o que é útil para indicadores de progresso ou para montar a saída aos poucos:
+
+<!-- @include: ../../.fragments/language/console-print/print-raw.md -->
+
+## Nomes reservados
+
+`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` e `assertThrows` são reservados. Eles lexam como identificadores comuns, não como keywords da linguagem, mas uma declaração que reuse um desses nomes -- função, variável, tipo, parâmetro, catch binding, alias de import ou nome desestruturado -- é rejeitada (`E0003`), exatamente como uma keyword reservada de verdade, tipo `const` ou `throw`. Isso garante que a mesma chamada sempre signifique a mesma coisa, em todo arquivo:
+
+<!-- @include: ../../.fragments/language/console-print/reserved-names.md -->

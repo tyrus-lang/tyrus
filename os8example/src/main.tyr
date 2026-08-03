@@ -1,8 +1,0 @@
-// Welcome to tyrus!
-// TypeScript syntax, Rust semantics.
-
-const main = (): void => {
-    const environment: string = process.env.TYRUS_ENV;
-    console.log("hello, tyrus!");
-    console.log(environment);
-};

@@ -325,6 +325,10 @@ impl Parser {
                 self.advance();
                 Err(self.stash_reserved_error(&name, crate::keywords::ReservedKind::Future, span))
             }
+            Some(Token::Ident(name)) if crate::keywords::is_ambient_builtin(&name) => {
+                self.advance();
+                Err(self.stash_reserved_error(&name, crate::keywords::ReservedKind::Builtin, span))
+            }
             Some(Token::Ident(name)) => {
                 self.advance();
                 Ok(name)
@@ -356,21 +360,28 @@ impl Parser {
             crate::keywords::ReservedKind::Future => format!(
                 "`{name}` is reserved for future use in tyrus and cannot be used as an identifier"
             ),
+            crate::keywords::ReservedKind::Builtin => {
+                format!("`{name}` is an ambient builtin in tyrus and cannot be redeclared")
+            }
+        };
+        let help = match crate::keywords::reserved_kind(name) {
+            Some(crate::keywords::ReservedKind::Builtin) => format!(
+                "rename `{name}` to an identifier that does not collide with a builtin function"
+            ),
+            _ => format!("rename `{name}` to an identifier that is not a reserved keyword"),
         };
         self.pending_error = Some(ParseError {
             message: message.clone(),
             code: Some("E0003"),
             span,
-            help: vec![format!(
-                "rename `{name}` to an identifier that is not a reserved keyword"
-            )],
+            help: vec![help],
         });
         message
     }
 
     /// Rejects a name already consumed as an `Ident` when it is reserved for a
-    /// future feature. Active keywords never reach here (they do not lex as
-    /// `Ident`), so only the future-reserved set is checked.
+    /// future feature or is an ambient builtin. Active keywords never reach
+    /// here (they do not lex as `Ident`).
     fn reject_reserved_name(
         &mut self,
         name: &str,
@@ -380,6 +391,13 @@ impl Parser {
             return Err(self.stash_reserved_error(
                 name,
                 crate::keywords::ReservedKind::Future,
+                span,
+            ));
+        }
+        if crate::keywords::is_ambient_builtin(name) {
+            return Err(self.stash_reserved_error(
+                name,
+                crate::keywords::ReservedKind::Builtin,
                 span,
             ));
         }
@@ -3112,8 +3130,26 @@ impl Parser {
                 // single-parameter arrow binding. Rejecting it here (E0003) also
                 // covers `(and) => ...`, which backtracks into a parenthesized
                 // expression whose inner primary is this identifier.
-                self.reject_reserved_name(&name, span)?;
+                if crate::keywords::is_reserved_future(&name) {
+                    return Err(self.stash_reserved_error(
+                        &name,
+                        crate::keywords::ReservedKind::Future,
+                        span,
+                    ));
+                }
                 if matches!(self.peek(), Some(Token::Arrow)) {
+                    // Unlike a future-reserved word, an ambient builtin (`print`,
+                    // `assert`, ...) *is* a valid value on its own -- only
+                    // rejected once confirmed as becoming a new binding here (a
+                    // bare-identifier arrow parameter), never as a plain
+                    // reference/call below.
+                    if crate::keywords::is_ambient_builtin(&name) {
+                        return Err(self.stash_reserved_error(
+                            &name,
+                            crate::keywords::ReservedKind::Builtin,
+                            span,
+                        ));
+                    }
                     self.advance();
                     let body = if matches!(self.peek(), Some(Token::LBrace)) {
                         self.parse_block()?

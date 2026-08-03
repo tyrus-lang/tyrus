@@ -2782,6 +2782,9 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.emit_assert_builtin(callee, args)? {
                         return Ok(result);
                     }
+                    if let Some(result) = self.emit_print_builtin(callee, args)? {
+                        return Ok(result);
+                    }
                 }
                 let generic_call = if self.generic_fns.contains_key(callee) {
                     Some(self.specialize_generic_function(callee, type_args, args)?)

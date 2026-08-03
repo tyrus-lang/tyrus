@@ -1,0 +1,212 @@
+use std::fs;
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn project_root(name: &str) -> std::path::PathBuf {
+    let suffix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("tyrus-{name}-{suffix}"));
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::write(
+        root.join("tyrus.json"),
+        format!(
+            r#"{{
+  "project": {{
+    "name": "{name}",
+    "version": "0.1.0",
+    "authors": [],
+    "description": "print/printRaw runtime test"
+  }},
+  "dependencies": {{}}
+}}
+"#
+        ),
+    )
+    .unwrap();
+    root
+}
+
+fn build_and_run(root: &std::path::Path, binary_name: &str) -> std::process::Output {
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    Command::new(root.join("target").join(binary_name))
+        .output()
+        .unwrap()
+}
+
+/// `print` behaves exactly like `console.log`: space-joined arguments,
+/// trailing `\n`, written to stdout.
+#[test]
+fn print_matches_console_log_on_stdout() {
+    let root = project_root("print-matches-console-log");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    print("Ano:", 2026);
+    console.log("Ano:", 2026);
+};
+"#,
+    )
+    .unwrap();
+
+    let output = build_and_run(&root, "print-matches-console-log");
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Ano: 2026\nAno: 2026\n"
+    );
+    assert!(output.stderr.is_empty());
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `printRaw` never appends `\n`; consecutive calls concatenate on the same
+/// line exactly as written.
+#[test]
+fn print_raw_never_appends_a_newline() {
+    let root = project_root("print-raw-no-newline");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    printRaw("no-newline-");
+    printRaw("still-one-line");
+    print("");
+};
+"#,
+    )
+    .unwrap();
+
+    let output = build_and_run(&root, "print-raw-no-newline");
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no-newline-still-one-line\n"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `console.warn`/`console.error` still target stderr; `print`/`printRaw`
+/// never do — only `console.log`/`print`/`printRaw` write to stdout.
+#[test]
+fn print_targets_stdout_and_console_warn_error_target_stderr() {
+    let root = project_root("print-stream-routing");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    print("out-line");
+    console.warn("warn-line");
+    console.error("error-line");
+};
+"#,
+    )
+    .unwrap();
+
+    let output = build_and_run(&root, "print-stream-routing");
+    assert!(output.status.success());
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "out-line\n");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "warn-line\nerror-line\n"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `console.warn`/`console.error` colorize their whole line when the process
+/// is told color is available (`FORCE_COLOR`), and `NO_COLOR` overrides that
+/// back off -- the exact precedence `styleText` already documents. A piped
+/// `Command` output is never a TTY, so absent either variable there must be
+/// no ANSI bytes at all (already covered by the routing test above); `print`/
+/// `console.log` on stdout never colorize regardless of these variables.
+#[test]
+fn console_warn_and_error_respect_force_color_and_no_color() {
+    let root = project_root("print-color-env");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"const main = (): void => {
+    print("plain");
+    console.warn("warn-line");
+    console.error("error-line");
+};
+"#,
+    )
+    .unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(build.status.success());
+    let binary = root.join("target").join("print-color-env");
+
+    let forced = Command::new(&binary)
+        .env("FORCE_COLOR", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8(forced.stdout).unwrap(), "plain\n");
+    assert_eq!(
+        String::from_utf8(forced.stderr).unwrap(),
+        "\x1b[33mwarn-line\x1b[0m\n\x1b[31merror-line\x1b[0m\n"
+    );
+
+    let no_color = Command::new(&binary)
+        .env("FORCE_COLOR", "1")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(no_color.stderr).unwrap(),
+        "warn-line\nerror-line\n",
+        "NO_COLOR must win over FORCE_COLOR"
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// `print`, `console`, and `assert` are reserved ambient builtins: a
+/// user-defined function of the same name must fail the real `tyrus build`
+/// CLI, not just the in-process parser unit tests.
+#[test]
+fn redeclaring_print_or_console_fails_the_build() {
+    let root = project_root("print-redeclare-fails-build");
+    fs::write(
+        root.join("src/main.tyr"),
+        r#"function print(label: string): void {
+    console.log("shadowed:", label);
+}
+
+const main = (): void => { print("hello"); };
+"#,
+    )
+    .unwrap();
+
+    let build = Command::new(env!("CARGO_BIN_EXE_tyrus"))
+        .arg("build")
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        !build.status.success(),
+        "redeclaring `print` must fail the build"
+    );
+    assert!(
+        String::from_utf8_lossy(&build.stderr).contains("ambient builtin"),
+        "expected the E0003 ambient-builtin message on stderr, got:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+
+    fs::remove_dir_all(root).unwrap();
+}

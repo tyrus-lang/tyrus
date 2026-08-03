@@ -993,13 +993,133 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             ConsoleOutput::Stdout
         };
+        // Only `warn`/`error` colorize; `log` (and `print`/`printRaw`, via
+        // `emit_print_builtin`) never do, so a plain log line is never
+        // mistaken for a warning/error signal.
+        match method {
+            "error" => self.emit_colored_console_line(args, output, "red")?,
+            "warn" => self.emit_colored_console_line(args, output, "yellow")?,
+            _ => self.emit_print_line(args, output, true)?,
+        }
+        Ok(self.context.i32_type().const_int(0, false).into())
+    }
+
+    /// `console.error`/`console.warn`: same emission as `emit_print_line`,
+    /// wrapped in an ANSI color that spans the *whole* line -- opened before
+    /// the first argument and reset after the last, never per-argument, so
+    /// inter-argument spaces stay colored too. Whether to colorize at all is
+    /// resolved once at runtime (`tyrus_console_stderr_color_enabled`,
+    /// respecting `NO_COLOR`/`FORCE_COLOR`/TTY detection on stderr itself);
+    /// the ANSI sequences themselves are compile-time literals, so this adds
+    /// no allocation, only a boolean read and two conditional branches.
+    fn emit_colored_console_line(
+        &mut self,
+        args: &[Expr],
+        output: ConsoleOutput,
+        color: &str,
+    ) -> Result<(), String> {
+        let open = tyrus_core::style_text::ansi_open(&[color.to_string()])
+            .map_err(|name| format!("internal: unknown text style `{name}`"))?;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: colored console line outside a function".to_string())?;
+        let color_check_fn = self.declare_libc_fn(
+            "tyrus_console_stderr_color_enabled",
+            &[],
+            Some(self.context.bool_type().into()),
+        );
+        let enabled = self
+            .builder
+            .build_call(color_check_fn, &[], "console.color.enabled")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+
+        let open_bb = self
+            .context
+            .append_basic_block(function, "console.color.open");
+        let after_open_bb = self
+            .context
+            .append_basic_block(function, "console.color.after_open");
+        self.builder
+            .build_conditional_branch(enabled, open_bb, after_open_bb)
+            .unwrap();
+        self.builder.position_at_end(open_bb);
+        self.emit_literal_to(&open, "console.color.open.seq", output);
+        self.builder
+            .build_unconditional_branch(after_open_bb)
+            .unwrap();
+        self.builder.position_at_end(after_open_bb);
+
+        self.emit_print_line(args, output, false)?;
+
+        let reset_bb = self
+            .context
+            .append_basic_block(function, "console.color.reset");
+        let after_reset_bb = self
+            .context
+            .append_basic_block(function, "console.color.after_reset");
+        self.builder
+            .build_conditional_branch(enabled, reset_bb, after_reset_bb)
+            .unwrap();
+        self.builder.position_at_end(reset_bb);
+        self.emit_literal_to(
+            tyrus_core::style_text::ANSI_RESET,
+            "console.color.reset.seq",
+            output,
+        );
+        self.builder
+            .build_unconditional_branch(after_reset_bb)
+            .unwrap();
+        self.builder.position_at_end(after_reset_bb);
+
+        self.emit_literal_to("\n", "console.newline", output);
+        Ok(())
+    }
+
+    /// `print(...)` and `printRaw(...)`: ambient global aliases sharing the
+    /// exact emission path as `console.log`/`warn`/`error`, just parameterized
+    /// on the output stream and whether a trailing `\n` is appended. Returns
+    /// `Ok(None)` for any other callee so normal call handling proceeds.
+    pub(super) fn emit_print_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        let newline = match callee {
+            "print" => true,
+            "printRaw" => false,
+            _ => return Ok(None),
+        };
+        self.emit_print_line(args, ConsoleOutput::Stdout, newline)?;
+        Ok(Some(self.context.i32_type().const_int(0, false).into()))
+    }
+
+    /// Shared emission path for `print`, `printRaw`, `console.log`,
+    /// `console.warn` and `console.error`: space-joins every argument's
+    /// printed form, resolving each one's type hint to pick the fast literal
+    /// path (`emit_literal_to`) over the general expression path
+    /// (`emit_expr` + `emit_print_value_inline_to`) whenever an argument is a
+    /// string literal known at compile time — no heap allocation, no runtime
+    /// string concatenation.
+    fn emit_print_line(
+        &mut self,
+        args: &[Expr],
+        output: ConsoleOutput,
+        newline: bool,
+    ) -> Result<(), String> {
         for (index, arg) in args.iter().enumerate() {
             if index > 0 {
-                self.emit_literal_to(" ", "console.arg.space", output);
+                self.emit_literal_to(" ", "print.arg.space", output);
             }
             match arg.kind() {
                 ExprKind::StrLit(s) => {
-                    self.emit_literal_to(s, "console.str", output);
+                    self.emit_literal_to(s, "print.str", output);
                 }
                 _ => {
                     // Resolve enum/alias hints to their underlying representation
@@ -1014,7 +1134,8 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         if let ExprKind::Ident(name) = arg.kind() {
                             if let Some((ptr, _)) = self.load_var(name) {
-                                return self.emit_console_log_union(ptr, variants, output);
+                                self.emit_console_log_union(ptr, variants, output)?;
+                                return Ok(());
                             }
                         }
                         // Fall through — either concrete type is known or can't identify
@@ -1037,9 +1158,10 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
-        self.emit_literal_to("\n", "console.newline", output);
-
-        Ok(self.context.i32_type().const_int(0, false).into())
+        if newline {
+            self.emit_literal_to("\n", "print.newline", output);
+        }
+        Ok(())
     }
 
     /// Emit a runtime dispatch over union variants for `console.log`.

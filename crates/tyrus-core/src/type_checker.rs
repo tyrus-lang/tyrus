@@ -5137,6 +5137,9 @@ impl TypeChecker {
             if let Some(result) = self.check_assert_builtin(callee, args) {
                 return result;
             }
+            if let Some(result) = self.check_print_builtin(callee, args) {
+                return result;
+            }
         }
         let callee_ty = self.read_symbol(callee);
         if let ValueType::Known(Type::GenericFunction {
@@ -6970,6 +6973,28 @@ impl TypeChecker {
             }
             _ => None,
         }
+    }
+
+    /// `print(...)` and `printRaw(...)`: ambient global aliases for the
+    /// `console.log` family. `print` appends `\n`; `printRaw` does not.
+    /// Every argument must be printable, using the same rule as
+    /// `console.log` (`is_console_value`). No arity limit, matching
+    /// `console.log("...")` taking any number of arguments.
+    fn check_print_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
+        if !matches!(callee, "print" | "printRaw") {
+            return None;
+        }
+        for arg in args {
+            let ty = self.check_expr(arg);
+            if !is_console_value(&ty) {
+                self.error(
+                    "E0277",
+                    format!("`{callee}` does not support type `{}`", ty.display()),
+                    expression_subject(arg),
+                );
+            }
+        }
+        Some(ValueType::Known(Type::Void))
     }
 
     /// The single type `expr` throws, for `assertThrows`. Reports the reason

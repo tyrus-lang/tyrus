@@ -2767,3 +2767,56 @@ fn try_catch_finally_no_errors() {
         "try/catch/finally should type-check cleanly: {d:#?}"
     );
 }
+
+#[test]
+fn print_and_print_raw_accept_any_printable_argument_count() {
+    let source = r#"
+        const main = (): void => {
+            print();
+            print("Ano:", 2026, true);
+            printRaw("sem quebra de linha");
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn print_rejects_a_non_printable_argument() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const main = (): void => { print(add); };
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
+fn print_raw_rejects_a_non_printable_argument() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const main = (): void => { printRaw(add); };
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
+fn print_console_and_assert_cannot_be_redeclared() {
+    // `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` and
+    // `assertThrows` are ambient builtins, not language keywords -- but a
+    // declaration reusing one of these names must still be rejected (E0003),
+    // exactly like a real reserved keyword, so the same call always means the
+    // same thing everywhere.
+    for source in [
+        "function print(label: string): void { console.log(label); }",
+        "const printRaw = 1;",
+        "function main(): void { let console: i32 = 5; }",
+        "function assert(x: boolean): void {}",
+        "const assertEqual = 1;",
+        "function main(): void { const f = print => print + 1; }",
+    ] {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let error = Parser::new(tokens)
+            .parse_program()
+            .expect_err(&format!("expected a parse error for: {source}"));
+        assert_eq!(error.code, Some("E0003"), "source: {source}");
+    }
+}

@@ -3458,7 +3458,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("console.arg.space"),
+        ir.contains("print.arg.space"),
         "expected a separator between console.log arguments"
     );
     assert!(
@@ -3494,6 +3494,174 @@ fn console_error_and_warn_write_to_stderr() {
         "expected console.error/console.warn output to target stderr"
     );
     std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
+    let source = r#"
+        const main = (): void => {
+            console.warn("code", 42, "failed");
+            console.error("boom");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-console-color-{}", std::process::id()));
+    compile(&program, "console_color", output.to_str().unwrap(), false).unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_console_stderr_color_enabled").count(),
+        // One `declare` plus one `call` per colorized line (warn + error).
+        3,
+        "expected exactly one color-enabled check per console.warn/console.error call"
+    );
+    assert_eq!(
+        ir.matches("console.color.open.seq").count(),
+        // Each colorized call contributes one global-constant definition and
+        // one reference to it (LLVM disambiguates the second call's globals
+        // with a numeric suffix, which still contains this substring), so
+        // two calls -> four matches, not two.
+        4,
+        "expected one ANSI-open sequence per colorized line, not per argument"
+    );
+    assert_eq!(
+        ir.matches("console.color.reset.seq").count(),
+        4,
+        "expected one ANSI-reset sequence per colorized line, not per argument"
+    );
+    // 33m = yellow (warn), 31m = red (error).
+    assert!(
+        ir.contains("\\1B[33m"),
+        "expected console.warn to use yellow"
+    );
+    assert!(ir.contains("\\1B[31m"), "expected console.error to use red");
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn console_log_print_and_print_raw_never_check_color() {
+    let source = r#"
+        const main = (): void => {
+            console.log("out");
+            print("also out");
+            printRaw("raw\n");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-console-no-color-{}", std::process::id()));
+    compile(
+        &program,
+        "console_no_color",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_console_stderr_color_enabled"),
+        "console.log/print/printRaw must never check or apply color"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_and_console_log_emit_the_same_shape_of_ir() {
+    // `print` is an ambient global alias sharing `console.log`'s emission
+    // path (`Codegen::emit_print_line`), so both should reach stdout through
+    // the same number of `printf` calls and the same argument separator.
+    for (callee, source) in [
+        (
+            "print",
+            r#"const main = (): void => { print("a", 1, true); };"#,
+        ),
+        (
+            "console.log",
+            r#"const main = (): void => { console.log("a", 1, true); };"#,
+        ),
+    ] {
+        let tokens = tyrus_core::lexer::lex(source).unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!(
+            "tyrus-print-alias-{}-{}",
+            callee.replace('.', "_"),
+            std::process::id()
+        ));
+        compile(&program, "print_alias", output.to_str().unwrap(), false)
+            .unwrap_or_else(|error| panic!("`{callee}` case must compile: {error}"));
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(
+            ir.contains("print.arg.space"),
+            "`{callee}` expected a separator between arguments"
+        );
+        assert!(
+            ir.contains("print.newline"),
+            "`{callee}` expected a trailing newline"
+        );
+        std::fs::remove_file(ir_path).unwrap();
+    }
+}
+
+#[test]
+fn print_raw_omits_the_trailing_newline() {
+    let source = r#"const main = (): void => { printRaw("no newline"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-raw-{}", std::process::id()));
+    compile(&program, "print_raw", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("no newline"));
+    assert!(
+        !ir.contains("print.newline"),
+        "printRaw must not emit a trailing newline literal"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
+    let source = r#"
+        const main = (): void => {
+            print("out");
+            printRaw("also-out");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-stdout-{}", std::process::id()));
+    compile(&program, "print_stdout", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    assert!(
+        !ir.contains("@dprintf"),
+        "print/printRaw must never route through stderr's dprintf"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_user_defined_print_never_reaches_codegen() {
+    // `print` is a reserved ambient builtin (E0003), so redeclaring it is
+    // rejected at parse time -- codegen never even sees the program.
+    let source = r#"
+        function print(label: string): void {
+            console.log("shadowed:", label);
+        }
+        const main = (): void => { print("hello"); };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("redeclaring `print` must be rejected before codegen runs");
+    assert_eq!(error.code, Some("E0003"));
 }
 
 #[test]

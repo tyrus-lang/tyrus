@@ -315,7 +315,7 @@ The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor 
 
 A static library written in Rust that provides the runtime services the generated code calls into:
 
-- **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
+- **Console I/O** — `print`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
 - **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
 - **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
@@ -827,9 +827,11 @@ const class = 1;
 //    ^^^^^ error[E0003]: `class` is reserved for future use in tyrus and cannot be used as an identifier
 ```
 
-Two groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
+Three groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
 
 `abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
+
+The third is the set of ambient builtin functions — `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows` — always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
@@ -1162,6 +1164,22 @@ console.warn("message");    // stderr
 ```
 
 All accept `string`, `i32`, `i64`, `f32`, `f64`, or `boolean`.
+
+In a terminal, `console.warn` colors its whole line yellow and `console.error` colors it red — opened before the first argument and reset after the last, so inter-argument spaces stay colored too. The decision to colorize is made once per process from `stderr`'s own terminal detection, respecting `NO_COLOR` (wins if non-empty) and `FORCE_COLOR`, the same precedence [`styleText`](#text-styling-styletext) already documents. `console.log` never colorizes.
+
+### `print`, `printRaw`
+
+`print` and `printRaw` are ambient global functions — no import needed, just like `assert`. `print(...)` is `console.log(...)`'s sibling: identical space-joined arguments, identical trailing `\n`, identical accepted argument types. `printRaw(...)` is `print(...)` without the trailing `\n`, useful for building output on a single line across several calls (progress indicators, prompts):
+
+```typescript
+print("Year:", 2026);        // stdout, same as console.log("Year:", 2026)
+printRaw("Loading");
+printRaw(".");
+printRaw(".");
+printRaw(".\n");              // "Loading...\n" on one line, no gaps between calls
+```
+
+`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names — a function, variable, type, parameter, catch binding, import alias, or destructured name — is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
 
 ### `fs` methods
 
