@@ -2354,6 +2354,53 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::SegmentTree);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SEGMENT_TREE_LAZY_NEW_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `SegmentTreeLazy` expects 1 argument".into());
+                        }
+                        let source = &args[0];
+                        let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                            "error: cannot infer source type of `SegmentTreeLazy`".to_string()
+                        })?;
+                        let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                            return Err(
+                                "error: `SegmentTreeLazy` requires an array argument".into()
+                            );
+                        };
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "segment_tree_lazy.data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "segment_tree_lazy.length")
+                            .unwrap()
+                            .into_int_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_segment_tree_lazy_new",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[data.into(), length.into()],
+                                "segment_tree_lazy.new",
+                            )
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: segment_tree_lazy_new did not return a value")?;
+                        self.record_owned_native_result(result, Type::SegmentTreeLazy);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None)?;
                         self.record_owned_native_result(result, Type::BitSet);
@@ -6674,6 +6721,18 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::SegmentTree, "isEmpty") => {
                         return Some(Type::Bool);
                     }
+                    (Type::SegmentTreeLazy, "updateRange") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::SegmentTreeLazy, "query") => {
+                        return Some(Type::I32);
+                    }
+                    (Type::SegmentTreeLazy, "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::SegmentTreeLazy, "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
                     (Type::BitSet, "set" | "flip" | "clear") => {
                         return Some(Type::Void);
                     }
@@ -6893,6 +6952,9 @@ impl<'ctx> Codegen<'ctx> {
                             .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => Some(Type::FenwickTree),
                         tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => Some(Type::SegmentTree),
+                        tyrus_core::algorithm::SEGMENT_TREE_LAZY_NEW_TARGET => {
+                            Some(Type::SegmentTreeLazy)
+                        }
                         tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
                         tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => type_args
                             .first()
@@ -7095,6 +7157,15 @@ impl<'ctx> Codegen<'ctx> {
                 if let Type::SegmentTree = transparent_codegen_type(&object_type) {
                     return match method.as_str() {
                         "update" => Some(Type::Void),
+                        "query" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::SegmentTreeLazy = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "updateRange" => Some(Type::Void),
                         "query" => Some(Type::I32),
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),

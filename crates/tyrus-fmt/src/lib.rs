@@ -584,6 +584,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Never
         | Type::FenwickTree
         | Type::SegmentTree
+        | Type::SegmentTreeLazy
         | Type::BitSet => {}
     }
 }

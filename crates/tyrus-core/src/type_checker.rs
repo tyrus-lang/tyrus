@@ -3676,6 +3676,7 @@ impl TypeChecker {
             | Type::TypeQuery(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SegmentTreeLazy
             | Type::BitSet => {}
         }
     }
@@ -5752,6 +5753,26 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::SegmentTree);
         }
+        // SegmentTreeLazy is non-generic: it stores `i32` leaves and pending
+        // `i32` deltas built from an array.
+        if callee == "SegmentTreeLazy" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SegmentTreeLazy` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(data_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(data_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SegmentTreeLazy);
+        }
         // BitSet is non-generic: `BitSet(size)` creates a bit set with capacity
         // for `size` bits, all cleared.
         if callee == "BitSet" {
@@ -6390,6 +6411,64 @@ impl TypeChecker {
                 }
                 if let Some(value_arg) = args.get(1) {
                     let actual = self.check_expr_as(value_arg, &Type::I32);
+                    self.require_assignable(&Type::I32, &actual, method, "E0308");
+                }
+            }
+            "query" => {
+                for arg in args {
+                    let actual = self.check_expr_as(arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_segment_tree_lazy_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "updateRange" => (3, 3, Type::Void),
+            "query" => (2, 2, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SegmentTreeLazy`; use `updateRange`, `query`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "updateRange" => {
+                for arg in args.iter().take(2) {
+                    let actual = self.check_expr_as(arg, &usize_ty);
+                    self.require_assignable(&usize_ty, &actual, method, "E0308");
+                }
+                if let Some(delta_arg) = args.get(2) {
+                    let actual = self.check_expr_as(delta_arg, &Type::I32);
                     self.require_assignable(&Type::I32, &actual, method, "E0308");
                 }
             }
@@ -7140,6 +7219,10 @@ impl TypeChecker {
             let result = self.check_segment_tree_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
+        if let ValueType::Known(Type::SegmentTreeLazy) = &object_ty {
+            let result = self.check_segment_tree_lazy_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
         if let ValueType::Known(Type::BitSet) = &object_ty {
             let result = self.check_bit_set_method(object, method, args);
             return optional_value_type(result, optional_receiver);
@@ -7655,6 +7738,11 @@ impl TypeChecker {
             ValueType::Known(Type::SegmentTree) => self
                 .interfaces
                 .get("SegmentTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SegmentTreeLazy) => self
+                .interfaces
+                .get("SegmentTreeLazy")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::BitSet) => self
@@ -9591,6 +9679,7 @@ impl TypeChecker {
             | Type::DoubleLinkedList(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SegmentTreeLazy
             | Type::BitSet,
         ) = transparent_value_type(&object_ty)
         {
@@ -12702,6 +12791,7 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::DoubleLinkedList(_)
         | Type::FenwickTree
         | Type::SegmentTree
+        | Type::SegmentTreeLazy
         | Type::BitSet => Type::Readonly(Box::new(ty)),
         other => other,
     }

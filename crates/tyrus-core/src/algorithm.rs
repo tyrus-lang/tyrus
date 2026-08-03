@@ -61,6 +61,14 @@ pub const SEGMENT_TREE_LEN_TARGET: &str = "__tyrus_algorithm_segment_tree_len";
 pub const SEGMENT_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_segment_tree_is_empty";
 pub const SEGMENT_TREE_FREE_TARGET: &str = "__tyrus_algorithm_segment_tree_free";
 
+pub const SEGMENT_TREE_LAZY_NEW_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_new";
+pub const SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET: &str =
+    "__tyrus_algorithm_segment_tree_lazy_update_range";
+pub const SEGMENT_TREE_LAZY_QUERY_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_query";
+pub const SEGMENT_TREE_LAZY_LEN_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_len";
+pub const SEGMENT_TREE_LAZY_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_is_empty";
+pub const SEGMENT_TREE_LAZY_FREE_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_free";
+
 pub const BIT_SET_NEW_TARGET: &str = "__tyrus_algorithm_bit_set_new";
 pub const BIT_SET_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_bit_set_from_array";
 pub const BIT_SET_SET_TARGET: &str = "__tyrus_algorithm_bit_set_set";
@@ -431,6 +439,45 @@ pub fn segment_tree_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── SegmentTreeLazy interface fields ───
+//
+// SegmentTreeLazy is non-generic: it stores `i32` leaves and pending `i32`
+// deltas and tracks a `usize` size. It is built from an array of `i32` values.
+// All methods operate on the opaque handle.
+
+pub fn segment_tree_lazy_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "updateRange",
+            Type::Function {
+                params: vec![Type::Usize, Type::Usize, Type::I32],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "query",
+            Type::Function {
+                params: vec![Type::Usize, Type::Usize],
+                ret: Box::new(Type::I32),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
 // ─── BitSet interface fields ───
 //
 // BitSet is non-generic: it stores bits and tracks a `usize` size. All methods
@@ -763,6 +810,20 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         },
     );
     builtins.insert(
+        "SegmentTreeLazy".to_string(),
+        ExportInfo {
+            target: SEGMENT_TREE_LAZY_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Array(Box::new(Type::I32))],
+                ret: Box::new(Type::Named("SegmentTreeLazy".to_string())),
+            },
+            interface_fields: Some(segment_tree_lazy_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
         "BitSet".to_string(),
         ExportInfo {
             target: BIT_SET_NEW_TARGET.to_string(),
@@ -816,6 +877,10 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("Deque".to_string(), deque_interface_fields()),
         ("FenwickTree".to_string(), fenwick_tree_interface_fields()),
         ("SegmentTree".to_string(), segment_tree_interface_fields()),
+        (
+            "SegmentTreeLazy".to_string(),
+            segment_tree_lazy_interface_fields(),
+        ),
         ("BitSet".to_string(), bit_set_interface_fields()),
         ("LinkedList".to_string(), linked_list_interface_fields()),
         (
@@ -863,6 +928,10 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("SegmentTree", "query") => Some(SEGMENT_TREE_QUERY_TARGET),
         ("SegmentTree", "len") => Some(SEGMENT_TREE_LEN_TARGET),
         ("SegmentTree", "isEmpty") => Some(SEGMENT_TREE_IS_EMPTY_TARGET),
+        ("SegmentTreeLazy", "updateRange") => Some(SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET),
+        ("SegmentTreeLazy", "query") => Some(SEGMENT_TREE_LAZY_QUERY_TARGET),
+        ("SegmentTreeLazy", "len") => Some(SEGMENT_TREE_LAZY_LEN_TARGET),
+        ("SegmentTreeLazy", "isEmpty") => Some(SEGMENT_TREE_LAZY_IS_EMPTY_TARGET),
         ("BitSet", "set") => Some(BIT_SET_SET_TARGET),
         ("BitSet", "flip") => Some(BIT_SET_FLIP_TARGET),
         ("BitSet", "clear") => Some(BIT_SET_CLEAR_TARGET),
@@ -943,6 +1012,10 @@ pub fn algorithm_method_parameter_names(
         ("SegmentTree", "query") => Some(&["from", "to"]),
         ("SegmentTree", "len") => Some(&[]),
         ("SegmentTree", "isEmpty") => Some(&[]),
+        ("SegmentTreeLazy", "updateRange") => Some(&["from", "to", "delta"]),
+        ("SegmentTreeLazy", "query") => Some(&["from", "to"]),
+        ("SegmentTreeLazy", "len") => Some(&[]),
+        ("SegmentTreeLazy", "isEmpty") => Some(&[]),
         ("BitSet", "set") => Some(&["index", "value"]),
         ("BitSet", "flip") => Some(&["index"]),
         ("BitSet", "clear") => Some(&[]),

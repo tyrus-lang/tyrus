@@ -1615,6 +1615,26 @@ fn offers_no_surface_on_a_mixed_tuple() {
 }
 
 #[test]
+fn completes_segment_tree_lazy_methods() {
+    let items = member_completion_items_for_type(&Type::SegmentTreeLazy).unwrap();
+    let update_range = items
+        .iter()
+        .find(|item| item.label == "updateRange")
+        .unwrap();
+    assert_eq!(
+        update_range.detail.as_deref(),
+        Some("(from: usize, to: usize, delta: i32) => void")
+    );
+    assert_eq!(
+        update_range.insert_text.as_deref(),
+        Some("updateRange(${1:from}, ${2:to}, ${3:delta})")
+    );
+    assert!(items.iter().any(|item| item.label == "query"));
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);

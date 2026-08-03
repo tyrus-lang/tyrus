@@ -5,7 +5,7 @@ description: "Primitivas de algoritmos nativos: conjuntos disjuntos, colas de pr
 
 # Algorithm
 
-Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo proporciona implementaciones nativas y de alto rendimiento de estructuras de datos clásicas. Todos los tipos son genéricos excepto `FenwickTree`, `SegmentTree` y `BitSet`. Los handles nativos se liberan automáticamente cuando la variable sale del ámbito.
+Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo proporciona implementaciones nativas y de alto rendimiento de estructuras de datos clásicas. Todos los tipos son genéricos excepto `FenwickTree`, `SegmentTree`, `SegmentTreeLazy` y `BitSet`. Los handles nativos se liberan automáticamente cuando la variable sale del ámbito.
 
 | Algoritmo | Descripción | Página |
 |-----------|-------------|--------|
@@ -15,6 +15,7 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `Deque<T>` | Cola de doble extremo | [Deque](./deque) |
 | `FenwickTree` | Árbol de Fenwick (binary indexed tree) para sumas de prefijo | [FenwickTree](./fenwick-tree) |
 | `SegmentTree` | Árbol de segmentos para consultas por intervalo y actualizaciones puntuales | [SegmentTree](./segment-tree) |
+| `SegmentTreeLazy` | Árbol de segmentos para consultas y sumas por intervalo | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Conjunto de bits compacto con operaciones de conjunto | [BitSet](./bit-set) |
 | `LinkedList<T>` | Lista simplemente enlazada | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Lista doblemente enlazada | [DoubleLinkedList](./double-linked-list) |

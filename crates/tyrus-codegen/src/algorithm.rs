@@ -22,6 +22,7 @@ impl<'ctx> Codegen<'ctx> {
             ),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
             Type::SegmentTree => ("SegmentTree".to_string(), None),
+            Type::SegmentTreeLazy => ("SegmentTreeLazy".to_string(), None),
             Type::BitSet => ("BitSet".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
@@ -32,6 +33,7 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "DoubleLinkedList"
                     || name == "FenwickTree"
                     || name == "SegmentTree"
+                    || name == "SegmentTreeLazy"
                     || name == "BitSet" =>
             {
                 (name.clone(), None)
@@ -943,6 +945,98 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: segment_tree_is_empty did not return a value")?
+            }
+            // SegmentTreeLazy.updateRange(from, to, delta) -> void
+            tyrus_core::algorithm::SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET => {
+                if args.len() != 4 {
+                    return Err("error: `updateRange` expects 3 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let from = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let to = self.emit_expr_as(&args[2], &Type::Usize)?;
+                let delta = self.emit_expr_as(&args[3], &Type::I32)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_lazy_update_range",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.context.i32_type().into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[st.into(), from.into(), to.into(), delta.into()],
+                        "segment_tree_lazy.update_range",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // SegmentTreeLazy.query(from, to) -> i32
+            tyrus_core::algorithm::SEGMENT_TREE_LAZY_QUERY_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `query` expects 2 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let from = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let to = self.emit_expr_as(&args[2], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_lazy_query",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[st.into(), from.into(), to.into()],
+                        "segment_tree_lazy.query",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: segment_tree_lazy_query did not return a value")?
+            }
+            // SegmentTreeLazy.len() -> usize
+            tyrus_core::algorithm::SEGMENT_TREE_LAZY_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_lazy_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into()], "segment_tree_lazy.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: segment_tree_lazy_len did not return a value")?
+            }
+            // SegmentTreeLazy.isEmpty() -> bool
+            tyrus_core::algorithm::SEGMENT_TREE_LAZY_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_segment_tree_lazy_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into()], "segment_tree_lazy.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: segment_tree_lazy_is_empty did not return a value")?
             }
             // BitSet.new(size) -> *mut TyrusBitSet
             tyrus_core::algorithm::BIT_SET_NEW_TARGET => {

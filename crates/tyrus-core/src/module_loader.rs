@@ -1463,6 +1463,7 @@ impl Renamer {
             | Type::InferVar(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SegmentTreeLazy
             | Type::BitSet => {}
         }
     }

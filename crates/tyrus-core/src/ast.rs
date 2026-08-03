@@ -96,6 +96,8 @@ pub enum Type {
     FenwickTree,
     /// `SegmentTree` — a runtime segment tree for range sums.
     SegmentTree,
+    /// `SegmentTreeLazy` — a runtime segment tree with lazy propagation for range sums.
+    SegmentTreeLazy,
     /// `BitSet` — a compact runtime set of bits.
     BitSet,
     /// `LinkedList<T>` — a runtime singly linked list.
@@ -238,6 +240,7 @@ impl std::fmt::Display for Type {
             Type::Deque(value) => write!(f, "Deque<{value}>"),
             Type::FenwickTree => write!(f, "FenwickTree"),
             Type::SegmentTree => write!(f, "SegmentTree"),
+            Type::SegmentTreeLazy => write!(f, "SegmentTreeLazy"),
             Type::BitSet => write!(f, "BitSet"),
             Type::LinkedList(value) => write!(f, "LinkedList<{value}>"),
             Type::DoubleLinkedList(value) => write!(f, "DoubleLinkedList<{value}>"),

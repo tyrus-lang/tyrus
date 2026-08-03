@@ -5,7 +5,7 @@ description: "Native algorithm primitives: disjoint sets, priority queues, frequ
 
 # Algorithm
 
-Import algorithm data structures from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures. All types are generic except `FenwickTree`, `SegmentTree`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
+Import algorithm data structures from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures. All types are generic except `FenwickTree`, `SegmentTree`, `SegmentTreeLazy`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
 
 | Algorithm | Description | Page |
 |-----------|-------------|------|
@@ -15,6 +15,7 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `Deque<T>` | Double-ended queue | [Deque](./deque) |
 | `FenwickTree` | Fenwick tree (binary indexed tree) for prefix sums | [FenwickTree](./fenwick-tree) |
 | `SegmentTree` | Segment tree for range queries and point updates | [SegmentTree](./segment-tree) |
+| `SegmentTreeLazy` | Segment tree for range queries and range additions | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
 | `LinkedList<T>` | Singly linked list | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Doubly linked list | [DoubleLinkedList](./double-linked-list) |

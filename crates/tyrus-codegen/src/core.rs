@@ -838,6 +838,14 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::SegmentTreeLazy => {
+                let free =
+                    self.declare_libc_fn("tyrus_segment_tree_lazy_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "segment_tree_lazy.drop")
+                    .unwrap();
+                return;
+            }
             Type::BitSet => {
                 let free = self.declare_libc_fn("tyrus_bit_set_free", &[pointer.into()], None);
                 self.builder
@@ -2301,6 +2309,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Deque(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SegmentTreeLazy
             | Type::BitSet
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_) => self
@@ -2402,6 +2411,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Deque(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SegmentTreeLazy
             | Type::BitSet
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_) => (8, 8),
@@ -15498,6 +15508,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::DoubleLinkedList(value) => validate_codegen_type(value),
         Type::FenwickTree
         | Type::SegmentTree
+        | Type::SegmentTreeLazy
         | Type::BitSet
         | Type::Infer
         | Type::Char

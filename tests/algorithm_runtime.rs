@@ -707,6 +707,328 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+// ─── SegmentTreeLazy ───
+
+#[test]
+fn segment_tree_lazy_range_updates() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const data: i32[] = [1, 3, 5, 7, 9, 11];
+    const st = SegmentTreeLazy(data);
+
+    console.log(st.isEmpty());
+    console.log("assert:", false);
+    console.log(st.len());
+    console.log("assert:", 6);
+
+    console.log(st.query(0, 6));
+    console.log("assert:", 36);
+    console.log(st.query(0, 3));
+    console.log("assert:", 9);
+    console.log(st.query(2, 5));
+    console.log("assert:", 21);
+
+    st.updateRange(1, 4, 10);
+
+    console.log(st.query(0, 6));
+    console.log("assert:", 66);
+    console.log(st.query(1, 4));
+    console.log("assert:", 45);
+    console.log(st.query(0, 3));
+    console.log("assert:", 29);
+    console.log(st.query(4, 6));
+    console.log("assert:", 20);
+
+    st.updateRange(0, 6, -5);
+
+    console.log(st.query(0, 6));
+    console.log("assert:", 36);
+    console.log(st.query(0, 2));
+    console.log("assert:", 4);
+    console.log(st.query(3, 6));
+    console.log("assert:", 22);
+
+    st.updateRange(2, 2, 100);
+
+    console.log(st.query(2, 3));
+    console.log("assert:", 10);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "false\nassert: false\n6\nassert: 6\n36\nassert: 36\n9\nassert: 9\n21\nassert: 21\n66\nassert: 66\n45\nassert: 45\n29\nassert: 29\n20\nassert: 20\n36\nassert: 36\n4\nassert: 4\n22\nassert: 22\n10\nassert: 10\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn segment_tree_lazy_partial_overlaps() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const data: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
+    const st = SegmentTreeLazy(data);
+
+    console.log(st.query(0, 8));
+    console.log("assert:", 36);
+    console.log(st.query(3, 6));
+    console.log("assert:", 15);
+
+    st.updateRange(2, 5, 100);
+
+    console.log(st.query(2, 5));
+    console.log("assert:", 312);
+    console.log(st.query(0, 8));
+    console.log("assert:", 336);
+    console.log(st.query(1, 4));
+    console.log("assert:", 209);
+
+    st.updateRange(0, 8, -1);
+
+    console.log(st.query(0, 8));
+    console.log("assert:", 328);
+    console.log(st.query(4, 8));
+    console.log("assert:", 122);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "36\nassert: 36\n15\nassert: 15\n312\nassert: 312\n336\nassert: 336\n209\nassert: 209\n328\nassert: 328\n122\nassert: 122\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn segment_tree_lazy_zero_length() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+const main = (): void => {
+    const empty: i32[] = [];
+    const st = SegmentTreeLazy(empty);
+
+    console.log(st.isEmpty());
+    console.log("assert:", true);
+    console.log(st.len());
+    console.log("assert:", 0);
+    console.log(st.query(0, 0));
+    console.log("assert:", 0);
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn segment_tree_lazy_update_range_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTreeLazy(data);
+    st.updateRange(2, 4, 5);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("SegmentTreeLazy range is out of bounds")
+    );
+}
+
+#[test]
+fn segment_tree_lazy_update_reversed_range_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTreeLazy(data);
+    st.updateRange(3, 1, 5);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("SegmentTreeLazy range is out of bounds")
+    );
+}
+
+#[test]
+fn segment_tree_lazy_query_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTreeLazy(data);
+    st.query(0, 4);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("SegmentTreeLazy range is out of bounds")
+    );
+}
+
+#[test]
+fn segment_tree_lazy_query_reversed_range_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SegmentTreeLazy(data);
+    st.query(2, 1);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("SegmentTreeLazy range is out of bounds")
+    );
+}
+
+#[test]
+fn segment_tree_lazy_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { SegmentTreeLazy } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 512; i++) {
+        const data: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
+        const st = SegmentTreeLazy(data);
+        st.query(0, 8);
+        st.updateRange(2, 6, 10);
+        st.query(2, 6);
+        st.updateRange(0, 8, -1);
+        st.query(0, 8);
+        st.len();
+        st.isEmpty();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn union_find_all_methods_comprehensive() {
     let project = AlgorithmProject::new(

@@ -418,6 +418,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Deque(value) => format!("deque_{}", mangle_type(value)),
         Type::FenwickTree => "fenwick_tree".to_string(),
         Type::SegmentTree => "segment_tree".to_string(),
+        Type::SegmentTreeLazy => "segment_tree_lazy".to_string(),
         Type::BitSet => "bit_set".to_string(),
         Type::LinkedList(value) => format!("linked_list_{}", mangle_type(value)),
         Type::DoubleLinkedList(value) => format!("double_linked_list_{}", mangle_type(value)),

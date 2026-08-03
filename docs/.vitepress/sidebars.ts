@@ -68,6 +68,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     deque: 'Deque',
     fenwickTree: 'FenwickTree',
     segmentTree: 'SegmentTree',
+    segmentTreeLazy: 'SegmentTreeLazy',
     bitSet: 'BitSet',
     linkedList: 'LinkedList',
     doubleLinkedList: 'DoubleLinkedList'
@@ -137,6 +138,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     deque: 'Deque',
     fenwickTree: 'FenwickTree',
     segmentTree: 'SegmentTree',
+    segmentTreeLazy: 'SegmentTreeLazy',
     bitSet: 'BitSet',
     linkedList: 'LinkedList',
     doubleLinkedList: 'DoubleLinkedList'
@@ -206,6 +208,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     deque: 'Deque',
     fenwickTree: 'FenwickTree',
     segmentTree: 'SegmentTree',
+    segmentTreeLazy: 'SegmentTreeLazy',
     bitSet: 'BitSet',
     linkedList: 'LinkedList',
     doubleLinkedList: 'DoubleLinkedList'
@@ -334,6 +337,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.deque, link: withLocale('/modules/algorithm/deque') },
             { text: t.fenwickTree, link: withLocale('/modules/algorithm/fenwick-tree') },
             { text: t.segmentTree, link: withLocale('/modules/algorithm/segment-tree') },
+            { text: t.segmentTreeLazy, link: withLocale('/modules/algorithm/segment-tree-lazy') },
             { text: t.bitSet, link: withLocale('/modules/algorithm/bit-set') },
             { text: t.linkedList, link: withLocale('/modules/algorithm/linked-list') },
             { text: t.doubleLinkedList, link: withLocale('/modules/algorithm/double-linked-list') }
