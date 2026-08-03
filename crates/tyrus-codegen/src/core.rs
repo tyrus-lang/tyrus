@@ -38,241 +38,7 @@ impl<'ctx> Codegen<'ctx> {
         let module = context.create_module(module_name);
         module.set_triple(&TargetMachine::get_default_triple());
 
-        let interfaces = HashMap::from([
-            (
-                "HttpRequest".to_string(),
-                vec![
-                    Field {
-                        name: "method".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "path".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "body".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "params".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "query".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "headers".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "cookies".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                ],
-            ),
-            (
-                "HttpResponse".to_string(),
-                vec![
-                    Field {
-                        name: "status".to_string(),
-                        ty: Type::I32,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "body".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "cookies".to_string(),
-                        ty: Type::Str,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                ],
-            ),
-            (
-                "HttpError".to_string(),
-                vec![
-                    Field {
-                        name: "status".to_string(),
-                        ty: Type::I32,
-                        readonly: true,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "error".to_string(),
-                        ty: Type::Str,
-                        readonly: true,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "message".to_string(),
-                        ty: Type::Str,
-                        readonly: true,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                ],
-            ),
-            (
-                "CorsOptions".to_string(),
-                vec![
-                    Field {
-                        name: "origin".to_string(),
-                        ty: Type::Array(Box::new(Type::Str)),
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "methods".to_string(),
-                        ty: Type::Array(Box::new(Type::Str)),
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "allowedHeaders".to_string(),
-                        ty: Type::Array(Box::new(Type::Str)),
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "exposedHeaders".to_string(),
-                        ty: Type::Array(Box::new(Type::Str)),
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "credentials".to_string(),
-                        ty: Type::Bool,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                    Field {
-                        name: "maxAge".to_string(),
-                        ty: Type::I32,
-                        readonly: false,
-                        optional: false,
-                        decorators: Vec::new(),
-                        span: Span::DUMMY,
-                    },
-                ],
-            ),
-        ]);
-        let mut interfaces = interfaces;
-        interfaces.insert(
-            "ValidationIssue".to_string(),
-            vec![
-                Field {
-                    name: "target".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "validator".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        interfaces.insert(
-            "ValidationError".to_string(),
-            vec![
-                Field {
-                    name: "name".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "issues".to_string(),
-                    ty: Type::Readonly(Box::new(Type::Array(Box::new(Type::Named(
-                        "ValidationIssue".to_string(),
-                    ))))),
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
+        let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
         for interface in tyrus_core::cli::option_interfaces() {
             interfaces.insert(interface.name.to_string(), interface.fields);
         }
@@ -1149,6 +915,21 @@ impl<'ctx> Codegen<'ctx> {
             .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())?;
         let (_, _, plan) = self.pending_owned_native_results.remove(index);
         Some(plan)
+    }
+
+    /// Like [`Self::take_owned_native_result`], but also returns the type —
+    /// needed by a caller (a ternary's merge point) that re-records ownership
+    /// against a different value (a phi) than the one that was recorded.
+    pub(super) fn take_owned_native_result_with_type(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+    ) -> Option<(Type, ReleasePlan)> {
+        let index = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())?;
+        let (_, ty, plan) = self.pending_owned_native_results.remove(index);
+        Some((ty, plan))
     }
 
     pub(super) fn forget_owned_native_result(&mut self, value: BasicValueEnum<'ctx>) -> bool {
@@ -2636,6 +2417,32 @@ impl<'ctx> Codegen<'ctx> {
             true,
         );
         self.module.add_function("snprintf", ty, None)
+    }
+
+    /// Resolves a `tyrus:*` native constant (a plain value export, not a
+    /// function) to its LLVM value. Each constant is known at codegen-build
+    /// time, so it is embedded directly — no runtime call. Add a new arm here
+    /// for every native constant registered in a module's `*_builtins()` in
+    /// `tyrus-core` (`crate::module_loader::ExportInfo` whose `ty` is not
+    /// `Type::Function`), keyed by the same mangled `target` name.
+    pub(super) fn emit_native_constant(&self, target: &str) -> Option<BasicValueEnum<'ctx>> {
+        let value = match target {
+            "__tyrus_os_EOL" => {
+                if cfg!(windows) {
+                    "\r\n"
+                } else {
+                    "\n"
+                }
+            }
+            _ => return None,
+        };
+        Some(
+            self.builder
+                .build_global_string_ptr(value, "native_const")
+                .unwrap()
+                .as_pointer_value()
+                .into(),
+        )
     }
 
     pub(super) fn declare_libc_fn(

@@ -603,7 +603,8 @@ fn flags_process_env_without_configured_env_file() {
 
 #[test]
 fn flags_invalid_process_use() {
-    let codes = error_codes("const id = process.pid;\nconsole.log(id);");
+    // `bogus` is not a real `process` member (unlike `pid`/`ppid`/`argv`/`env`).
+    let codes = error_codes("const id = process.bogus;\nconsole.log(id);");
     assert_eq!(codes, ["env-invalid-process-use"]);
 
     let codes = error_codes("console.log(process);");

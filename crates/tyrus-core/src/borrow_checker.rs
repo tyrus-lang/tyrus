@@ -1360,8 +1360,10 @@ impl BorrowChecker {
                             | "withResolvers"
                     ) && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Promise")
                         && self.lookup("Promise").is_none())
-                    || (method == "exit"
-                        && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
+                    || (matches!(
+                        method.as_str(),
+                        "exit" | "cwd" | "uptime" | "memoryUsage" | "cpuUsage"
+                    ) && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                         && self.lookup("process").is_none());
                 if !builtin_namespace {
                     self.check_expr_read(object);

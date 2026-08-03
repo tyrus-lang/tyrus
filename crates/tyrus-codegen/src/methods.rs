@@ -612,6 +612,18 @@ impl<'ctx> Codegen<'ctx> {
                     // surrounding expression path stays well-typed (it is dead).
                     return Ok(self.context.i32_type().const_zero().into());
                 }
+                ("process", "cwd") if self.load_var("process").is_none() => {
+                    return self.emit_process_cwd();
+                }
+                ("process", "uptime") if self.load_var("process").is_none() => {
+                    return self.emit_process_uptime();
+                }
+                ("process", "memoryUsage") if self.load_var("process").is_none() => {
+                    return self.emit_process_memory_usage();
+                }
+                ("process", "cpuUsage") if self.load_var("process").is_none() => {
+                    return self.emit_process_cpu_usage();
+                }
                 _ => {}
             }
         }

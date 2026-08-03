@@ -1,7 +1,7 @@
 //! Native module signatures, parameter names, and usage examples.
 
 use super::*;
-use tyrus_core::ast::{expr_display, lit_display};
+use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
@@ -40,6 +40,138 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             .map(tyrus_core::cli::prompt_type),
         ("tyrus:tasks", "cancel") => Some(tyrus_core::tasks::cancel_type()),
         ("tyrus:tasks", "sleep") => Some(tyrus_core::tasks::sleep_type()),
+        ("tyrus:os", "EOL") => Some(Type::Str),
+        ("tyrus:os", "platform") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("OsPlatform".to_string())),
+        }),
+        ("tyrus:os", "OsPlatform") => Some(Type::Named("OsPlatform".to_string())),
+        ("tyrus:os", "arch") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("OsArch".to_string())),
+        }),
+        ("tyrus:os", "OsArch") => Some(Type::Named("OsArch".to_string())),
+        (
+            "tyrus:os",
+            "hostname" | "release" | "systemName" | "locale" | "language" | "userName" | "homeDir"
+            | "cacheDir" | "configDir" | "dataDir" | "tempDir",
+        ) => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:os", "whoami") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        ("tyrus:os", "desktopDir" | "documentsDir") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        ("tyrus:os", "appDataDir") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:os", "userInfo") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("UserInfo".to_string())),
+        }),
+        ("tyrus:os", "cpus") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::Named("CpuInfo".to_string())))),
+        }),
+        ("tyrus:os", "networkInterfaces") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::Named(
+                "NetworkInterface".to_string(),
+            )))),
+        }),
+        ("tyrus:os", "totalMem" | "freeMem" | "uptime") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::U64),
+        }),
+        ("tyrus:os", "loadAvg") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::F64))),
+        }),
+        ("tyrus:os", "battery") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Named(
+                "BatteryInfo".to_string(),
+            )))),
+        }),
+        ("tyrus:os", "cpuTemp") => Some(Type::Function {
+            params: vec![Type::Union(vec![
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "celsius".to_string(),
+                )))),
+                Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                    "fahrenheit".to_string(),
+                )))),
+            ])],
+            ret: Box::new(Type::Optional(Box::new(Type::F32))),
+        }),
+        ("tyrus:os", "notify") => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Str,
+                Type::Named("NotifyOptions".to_string()),
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "NotifyUrgency") => Some(Type::Named("NotifyUrgency".to_string())),
+        ("tyrus:os", "requestAttention") => Some(Type::Function {
+            params: vec![Type::Bool],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "revealInFolder") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "openUrl" | "trash") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "clipboardWrite") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "clipboardRead") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        ("tyrus:os", "isDarkMode" | "isScreenLocked" | "isSessionLocked") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:os", "terminalSize") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Optional(Box::new(Type::Tuple(vec![
+                Type::U16,
+                Type::U16,
+            ])))),
+        }),
+        ("tyrus:os", "preventSleep" | "allowSleep") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Void),
+        }),
+        ("tyrus:os", "FontInfo") => Some(Type::Named("FontInfo".to_string())),
+        ("tyrus:os", "systemFonts") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Array(Box::new(Type::Named("FontInfo".to_string())))),
+        }),
+        ("tyrus:os", "Color") => Some(Type::Named("Color".to_string())),
+        ("tyrus:os", "accessibleColorContrast") => Some(Type::Function {
+            params: vec![
+                Type::Named("Color".to_string()),
+                Type::Named("Color".to_string()),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:os", "SystemCapability") => Some(Type::Named("SystemCapability".to_string())),
+        ("tyrus:os", "hasCapability") => Some(Type::Function {
+            params: vec![Type::Named("SystemCapability".to_string())],
+            ret: Box::new(Type::Bool),
+        }),
         _ => None,
     }
 }
@@ -71,6 +203,55 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:cli", "integer") => Some("(options: IntegerOptions) => i64"),
         ("tyrus:tasks", "cancel") => Some("<T>(promise: Promise<T>, reason: string) => boolean"),
         ("tyrus:tasks", "sleep") => Some("(ms: u64) => Promise<void>"),
+        ("tyrus:os", "EOL") => Some("string"),
+        ("tyrus:os", "platform") => Some("() => OsPlatform"),
+        ("tyrus:os", "OsPlatform") => Some("enum OsPlatform"),
+        ("tyrus:os", "arch") => Some("() => OsArch"),
+        ("tyrus:os", "OsArch") => Some("enum OsArch"),
+        ("tyrus:os", "hostname") => Some("() => string"),
+        ("tyrus:os", "release") => Some("() => string"),
+        ("tyrus:os", "systemName") => Some("() => string"),
+        ("tyrus:os", "locale") => Some("() => string"),
+        ("tyrus:os", "language") => Some("() => string"),
+        ("tyrus:os", "userInfo") => Some("() => UserInfo"),
+        ("tyrus:os", "userName") => Some("() => string"),
+        ("tyrus:os", "homeDir") => Some("() => string"),
+        ("tyrus:os", "cacheDir") => Some("() => string"),
+        ("tyrus:os", "configDir") => Some("() => string"),
+        ("tyrus:os", "dataDir") => Some("() => string"),
+        ("tyrus:os", "tempDir") => Some("() => string"),
+        ("tyrus:os", "whoami") => Some("() => string?"),
+        ("tyrus:os", "desktopDir") => Some("() => string?"),
+        ("tyrus:os", "documentsDir") => Some("() => string?"),
+        ("tyrus:os", "appDataDir") => Some("(app: string) => string"),
+        ("tyrus:os", "cpus") => Some("() => CpuInfo[]"),
+        ("tyrus:os", "networkInterfaces") => Some("() => NetworkInterface[]"),
+        ("tyrus:os", "totalMem") => Some("() => u64"),
+        ("tyrus:os", "freeMem") => Some("() => u64"),
+        ("tyrus:os", "uptime") => Some("() => u64"),
+        ("tyrus:os", "loadAvg") => Some("() => f64[]"),
+        ("tyrus:os", "battery") => Some("() => BatteryInfo?"),
+        ("tyrus:os", "cpuTemp") => Some("(unit?: \"celsius\" | \"fahrenheit\") => f32?"),
+        ("tyrus:os", "notify") => Some("(title: string, body: string, options?: NotifyOptions) => void"),
+        ("tyrus:os", "NotifyUrgency") => Some("enum NotifyUrgency"),
+        ("tyrus:os", "requestAttention") => Some("(critical: boolean) => void"),
+        ("tyrus:os", "revealInFolder") => Some("(path: string) => void"),
+        ("tyrus:os", "openUrl") => Some("(url: string) => void throws OsError"),
+        ("tyrus:os", "trash") => Some("(path: string) => void throws OsError"),
+        ("tyrus:os", "clipboardWrite") => Some("(text: string) => void"),
+        ("tyrus:os", "clipboardRead") => Some("() => string?"),
+        ("tyrus:os", "isDarkMode") => Some("() => boolean"),
+        ("tyrus:os", "terminalSize") => Some("() => [u16, u16]?"),
+        ("tyrus:os", "isScreenLocked") => Some("() => boolean"),
+        ("tyrus:os", "isSessionLocked") => Some("() => boolean"),
+        ("tyrus:os", "preventSleep") => Some("() => void throws OsError"),
+        ("tyrus:os", "allowSleep") => Some("() => void throws OsError"),
+        ("tyrus:os", "FontInfo") => Some("{ name: string, style: string, path: string }"),
+        ("tyrus:os", "systemFonts") => Some("() => FontInfo[]"),
+        ("tyrus:os", "Color") => Some("{ r: u8, g: u8, b: u8 }"),
+        ("tyrus:os", "accessibleColorContrast") => Some("(fg: Color, bg: Color) => boolean"),
+        ("tyrus:os", "SystemCapability") => Some("enum SystemCapability"),
+        ("tyrus:os", "hasCapability") => Some("(cap: SystemCapability) => boolean"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -100,6 +281,55 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ) => &["options"][..],
         ("tyrus:tasks", "cancel") => &["promise", "reason"][..],
         ("tyrus:tasks", "sleep") => &["ms"][..],
+        ("tyrus:os", "EOL") => &[][..],
+        ("tyrus:os", "platform") => &[][..],
+        ("tyrus:os", "OsPlatform") => &[][..],
+        ("tyrus:os", "arch") => &[][..],
+        ("tyrus:os", "OsArch") => &[][..],
+        ("tyrus:os", "hostname") => &[][..],
+        ("tyrus:os", "release") => &[][..],
+        ("tyrus:os", "systemName") => &[][..],
+        ("tyrus:os", "locale") => &[][..],
+        ("tyrus:os", "language") => &[][..],
+        ("tyrus:os", "userInfo") => &[][..],
+        ("tyrus:os", "userName") => &[][..],
+        ("tyrus:os", "homeDir") => &[][..],
+        ("tyrus:os", "cacheDir") => &[][..],
+        ("tyrus:os", "configDir") => &[][..],
+        ("tyrus:os", "dataDir") => &[][..],
+        ("tyrus:os", "tempDir") => &[][..],
+        ("tyrus:os", "whoami") => &[][..],
+        ("tyrus:os", "desktopDir") => &[][..],
+        ("tyrus:os", "documentsDir") => &[][..],
+        ("tyrus:os", "appDataDir") => &["app"][..],
+        ("tyrus:os", "cpus") => &[][..],
+        ("tyrus:os", "networkInterfaces") => &[][..],
+        ("tyrus:os", "totalMem") => &[][..],
+        ("tyrus:os", "freeMem") => &[][..],
+        ("tyrus:os", "uptime") => &[][..],
+        ("tyrus:os", "loadAvg") => &[][..],
+        ("tyrus:os", "battery") => &[][..],
+        ("tyrus:os", "cpuTemp") => &["unit"][..],
+        ("tyrus:os", "NotifyUrgency") => &[][..],
+        ("tyrus:os", "notify") => &["title", "body", "options"][..],
+        ("tyrus:os", "requestAttention") => &["critical"][..],
+        ("tyrus:os", "revealInFolder") => &["path"][..],
+        ("tyrus:os", "openUrl") => &["url"][..],
+        ("tyrus:os", "trash") => &["path"][..],
+        ("tyrus:os", "clipboardWrite") => &["text"][..],
+        ("tyrus:os", "clipboardRead") => &[][..],
+        ("tyrus:os", "isDarkMode") => &[][..],
+        ("tyrus:os", "terminalSize") => &[][..],
+        ("tyrus:os", "isScreenLocked") => &[][..],
+        ("tyrus:os", "isSessionLocked") => &[][..],
+        ("tyrus:os", "preventSleep") => &[][..],
+        ("tyrus:os", "allowSleep") => &[][..],
+        ("tyrus:os", "FontInfo") => &[][..],
+        ("tyrus:os", "systemFonts") => &[][..],
+        ("tyrus:os", "Color") => &[][..],
+        ("tyrus:os", "accessibleColorContrast") => &["fg", "bg"][..],
+        ("tyrus:os", "SystemCapability") => &[][..],
+        ("tyrus:os", "hasCapability") => &["cap"][..],
         ("tyrus:crypto", "timingSafeEqual") => &["a", "b"][..],
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
@@ -142,6 +372,71 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:tasks", "cancel") => Some(format!("const cancelled: boolean = {local}(operation, \"Cancelled by caller\");")),
         ("tyrus:tasks", "sleep") => Some(format!("await {local}(500);")),
+        ("tyrus:os", "EOL") => Some(format!("console.log(`line one${{{local}}}line two`);")),
+        ("tyrus:os", "platform") => Some(format!("const platform: OsPlatform = {local}();")),
+        ("tyrus:os", "OsPlatform") => Some(format!("const platform: {local} = {local}.Linux;")),
+        ("tyrus:os", "arch") => Some(format!("const arch: OsArch = {local}();")),
+        ("tyrus:os", "OsArch") => Some(format!("const arch: {local} = {local}.X86_64;")),
+        ("tyrus:os", "hostname") => Some(format!("const name: string = {local}();")),
+        ("tyrus:os", "release") => Some(format!("const kernel: string = {local}();")),
+        ("tyrus:os", "systemName") => Some(format!("const name: string = {local}();")),
+        ("tyrus:os", "locale") => Some(format!("const locale: string = {local}();")),
+        ("tyrus:os", "language") => Some(format!("const language: string = {local}();")),
+        ("tyrus:os", "userInfo") => Some(format!("const info: UserInfo = {local}();")),
+        ("tyrus:os", "userName") => Some(format!("const user: string = {local}();")),
+        ("tyrus:os", "homeDir") => Some(format!("const home: string = {local}();")),
+        ("tyrus:os", "cacheDir") => Some(format!("const cache: string = {local}();")),
+        ("tyrus:os", "configDir") => Some(format!("const config: string = {local}();")),
+        ("tyrus:os", "dataDir") => Some(format!("const data: string = {local}();")),
+        ("tyrus:os", "tempDir") => Some(format!("const temp: string = {local}();")),
+        ("tyrus:os", "whoami") => Some(format!("const name: string? = {local}();")),
+        ("tyrus:os", "desktopDir") => Some(format!("const desktop: string? = {local}();")),
+        ("tyrus:os", "documentsDir") => Some(format!("const documents: string? = {local}();")),
+        ("tyrus:os", "appDataDir") => {
+            Some(format!("const dir: string = {local}(\"my-app\");"))
+        }
+        ("tyrus:os", "cpus") => Some(format!("const cores: CpuInfo[] = {local}();")),
+        ("tyrus:os", "networkInterfaces") => Some(format!(
+            "const interfaces: NetworkInterface[] = {local}();"
+        )),
+        ("tyrus:os", "totalMem") => Some(format!("const total: u64 = {local}();")),
+        ("tyrus:os", "freeMem") => Some(format!("const free: u64 = {local}();")),
+        ("tyrus:os", "uptime") => Some(format!("const seconds: u64 = {local}();")),
+        ("tyrus:os", "loadAvg") => Some(format!("const load: f64[] = {local}();")),
+        ("tyrus:os", "battery") => Some(format!(
+            "const battery: BatteryInfo? = {local}();\nif (battery) {{\n    console.log(battery.level);\n}}"
+        )),
+        ("tyrus:os", "cpuTemp") => Some(format!("const celsius: f32? = {local}();")),
+        ("tyrus:os", "NotifyUrgency") => Some(format!(
+            "const urgency: {local} = {local}.Critical;"
+        )),
+        ("tyrus:os", "notify") => Some(format!(
+            "{local}(\"Build complete\", \"All 42 tests passed.\");"
+        )),
+        ("tyrus:os", "requestAttention") => Some(format!("{local}(false);")),
+        ("tyrus:os", "revealInFolder") => Some(format!("{local}(\"./report.txt\");")),
+        ("tyrus:os", "openUrl") => Some(format!("{local}(\"https://example.com\");")),
+        ("tyrus:os", "trash") => Some(format!("{local}(\"./stale-report.txt\");")),
+        ("tyrus:os", "clipboardWrite") => Some(format!("{local}(\"copied text\");")),
+        ("tyrus:os", "clipboardRead") => Some(format!("const clipboard: string? = {local}();")),
+        ("tyrus:os", "isDarkMode") => Some(format!("const dark: boolean = {local}();")),
+        ("tyrus:os", "terminalSize") => Some(format!(
+            "const size: [u16, u16]? = {local}();\nif (size) {{\n    console.log(size[0], size[1]);\n}}"
+        )),
+        ("tyrus:os", "isScreenLocked") => Some(format!("const locked: boolean = {local}();")),
+        ("tyrus:os", "isSessionLocked") => Some(format!("const locked: boolean = {local}();")),
+        ("tyrus:os", "preventSleep") => Some(format!("{local}();")),
+        ("tyrus:os", "allowSleep") => Some(format!("{local}();")),
+        ("tyrus:os", "systemFonts") => Some(format!("const fonts: FontInfo[] = {local}();")),
+        ("tyrus:os", "accessibleColorContrast") => Some(format!(
+            "const readable: boolean = {local}({{ r: 0, g: 0, b: 0 }}, {{ r: 255, g: 255, b: 255 }});"
+        )),
+        ("tyrus:os", "SystemCapability") => Some(format!(
+            "const cap: {local} = {local}.Clipboard;"
+        )),
+        ("tyrus:os", "hasCapability") => Some(format!(
+            "const canClip: boolean = {local}(SystemCapability.Clipboard);"
+        )),
         ("tyrus:crypto", "timingSafeEqual") => Some(format!("const equal: boolean = {local}(a, b);")),
         ("tyrus:crypto", "encodeUtf8") => Some(format!("const bytes: u8[] = {local}(\"hello\");")),
         ("tyrus:crypto", "decodeUtf8") => Some(format!("const text: string = {local}(bytes);")),
@@ -171,6 +466,34 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
     match (module, name) {
         ("tyrus:http", "HttpStatus") => Some(
             tyrus_core::module_loader::http_status_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "OsPlatform") => Some(
+            tyrus_core::os::os_platform_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "OsArch") => Some(
+            tyrus_core::os::os_arch_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "NotifyUrgency") => Some(
+            tyrus_core::os::notify_urgency_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:os", "SystemCapability") => Some(
+            tyrus_core::os::system_capability_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -474,11 +797,64 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "rand"),
         ("tyrus:crypto", "argon2"),
         ("tyrus:crypto", "jwt"),
+        ("tyrus:os", "EOL"),
+        ("tyrus:os", "platform"),
+        ("tyrus:os", "OsPlatform"),
+        ("tyrus:os", "arch"),
+        ("tyrus:os", "OsArch"),
+        ("tyrus:os", "hostname"),
+        ("tyrus:os", "release"),
+        ("tyrus:os", "systemName"),
+        ("tyrus:os", "locale"),
+        ("tyrus:os", "language"),
+        ("tyrus:os", "userInfo"),
+        ("tyrus:os", "userName"),
+        ("tyrus:os", "homeDir"),
+        ("tyrus:os", "cacheDir"),
+        ("tyrus:os", "configDir"),
+        ("tyrus:os", "dataDir"),
+        ("tyrus:os", "tempDir"),
+        ("tyrus:os", "whoami"),
+        ("tyrus:os", "desktopDir"),
+        ("tyrus:os", "documentsDir"),
+        ("tyrus:os", "appDataDir"),
+        ("tyrus:os", "cpus"),
+        ("tyrus:os", "networkInterfaces"),
+        ("tyrus:os", "totalMem"),
+        ("tyrus:os", "freeMem"),
+        ("tyrus:os", "uptime"),
+        ("tyrus:os", "loadAvg"),
+        ("tyrus:os", "battery"),
+        ("tyrus:os", "cpuTemp"),
+        ("tyrus:os", "notify"),
+        ("tyrus:os", "NotifyUrgency"),
+        ("tyrus:os", "requestAttention"),
+        ("tyrus:os", "revealInFolder"),
+        ("tyrus:os", "openUrl"),
+        ("tyrus:os", "trash"),
+        ("tyrus:os", "clipboardWrite"),
+        ("tyrus:os", "clipboardRead"),
+        ("tyrus:os", "isDarkMode"),
+        ("tyrus:os", "terminalSize"),
+        ("tyrus:os", "isScreenLocked"),
+        ("tyrus:os", "isSessionLocked"),
+        ("tyrus:os", "preventSleep"),
+        ("tyrus:os", "allowSleep"),
+        ("tyrus:os", "FontInfo"),
+        ("tyrus:os", "systemFonts"),
+        ("tyrus:os", "Color"),
+        ("tyrus:os", "accessibleColorContrast"),
+        ("tyrus:os", "SystemCapability"),
+        ("tyrus:os", "hasCapability"),
     ]
     .into_iter()
     .map(|(module, name)| {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
+            ("tyrus:os", "OsPlatform" | "OsArch" | "NotifyUrgency" | "SystemCapability") => {
+                SymbolKind::Enum
+            }
+            ("tyrus:os", "EOL") => SymbolKind::Variable,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias

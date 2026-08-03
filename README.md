@@ -318,6 +318,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
 - **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
@@ -1177,6 +1178,140 @@ console.log(message);
 `writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
 
 Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+
+### `os` methods
+
+`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on. `platform()` and `arch()` return native enums; everything else returns `string`:
+
+```typescript
+import {
+    BatteryInfo, CpuInfo, EOL, NetworkInterface, OsArch, OsPlatform, UserInfo,
+    appDataDir, arch, battery, cacheDir, configDir, cpuTemp, cpus, dataDir,
+    desktopDir, documentsDir, freeMem, homeDir, hostname, language, loadAvg,
+    locale, networkInterfaces, platform, release, systemName, tempDir,
+    totalMem, uptime, userInfo, userName, whoami,
+} from "tyrus:os";
+
+const currentPlatform: OsPlatform = platform();     // OsPlatform.Linux, .MacOS, .Windows, or .Other
+const currentArch: OsArch = arch();                 // OsArch.X86_64, .Aarch64, .X86, .Arm, or .Other
+console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()} (${language()})`);
+
+const info: UserInfo = userInfo(); // { username, homedir, shell }
+console.log(`${userName()} at ${homeDir()}`);
+
+const realName: string? = whoami(); // e.g. "Ada Lovelace" — the GECOS real name, not the login
+const desktop: string? = desktopDir(); // absent on headless systems
+
+console.log(`cache: ${cacheDir()}, config: ${configDir()}, data: ${dataDir()}, temp: ${tempDir()}`);
+console.log(appDataDir("my-app"));
+
+const cores: CpuInfo[] = cpus(); // one entry per logical core: { model, speed }
+console.log(`${cores.length} cores, ${cores[0].model}`);
+
+console.log(`${freeMem()} of ${totalMem()} bytes free, up for ${uptime()}s`);
+
+const load: f64[] = loadAvg(); // [one, five, fifteen] — [0.0, 0.0, 0.0] on Windows
+const batteryInfo: BatteryInfo? = battery(); // absent on desktops/servers
+const celsius: f32? = cpuTemp(); // defaults to "celsius"; or cpuTemp("fahrenheit")
+
+const interfaces: NetworkInterface[] = networkInterfaces(); // one entry per local IP address
+console.log(`${interfaces[0].name}: ${interfaces[0].address} (${interfaces[0].family})`);
+```
+
+`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
+
+`userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
+
+`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime — see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds) — absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?` — an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error. `networkInterfaces()` returns one `NetworkInterface` (`name: string`, `address: string`, `netmask: string`, `family: string` — `"IPv4"` or `"IPv6"`) per local IP address; an adapter with both an IPv4 and an IPv6 address contributes two entries.
+
+All native interfaces above (`UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`) must be imported by name to use their fields — importing only the function that returns one (e.g. `cpus` without `CpuInfo`) is not enough, even when the type is never spelled out in an annotation.
+
+`tyrus:os` also exposes notifications and desktop interaction:
+
+```typescript
+import { NotifyOptions, NotifyUrgency, OsError, notify, openUrl, requestAttention, revealInFolder, trash } from "tyrus:os";
+
+notify("Build complete", "All 42 tests passed.");
+const options: NotifyOptions = { urgency: NotifyUrgency.Critical, timeout: 5000 };
+notify("Build failed", "3 tests failed.", options);
+
+requestAttention(false); // rings the terminal bell — Tyrus has no GUI window of its own
+revealInFolder("./report.txt"); // opens the file manager at the containing directory
+
+try {
+  openUrl("https://example.com");
+  trash("./stale-report.txt"); // moves to the trash/recycle bin, not a permanent delete
+} catch (error: OsError) {
+  console.log(`${error.code}: ${error.message}`);
+}
+```
+
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency` — `Low`/`Normal`/`Critical` — `timeout?: u32` in milliseconds) — a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory — best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure — `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+
+`tyrus:os` also exposes the system clipboard:
+
+```typescript
+import { clipboardRead, clipboardWrite } from "tyrus:os";
+
+clipboardWrite("Copied from a tyrus program!");
+const clipboard: string? = clipboardRead();
+if (clipboard) {
+  console.log(clipboard);
+}
+```
+
+`clipboardWrite(text)` writes to the system clipboard; `clipboardRead()` reads its current text as `string?` — absent, not an error, if the clipboard is empty, holds non-text content, or cannot be reached (e.g. a headless machine). On Linux under X11, unlike Wayland/macOS/Windows, the clipboard is not centrally stored by the OS: the writing program keeps serving its content on request, handing that duty to a short-lived background process once it exits, so reading it back immediately afterward in the same program can transiently see it as absent before that handoff finishes — a real human paste a moment later is never fast enough to hit this.
+
+`tyrus:os` also exposes screen/session state and sleep prevention:
+
+```typescript
+import { OsError, allowSleep, isDarkMode, isScreenLocked, isSessionLocked, preventSleep, terminalSize } from "tyrus:os";
+
+const dark: boolean = isDarkMode();
+const size: [u16, u16]? = terminalSize(); // absent when stdout is not a real terminal
+if (size) {
+  console.log(`${size[0]} columns x ${size[1]} rows`);
+}
+
+const locked: boolean = isScreenLocked() || isSessionLocked();
+
+try {
+  preventSleep(); // e.g. during a long build
+  // ... long-running work ...
+  allowSleep();
+} catch (error: OsError) {
+  console.log(`${error.code}: ${error.message}`);
+}
+```
+
+`isDarkMode()` returns whether the desktop is in dark mode — best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?` — absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep — idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
+
+`tyrus:os` also exposes system fonts and a color-contrast check:
+
+```typescript
+import { Color, FontInfo, accessibleColorContrast, systemFonts } from "tyrus:os";
+
+const fonts: FontInfo[] = systemFonts(); // one entry per font face
+console.log(`${fonts.length} faces, first: ${fonts[0].name} (${fonts[0].style})`);
+
+const black: Color = { r: 0, g: 0, b: 0 };
+const white: Color = { r: 255, g: 255, b: 255 };
+console.log(accessibleColorContrast(black, white)); // true — 21:1, the maximum possible ratio
+```
+
+`systemFonts()` returns one `FontInfo` (`name: string`, `style: string` — `"normal"`, `"italic"`, or `"oblique"` — `path: string`, empty for a font embedded in memory rather than backed by a file) per font face installed on the system; a family with regular/bold/italic/bold-italic variants contributes one entry per variant. `accessibleColorContrast(fg, bg)` returns whether the pair clears the WCAG 2.x AA contrast ratio (`4.5:1`) for normal-size text, computed from each color's relative luminance; `Color` (`r`/`g`/`b: u8`, each `0`-`255`) is built as a plain object literal, the same way `NotifyOptions` is.
+
+`tyrus:os` also exposes a capability check:
+
+```typescript
+import { SystemCapability, hasCapability } from "tyrus:os";
+
+if (hasCapability(SystemCapability.Notification)) {
+  // safe to call notify() — the notification service is reachable
+}
+```
+
+`hasCapability(cap)` answers "can I find out?"/"would this work?" for a `SystemCapability` (`Notification`, `Clipboard`, `Battery`, `DarkMode`, `ScreenLock`, `SessionLock`, `SleepPrevention`, `Fonts`) without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
 
 ### Text styling (`styleText`)
 
@@ -2479,6 +2614,24 @@ const main = (): void => {
     }
 
     console.log("starting");
+};
+```
+
+### Process information
+
+`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`) — tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
+
+```typescript
+const main = (): void => {
+    console.log(`pid ${process.pid}, ppid ${process.ppid}`);
+    console.log(`running from ${process.cwd()}`);
+    console.log(`up for ${process.uptime()}ms`);
+
+    const memory = process.memoryUsage();
+    console.log(`rss ${memory.rss} bytes`);
+
+    const cpu = process.cpuUsage();
+    console.log(`cpu ${cpu.user}us user, ${cpu.system}us system`);
 };
 ```
 

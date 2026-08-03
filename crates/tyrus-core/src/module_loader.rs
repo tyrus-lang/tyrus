@@ -230,6 +230,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        "tyrus:os" => Some(crate::os::os_builtins()),
         _ => None,
     }
 }

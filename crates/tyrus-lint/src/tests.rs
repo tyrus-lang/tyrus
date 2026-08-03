@@ -159,6 +159,53 @@ fn project_lint_resolves_native_enums_and_imported_http_handlers() {
 }
 
 #[test]
+fn no_unused_imports_recognizes_a_type_only_used_through_inference() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-lint-type-only-import-{}",
+        std::process::id()
+    ));
+    let src = root.join("src");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&src).unwrap();
+    // `UserInfo` never appears as a token anywhere below — resolving
+    // `info.username` is the only thing that needs it, through the
+    // checker's own inferred type for `info`, not through the annotation.
+    std::fs::write(
+        src.join("main.tyr"),
+        "import { CpuInfo, UserInfo, cpus, userInfo } from \"tyrus:os\";\n\n\
+         const main = (): void => {\n\
+             const info = userInfo();\n\
+             console.log(info.username.length > 0);\n\
+             console.log(cpus().length > 0);\n\
+         };\n",
+    )
+    .unwrap();
+
+    let reports = lint_paths(&root, &[], &LintConfig::default()).unwrap();
+    let diagnostics = reports
+        .iter()
+        .flat_map(|report| report.diagnostics.iter())
+        .collect::<Vec<_>>();
+    let unused_user_info = diagnostics
+        .iter()
+        .any(|d| d.code == "no-unused-imports" && d.message.contains("UserInfo"));
+    assert!(
+        !unused_user_info,
+        "UserInfo is used through inference alone and should not be flagged, got {diagnostics:#?}"
+    );
+    // `CpuInfo` really is unused here (only `cpus()`'s length is read, never
+    // a field) — the fix must not make every type import look used.
+    let unused_cpu_info = diagnostics
+        .iter()
+        .any(|d| d.code == "no-unused-imports" && d.message.contains("CpuInfo"));
+    assert!(
+        unused_cpu_info,
+        "CpuInfo is genuinely unused and should still be flagged, got {diagnostics:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn template_interpolation_counts_as_a_variable_reference() {
     let source = r#"
 const describe = (): string => {
