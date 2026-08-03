@@ -41,17 +41,6 @@ provide('toggle-appearance', async ({ clientX: x, clientY: y }: MouseEvent) => {
 })
 
 onMounted(() => {
-  if (enableTransitions()) {
-    router.onAfterRouteChange = async () => {
-      await nextTick()
-      const content = document.querySelector('.VPContent')
-      if (!content) return
-      content.classList.remove('tyrus-page-enter')
-      void (content as HTMLElement).offsetHeight
-      content.classList.add('tyrus-page-enter')
-    }
-  }
-
   const observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -68,9 +57,29 @@ onMounted(() => {
     { threshold: 0, rootMargin: '0px 0px -120px 0px' }
   )
 
-  document.querySelectorAll('.tyrus-home-section').forEach((el) => {
-    observer.observe(el)
-  })
+  const observeSections = () => {
+    document.querySelectorAll('.tyrus-home-section').forEach((el) => {
+      observer.observe(el)
+    })
+  }
+
+  observeSections()
+
+  router.onAfterRouteChange = async () => {
+    await nextTick()
+
+    if (enableTransitions()) {
+      const content = document.querySelector('.VPContent')
+      if (content) {
+        content.classList.remove('tyrus-page-enter')
+        void (content as HTMLElement).offsetHeight
+        content.classList.add('tyrus-page-enter')
+      }
+    }
+
+    observer.disconnect()
+    observeSections()
+  }
 })
 </script>
 
