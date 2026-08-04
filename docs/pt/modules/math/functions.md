@@ -1,6 +1,6 @@
 ---
 title: Funções
-description: Mathematical functions exported by tyrus:math.
+description: Funções matemáticas exportadas por tyrus:math.
 ---
 
 # Funções
@@ -82,6 +82,7 @@ Todas as funções de `tyrus:math` operam em `f64` salvo indicação contrária 
 | `gcd` | `(a: u32, b: u32) => u32` | Máximo divisor comum |
 | `lcm` | `(a: u32, b: u32) => u32` | Mínimo múltiplo comum |
 | `randomRange` | `(min: f64, max: f64) => f64` | Float aleatório no intervalo semiaberto |
+| `precise` | `(a: f64, b: f64) => f64` | Soma decimal exata (evita artefatos de ponto flutuante binário) |
 
 ## Estatística e combinatória
 

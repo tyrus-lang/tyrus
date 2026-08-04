@@ -567,3 +567,11 @@ pub struct CartesianCoords {
     pub x: f64,
     pub y: f64,
 }
+
+/// Precise addition using exact decimal arithmetic.
+#[no_mangle]
+pub extern "C" fn tyrus_math_precise(a: f64, b: f64) -> f64 {
+    let da = crate::decimal::Decimal::from_f64(a);
+    let db = crate::decimal::Decimal::from_f64(b);
+    (da.add(db)).to_f64()
+}

@@ -31,6 +31,7 @@ mod crypto;
 pub mod crypto_bench;
 #[cfg(feature = "fuzzing")]
 pub mod crypto_fuzz;
+mod decimal;
 mod env;
 mod executor;
 mod figlet;
@@ -57,6 +58,7 @@ pub use arrays::*;
 pub use cli::*;
 pub use cors::*;
 pub use crypto::*;
+pub use decimal::*;
 pub use env::*;
 pub use executor::*;
 pub use figlet::*;

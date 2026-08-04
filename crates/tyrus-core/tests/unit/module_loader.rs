@@ -1275,6 +1275,13 @@ fn exposes_math_functions() {
             },
         ),
         (
+            "precise",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
             "mean",
             Type::Function {
                 params: vec![Type::Array(Box::new(Type::F64))],

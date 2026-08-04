@@ -1,11 +1,11 @@
 ---
-title: Functions
-description: Mathematical functions exported by tyrus:math.
+title: Constantes
+description: Constantes matemáticas exportadas por tyrus:math.
 ---
 
-# Functions
+# Constantes
 
-All `tyrus:math` constants are `f64` values resolved at compile time.
+Todas as constantes de `tyrus:math` são valores `f64` resolvidos em tempo de compilação.
 
 ```tyrus
 import { PI, E, TAU } from "tyrus:math";
@@ -14,18 +14,18 @@ const circumference: f64 = TAU * 3.0;
 const natural: f64 = E;
 ```
 
-| Constant | Value | Description |
-|----------|-------|-------------|
-| `PI` | `3.141592653589793` | Ratio of circumference to diameter |
-| `E` | `2.718281828459045` | Base of natural logarithms |
-| `LN2` | `0.6931471805599453` | Natural logarithm of 2 |
-| `LN10` | `2.302585092994046` | Natural logarithm of 10 |
-| `LOG2E` | `1.4426950408889634` | Base-2 logarithm of E |
-| `LOG10E` | `0.4342944819032518` | Base-10 logarithm of E |
-| `SQRT2` | `1.4142135623730951` | Square root of 2 |
-| `EPSILON` | `2.220446049250313e-16` | Smallest difference between 1 and the next representable `f64` |
-| `TAU` | `6.283185307179586` | Two times PI (full circle in radians) |
+| Constante | Valor | Descrição |
+|-----------|-------|-----------|
+| `PI` | `3.141592653589793` | Razão entre circunferência e diâmetro |
+| `E` | `2.718281828459045` | Base dos logaritmos naturais |
+| `LN2` | `0.6931471805599453` | Logaritmo natural de 2 |
+| `LN10` | `2.302585092994046` | Logaritmo natural de 10 |
+| `LOG2E` | `1.4426950408889634` | Logaritmo base 2 de E |
+| `LOG10E` | `0.4342944819032518` | Logaritmo base 10 de E |
+| `SQRT2` | `1.4142135623730951` | Raiz quadrada de 2 |
+| `EPSILON` | `2.220446049250313e-16` | Menor diferença entre 1 e o próximo `f64` representável |
+| `TAU` | `6.283185307179586` | Duas vezes PI (círculo completo em radianos) |
 
-::: tip Zero-cost constants
-These constants are emitted as initialized globals in the generated binary. Importing them does not add runtime overhead beyond reading a global value.
+::: tip Constantes de custo zero
+Estas constantes são emitidas como globais inicializadas no binário gerado. Importá-las não adiciona overhead de runtime além da leitura de um valor global.
 :::

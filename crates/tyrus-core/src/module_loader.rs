@@ -875,6 +875,20 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
+            "precise".to_string(),
+            ExportInfo {
+                target: "tyrus_math_precise".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::F64, Type::F64],
+                    ret: Box::new(Type::F64),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "mean".to_string(),
             ExportInfo {
                 target: "tyrus_math_mean".to_string(),

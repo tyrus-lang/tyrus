@@ -3680,6 +3680,31 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
+                    "__tyrus_math_precise" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `precise` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let a = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let b = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_precise",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[a.into(), b.into()], "math.precise")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
