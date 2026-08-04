@@ -838,6 +838,42 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::SparseTable => {
+                let free = self.declare_libc_fn("tyrus_sparse_table_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sparse_table.drop")
+                    .unwrap();
+                return;
+            }
+            Type::AvlTree(_) => {
+                let free = self.declare_libc_fn("tyrus_avl_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "avl_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::RedBlackTree(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_red_black_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "red_black_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SplayTree(_) => {
+                let free = self.declare_libc_fn("tyrus_splay_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "splay_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Treap(_) => {
+                let free = self.declare_libc_fn("tyrus_treap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "treap.drop")
+                    .unwrap();
+                return;
+            }
             Type::SegmentTreeLazy => {
                 let free =
                     self.declare_libc_fn("tyrus_segment_tree_lazy_free", &[pointer.into()], None);
@@ -2309,10 +2345,15 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Deque(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SparseTable
             | Type::SegmentTreeLazy
             | Type::BitSet
             | Type::LinkedList(_)
-            | Type::DoubleLinkedList(_) => self
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2411,10 +2452,15 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Deque(_)
             | Type::FenwickTree
             | Type::SegmentTree
+            | Type::SparseTable
             | Type::SegmentTreeLazy
             | Type::BitSet
             | Type::LinkedList(_)
-            | Type::DoubleLinkedList(_) => (8, 8),
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -15506,8 +15552,13 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::Deque(value) => validate_codegen_type(value),
         Type::LinkedList(value) => validate_codegen_type(value),
         Type::DoubleLinkedList(value) => validate_codegen_type(value),
+        Type::AvlTree(value) => validate_codegen_type(value),
+        Type::RedBlackTree(value) => validate_codegen_type(value),
+        Type::SplayTree(value) => validate_codegen_type(value),
+        Type::Treap(value) => validate_codegen_type(value),
         Type::FenwickTree
         | Type::SegmentTree
+        | Type::SparseTable
         | Type::SegmentTreeLazy
         | Type::BitSet
         | Type::Infer

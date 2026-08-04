@@ -86,8 +86,7 @@ fn query_rec(
         return 0;
     }
     let mid = (l + r) / 2;
-    query_rec(st, 2 * node + 1, l, mid, from, to)
-        + query_rec(st, 2 * node + 2, mid, r, from, to)
+    query_rec(st, 2 * node + 1, l, mid, from, to) + query_rec(st, 2 * node + 2, mid, r, from, to)
 }
 
 #[no_mangle]

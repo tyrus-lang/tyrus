@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `LinkedList<T>` (singly linked list), and `DoubleLinkedList<T>` (doubly linked list) backed by Rust implementations
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `LinkedList<T>` (singly linked list), and `DoubleLinkedList<T>` (doubly linked list) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,7 +2122,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SegmentTreeLazy`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
 
 ```typescript
 import {
@@ -2132,6 +2132,7 @@ import {
     Deque,
     FenwickTree,
     SegmentTree,
+    SparseTable,
     SegmentTreeLazy,
     BitSet,
     LinkedList,
@@ -2509,6 +2510,45 @@ console.log(st.query(0, 3)); // 10 + (-5) + 30
 |-----------|-----------------|
 | `update` | O(log n) |
 | `query` | O(log n) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+
+#### SparseTable
+
+`SparseTable` precomputes an immutable range-minimum table over a fixed-size array of 32-bit integers, answering minimum queries in O(1) time after O(n log n) preprocessing.
+
+```typescript
+const st = SparseTable([7, 2, 9, 1, 5, 8, 3]);
+
+console.log(st.query(0, 7)); // minimum of all seven values
+console.log(st.query(2, 5)); // min(9, 1, 5)
+
+st.query(1, 2); // 2
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `SparseTable(data)` | Build an RMQ table over the values in `data` |
+
+The table is built from a non-generic array of `i32` values. Positions are zero-indexed from `0` to `len - 1`. The length may be zero. Once constructed the table is immutable: use `SegmentTree` when you need point updates.
+
+##### Methods — SparseTable
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `query` | `(from: usize, to: usize) => i32` | `i32` | Minimum of the range `[from, to)` |
+| `len` | `() => usize` | `usize` | Number of positions |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the table has no positions |
+
+Ranges use an exclusive upper bound: `query(from, to)` returns the minimum of the elements at positions `from` through `to - 1`, so `query(0, len)` is the minimum over all positions. `query` aborts with a runtime error when `from >= to` or `to > len`.
+
+##### Complexity — SparseTable
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `query` | O(1) |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
 

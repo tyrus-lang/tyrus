@@ -297,6 +297,16 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         Type::UnionFind(value) => Type::UnionFind(Box::new(substitute_type(value, substitutions))),
         Type::Counter(value) => Type::Counter(Box::new(substitute_type(value, substitutions))),
         Type::Deque(value) => Type::Deque(Box::new(substitute_type(value, substitutions))),
+        Type::LinkedList(value) => Type::LinkedList(Box::new(substitute_type(value, substitutions))),
+        Type::DoubleLinkedList(value) => {
+            Type::DoubleLinkedList(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::AvlTree(value) => Type::AvlTree(Box::new(substitute_type(value, substitutions))),
+        Type::RedBlackTree(value) => {
+            Type::RedBlackTree(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::SplayTree(value) => Type::SplayTree(Box::new(substitute_type(value, substitutions))),
+        Type::Treap(value) => Type::Treap(Box::new(substitute_type(value, substitutions))),
         Type::Tuple(elements) => Type::Tuple(
             elements
                 .iter()
@@ -418,10 +428,15 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Deque(value) => format!("deque_{}", mangle_type(value)),
         Type::FenwickTree => "fenwick_tree".to_string(),
         Type::SegmentTree => "segment_tree".to_string(),
+        Type::SparseTable => "sparse_table".to_string(),
         Type::SegmentTreeLazy => "segment_tree_lazy".to_string(),
         Type::BitSet => "bit_set".to_string(),
         Type::LinkedList(value) => format!("linked_list_{}", mangle_type(value)),
         Type::DoubleLinkedList(value) => format!("double_linked_list_{}", mangle_type(value)),
+        Type::AvlTree(value) => format!("avl_tree_{}", mangle_type(value)),
+        Type::RedBlackTree(value) => format!("red_black_tree_{}", mangle_type(value)),
+        Type::SplayTree(value) => format!("splay_tree_{}", mangle_type(value)),
+        Type::Treap(value) => format!("treap_{}", mangle_type(value)),
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
             "tuple_{}",

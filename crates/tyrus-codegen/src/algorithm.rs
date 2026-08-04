@@ -20,8 +20,15 @@ impl<'ctx> Codegen<'ctx> {
                 "DoubleLinkedList".to_string(),
                 Some(element.as_ref().clone()),
             ),
+            Type::AvlTree(element) => ("AvlTree".to_string(), Some(element.as_ref().clone())),
+            Type::RedBlackTree(element) => {
+                ("RedBlackTree".to_string(), Some(element.as_ref().clone()))
+            }
+            Type::SplayTree(element) => ("SplayTree".to_string(), Some(element.as_ref().clone())),
+            Type::Treap(element) => ("Treap".to_string(), Some(element.as_ref().clone())),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
             Type::SegmentTree => ("SegmentTree".to_string(), None),
+            Type::SparseTable => ("SparseTable".to_string(), None),
             Type::SegmentTreeLazy => ("SegmentTreeLazy".to_string(), None),
             Type::BitSet => ("BitSet".to_string(), None),
             Type::Named(name)
@@ -31,8 +38,13 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "Deque"
                     || name == "LinkedList"
                     || name == "DoubleLinkedList"
+                    || name == "AvlTree"
+                    || name == "RedBlackTree"
+                    || name == "SplayTree"
+                    || name == "Treap"
                     || name == "FenwickTree"
                     || name == "SegmentTree"
+                    || name == "SparseTable"
                     || name == "SegmentTreeLazy"
                     || name == "BitSet" =>
             {
@@ -188,7 +200,7 @@ impl<'ctx> Codegen<'ctx> {
                 })?;
                 let element_size = self.type_size(elem_ty)?;
                 let saved_block = self.builder.get_insert_block();
-                let compare_fn = self.emit_binary_heap_comparator(elem_ty)?;
+                let compare_fn = self.emit_ordered_comparator(elem_ty)?;
                 if let Some(block) = saved_block {
                     self.builder.position_at_end(block);
                 }
@@ -945,6 +957,243 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: segment_tree_is_empty did not return a value")?
+            }
+            // SparseTable.query(from, to) -> i32
+            tyrus_core::algorithm::SPARSE_TABLE_QUERY_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `query` expects 2 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let from = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let to = self.emit_expr_as(&args[2], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sparse_table_query",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(self.context.i32_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into(), from.into(), to.into()], "st.query")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: sparse_table_query did not return a value")?
+            }
+            // SparseTable.len() -> usize
+            tyrus_core::algorithm::SPARSE_TABLE_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sparse_table_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into()], "st.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: sparse_table_len did not return a value")?
+            }
+            // SparseTable.isEmpty() -> bool
+            tyrus_core::algorithm::SPARSE_TABLE_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let st = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sparse_table_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[st.into()], "st.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: sparse_table_is_empty did not return a value")?
+            }
+            // Ordered tree construction: AvlTree, RedBlackTree, SplayTree, Treap.
+            // The element type is erased at the C ABI boundary; the runtime gets
+            // the element size and an ordering comparator function.
+            tyrus_core::algorithm::AVL_TREE_NEW_TARGET
+            | tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET
+            | tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET
+            | tyrus_core::algorithm::TREAP_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: ordered tree requires a type argument like `AvlTree<i32>()`"
+                        .to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let saved_block = self.builder.get_insert_block();
+                let compare_fn = self.emit_ordered_comparator(elem_ty)?;
+                if let Some(block) = saved_block {
+                    self.builder.position_at_end(block);
+                }
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::AVL_TREE_NEW_TARGET => {
+                        ("tyrus_avl_tree_new", "avl.new")
+                    }
+                    tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET => {
+                        ("tyrus_red_black_tree_new", "rbtree.new")
+                    }
+                    tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET => {
+                        ("tyrus_splay_tree_new", "splay.new")
+                    }
+                    _ => ("tyrus_treap_new", "treap.new"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[self.context.i64_type().into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[element_size.into(), compare_fn.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Ordered tree insert(key) -> void
+            tyrus_core::algorithm::AVL_TREE_INSERT_TARGET
+            | tyrus_core::algorithm::RED_BLACK_TREE_INSERT_TARGET
+            | tyrus_core::algorithm::SPLAY_TREE_INSERT_TARGET
+            | tyrus_core::algorithm::TREAP_INSERT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `insert` expects 1 argument".into());
+                }
+                let tree = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `insert`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::AVL_TREE_INSERT_TARGET => {
+                        ("tyrus_avl_tree_insert", "avl.insert")
+                    }
+                    tyrus_core::algorithm::RED_BLACK_TREE_INSERT_TARGET => {
+                        ("tyrus_red_black_tree_insert", "rbtree.insert")
+                    }
+                    tyrus_core::algorithm::SPLAY_TREE_INSERT_TARGET => {
+                        ("tyrus_splay_tree_insert", "splay.insert")
+                    }
+                    _ => ("tyrus_treap_insert", "treap.insert"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[tree.into(), slot.into()], label)
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // Ordered tree contains(key) -> bool
+            tyrus_core::algorithm::AVL_TREE_CONTAINS_TARGET
+            | tyrus_core::algorithm::RED_BLACK_TREE_CONTAINS_TARGET
+            | tyrus_core::algorithm::SPLAY_TREE_CONTAINS_TARGET
+            | tyrus_core::algorithm::TREAP_CONTAINS_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `contains` expects 1 argument".into());
+                }
+                let tree = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `contains`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::AVL_TREE_CONTAINS_TARGET => {
+                        ("tyrus_avl_tree_contains", "avl.contains")
+                    }
+                    tyrus_core::algorithm::RED_BLACK_TREE_CONTAINS_TARGET => {
+                        ("tyrus_red_black_tree_contains", "rbtree.contains")
+                    }
+                    tyrus_core::algorithm::SPLAY_TREE_CONTAINS_TARGET => {
+                        ("tyrus_splay_tree_contains", "splay.contains")
+                    }
+                    _ => ("tyrus_treap_contains", "treap.contains"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[tree.into(), slot.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Ordered tree len() -> usize
+            tyrus_core::algorithm::AVL_TREE_LEN_TARGET
+            | tyrus_core::algorithm::RED_BLACK_TREE_LEN_TARGET
+            | tyrus_core::algorithm::SPLAY_TREE_LEN_TARGET
+            | tyrus_core::algorithm::TREAP_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let tree = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::AVL_TREE_LEN_TARGET => ("tyrus_avl_tree_len", "avl.len"),
+                    tyrus_core::algorithm::RED_BLACK_TREE_LEN_TARGET => {
+                        ("tyrus_red_black_tree_len", "rbtree.len")
+                    }
+                    tyrus_core::algorithm::SPLAY_TREE_LEN_TARGET => {
+                        ("tyrus_splay_tree_len", "splay.len")
+                    }
+                    _ => ("tyrus_treap_len", "treap.len"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[tree.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Ordered tree isEmpty() -> bool
+            tyrus_core::algorithm::AVL_TREE_IS_EMPTY_TARGET
+            | tyrus_core::algorithm::RED_BLACK_TREE_IS_EMPTY_TARGET
+            | tyrus_core::algorithm::SPLAY_TREE_IS_EMPTY_TARGET
+            | tyrus_core::algorithm::TREAP_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let tree = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::AVL_TREE_IS_EMPTY_TARGET => {
+                        ("tyrus_avl_tree_is_empty", "avl.is_empty")
+                    }
+                    tyrus_core::algorithm::RED_BLACK_TREE_IS_EMPTY_TARGET => {
+                        ("tyrus_red_black_tree_is_empty", "rbtree.is_empty")
+                    }
+                    tyrus_core::algorithm::SPLAY_TREE_IS_EMPTY_TARGET => {
+                        ("tyrus_splay_tree_is_empty", "splay.is_empty")
+                    }
+                    _ => ("tyrus_treap_is_empty", "treap.is_empty"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[tree.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
             }
             // SegmentTreeLazy.updateRange(from, to, delta) -> void
             tyrus_core::algorithm::SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET => {
@@ -1802,20 +2051,23 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
-    /// Emits an `extern "C"` comparator function for a BinaryHeap element type.
+    /// Emits an `extern "C"` comparator function for an ordered element type.
     ///
     /// The function signature is `fn(*const u8, *const u8) -> i32`:
     /// - returns > 0 if a > b
     /// - returns < 0 if a < b
     /// - returns 0 if a == b
-    fn emit_binary_heap_comparator(
+    ///
+    /// The function is cached per element type in the current module so that
+    /// BinaryHeap, the balanced trees and other ordered containers share it.
+    fn emit_ordered_comparator(
         &mut self,
         element_type: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let i8_ptr = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
 
-        let fn_name = format!("__tyrus_bh_cmp_{}", element_type);
+        let fn_name = format!("__tyrus_cmp_{}", element_type);
         if let Some(existing) = self.module.get_function(&fn_name) {
             return Ok(existing.as_global_value().as_pointer_value().into());
         }
@@ -1930,9 +2182,27 @@ impl<'ctx> Codegen<'ctx> {
                     .build_int_sub(a_int, b_int, "cmp")
                     .map_err(|e| e.to_string())?
             }
+            Type::Str => {
+                let strcmp = self.declare_libc_fn(
+                    "strcmp",
+                    &[i8_ptr.into(), i8_ptr.into()],
+                    Some(i32_type.into()),
+                );
+                self.builder
+                    .build_call(
+                        strcmp,
+                        &[a_val.into(), b_val.into()],
+                        "cmp",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value()
+            }
             _ => {
                 return Err(format!(
-                    "error: `BinaryHeap` does not support element type `{element_type}`"
+                    "error: ordered container does not support element type `{element_type}`"
                 ));
             }
         };

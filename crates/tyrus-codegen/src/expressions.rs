@@ -2354,6 +2354,47 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::SegmentTree);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SPARSE_TABLE_NEW_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `SparseTable` expects 1 argument".into());
+                        }
+                        let source = &args[0];
+                        let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                            "error: cannot infer source type of `SparseTable`".to_string()
+                        })?;
+                        let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                            return Err("error: `SparseTable` requires an array argument".into());
+                        };
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "sparse_table.data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "sparse_table.length")
+                            .unwrap()
+                            .into_int_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_sparse_table_new",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[data.into(), length.into()], "sparse_table.new")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: sparse_table_new did not return a value")?;
+                        self.record_owned_native_result(result, Type::SparseTable);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SEGMENT_TREE_LAZY_NEW_TARGET => {
                         if args.len() != 1 {
                             return Err("error: `SegmentTreeLazy` expects 1 argument".into());
@@ -2421,6 +2462,28 @@ impl<'ctx> Codegen<'ctx> {
                         let dll_ty =
                             Type::DoubleLinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, dll_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::AVL_TREE_NEW_TARGET
+                    | tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET
+                    | tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET
+                    | tyrus_core::algorithm::TREAP_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                        let tree_ty = match callee.as_str() {
+                            tyrus_core::algorithm::AVL_TREE_NEW_TARGET => {
+                                Type::AvlTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
+                            }
+                            tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET => {
+                                Type::RedBlackTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
+                            }
+                            tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET => {
+                                Type::SplayTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
+                            }
+                            _ => Type::Treap(Box::new(elem_ty.unwrap_or(Type::Unknown))),
+                        };
+                        self.record_owned_native_result(result, tree_ty);
                         return Ok(result);
                     }
                     _ => {}
@@ -6697,6 +6760,27 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::Deque(_), "clear") => {
                         return Some(Type::Void);
                     }
+                    (Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_), "insert") => {
+                        return Some(Type::Void);
+                    }
+                    (
+                        Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_),
+                        "contains",
+                    ) => {
+                        return Some(Type::Bool);
+                    }
+                    (
+                        Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_),
+                        "len",
+                    ) => {
+                        return Some(Type::Usize);
+                    }
+                    (
+                        Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_),
+                        "isEmpty",
+                    ) => {
+                        return Some(Type::Bool);
+                    }
                     (Type::FenwickTree, "add") => {
                         return Some(Type::Void);
                     }
@@ -6731,6 +6815,15 @@ impl<'ctx> Codegen<'ctx> {
                         return Some(Type::Usize);
                     }
                     (Type::SegmentTreeLazy, "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SparseTable, "query") => {
+                        return Some(Type::I32);
+                    }
+                    (Type::SparseTable, "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::SparseTable, "isEmpty") => {
                         return Some(Type::Bool);
                     }
                     (Type::BitSet, "set" | "flip" | "clear") => {
@@ -6952,6 +7045,7 @@ impl<'ctx> Codegen<'ctx> {
                             .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => Some(Type::FenwickTree),
                         tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => Some(Type::SegmentTree),
+                        tyrus_core::algorithm::SPARSE_TABLE_NEW_TARGET => Some(Type::SparseTable),
                         tyrus_core::algorithm::SEGMENT_TREE_LAZY_NEW_TARGET => {
                             Some(Type::SegmentTreeLazy)
                         }
@@ -6966,6 +7060,26 @@ impl<'ctx> Codegen<'ctx> {
                             .cloned()
                             .map(|t| Type::DoubleLinkedList(Box::new(t)))
                             .or_else(|| Some(Type::DoubleLinkedList(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::AVL_TREE_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::AvlTree(Box::new(t)))
+                            .or_else(|| Some(Type::AvlTree(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::RedBlackTree(Box::new(t)))
+                            .or_else(|| Some(Type::RedBlackTree(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::SplayTree(Box::new(t)))
+                            .or_else(|| Some(Type::SplayTree(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::TREAP_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::Treap(Box::new(t)))
+                            .or_else(|| Some(Type::Treap(Box::new(Type::Unknown)))),
                         _ => None,
                     }
                 }),
@@ -7166,6 +7280,27 @@ impl<'ctx> Codegen<'ctx> {
                 if let Type::SegmentTreeLazy = transparent_codegen_type(&object_type) {
                     return match method.as_str() {
                         "updateRange" => Some(Type::Void),
+                        "query" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::AvlTree(_)
+                | Type::RedBlackTree(_)
+                | Type::SplayTree(_)
+                | Type::Treap(_) = transparent_codegen_type(&object_type)
+                {
+                    return match method.as_str() {
+                        "insert" => Some(Type::Void),
+                        "contains" => Some(Type::Bool),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::SparseTable = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
                         "query" => Some(Type::I32),
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),

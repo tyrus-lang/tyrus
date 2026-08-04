@@ -23,6 +23,7 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 
 mod arrays;
 mod async_payload;
+mod avl_tree;
 mod binary_heap;
 mod bitset;
 mod cli;
@@ -54,6 +55,7 @@ mod promise_combinators;
 mod segment_tree;
 mod segment_tree_lazy;
 mod set;
+mod sparse_table;
 mod strings;
 mod style;
 mod types;
@@ -61,6 +63,7 @@ mod union_find;
 mod validation;
 
 pub use arrays::*;
+pub use avl_tree::*;
 pub use binary_heap::*;
 pub use cli::*;
 pub use cors::*;
@@ -80,6 +83,7 @@ pub use promise::*;
 pub use segment_tree::*;
 pub use segment_tree_lazy::*;
 pub use set::*;
+pub use sparse_table::*;
 pub use strings::*;
 pub use style::*;
 pub use types::*;

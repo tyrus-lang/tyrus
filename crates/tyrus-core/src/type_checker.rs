@@ -3602,6 +3602,10 @@ impl TypeChecker {
             | Type::Deque(inner)
             | Type::LinkedList(inner)
             | Type::DoubleLinkedList(inner)
+            | Type::AvlTree(inner)
+            | Type::RedBlackTree(inner)
+            | Type::SplayTree(inner)
+            | Type::Treap(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
@@ -3677,6 +3681,7 @@ impl TypeChecker {
             | Type::FenwickTree
             | Type::SegmentTree
             | Type::SegmentTreeLazy
+            | Type::SparseTable
             | Type::BitSet => {}
         }
     }
@@ -5753,6 +5758,26 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::SegmentTree);
         }
+        // SparseTable is non-generic: it precomputes an immutable RMQ table
+        // from an array of `i32` values.
+        if callee == "SparseTable" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SparseTable` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(data_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(data_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SparseTable);
+        }
         // SegmentTreeLazy is non-generic: it stores `i32` leaves and pending
         // `i32` deltas built from an array.
         if callee == "SegmentTreeLazy" {
@@ -5897,6 +5922,47 @@ impl TypeChecker {
                 );
             }
             return ValueType::Known(Type::DoubleLinkedList(Box::new(element)));
+        }
+        // AvlTree<T>, RedBlackTree<T>, SplayTree<T> and Treap<T> are generic
+        // ordered sets: thread the element type through the return type.
+        let ordered_tree_name = ["AvlTree", "RedBlackTree", "SplayTree", "Treap"]
+            .into_iter()
+            .find(|name| callee == *name);
+        if let Some(name) = ordered_tree_name {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    format!("`{name}` requires exactly one explicit element type"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !ordered_tree_element_allowed(&element) {
+                self.error(
+                    "E0277",
+                    format!("`{name}` element type must be an ordered type (numeric, boolean, or string), found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`{name}` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(match name {
+                "AvlTree" => Type::AvlTree(Box::new(element)),
+                "RedBlackTree" => Type::RedBlackTree(Box::new(element)),
+                "SplayTree" => Type::SplayTree(Box::new(element)),
+                _ => Type::Treap(Box::new(element)),
+            });
         }
         ValueType::Known(*ret)
     }
@@ -6483,6 +6549,50 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_sparse_table_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let usize_ty = Type::Usize;
+        let (minimum, maximum, return_type) = match method {
+            "query" => (2, 2, Type::I32),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SparseTable`; use `query`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "query" {
+            for arg in args {
+                let actual = self.check_expr_as(arg, &usize_ty);
+                self.require_assignable(&usize_ty, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_bit_set_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
         let usize_ty = Type::Usize;
         let (minimum, maximum, return_type) = match method {
@@ -6645,6 +6755,52 @@ impl TypeChecker {
                 }
             }
             _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_ordered_tree_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        type_name: &str,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" => (1, 1, Type::Void),
+            "contains" => (1, 1, Type::Bool),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `{type_name}<{element}>`; use `insert`, `contains`, `len`, or `isEmpty`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "insert" || method == "contains" {
+            if let Some(item_arg) = args.first() {
+                let actual = self.check_expr_as(item_arg, element);
+                self.require_assignable(element, &actual, method, "E0308");
+            }
         }
         ValueType::Known(return_type)
     }
@@ -7219,6 +7375,10 @@ impl TypeChecker {
             let result = self.check_segment_tree_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
+        if let ValueType::Known(Type::SparseTable) = &object_ty {
+            let result = self.check_sparse_table_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
         if let ValueType::Known(Type::SegmentTreeLazy) = &object_ty {
             let result = self.check_segment_tree_lazy_method(object, method, args);
             return optional_value_type(result, optional_receiver);
@@ -7236,6 +7396,20 @@ impl TypeChecker {
             let element = element.as_ref().clone();
             let result = self.check_double_linked_list_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(ty) = &object_ty {
+            let (element, type_name) = match ty {
+                Type::AvlTree(element) => (Some(element.as_ref().clone()), "AvlTree"),
+                Type::RedBlackTree(element) => (Some(element.as_ref().clone()), "RedBlackTree"),
+                Type::SplayTree(element) => (Some(element.as_ref().clone()), "SplayTree"),
+                Type::Treap(element) => (Some(element.as_ref().clone()), "Treap"),
+                _ => (None, ""),
+            };
+            if let Some(element) = element {
+                let result =
+                    self.check_ordered_tree_method(object, &element, type_name, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
             let element = element.as_ref().clone();
@@ -7740,6 +7914,11 @@ impl TypeChecker {
                 .get("SegmentTree")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SparseTable) => self
+                .interfaces
+                .get("SparseTable")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
             ValueType::Known(Type::SegmentTreeLazy) => self
                 .interfaces
                 .get("SegmentTreeLazy")
@@ -7758,6 +7937,26 @@ impl TypeChecker {
             ValueType::Known(Type::DoubleLinkedList(_)) => self
                 .interfaces
                 .get("DoubleLinkedList")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::AvlTree(_)) => self
+                .interfaces
+                .get("AvlTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::RedBlackTree(_)) => self
+                .interfaces
+                .get("RedBlackTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::SplayTree(_)) => self
+                .interfaces
+                .get("SplayTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::Treap(_)) => self
+                .interfaces
+                .get("Treap")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::Object(fields)) => fields
@@ -9677,9 +9876,14 @@ impl TypeChecker {
             | Type::Deque(_)
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
             | Type::FenwickTree
             | Type::SegmentTree
             | Type::SegmentTreeLazy
+            | Type::SparseTable
             | Type::BitSet,
         ) = transparent_value_type(&object_ty)
         {
@@ -12742,6 +12946,31 @@ fn tuple_positions(ty: &ValueType) -> Option<&[Type]> {
     }
 }
 
+/// Whether `AvlTree<T>`, `RedBlackTree<T>`, `SplayTree<T>` and `Treap<T>` can
+/// order an element type: numeric scalars, booleans, and strings.
+fn ordered_tree_element_allowed(element: &Type) -> bool {
+    matches!(
+        element,
+        Type::Bool
+            | Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Str
+    )
+}
+
 fn sequence_receiver(ty: &Type) -> Option<SequenceReceiver> {
     let (inner, readonly) = match ty {
         Type::Readonly(inner) => (inner.as_ref(), true),
@@ -12789,9 +13018,14 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::Deque(_)
         | Type::LinkedList(_)
         | Type::DoubleLinkedList(_)
+        | Type::AvlTree(_)
+        | Type::RedBlackTree(_)
+        | Type::SplayTree(_)
+        | Type::Treap(_)
         | Type::FenwickTree
         | Type::SegmentTree
         | Type::SegmentTreeLazy
+        | Type::SparseTable
         | Type::BitSet => Type::Readonly(Box::new(ty)),
         other => other,
     }

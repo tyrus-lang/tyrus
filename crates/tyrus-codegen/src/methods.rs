@@ -757,10 +757,15 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::Deque(_)
                     | Type::FenwickTree
                     | Type::SegmentTree
+                    | Type::SparseTable
                     | Type::SegmentTreeLazy
                     | Type::BitSet
                     | Type::LinkedList(_)
                     | Type::DoubleLinkedList(_)
+                    | Type::AvlTree(_)
+                    | Type::RedBlackTree(_)
+                    | Type::SplayTree(_)
+                    | Type::Treap(_)
             );
             if is_algorithm {
                 if let Some(result) = self.emit_algorithm_method_call(object, method, args) {

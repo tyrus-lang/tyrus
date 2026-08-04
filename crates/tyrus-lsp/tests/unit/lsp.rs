@@ -1635,6 +1635,23 @@ fn completes_segment_tree_lazy_methods() {
 }
 
 #[test]
+fn completes_sparse_table_methods() {
+    let items = member_completion_items_for_type(&Type::SparseTable).unwrap();
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(from: usize, to: usize) => i32")
+    );
+    assert_eq!(
+        query.insert_text.as_deref(),
+        Some("query(${1:from}, ${2:to})")
+    );
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+    assert!(!items.iter().any(|item| item.label == "update"));
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);

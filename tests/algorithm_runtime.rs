@@ -248,6 +248,280 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+// ─── SparseTable ───
+
+#[test]
+fn sparse_table_range_minimums() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const data: i32[] = [7, 2, 9, 1, 5, 8, 3];
+    const st = SparseTable(data);
+
+    console.log(st.isEmpty());
+    console.log("assert:", false);
+    console.log(st.len());
+    console.log("assert:", 7);
+
+    console.log(st.query(0, 7));
+    console.log("assert:", 1);
+    console.log(st.query(0, 3));
+    console.log("assert:", 2);
+    console.log(st.query(2, 5));
+    console.log("assert:", 1);
+    console.log(st.query(1, 2));
+    console.log("assert:", 2);
+    console.log(st.query(3, 4));
+    console.log("assert:", 1);
+    console.log(st.query(0, 2));
+    console.log("assert:", 2);
+    console.log(st.query(4, 7));
+    console.log("assert:", 3);
+    console.log(st.query(5, 6));
+    console.log("assert:", 8);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "false\nassert: false\n7\nassert: 7\n1\nassert: 1\n2\nassert: 2\n1\nassert: 1\n2\nassert: 2\n1\nassert: 1\n2\nassert: 2\n3\nassert: 3\n8\nassert: 8\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sparse_table_non_power_of_two_and_single_element() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const data: i32[] = [4, -3, 6, 2, -1, 0];
+    const st = SparseTable(data);
+
+    console.log(st.query(0, 6));
+    console.log("assert:", -3);
+    console.log(st.query(1, 5));
+    console.log("assert:", -3);
+    console.log(st.query(3, 6));
+    console.log("assert:", -1);
+    console.log(st.query(0, 1));
+    console.log("assert:", 4);
+    console.log(st.query(4, 6));
+    console.log("assert:", -1);
+    console.log(st.query(2, 4));
+    console.log("assert:", 2);
+
+    const single = SparseTable([9]);
+    console.log(single.len());
+    console.log("assert:", 1);
+    console.log(single.query(0, 1));
+    console.log("assert:", 9);
+    console.log(single.isEmpty());
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "-3\nassert: -3\n-3\nassert: -3\n-1\nassert: -1\n4\nassert: 4\n-1\nassert: -1\n2\nassert: 2\n1\nassert: 1\n9\nassert: 9\nfalse\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sparse_table_empty_construction() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const empty: i32[] = [];
+    const st = SparseTable(empty);
+
+    console.log(st.isEmpty());
+    console.log("assert:", true);
+    console.log(st.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sparse_table_query_out_of_bounds_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SparseTable(data);
+    st.query(1, 4);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SparseTable range is out of bounds"));
+}
+
+#[test]
+fn sparse_table_query_empty_range_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SparseTable(data);
+    st.query(2, 2);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SparseTable range is out of bounds"));
+}
+
+#[test]
+fn sparse_table_query_reversed_range_aborts() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+const main = (): void => {
+    const data: i32[] = [1, 2, 3];
+    const st = SparseTable(data);
+    st.query(3, 1);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("SparseTable range is out of bounds"));
+}
+
+#[test]
+fn sparse_table_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { SparseTable } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const st = SparseTable([7, 2, 9, 1, 5, 8, 3]);
+        st.query(0, 7);
+        st.query(2, 5);
+        st.len();
+        st.isEmpty();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn fenwick_tree_negative_and_update_deltas() {
     let project = AlgorithmProject::new(

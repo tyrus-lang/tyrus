@@ -61,6 +61,12 @@ pub const SEGMENT_TREE_LEN_TARGET: &str = "__tyrus_algorithm_segment_tree_len";
 pub const SEGMENT_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_segment_tree_is_empty";
 pub const SEGMENT_TREE_FREE_TARGET: &str = "__tyrus_algorithm_segment_tree_free";
 
+pub const SPARSE_TABLE_NEW_TARGET: &str = "__tyrus_algorithm_sparse_table_new";
+pub const SPARSE_TABLE_QUERY_TARGET: &str = "__tyrus_algorithm_sparse_table_query";
+pub const SPARSE_TABLE_LEN_TARGET: &str = "__tyrus_algorithm_sparse_table_len";
+pub const SPARSE_TABLE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sparse_table_is_empty";
+pub const SPARSE_TABLE_FREE_TARGET: &str = "__tyrus_algorithm_sparse_table_free";
+
 pub const SEGMENT_TREE_LAZY_NEW_TARGET: &str = "__tyrus_algorithm_segment_tree_lazy_new";
 pub const SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET: &str =
     "__tyrus_algorithm_segment_tree_lazy_update_range";
@@ -100,8 +106,7 @@ pub const LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_linked_list_free";
 
 pub const DOUBLE_LINKED_LIST_NEW_TARGET: &str = "__tyrus_algorithm_double_linked_list_new";
 pub const DOUBLE_LINKED_LIST_FROM_ARRAY_TARGET: &str =
-    "__tyrus_algorithm_double_linked_list_from_array";
-pub const DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_from_array";pub const DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET: &str =
     "__tyrus_algorithm_double_linked_list_push_front";
 pub const DOUBLE_LINKED_LIST_PUSH_BACK_TARGET: &str =
     "__tyrus_algorithm_double_linked_list_push_back";
@@ -116,6 +121,34 @@ pub const DOUBLE_LINKED_LIST_IS_EMPTY_TARGET: &str =
     "__tyrus_algorithm_double_linked_list_is_empty";
 pub const DOUBLE_LINKED_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_double_linked_list_clear";
 pub const DOUBLE_LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_double_linked_list_free";
+
+pub const AVL_TREE_NEW_TARGET: &str = "__tyrus_algorithm_avl_tree_new";
+pub const AVL_TREE_INSERT_TARGET: &str = "__tyrus_algorithm_avl_tree_insert";
+pub const AVL_TREE_CONTAINS_TARGET: &str = "__tyrus_algorithm_avl_tree_contains";
+pub const AVL_TREE_LEN_TARGET: &str = "__tyrus_algorithm_avl_tree_len";
+pub const AVL_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_avl_tree_is_empty";
+pub const AVL_TREE_FREE_TARGET: &str = "__tyrus_algorithm_avl_tree_free";
+
+pub const RED_BLACK_TREE_NEW_TARGET: &str = "__tyrus_algorithm_red_black_tree_new";
+pub const RED_BLACK_TREE_INSERT_TARGET: &str = "__tyrus_algorithm_red_black_tree_insert";
+pub const RED_BLACK_TREE_CONTAINS_TARGET: &str = "__tyrus_algorithm_red_black_tree_contains";
+pub const RED_BLACK_TREE_LEN_TARGET: &str = "__tyrus_algorithm_red_black_tree_len";
+pub const RED_BLACK_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_red_black_tree_is_empty";
+pub const RED_BLACK_TREE_FREE_TARGET: &str = "__tyrus_algorithm_red_black_tree_free";
+
+pub const SPLAY_TREE_NEW_TARGET: &str = "__tyrus_algorithm_splay_tree_new";
+pub const SPLAY_TREE_INSERT_TARGET: &str = "__tyrus_algorithm_splay_tree_insert";
+pub const SPLAY_TREE_CONTAINS_TARGET: &str = "__tyrus_algorithm_splay_tree_contains";
+pub const SPLAY_TREE_LEN_TARGET: &str = "__tyrus_algorithm_splay_tree_len";
+pub const SPLAY_TREE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_splay_tree_is_empty";
+pub const SPLAY_TREE_FREE_TARGET: &str = "__tyrus_algorithm_splay_tree_free";
+
+pub const TREAP_NEW_TARGET: &str = "__tyrus_algorithm_treap_new";
+pub const TREAP_INSERT_TARGET: &str = "__tyrus_algorithm_treap_insert";
+pub const TREAP_CONTAINS_TARGET: &str = "__tyrus_algorithm_treap_contains";
+pub const TREAP_LEN_TARGET: &str = "__tyrus_algorithm_treap_len";
+pub const TREAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_treap_is_empty";
+pub const TREAP_FREE_TARGET: &str = "__tyrus_algorithm_treap_free";
 
 // ─── Helpers ───
 
@@ -478,6 +511,38 @@ pub fn segment_tree_lazy_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── SparseTable interface fields ───
+//
+// SparseTable is non-generic: it stores `i32` values precomputed into an
+// immutable RMQ table. It is built from an array of `i32` values. All methods
+// operate on the opaque handle.
+
+pub fn sparse_table_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "query",
+            Type::Function {
+                params: vec![Type::Usize, Type::Usize],
+                ret: Box::new(Type::I32),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
 // ─── BitSet interface fields ───
 //
 // BitSet is non-generic: it stores bits and tracks a `usize` size. All methods
@@ -721,6 +786,62 @@ pub fn double_linked_list_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── Ordered tree interface fields ───
+//
+// AvlTree<T>, RedBlackTree<T>, SplayTree<T> and Treap<T> share the same
+// surface: an ordered set backed by a balanced BST. The element type is erased
+// at the C ABI boundary; methods operate on opaque pointers and the type
+// parameter T is tracked only at the type-checker level.
+
+fn ordered_tree_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "insert",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "contains",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
+pub fn avl_tree_interface_fields() -> Vec<Field> {
+    ordered_tree_interface_fields()
+}
+
+pub fn red_black_tree_interface_fields() -> Vec<Field> {
+    ordered_tree_interface_fields()
+}
+
+pub fn splay_tree_interface_fields() -> Vec<Field> {
+    ordered_tree_interface_fields()
+}
+
+pub fn treap_interface_fields() -> Vec<Field> {
+    ordered_tree_interface_fields()
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -810,6 +931,20 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         },
     );
     builtins.insert(
+        "SparseTable".to_string(),
+        ExportInfo {
+            target: SPARSE_TABLE_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Array(Box::new(Type::I32))],
+                ret: Box::new(Type::Named("SparseTable".to_string())),
+            },
+            interface_fields: Some(sparse_table_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
         "SegmentTreeLazy".to_string(),
         ExportInfo {
             target: SEGMENT_TREE_LAZY_NEW_TARGET.to_string(),
@@ -865,6 +1000,43 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             throws: vec![],
         },
     );
+    for (name, target, fields) in [
+        (
+            "AvlTree",
+            AVL_TREE_NEW_TARGET,
+            avl_tree_interface_fields(),
+        ),
+        (
+            "RedBlackTree",
+            RED_BLACK_TREE_NEW_TARGET,
+            red_black_tree_interface_fields(),
+        ),
+        (
+            "SplayTree",
+            SPLAY_TREE_NEW_TARGET,
+            splay_tree_interface_fields(),
+        ),
+        (
+            "Treap",
+            TREAP_NEW_TARGET,
+            treap_interface_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: target.to_string(),
+                ty: Type::Function {
+                    params: vec![],
+                    ret: Box::new(Type::Named(name.to_string())),
+                },
+                interface_fields: Some(fields),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins
 }
 
@@ -877,6 +1049,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("Deque".to_string(), deque_interface_fields()),
         ("FenwickTree".to_string(), fenwick_tree_interface_fields()),
         ("SegmentTree".to_string(), segment_tree_interface_fields()),
+        ("SparseTable".to_string(), sparse_table_interface_fields()),
         (
             "SegmentTreeLazy".to_string(),
             segment_tree_lazy_interface_fields(),
@@ -887,6 +1060,10 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
             "DoubleLinkedList".to_string(),
             double_linked_list_interface_fields(),
         ),
+        ("AvlTree".to_string(), avl_tree_interface_fields()),
+        ("RedBlackTree".to_string(), red_black_tree_interface_fields()),
+        ("SplayTree".to_string(), splay_tree_interface_fields()),
+        ("Treap".to_string(), treap_interface_fields()),
     ]
 }
 
@@ -928,6 +1105,9 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("SegmentTree", "query") => Some(SEGMENT_TREE_QUERY_TARGET),
         ("SegmentTree", "len") => Some(SEGMENT_TREE_LEN_TARGET),
         ("SegmentTree", "isEmpty") => Some(SEGMENT_TREE_IS_EMPTY_TARGET),
+        ("SparseTable", "query") => Some(SPARSE_TABLE_QUERY_TARGET),
+        ("SparseTable", "len") => Some(SPARSE_TABLE_LEN_TARGET),
+        ("SparseTable", "isEmpty") => Some(SPARSE_TABLE_IS_EMPTY_TARGET),
         ("SegmentTreeLazy", "updateRange") => Some(SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET),
         ("SegmentTreeLazy", "query") => Some(SEGMENT_TREE_LAZY_QUERY_TARGET),
         ("SegmentTreeLazy", "len") => Some(SEGMENT_TREE_LAZY_LEN_TARGET),
@@ -962,6 +1142,22 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("DoubleLinkedList", "len") => Some(DOUBLE_LINKED_LIST_LEN_TARGET),
         ("DoubleLinkedList", "isEmpty") => Some(DOUBLE_LINKED_LIST_IS_EMPTY_TARGET),
         ("DoubleLinkedList", "clear") => Some(DOUBLE_LINKED_LIST_CLEAR_TARGET),
+        ("AvlTree", "insert") => Some(AVL_TREE_INSERT_TARGET),
+        ("AvlTree", "contains") => Some(AVL_TREE_CONTAINS_TARGET),
+        ("AvlTree", "len") => Some(AVL_TREE_LEN_TARGET),
+        ("AvlTree", "isEmpty") => Some(AVL_TREE_IS_EMPTY_TARGET),
+        ("RedBlackTree", "insert") => Some(RED_BLACK_TREE_INSERT_TARGET),
+        ("RedBlackTree", "contains") => Some(RED_BLACK_TREE_CONTAINS_TARGET),
+        ("RedBlackTree", "len") => Some(RED_BLACK_TREE_LEN_TARGET),
+        ("RedBlackTree", "isEmpty") => Some(RED_BLACK_TREE_IS_EMPTY_TARGET),
+        ("SplayTree", "insert") => Some(SPLAY_TREE_INSERT_TARGET),
+        ("SplayTree", "contains") => Some(SPLAY_TREE_CONTAINS_TARGET),
+        ("SplayTree", "len") => Some(SPLAY_TREE_LEN_TARGET),
+        ("SplayTree", "isEmpty") => Some(SPLAY_TREE_IS_EMPTY_TARGET),
+        ("Treap", "insert") => Some(TREAP_INSERT_TARGET),
+        ("Treap", "contains") => Some(TREAP_CONTAINS_TARGET),
+        ("Treap", "len") => Some(TREAP_LEN_TARGET),
+        ("Treap", "isEmpty") => Some(TREAP_IS_EMPTY_TARGET),
         _ => None,
     }
 }
@@ -1012,6 +1208,9 @@ pub fn algorithm_method_parameter_names(
         ("SegmentTree", "query") => Some(&["from", "to"]),
         ("SegmentTree", "len") => Some(&[]),
         ("SegmentTree", "isEmpty") => Some(&[]),
+        ("SparseTable", "query") => Some(&["from", "to"]),
+        ("SparseTable", "len") => Some(&[]),
+        ("SparseTable", "isEmpty") => Some(&[]),
         ("SegmentTreeLazy", "updateRange") => Some(&["from", "to", "delta"]),
         ("SegmentTreeLazy", "query") => Some(&["from", "to"]),
         ("SegmentTreeLazy", "len") => Some(&[]),
@@ -1046,6 +1245,22 @@ pub fn algorithm_method_parameter_names(
         ("DoubleLinkedList", "len") => Some(&[]),
         ("DoubleLinkedList", "isEmpty") => Some(&[]),
         ("DoubleLinkedList", "clear") => Some(&[]),
+        ("AvlTree", "insert") => Some(&["key"]),
+        ("AvlTree", "contains") => Some(&["key"]),
+        ("AvlTree", "len") => Some(&[]),
+        ("AvlTree", "isEmpty") => Some(&[]),
+        ("RedBlackTree", "insert") => Some(&["key"]),
+        ("RedBlackTree", "contains") => Some(&["key"]),
+        ("RedBlackTree", "len") => Some(&[]),
+        ("RedBlackTree", "isEmpty") => Some(&[]),
+        ("SplayTree", "insert") => Some(&["key"]),
+        ("SplayTree", "contains") => Some(&["key"]),
+        ("SplayTree", "len") => Some(&[]),
+        ("SplayTree", "isEmpty") => Some(&[]),
+        ("Treap", "insert") => Some(&["key"]),
+        ("Treap", "contains") => Some(&["key"]),
+        ("Treap", "len") => Some(&[]),
+        ("Treap", "isEmpty") => Some(&[]),
         _ => None,
     }
 }

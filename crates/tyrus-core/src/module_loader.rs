@@ -1397,6 +1397,10 @@ impl Renamer {
             | Type::Deque(inner)
             | Type::LinkedList(inner)
             | Type::DoubleLinkedList(inner)
+            | Type::AvlTree(inner)
+            | Type::RedBlackTree(inner)
+            | Type::SplayTree(inner)
+            | Type::Treap(inner)
             | Type::Range(inner) => self.rename_type(inner),
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
@@ -1464,6 +1468,7 @@ impl Renamer {
             | Type::FenwickTree
             | Type::SegmentTree
             | Type::SegmentTreeLazy
+            | Type::SparseTable
             | Type::BitSet => {}
         }
     }

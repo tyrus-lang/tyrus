@@ -96,6 +96,8 @@ pub enum Type {
     FenwickTree,
     /// `SegmentTree` — a runtime segment tree for range sums.
     SegmentTree,
+    /// `SparseTable` — a runtime immutable RMQ (range minimum query) table.
+    SparseTable,
     /// `SegmentTreeLazy` — a runtime segment tree with lazy propagation for range sums.
     SegmentTreeLazy,
     /// `BitSet` — a compact runtime set of bits.
@@ -104,6 +106,14 @@ pub enum Type {
     LinkedList(Box<Type>),
     /// `DoubleLinkedList<T>` — a runtime doubly linked list.
     DoubleLinkedList(Box<Type>),
+    /// `AvlTree<T>` — a runtime self-balancing AVL tree.
+    AvlTree(Box<Type>),
+    /// `RedBlackTree<T>` — a runtime self-balancing red-black tree.
+    RedBlackTree(Box<Type>),
+    /// `SplayTree<T>` — a runtime self-adjusting splay tree.
+    SplayTree(Box<Type>),
+    /// `Treap<T>` — a runtime randomized treap (randomized BST).
+    Treap(Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -240,10 +250,15 @@ impl std::fmt::Display for Type {
             Type::Deque(value) => write!(f, "Deque<{value}>"),
             Type::FenwickTree => write!(f, "FenwickTree"),
             Type::SegmentTree => write!(f, "SegmentTree"),
+            Type::SparseTable => write!(f, "SparseTable"),
             Type::SegmentTreeLazy => write!(f, "SegmentTreeLazy"),
             Type::BitSet => write!(f, "BitSet"),
             Type::LinkedList(value) => write!(f, "LinkedList<{value}>"),
             Type::DoubleLinkedList(value) => write!(f, "DoubleLinkedList<{value}>"),
+            Type::AvlTree(value) => write!(f, "AvlTree<{value}>"),
+            Type::RedBlackTree(value) => write!(f, "RedBlackTree<{value}>"),
+            Type::SplayTree(value) => write!(f, "SplayTree<{value}>"),
+            Type::Treap(value) => write!(f, "Treap<{value}>"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

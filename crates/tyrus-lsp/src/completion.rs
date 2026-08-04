@@ -505,6 +505,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Deque(_) => Some(deque_completion_items()),
         Type::FenwickTree => Some(fenwick_tree_completion_items()),
         Type::SegmentTree => Some(segment_tree_completion_items()),
+        Type::SparseTable => Some(sparse_table_completion_items()),
         Type::SegmentTreeLazy => Some(segment_tree_lazy_completion_items()),
         Type::BitSet => Some(bit_set_completion_items()),
         Type::LinkedList(_) => Some(linked_list_completion_items()),
@@ -680,6 +681,9 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     }
     if source.trim() == "SegmentTree" {
         return Some(Type::SegmentTree);
+    }
+    if source.trim() == "SparseTable" {
+        return Some(Type::SparseTable);
     }
     if source.trim() == "SegmentTreeLazy" {
         return Some(Type::SegmentTreeLazy);
@@ -1740,6 +1744,14 @@ pub(super) fn segment_tree_lazy_completion_items() -> Vec<CompletionItem> {
             "(from: usize, to: usize, delta: i32) => void",
             &["from", "to", "delta"],
         ),
+        ("query", "(from: usize, to: usize) => i32", &["from", "to"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn sparse_table_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
         ("query", "(from: usize, to: usize) => i32", &["from", "to"]),
         ("len", "() => usize", &[]),
         ("isEmpty", "() => boolean", &[]),
