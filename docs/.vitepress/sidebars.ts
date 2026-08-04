@@ -61,10 +61,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
-<<<<<<< HEAD
     math: 'tyrus:math',
     mathConstants: 'Constants',
-=======
     osPlatform: 'platform',
     osArch: 'arch',
     osEol: 'EOL',
@@ -109,7 +107,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
     osHasCapability: 'hasCapability',
->>>>>>> main
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'
@@ -172,10 +169,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
-<<<<<<< HEAD
     math: 'tyrus:math',
     mathConstants: 'Constants',
-=======
     osPlatform: 'platform',
     osArch: 'arch',
     osEol: 'EOL',
@@ -220,7 +215,6 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     osSystemFonts: 'systemFonts',
     osAccessibleColorContrast: 'accessibleColorContrast',
     osHasCapability: 'hasCapability',
->>>>>>> main
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -492,7 +486,8 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           collapsed: true,
           items: [
             { text: t.guideOverview, link: withLocale('/modules/math/') },
-            { text: t.mathConstants, link: withLocale('/modules/math/constants') }
+            { text: t.mathConstants, link: withLocale('/modules/math/constants') },
+            { text: 'Functions', link: withLocale('/modules/math/functions') }
           ]
         },
         {

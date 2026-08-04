@@ -37,6 +37,7 @@ mod figlet;
 mod http;
 mod json;
 mod map;
+mod math;
 mod os;
 mod panic;
 mod path;

@@ -172,6 +172,50 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Named("SystemCapability".to_string())],
             ret: Box::new(Type::Bool),
         }),
+        ("tyrus:math", "abs")
+        | ("tyrus:math", "sign")
+        | ("tyrus:math", "sqrt")
+        | ("tyrus:math", "cbrt")
+        | ("tyrus:math", "floor")
+        | ("tyrus:math", "ceil")
+        | ("tyrus:math", "trunc")
+        | ("tyrus:math", "round")
+        | ("tyrus:math", "sin")
+        | ("tyrus:math", "cos")
+        | ("tyrus:math", "tan")
+        | ("tyrus:math", "asin")
+        | ("tyrus:math", "acos")
+        | ("tyrus:math", "atan")
+        | ("tyrus:math", "sinh")
+        | ("tyrus:math", "cosh")
+        | ("tyrus:math", "tanh")
+        | ("tyrus:math", "exp")
+        | ("tyrus:math", "log")
+        | ("tyrus:math", "log10")
+        | ("tyrus:math", "log2") => Some(Type::Function {
+            params: vec![Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "atan2") => Some(Type::Function {
+            params: vec![Type::F64, Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "pow") => Some(Type::Function {
+            params: vec![Type::F64, Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "max") | ("tyrus:math", "min") => Some(Type::Function {
+            params: vec![Type::F64, Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "imul") => Some(Type::Function {
+            params: vec![Type::I32, Type::I32],
+            ret: Box::new(Type::I32),
+        }),
+        ("tyrus:math", "clz32") => Some(Type::Function {
+            params: vec![Type::I32],
+            ret: Box::new(Type::I32),
+        }),
         _ => None,
     }
 }
@@ -270,6 +314,67 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:math", "SQRT2") => Some("f64 — square root of 2"),
         ("tyrus:math", "EPSILON") => Some("f64 — smallest difference between 1 and the next representable f64"),
         ("tyrus:math", "TAU") => Some("f64 — two times PI (full circle in radians)"),
+        ("tyrus:math", "abs") => Some("(x: f64) => f64"),
+        ("tyrus:math", "sign") => Some("(x: f64) => f64"),
+        ("tyrus:math", "sqrt") => Some("(x: f64) => f64"),
+        ("tyrus:math", "cbrt") => Some("(x: f64) => f64"),
+        ("tyrus:math", "floor") => Some("(x: f64) => f64"),
+        ("tyrus:math", "ceil") => Some("(x: f64) => f64"),
+        ("tyrus:math", "trunc") => Some("(x: f64) => f64"),
+        ("tyrus:math", "round") => Some("(x: f64) => f64"),
+        ("tyrus:math", "sin") => Some("(x: f64) => f64"),
+        ("tyrus:math", "cos") => Some("(x: f64) => f64"),
+        ("tyrus:math", "tan") => Some("(x: f64) => f64"),
+        ("tyrus:math", "asin") => Some("(x: f64) => f64"),
+        ("tyrus:math", "acos") => Some("(x: f64) => f64"),
+        ("tyrus:math", "atan") => Some("(x: f64) => f64"),
+        ("tyrus:math", "atan2") => Some("(y: f64, x: f64) => f64"),
+        ("tyrus:math", "sinh") => Some("(x: f64) => f64"),
+        ("tyrus:math", "cosh") => Some("(x: f64) => f64"),
+        ("tyrus:math", "tanh") => Some("(x: f64) => f64"),
+        ("tyrus:math", "exp") => Some("(x: f64) => f64"),
+        ("tyrus:math", "log") => Some("(x: f64) => f64"),
+        ("tyrus:math", "log10") => Some("(x: f64) => f64"),
+        ("tyrus:math", "log2") => Some("(x: f64) => f64"),
+        ("tyrus:math", "pow") => Some("(base: f64, exp: f64) => f64"),
+        ("tyrus:math", "max") => Some("(a: f64, b: f64) => f64"),
+        ("tyrus:math", "min") => Some("(a: f64, b: f64) => f64"),
+        ("tyrus:math", "imul") => Some("(a: i32, b: i32) => i32"),
+        ("tyrus:math", "clz32") => Some("(x: i32) => i32"),
+        ("tyrus:math", "approxEqual") => Some("(a: f64, b: f64, tolerance?: f64) => boolean"),
+        ("tyrus:math", "clamp") => Some("(value: f64, min: f64, max: f64) => f64"),
+        ("tyrus:math", "clampMin") => Some("(value: f64, min: f64) => f64"),
+        ("tyrus:math", "clampMax") => Some("(value: f64, max: f64) => f64"),
+        ("tyrus:math", "lerp") => Some("(start: f64, end: f64, amount: f64) => f64"),
+        ("tyrus:math", "inverseLerp") => Some("(start: f64, end: f64, value: f64) => f64"),
+        ("tyrus:math", "remap") => Some("(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64"),
+        ("tyrus:math", "degToRad") => Some("(degrees: f64) => f64"),
+        ("tyrus:math", "radToDeg") => Some("(radians: f64) => f64"),
+        ("tyrus:math", "gcd") => Some("(a: u32, b: u32) => u32"),
+        ("tyrus:math", "lcm") => Some("(a: u32, b: u32) => u32"),
+        ("tyrus:math", "randomRange") => Some("(min: f64, max: f64) => f64"),
+        ("tyrus:math", "smoothstep") => Some("(edge0: f64, edge1: f64, x: f64) => f64"),
+        ("tyrus:math", "roundTo") => Some("(x: f64, decimals: i32) => f64"),
+        ("tyrus:math", "mean") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "median") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "mode") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "variance") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "stdDev") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "percentile") => Some("(p: f64, values: f64[]) => f64"),
+        ("tyrus:math", "factorial") => Some("(n: u128) => u128"),
+        ("tyrus:math", "permutation") => Some("(n: u128, k: u128) => u128"),
+        ("tyrus:math", "combination") => Some("(n: u128, k: u128) => u128"),
+        ("tyrus:math", "isPrime") => Some("(n: u64) => boolean"),
+        ("tyrus:math", "nextPrime") => Some("(n: u64) => u64"),
+        ("tyrus:math", "primeFactors") => Some("(n: u64) => u64[]"),
+        ("tyrus:math", "fibonacci") => Some("(n: u64) => u64"),
+        ("tyrus:math", "hypot") => Some("(x: f64, y: f64) => f64"),
+        ("tyrus:math", "copysign") => Some("(x: f64, y: f64) => f64"),
+        ("tyrus:math", "fmod") => Some("(x: f64, y: f64) => f64"),
+        ("tyrus:math", "logBase") => Some("(x: f64, base: f64) => f64"),
+        ("tyrus:math", "powi") => Some("(x: f64, exp: i32) => f64"),
+        ("tyrus:math", "toPolar") => Some("(x: f64, y: f64) => [f64, f64]"),
+        ("tyrus:math", "toCartesian") => Some("(r: f64, theta: f64) => [f64, f64]"),
         _ => None,
     }
 }
@@ -347,6 +452,32 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:math",
             "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
         ) => &[][..],
+        (
+            "tyrus:math",
+            "abs" | "sign" | "sqrt" | "cbrt" | "floor" | "ceil" | "trunc" | "round" | "sin" | "cos"
+            | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "log" | "log10"
+            | "log2" | "clz32" | "degToRad" | "radToDeg",
+        ) => &["x"][..],
+        (
+            "tyrus:math",
+            "atan2" | "pow" | "max" | "min" | "imul" | "gcd" | "lcm" | "randomRange",
+        ) => &["a", "b"][..],
+        ("tyrus:math", "approxEqual" | "clamp" | "lerp" | "inverseLerp" | "smoothstep") => {
+            &["a", "b", "c"][..]
+        }
+        ("tyrus:math", "clampMin" | "clampMax") => &["value", "limit"][..],
+        ("tyrus:math", "remap") => &["value", "inMin", "inMax", "outMin", "outMax"][..],
+        ("tyrus:math", "roundTo") => &["x", "decimals"][..],
+        ("tyrus:math", "mean" | "median" | "mode" | "variance" | "stdDev") => &["values"][..],
+        ("tyrus:math", "percentile") => &["p", "values"][..],
+        ("tyrus:math", "factorial") => &["n"][..],
+        ("tyrus:math", "permutation" | "combination") => &["n", "k"][..],
+        ("tyrus:math", "isPrime" | "nextPrime" | "primeFactors" | "fibonacci") => &["n"][..],
+        ("tyrus:math", "hypot" | "copysign" | "fmod") => &["x", "y"][..],
+        ("tyrus:math", "logBase") => &["x", "base"][..],
+        ("tyrus:math", "powi") => &["x", "exp"][..],
+        ("tyrus:math", "toPolar") => &["x", "y"][..],
+        ("tyrus:math", "toCartesian") => &["r", "theta"][..],
         _ => return None,
     };
     Some(
@@ -820,6 +951,67 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:math", "SQRT2"),
         ("tyrus:math", "EPSILON"),
         ("tyrus:math", "TAU"),
+        ("tyrus:math", "abs"),
+        ("tyrus:math", "sign"),
+        ("tyrus:math", "sqrt"),
+        ("tyrus:math", "cbrt"),
+        ("tyrus:math", "floor"),
+        ("tyrus:math", "ceil"),
+        ("tyrus:math", "trunc"),
+        ("tyrus:math", "round"),
+        ("tyrus:math", "sin"),
+        ("tyrus:math", "cos"),
+        ("tyrus:math", "tan"),
+        ("tyrus:math", "asin"),
+        ("tyrus:math", "acos"),
+        ("tyrus:math", "atan"),
+        ("tyrus:math", "atan2"),
+        ("tyrus:math", "sinh"),
+        ("tyrus:math", "cosh"),
+        ("tyrus:math", "tanh"),
+        ("tyrus:math", "exp"),
+        ("tyrus:math", "log"),
+        ("tyrus:math", "log10"),
+        ("tyrus:math", "log2"),
+        ("tyrus:math", "pow"),
+        ("tyrus:math", "max"),
+        ("tyrus:math", "min"),
+        ("tyrus:math", "imul"),
+        ("tyrus:math", "clz32"),
+        ("tyrus:math", "approxEqual"),
+        ("tyrus:math", "clamp"),
+        ("tyrus:math", "clampMin"),
+        ("tyrus:math", "clampMax"),
+        ("tyrus:math", "lerp"),
+        ("tyrus:math", "inverseLerp"),
+        ("tyrus:math", "remap"),
+        ("tyrus:math", "degToRad"),
+        ("tyrus:math", "radToDeg"),
+        ("tyrus:math", "gcd"),
+        ("tyrus:math", "lcm"),
+        ("tyrus:math", "randomRange"),
+        ("tyrus:math", "smoothstep"),
+        ("tyrus:math", "roundTo"),
+        ("tyrus:math", "mean"),
+        ("tyrus:math", "median"),
+        ("tyrus:math", "mode"),
+        ("tyrus:math", "variance"),
+        ("tyrus:math", "stdDev"),
+        ("tyrus:math", "percentile"),
+        ("tyrus:math", "factorial"),
+        ("tyrus:math", "permutation"),
+        ("tyrus:math", "combination"),
+        ("tyrus:math", "isPrime"),
+        ("tyrus:math", "nextPrime"),
+        ("tyrus:math", "primeFactors"),
+        ("tyrus:math", "fibonacci"),
+        ("tyrus:math", "hypot"),
+        ("tyrus:math", "copysign"),
+        ("tyrus:math", "fmod"),
+        ("tyrus:math", "logBase"),
+        ("tyrus:math", "powi"),
+        ("tyrus:math", "toPolar"),
+        ("tyrus:math", "toCartesian"),
         ("tyrus:os", "EOL"),
         ("tyrus:os", "platform"),
         ("tyrus:os", "OsPlatform"),
@@ -886,6 +1078,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "tyrus:math",
                 "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
             ) => SymbolKind::Variable,
+            (
+                "tyrus:math",
+                "abs" | "sign" | "sqrt" | "cbrt" | "floor" | "ceil" | "trunc" | "round" | "sin"
+                | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh"
+                | "exp" | "log" | "log10" | "log2" | "pow" | "max" | "min" | "imul" | "clz32",
+            ) => SymbolKind::Function,
             _ => SymbolKind::Function,
         };
         IndexedExport {

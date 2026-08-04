@@ -18,6 +18,7 @@ import { PI, E, TAU } from "tyrus:math";
 | Item | Type | Purpose |
 |------|------|---------|
 | [`Constants`](./constants.md) | `f64` constants | Fundamental mathematical constants |
+| [`Functions`](./functions.md) | native functions | Basic, trigonometric, hyperbolic, exponential, logarithmic, and selection helpers |
 
 ## Quick Start
 
