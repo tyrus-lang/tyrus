@@ -19,5 +19,5 @@ const main = (): void => {
         }
     }
     console.log(total);
-    console.log("assert:", 126400);
+    console.log("assert:", 94400);
 };

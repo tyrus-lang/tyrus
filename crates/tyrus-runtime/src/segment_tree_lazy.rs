@@ -47,8 +47,7 @@ fn push(tree: &mut [i32], lazy: &mut [i32], node: usize, l: usize, r: usize) {
 }
 
 fn update_range_rec(
-    tree: &mut [i32],
-    lazy: &mut [i32],
+    st: &mut TyrusSegmentTreeLazy,
     node: usize,
     l: usize,
     r: usize,
@@ -56,40 +55,39 @@ fn update_range_rec(
     to: usize,
     delta: i32,
 ) {
-    push(tree, lazy, node, l, r);
+    push(&mut st.tree, &mut st.lazy, node, l, r);
     if from <= l && r <= to {
-        lazy[node] += delta;
-        push(tree, lazy, node, l, r);
+        st.lazy[node] += delta;
+        push(&mut st.tree, &mut st.lazy, node, l, r);
         return;
     }
     if to <= l || r <= from {
         return;
     }
     let mid = (l + r) / 2;
-    update_range_rec(tree, lazy, 2 * node + 1, l, mid, from, to, delta);
-    update_range_rec(tree, lazy, 2 * node + 2, mid, r, from, to, delta);
-    tree[node] = tree[2 * node + 1] + tree[2 * node + 2];
+    update_range_rec(st, 2 * node + 1, l, mid, from, to, delta);
+    update_range_rec(st, 2 * node + 2, mid, r, from, to, delta);
+    st.tree[node] = st.tree[2 * node + 1] + st.tree[2 * node + 2];
 }
 
 fn query_rec(
-    tree: &mut [i32],
-    lazy: &mut [i32],
+    st: &mut TyrusSegmentTreeLazy,
     node: usize,
     l: usize,
     r: usize,
     from: usize,
     to: usize,
 ) -> i32 {
-    push(tree, lazy, node, l, r);
+    push(&mut st.tree, &mut st.lazy, node, l, r);
     if from <= l && r <= to {
-        return tree[node];
+        return st.tree[node];
     }
     if to <= l || r <= from {
         return 0;
     }
     let mid = (l + r) / 2;
-    query_rec(tree, lazy, 2 * node + 1, l, mid, from, to)
-        + query_rec(tree, lazy, 2 * node + 2, mid, r, from, to)
+    query_rec(st, 2 * node + 1, l, mid, from, to)
+        + query_rec(st, 2 * node + 2, mid, r, from, to)
 }
 
 #[no_mangle]
@@ -126,7 +124,8 @@ pub unsafe extern "C" fn tyrus_segment_tree_lazy_update_range(
     if from > to || to > st.size {
         out_of_bounds_range();
     }
-    update_range_rec(&mut st.tree, &mut st.lazy, 0, 0, st.size, from, to, delta);
+    let size = st.size;
+    update_range_rec(st, 0, 0, size, from, to, delta);
 }
 
 #[no_mangle]
@@ -139,7 +138,8 @@ pub unsafe extern "C" fn tyrus_segment_tree_lazy_query(
     if from > to || to > st.size {
         out_of_bounds_range();
     }
-    query_rec(&mut st.tree, &mut st.lazy, 0, 0, st.size, from, to)
+    let size = st.size;
+    query_rec(st, 0, 0, size, from, to)
 }
 
 #[no_mangle]
