@@ -1852,6 +1852,15 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
         let cond_val = self.emit_condition_value(cond)?;
+        // See the identical call in `emit_if_stmt` for why this has to run
+        // before the branch: otherwise a temporary the condition alone
+        // produced is only freed if some statement inside `body` happens to
+        // flush it first, landing the `free` in a block `end_bb` never
+        // reaches. Here it lands in `cond_bb` itself, which both `body_bb`
+        // and `end_bb` originate from and which every iteration re-enters, so
+        // it runs exactly once per evaluation regardless of whether the body
+        // executes.
+        self.discard_owned_native_result();
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
             .unwrap();
@@ -1904,6 +1913,8 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(cond_bb);
         let cond_val = self.emit_condition_value(cond)?;
+        // See `emit_while`.
+        self.discard_owned_native_result();
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
             .unwrap();
@@ -1931,6 +1942,8 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_unconditional_branch(cond_bb).unwrap();
         self.builder.position_at_end(cond_bb);
         let cond_val = self.emit_condition_value(cond)?;
+        // See `emit_while`.
+        self.discard_owned_native_result();
         self.builder
             .build_conditional_branch(cond_val, body_bb, end_bb)
             .unwrap();
@@ -2417,6 +2430,23 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             self.emit_condition_value(cond)?
         };
+        // `pending_owned_native_results` is a single flat, compile-time list:
+        // whichever statement's own end-of-statement discard happens to run
+        // *next* is the one that emits the `free` for anything still on it —
+        // wherever that statement's own codegen lands. Left un-flushed here,
+        // a temporary the condition alone produced (`(x ?? "z").length > 99`
+        // clones the fallback/present branch into a fresh owned string) is
+        // "freed" by the first statement inside `then`/`else` that happens to
+        // discard, landing the `free` inside a block only one runtime branch
+        // ever reaches — every other branch leaks it every time it is taken,
+        // confirmed by dumping IR: the `free` existed only in the `then`
+        // block, and `else` (this project's `??`-in-`if` leak corpus entry —
+        // was `2` B/iter — always took that path in the reproduction) branched
+        // straight to `merge` with nothing releasing the phi result at all.
+        // Flushing right here, before `then_bb`/`else_bb` exist, puts the
+        // `free` (if any) in the block both branches originate from — it runs
+        // exactly once, regardless of which one is taken.
+        self.discard_owned_native_result();
 
         let then_bb = self.context.append_basic_block(fn_val, "then");
         let else_bb = self.context.append_basic_block(fn_val, "else");
