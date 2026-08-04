@@ -123,6 +123,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
+    math: 'tyrus:math',
+    mathConstants: 'Constants',
     examples: 'Exemplos',
     markdownExamples: 'Exemplos de Markdown',
     runtimeApiExamples: 'Exemplos da API de Runtime'
@@ -290,6 +292,14 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.rand, link: withLocale('/modules/crypto/rand') },
             { text: t.argon2, link: withLocale('/modules/crypto/argon2') },
             { text: t.jwt, link: withLocale('/modules/crypto/jwt') }
+          ]
+        },
+        {
+          text: 'tyrus:math',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/math/') },
+            { text: t.mathConstants, link: withLocale('/modules/math/constants') }
           ]
         },
         {
