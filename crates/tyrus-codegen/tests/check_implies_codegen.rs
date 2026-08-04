@@ -296,6 +296,15 @@ fn ordinary_programs_hold_the_invariant() {
                 };
             "#,
         ),
+        (
+            "math-constants",
+            r#"
+                import { PI, TAU } from "tyrus:math";
+                const main = (): void => {
+                    console.log(TAU * 3.0);
+                };
+            "#,
+        ),
     ];
     for (label, source) in corpus {
         assert!(

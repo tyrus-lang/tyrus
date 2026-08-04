@@ -2800,6 +2800,17 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        for name in tyrus_core::module_loader::math_constant_names() {
+            if let Some(value) = tyrus_core::module_loader::math_constant_value(name) {
+                let target = format!("__tyrus_math_{}", name);
+                let ty = Type::F64;
+                let llvm_ty = self.llvm_type(&ty);
+                let float_ty = llvm_ty.into_float_type();
+                let global = self.module.add_global(float_ty, None, &target);
+                global.set_initializer(&float_ty.const_float(value));
+                self.store_var(&target, global.as_pointer_value(), ty);
+            }
+        }
         // Forward-declare functions and module-level storage so references do
         // not depend on declaration order.
         for item in &program.items {

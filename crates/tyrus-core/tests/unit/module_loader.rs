@@ -972,3 +972,55 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn exposes_math_constants() {
+    for constant in [
+        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU",
+    ] {
+        let (ty, _, _) = native_export_info("tyrus:math", constant).unwrap();
+        assert_eq!(ty, Type::F64, "math constant `{constant}` must be f64");
+    }
+    assert!(native_export_info("tyrus:math", "UNKNOWN").is_none());
+}
+
+#[test]
+fn resolves_math_named_imports() {
+    let root = std::env::temp_dir().join(format!("tyrus-math-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { PI, TAU } from "tyrus:math";
+            const circle: f64 = PI * 2.0;
+            const fullCircle: f64 = TAU;
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(program.imports.is_empty());
+    assert!(program.exports.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_math_namespace_imports() {
+    let root = std::env::temp_dir().join(format!("tyrus-math-ns-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import * as math from "tyrus:math";
+            const circle: f64 = math.PI * 2.0;
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(program.imports.is_empty());
+    assert!(program.exports.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}

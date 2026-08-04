@@ -2383,3 +2383,18 @@ fn accepts_string_and_array_count_in_every_form() {
         "#,
     );
 }
+
+#[test]
+fn accepts_math_constant_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { PI, E, TAU, SQRT2 } from "tyrus:math";
+            const circumference: f64 = TAU * 3.0;
+            const area: f64 = PI * SQRT2;
+            const natural: f64 = E;
+            console.log(circumference);
+            console.log(area);
+            console.log(natural);
+        "#,
+    );
+}

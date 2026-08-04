@@ -199,6 +199,132 @@ fn cli_builtins() -> HashMap<String, ExportInfo> {
         .collect()
 }
 
+fn math_builtins() -> HashMap<String, ExportInfo> {
+    HashMap::from([
+        (
+            "PI".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_PI".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "E".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_E".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "LN2".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_LN2".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "LN10".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_LN10".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "LOG2E".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_LOG2E".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "LOG10E".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_LOG10E".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "SQRT2".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_SQRT2".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "EPSILON".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_EPSILON".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "TAU".to_string(),
+            ExportInfo {
+                target: "__tyrus_math_TAU".to_string(),
+                ty: Type::F64,
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+    ])
+}
+
+pub fn math_constant_names() -> &'static [&'static str] {
+    &[
+        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU",
+    ]
+}
+
+pub fn math_constant_value(name: &str) -> Option<f64> {
+    use std::f64::consts;
+    match name {
+        "PI" => Some(consts::PI),
+        "E" => Some(consts::E),
+        "LN2" => Some(consts::LN_2),
+        "LN10" => Some(consts::LN_10),
+        "LOG2E" => Some(consts::LOG2_E),
+        "LOG10E" => Some(consts::LOG10_E),
+        "SQRT2" => Some(consts::SQRT_2),
+        "EPSILON" => Some(f64::EPSILON),
+        "TAU" => Some(consts::TAU),
+        _ => None,
+    }
+}
+
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
         "tyrus:fs" => Some(fs_builtins()),
@@ -230,6 +356,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
             ),
         ])),
         "tyrus:crypto" => Some(crate::crypto::crypto_builtins()),
+        "tyrus:math" => Some(math_builtins()),
         _ => None,
     }
 }

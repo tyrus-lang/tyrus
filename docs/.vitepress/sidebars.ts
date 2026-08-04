@@ -60,6 +60,8 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     jwt: 'jwt',
     cancel: 'cancel',
     sleep: 'sleep',
+    math: 'tyrus:math',
+    mathConstants: 'Constants',
     examples: 'Examples',
     markdownExamples: 'Markdown Examples',
     runtimeApiExamples: 'Runtime API Examples'

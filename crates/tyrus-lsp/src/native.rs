@@ -5,7 +5,7 @@ use tyrus_core::ast::{expr_display, lit_display};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
-    if module == "tyrus:crypto" {
+    if module == "tyrus:crypto" || module == "tyrus:math" {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
     }
     match (module, name) {
@@ -80,6 +80,15 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
         ("tyrus:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks"),
         ("tyrus:crypto", "jwt") => Some("namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims"),
+        ("tyrus:math", "PI") => Some("f64 — ratio of circumference to diameter"),
+        ("tyrus:math", "E") => Some("f64 — base of natural logarithms"),
+        ("tyrus:math", "LN2") => Some("f64 — natural logarithm of 2"),
+        ("tyrus:math", "LN10") => Some("f64 — natural logarithm of 10"),
+        ("tyrus:math", "LOG2E") => Some("f64 — base-2 logarithm of E"),
+        ("tyrus:math", "LOG10E") => Some("f64 — base-10 logarithm of E"),
+        ("tyrus:math", "SQRT2") => Some("f64 — square root of 2"),
+        ("tyrus:math", "EPSILON") => Some("f64 — smallest difference between 1 and the next representable f64"),
+        ("tyrus:math", "TAU") => Some("f64 — two times PI (full circle in radians)"),
         _ => None,
     }
 }
@@ -104,6 +113,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
+        (
+            "tyrus:math",
+            "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
+        ) => &[][..],
         _ => return None,
     };
     Some(
@@ -163,6 +176,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:cli", "integer") => Some(format!(
             "const port: i64 = {local}({{ message: \"Port?\", default: 3000, min: 1, max: 65535 }});"
         )),
+        ("tyrus:math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU") => Some(format!("const value: f64 = {local};")),
         _ => None,
     }
 }
@@ -474,6 +488,15 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "rand"),
         ("tyrus:crypto", "argon2"),
         ("tyrus:crypto", "jwt"),
+        ("tyrus:math", "PI"),
+        ("tyrus:math", "E"),
+        ("tyrus:math", "LN2"),
+        ("tyrus:math", "LN10"),
+        ("tyrus:math", "LOG2E"),
+        ("tyrus:math", "LOG10E"),
+        ("tyrus:math", "SQRT2"),
+        ("tyrus:math", "EPSILON"),
+        ("tyrus:math", "TAU"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -483,6 +506,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }
+            (
+                "tyrus:math",
+                "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
+            ) => SymbolKind::Variable,
             _ => SymbolKind::Function,
         };
         IndexedExport {

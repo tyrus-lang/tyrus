@@ -17,6 +17,7 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT y aleatorio seguro. |
 | [`tyrus:tasks`](./tasks/) | Gestión cooperativa de tareas async: cancelación y suspensión temporizada. |
+| [`tyrus:math`](./math/) | Constantes y funciones matemáticas. |
 
 ## Estilo de import
 
