@@ -123,6 +123,23 @@ Literais de objeto são checados estruturalmente contra declarações de interfa
 
 Arrays guardam um tipo de elemento repetido. Tuplas guardam uma forma fixa com um tipo conhecido por posição.
 
+## Construtores de tipos genéricos
+
+Use brackets angulares para fornecer argumentos de tipo a construtores de tipo nomeados. `Array<T>` equivale a `T[]`, e `Tuple<T, ...>` equivale a `[T, ...]`; escolha a forma que deixa o tipo ao redor mais fácil de ler.
+
+| Forma | Argumentos | Significado |
+| --- | --- | --- |
+| `Array<T>` | um | Uma sequência mutável ou imutável de `T`; equivale a `T[]`. |
+| `Tuple<T, ...>` | zero ou mais | Uma sequência de tamanho fixo com um tipo por posição; equivale a `[T, ...]`. |
+| `Optional<T>` | um | Um valor que pode estar ausente; equivale a `T?`. |
+| `Range<T>` | um | Um range numérico produzido por `a..b` ou `a..=b`. |
+| `Set<T>` | um | Uma coleção de valores únicos de `T`. |
+| `Map<K, V>` | dois | Uma coleção indexada de `K` para `V`. |
+| `Record<K, V>` | dois | Um objeto com chaves `K` e valores `V`; `Record<string, V>` é um map dinâmico. |
+| `Promise<T>` | um | O resultado de trabalho assíncrono que resolve para `T`. |
+
+Os utilitários de tipo de objetos também são genéricos: `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>` e `Parameters<T>`. Consulte [Coleções](./collections), [Objetos e interfaces](./objects) e [Async e Await](./async-await) para operações e restrições.
+
 ## Tipos de função
 
 <!-- @include: ../../.fragments/language/types/function-types.md -->

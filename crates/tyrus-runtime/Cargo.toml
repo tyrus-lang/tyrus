@@ -15,10 +15,19 @@ benchmarking = []
 
 [dependencies]
 age.workspace = true
+arboard.workspace = true
 axum.workspace = true
+crossterm.workspace = true
+dark-light.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
+fontdb.workspace = true
+hostname.workspace = true
+if-addrs.workspace = true
 inquire.workspace = true
+libc.workspace = true
+notify-rust.workspace = true
+open.workspace = true
 regex.workspace = true
 tyrus-validators = { path = "../tyrus-validators" }
 serde_json.workspace = true
@@ -38,6 +47,12 @@ getrandom.workspace = true
 aes-gcm.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
+starship-battery.workspace = true
+sys-locale.workspace = true
+sysinfo.workspace = true
+trash.workspace = true
+uom.workspace = true
+whoami.workspace = true
 
 [dev-dependencies]
 criterion = "0.8.2"

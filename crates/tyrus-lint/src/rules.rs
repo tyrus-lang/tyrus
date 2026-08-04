@@ -574,6 +574,7 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
         .iter()
         .filter(|symbol| symbol.kind == SymbolKind::Import && !symbol.name.starts_with('_'))
         .filter(|symbol| !is_used(ctx, &symbol.declaration))
+        .filter(|symbol| !is_used_as_a_type(ctx, &symbol.name))
         .map(|symbol| RuleDiagnostic {
             range: symbol.declaration.clone(),
             message: format!("import `{}` is never used", symbol.name),
@@ -582,6 +583,41 @@ fn no_unused_imports(ctx: &LintContext) -> Vec<RuleDiagnostic> {
             fix: None,
         })
         .collect()
+}
+
+/// Whether `name` — an imported interface such as `tyrus:os`'s `CpuInfo` —
+/// shows up in some *other* symbol's resolved type, even though `name`
+/// itself is never spelled out as a token anywhere: `import { CpuInfo,
+/// userInfo } from "tyrus:os"; const info = userInfo(); info.username`
+/// resolves `.username` through `UserInfo`'s field list without ever
+/// writing `UserInfo` in the source, so [`is_used`]'s lexical reference
+/// search never finds it. `Symbol.ty` already carries the checker's own
+/// resolved type as a display string, populated whether or not the binding
+/// has an explicit annotation, so a whole-word match there is enough — no
+/// need to walk `Type` structurally.
+///
+/// Deliberately narrower than "any expression's type mentions `name`
+/// anywhere": a bare, unbound `cpus()` — never assigned to a name — already
+/// has `"CpuInfo[]"` as its own resolved expression type from `cpus`'s
+/// signature alone, with or without a field ever being read, and with or
+/// without `CpuInfo` imported at all (an `Array<T>`'s `.length` does not
+/// need `T`'s field list) — checking every expression's type would call
+/// `CpuInfo` used there too, silently hiding a genuinely unused import.
+/// Restricting the search to *named bindings* keeps that case correctly
+/// flagged, at the cost of a narrower blind spot symmetrical to the one
+/// this closes: `const cores = cpus(); cores.length` (bound, but only ever
+/// used through a property `CpuInfo`'s fields have nothing to do with)
+/// still reads as "used" here. That trade favors not regressing the exact,
+/// common shape (`const x = call(); x.field`) this rule exists to support.
+fn is_used_as_a_type(ctx: &LintContext, name: &str) -> bool {
+    fn mentions(text: &str, name: &str) -> bool {
+        text.split(|c: char| !c.is_alphanumeric() && c != '_')
+            .any(|word| word == name)
+    }
+    ctx.analysis
+        .symbols
+        .iter()
+        .any(|symbol| symbol.kind != SymbolKind::Import && mentions(&symbol.ty, name))
 }
 
 fn no_unused_functions(ctx: &LintContext) -> Vec<RuleDiagnostic> {

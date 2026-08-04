@@ -115,7 +115,7 @@ Rest parameters collect trailing arguments into an array:
 
 `in` and `not in` check whether a value belongs to an array, a `Range`, a `Map`, or a `Set`, replacing `.includes()`/`!.includes()` and `.has()`/`!.has()` calls. `not in` is the negated form, spelled with the `not` keyword rather than a separate operator.
 
-`a..b` is a `Range` from `a` up to, but excluding, `b`; `a..=b` includes `b`. A `Range` has its own `.contains(x)` method — `x in a..b` and `(a..b).contains(x)` are the same check.
+`a..b` is a `Range` from `a` up to, but excluding, `b`; `a..=b` includes `b`. A range can be annotated as `Range<T>`, such as `const ids: Range<i32> = 1..4;`. A `Range` has its own `.contains(x)` method — `x in a..b` and `(a..b).contains(x)` are the same check.
 
 <!-- @include: ../.fragments/language/operators/membership-and-ranges.md -->
 

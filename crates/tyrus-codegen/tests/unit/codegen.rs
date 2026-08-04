@@ -3458,7 +3458,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("console.arg.space"),
+        ir.contains("print.arg.space"),
         "expected a separator between console.log arguments"
     );
     assert!(
@@ -3494,6 +3494,396 @@ fn console_error_and_warn_write_to_stderr() {
         "expected console.error/console.warn output to target stderr"
     );
     std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
+    let source = r#"
+        const main = (): void => {
+            console.warn("code", 42, "failed");
+            console.error("boom");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-console-color-{}", std::process::id()));
+    compile(&program, "console_color", output.to_str().unwrap(), false).unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_console_stderr_color_enabled").count(),
+        // One `declare` plus one `call` per colorized line (warn + error).
+        3,
+        "expected exactly one color-enabled check per console.warn/console.error call"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stderr_lock_begin").count(),
+        // One `declare` plus one `call` per colorized line (warn + error).
+        3,
+        "expected exactly one stderr lock acquired per console.warn/console.error call, not per argument"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stderr_lock_end").count(),
+        3,
+        "expected exactly one stderr lock released per console.warn/console.error call, not per argument"
+    );
+    // 33m = yellow (warn), 31m = red (error).
+    assert!(
+        ir.contains("\\1B[33m"),
+        "expected console.warn to use yellow"
+    );
+    assert!(ir.contains("\\1B[31m"), "expected console.error to use red");
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn console_log_print_and_print_raw_never_check_color() {
+    let source = r#"
+        const main = (): void => {
+            console.log("out");
+            print("also out");
+            printRaw("raw\n");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-console-no-color-{}", std::process::id()));
+    compile(
+        &program,
+        "console_no_color",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_console_stderr_color_enabled"),
+        "console.log/print/printRaw must never check or apply color"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_and_console_log_emit_the_same_shape_of_ir() {
+    // `print` is an ambient global alias sharing `console.log`'s emission
+    // path (`Codegen::emit_print_line`), so both should reach stdout through
+    // the same number of `printf` calls and the same argument separator.
+    for (callee, source) in [
+        (
+            "print",
+            r#"const main = (): void => { print("a", 1, true); };"#,
+        ),
+        (
+            "console.log",
+            r#"const main = (): void => { console.log("a", 1, true); };"#,
+        ),
+    ] {
+        let tokens = tyrus_core::lexer::lex(source).unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!(
+            "tyrus-print-alias-{}-{}",
+            callee.replace('.', "_"),
+            std::process::id()
+        ));
+        compile(&program, "print_alias", output.to_str().unwrap(), false)
+            .unwrap_or_else(|error| panic!("`{callee}` case must compile: {error}"));
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(
+            ir.contains("print.arg.space"),
+            "`{callee}` expected a separator between arguments"
+        );
+        assert!(
+            ir.contains("print.newline"),
+            "`{callee}` expected a trailing newline"
+        );
+        std::fs::remove_file(ir_path).unwrap();
+    }
+}
+
+#[test]
+fn print_raw_omits_the_trailing_newline() {
+    let source = r#"const main = (): void => { printRaw("no newline"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-raw-{}", std::process::id()));
+    compile(&program, "print_raw", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("no newline"));
+    assert!(
+        !ir.contains("print.newline"),
+        "printRaw must not emit a trailing newline literal"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn only_print_raw_and_print_cr_flush_stdout() {
+    let source = r#"
+        const main = (): void => {
+            print("a");
+            printRaw("b");
+            printCR("c");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-flush-{}", std::process::id()));
+    compile(&program, "print_flush", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("call i32 @fflush(ptr null)").count(),
+        // One for printRaw, one for printCR; print never flushes.
+        2,
+        "expected exactly one fflush for printRaw and one for printCR, none for print"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_cr_clears_the_line_only_when_stdout_is_a_terminal() {
+    let source = r#"const main = (): void => { printCR("=====>"); printCR("=>"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-cr-{}", std::process::id()));
+    compile(&program, "print_cr", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_stdout_is_terminal").count(),
+        // One `declare` plus one `call` per `printCR` call.
+        3,
+        "expected exactly one is-terminal check per printCR call"
+    );
+    assert!(
+        ir.contains(r#"c"\0D\1B[K\00""#),
+        "expected the clear-line sequence to be `\\r\\x1B[K` as a single static string"
+    );
+    assert!(
+        !ir.contains("print.newline"),
+        "printCR must not append `\\n`"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn consecutive_string_literals_fold_into_a_single_printf_call() {
+    // `print("a", "b", "c")` must compile to one static string and one
+    // `printf` call for the literal run, not one call per literal plus one
+    // per separating space (five calls, the naive count).
+    let source = r#"const main = (): void => { print("a", "b", "c"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-fold-{}", std::process::id()));
+    compile(&program, "print_fold", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains(r#"c"a b c\00""#),
+        "expected the three literals and their separators folded into one \"a b c\" constant, got:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("@print.str").count(),
+        // One global-constant definition for the folded run, plus one
+        // reference to it in the single `printf` call.
+        2,
+        "expected exactly one printf call for the whole folded literal run"
+    );
+    assert_eq!(
+        ir.matches("print.arg.space").count(),
+        0,
+        "an all-literal argument list must never emit separate space literals"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_non_literal_argument_still_flushes_the_literal_run_around_it() {
+    // `print("a", x, "b")`: the literal run before `x` and the one after it
+    // are each folded on their own, but a runtime value in between still
+    // breaks the run into two separate flushes plus its own separator.
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = 1;
+            print("a", x, "b");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-fold-split-{}", std::process::id()));
+    compile(
+        &program,
+        "print_fold_split",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains(r#"c"a\00""#),
+        "expected the leading \"a\" run on its own"
+    );
+    assert!(
+        ir.contains(r#"c" b\00""#),
+        "expected the trailing run to fold its leading separator space into \" b\""
+    );
+    assert!(
+        ir.contains("print.arg.space"),
+        "expected the separator before the non-literal argument `x` to stay its own call"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
+    let source = r#"
+        const main = (): void => {
+            print("out");
+            printRaw("also-out");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-stdout-{}", std::process::id()));
+    compile(&program, "print_stdout", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    assert!(
+        !ir.contains("@dprintf"),
+        "print/printRaw must never route through stderr's dprintf"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_and_console_log_each_take_the_stdout_lock_exactly_once() {
+    let source = r#"
+        const main = (): void => {
+            print("a", 1, "b");
+            console.log("c", 2, "d");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-lock-{}", std::process::id()));
+    compile(&program, "print_lock", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_stdout_lock_begin").count(),
+        // One `declare` plus one `call` per line (print + console.log).
+        3,
+        "expected exactly one stdout lock acquired per call, not per argument"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stdout_lock_end").count(),
+        3,
+        "expected exactly one stdout lock released per call, not per argument"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_union_typed_argument_falls_back_to_the_unlocked_print_path() {
+    // The union runtime dispatch was never adapted to run under the
+    // single-line lock (see `Codegen::print_line_has_union_arg`), so a line
+    // containing one must skip locking entirely, not just for that argument.
+    let source = r#"
+        function show(value: string | i32): void {
+            print("value:", value);
+        }
+        const main = (): void => { show(42); };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-union-nolock-{}", std::process::id()));
+    compile(
+        &program,
+        "print_union_nolock",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_stdout_lock_begin"),
+        "a union-typed argument must keep the unlocked fallback path"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_throwing_argument_is_evaluated_before_the_stdout_lock_is_taken() {
+    // The whole point of the two-pass design: if evaluating an argument
+    // triggers a `throw` (which unwinds via `longjmp`, jumping clean out of
+    // this function), that must happen strictly *before* the lock is
+    // acquired -- otherwise the matching `tyrus_stdout_lock_end` would never
+    // run and every other thread's next print would deadlock forever.
+    let source = r#"
+        function risky(): i32 throws string {
+            throw "boom";
+        }
+        const main = (): void => {
+            try {
+                print("a", risky(), "b");
+            } catch (e: string) {
+                console.log("caught:", e);
+            }
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-throw-order-{}", std::process::id()));
+    compile(
+        &program,
+        "print_throw_order",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    let risky_call = ir
+        .find("call i32 @risky()")
+        .expect("expected a call to `risky`");
+    let lock_begin = ir
+        .find("call void @tyrus_stdout_lock_begin()")
+        .expect("expected a stdout lock acquisition");
+    assert!(
+        risky_call < lock_begin,
+        "`risky()` must be called before the stdout lock is taken, so a throw \
+         mid-argument never leaves the lock held"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_user_defined_print_never_reaches_codegen() {
+    // `print` is a reserved ambient builtin (E0003), so redeclaring it is
+    // rejected at parse time -- codegen never even sees the program.
+    let source = r#"
+        function print(label: string): void {
+            console.log("shadowed:", label);
+        }
+        const main = (): void => { print("hello"); };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("redeclaring `print` must be rejected before codegen runs");
+    assert_eq!(error.code, Some("E0003"));
 }
 
 #[test]

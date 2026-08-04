@@ -565,8 +565,9 @@ impl<'ctx> Codegen<'ctx> {
         let Type::Array(element) = transparent_codegen_type(&array_type) else {
             return Err(format!("error: cannot index into type `{array_type}`"));
         };
-        let element = element.as_ref();
-        let array = self.emit_expr(object)?.into_struct_value();
+        let element = element.as_ref().clone();
+        let array_value = self.emit_expr(object)?;
+        let array = array_value.into_struct_value();
         let data = self
             .builder
             .build_extract_value(array, 0, "array_data")
@@ -581,12 +582,59 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_array_bounds_check(index, length)?;
         let slot = unsafe {
             self.builder
-                .build_gep(self.llvm_type(element), data, &[index], "array_index")
+                .build_gep(self.llvm_type(&element), data, &[index], "array_index")
                 .unwrap()
         };
-        self.builder
-            .build_load(self.llvm_type(element), slot, "array_value")
-            .map_err(|error| error.to_string())
+        let element_value = self
+            .builder
+            .build_load(self.llvm_type(&element), slot, "array_value")
+            .map_err(|error| error.to_string())?;
+
+        // `object` is not always a bound variable — `process.argv[2]` indexes
+        // straight into a freshly computed native array with no binding to
+        // ever claim it. Left alone, its `record_owned_native_result` entry
+        // dangles in `pending_owned_native_results` past this expression: the
+        // SSA value it tracks belongs to whatever block/function is
+        // currently being emitted, and by the time something eventually
+        // drains that entry, codegen has usually moved on to unrelated code
+        // (even a different function), so releasing it there is an
+        // out-of-scope reference and invalid LLVM IR. Free the array here
+        // instead, in the block that actually defines it, immediately after
+        // pulling out the one element this expression needs.
+        if let Some((array_ty, plan)) = self.take_owned_native_result_with_type(array_value) {
+            let kept_value = if element.is_copy() {
+                element_value
+            } else if matches!(transparent_codegen_type(&element), Type::Str) {
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let strdup =
+                    self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+                let duplicated = self
+                    .builder
+                    .build_call(strdup, &[element_value.into()], "array_index.owned")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                // This is a fresh allocation the caller now owns — the same
+                // as any other native call result — so it needs the same
+                // registration, or nothing downstream ever claims or frees
+                // it.
+                self.record_owned_native_result(duplicated, element.clone());
+                duplicated
+            } else {
+                // No general deep-clone for an arbitrary non-copy, non-`string`
+                // element (e.g. a struct with its own owned fields) yet — no
+                // native array of one exists today (`cpus(): CpuInfo[]` is the
+                // only case, always used through a binding). Put the array's
+                // pending entry back rather than release something we cannot
+                // safely detach an owned element from first.
+                self.record_owned_native_result_with(array_value, array_ty, plan);
+                return Ok(element_value);
+            };
+            self.emit_owned_native_release(array_value, &array_ty, &plan);
+            return Ok(kept_value);
+        }
+        Ok(element_value)
     }
 
     pub(super) fn emit_array_bounds_check(

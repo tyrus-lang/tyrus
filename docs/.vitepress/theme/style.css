@@ -379,6 +379,10 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   grid-template-columns: minmax(360px, 1fr) minmax(0, 1fr);
 }
 
+.tyrus-home-split > div {
+  min-width: 0;
+}
+
 .tyrus-home-split .language-tyrus,
 .tyrus-home-split .language-text,
 .tyrus-home-section .language-bash {
@@ -566,6 +570,16 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   position: relative;
   border-radius: 12px;
   border: 1px solid rgba(49, 120, 198, 0.15);
+}
+
+@media (max-width: 639px) {
+  .vp-doc div[class*="language-"] {
+    margin: 16px -12px !important;
+  }
+}
+
+.tyrus-home-section div[class*="language-"] {
+  margin: 0 !important;
 }
 
 .vp-doc div[class*="language-"]::before,
@@ -781,7 +795,7 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   }
 
   .tyrus-home-section {
-    width: calc(100% - 32px);
+    width: calc(100% - 16px);
     margin-bottom: 40px;
   }
 

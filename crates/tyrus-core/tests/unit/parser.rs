@@ -293,6 +293,28 @@ fn parses_typescript_style_tuple_types() {
 }
 
 #[test]
+fn parses_generic_tuple_optional_and_range_types() {
+    let program = parse(
+        "const main = (): void => { const pair: Tuple<string, i32> = [\"one\", 1]; const count: Optional<i32> = 1; const span: Range<i32> = 1..4; };",
+    );
+    let Item::FnDecl { body, .. } = &program.items[0] else {
+        panic!("expected function declaration");
+    };
+    assert!(
+        matches!(body[0].kind(), StmtKind::VarDecl { ty: Type::Apply { name, args }, .. }
+        if name == "Tuple" && args.as_slice() == [Type::Str, Type::I32])
+    );
+    assert!(
+        matches!(body[1].kind(), StmtKind::VarDecl { ty: Type::Apply { name, args }, .. }
+        if name == "Optional" && args.as_slice() == [Type::I32])
+    );
+    assert!(
+        matches!(body[2].kind(), StmtKind::VarDecl { ty: Type::Apply { name, args }, .. }
+        if name == "Range" && args.as_slice() == [Type::I32])
+    );
+}
+
+#[test]
 fn parses_full_numeric_types_and_numeric_constants() {
     let program = parse(
         "const main = (): void => { const a: i128 = i128.MAX; const b: usize = usize.MIN; const c: f128 = f128.MAX; const d: isize = isize.MAX; };",

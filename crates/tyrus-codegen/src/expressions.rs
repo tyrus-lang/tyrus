@@ -1655,6 +1655,12 @@ impl<'ctx> Codegen<'ctx> {
                 if field == "argv" && self.is_process_namespace(object) {
                     return self.emit_process_argv();
                 }
+                if field == "pid" && self.is_process_namespace(object) {
+                    return self.emit_process_pid();
+                }
+                if field == "ppid" && self.is_process_namespace(object) {
+                    return self.emit_process_ppid();
+                }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
                         return Ok(value);
@@ -1918,6 +1924,13 @@ impl<'ctx> Codegen<'ctx> {
                     // to a named function, so this is the common case.
                     if let Some(result) = self.materialize_function_value(name) {
                         return result;
+                    }
+                    // Native constants exported by `tyrus:*` modules (e.g.
+                    // `os.EOL`) resolve directly to a value here, rather than
+                    // through the `FnCall` dispatch above — they are plain
+                    // identifiers, never called.
+                    if let Some(result) = self.emit_native_constant(name) {
+                        return Ok(result);
                     }
                     // Crypto namespace identifiers are resolved by name.
                     // Create a dummy global on first use (program.imports is
@@ -2230,6 +2243,525 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
+                    "__tyrus_os_platform" => {
+                        let platform = self.declare_libc_fn(
+                            "tyrus_os_platform",
+                            &[],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(platform, &[], "os.platform")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_arch" => {
+                        let arch = self.declare_libc_fn(
+                            "tyrus_os_arch",
+                            &[],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(arch, &[], "os.arch")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_hostname"
+                    | "__tyrus_os_release"
+                    | "__tyrus_os_systemName"
+                    | "__tyrus_os_locale"
+                    | "__tyrus_os_language"
+                    | "__tyrus_os_userName"
+                    | "__tyrus_os_homeDir"
+                    | "__tyrus_os_cacheDir"
+                    | "__tyrus_os_configDir"
+                    | "__tyrus_os_dataDir"
+                    | "__tyrus_os_tempDir" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_hostname" => "tyrus_os_hostname",
+                            "__tyrus_os_release" => "tyrus_os_release",
+                            "__tyrus_os_systemName" => "tyrus_os_system_name",
+                            "__tyrus_os_locale" => "tyrus_os_locale",
+                            "__tyrus_os_language" => "tyrus_os_language",
+                            "__tyrus_os_userName" => "tyrus_os_user_name",
+                            "__tyrus_os_homeDir" => "tyrus_os_home_dir",
+                            "__tyrus_os_cacheDir" => "tyrus_os_cache_dir",
+                            "__tyrus_os_configDir" => "tyrus_os_config_dir",
+                            "__tyrus_os_dataDir" => "tyrus_os_data_dir",
+                            _ => "tyrus_os_temp_dir",
+                        };
+                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.string")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_os_desktopDir"
+                    | "__tyrus_os_documentsDir"
+                    | "__tyrus_os_whoami"
+                    | "__tyrus_os_clipboardRead" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_desktopDir" => "tyrus_os_desktop_dir",
+                            "__tyrus_os_documentsDir" => "tyrus_os_documents_dir",
+                            "__tyrus_os_whoami" => "tyrus_os_whoami",
+                            _ => "tyrus_os_clipboard_read",
+                        };
+                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.optional_string")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Str)),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_appDataDir" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `appDataDir` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let app = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_app_data_dir",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[app.into()], "os.appDataDir")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_os_userInfo" => {
+                        let struct_ty = self.llvm_type(&Type::Named("UserInfo".to_string()));
+                        let slot = self.builder.build_alloca(struct_ty, "os.userInfo").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_user_info", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(struct_ty, slot, "os.userInfo.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Named("UserInfo".to_string()),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_cpus" => {
+                        let array_ty = self
+                            .llvm_type(&Type::Array(Box::new(Type::Named("CpuInfo".to_string()))));
+                        let slot = self.builder.build_alloca(array_ty, "os.cpus").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn("tyrus_os_cpus", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.cpus.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("CpuInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_networkInterfaces" => {
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        ))));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "os.networkInterfaces")
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_network_interfaces",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.networkInterfaces.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("NetworkInterface".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_totalMem" => "tyrus_os_total_mem",
+                            "__tyrus_os_freeMem" => "tyrus_os_free_mem",
+                            _ => "tyrus_os_uptime",
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.i64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[], "os.u64")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_loadAvg" => {
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::F64)));
+                        let slot = self.builder.build_alloca(array_ty, "os.loadAvg").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_load_avg", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.loadAvg.value")
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Array(Box::new(Type::F64)));
+                        return Ok(result);
+                    }
+                    "__tyrus_os_battery" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_battery", &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.battery")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Named("BatteryInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_cpuTemp" => {
+                        if args.len() > 1 {
+                            return Err(format!(
+                                "error: `cpuTemp` expects at most 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let default_unit = Expr::synthetic(ExprKind::StrLit("celsius".to_string()));
+                        let unit_arg = args.first().unwrap_or(&default_unit);
+                        let unit = self
+                            .emit_expr_as(unit_arg, &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_cpu_temp",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[unit.into()], "os.cpuTemp")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::F32)),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_notify" => {
+                        if !(2..=3).contains(&args.len()) {
+                            return Err(format!(
+                                "error: `notify` expects 2 or 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let title = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let body = self
+                            .emit_expr_as(&args[1], &Type::Str)?
+                            .into_pointer_value();
+                        let default_options = Expr::synthetic(ExprKind::ObjectLit(Vec::new()));
+                        let options_arg = args.get(2).unwrap_or(&default_options);
+                        let options_type = Type::Named("NotifyOptions".to_string());
+                        let options = self.emit_expr_as(options_arg, &options_type)?;
+                        let options_slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&options_type), "os.notify.options")
+                            .unwrap();
+                        self.builder.build_store(options_slot, options).unwrap();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_notify",
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[title.into(), body.into(), options_slot.into()],
+                                "",
+                            )
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_requestAttention" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `requestAttention` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let critical = self.emit_expr_as(&args[0], &Type::Bool)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_request_attention",
+                            &[self.context.bool_type().into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(fn_val, &[critical.into()], "")
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_revealInFolder" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `revealInFolder` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let path = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_reveal_in_folder",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[path.into()], "").unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_clipboardWrite" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `clipboardWrite` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let text = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_clipboard_write",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[text.into()], "").unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_openUrl" | "__tyrus_os_trash" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                if callee == "__tyrus_os_openUrl" {
+                                    "openUrl"
+                                } else {
+                                    "trash"
+                                },
+                                args.len()
+                            ));
+                        }
+                        let target = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = if callee == "__tyrus_os_openUrl" {
+                            "tyrus_os_open_url"
+                        } else {
+                            "tyrus_os_trash"
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        self.builder
+                            .build_call(fn_val, &[target.into()], "os.result")
+                            .unwrap();
+                        self.guard_os_runtime_error()?;
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_isDarkMode"
+                    | "__tyrus_os_isScreenLocked"
+                    | "__tyrus_os_isSessionLocked" => {
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_isDarkMode" => "tyrus_os_is_dark_mode",
+                            "__tyrus_os_isScreenLocked" => "tyrus_os_is_screen_locked",
+                            _ => "tyrus_os_is_session_locked",
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[], "os.bool")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_terminalSize" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_terminal_size",
+                            &[],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.terminalSize")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Tuple(vec![Type::U16, Type::U16]))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_preventSleep" | "__tyrus_os_allowSleep" => {
+                        let c_fn_name = if callee == "__tyrus_os_preventSleep" {
+                            "tyrus_os_prevent_sleep"
+                        } else {
+                            "tyrus_os_allow_sleep"
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        self.builder.build_call(fn_val, &[], "os.result").unwrap();
+                        self.guard_os_runtime_error()?;
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_systemFonts" => {
+                        let array_ty = self
+                            .llvm_type(&Type::Array(Box::new(Type::Named("FontInfo".to_string()))));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "os.systemFonts")
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_system_fonts", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.systemFonts.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("FontInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_accessibleColorContrast" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `accessibleColorContrast` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let color_type = Type::Named("Color".to_string());
+                        let color_llvm_type = self.llvm_type(&color_type);
+                        let fg = self.emit_expr_as(&args[0], &color_type)?;
+                        let fg_slot = self
+                            .builder
+                            .build_alloca(color_llvm_type, "os.accessibleColorContrast.fg")
+                            .unwrap();
+                        self.builder.build_store(fg_slot, fg).unwrap();
+                        let bg = self.emit_expr_as(&args[1], &color_type)?;
+                        let bg_slot = self
+                            .builder
+                            .build_alloca(color_llvm_type, "os.accessibleColorContrast.bg")
+                            .unwrap();
+                        self.builder.build_store(bg_slot, bg).unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_accessible_color_contrast",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[fg_slot.into(), bg_slot.into()],
+                                "os.accessibleColorContrast",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_hasCapability" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `hasCapability` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let capability = self
+                            .emit_expr_as(&args[0], &Type::Named("SystemCapability".to_string()))?
+                            .into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_has_capability",
+                            &[self.context.i32_type().into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[capability.into()], "os.hasCapability")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -2248,6 +2780,9 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(result);
                     }
                     if let Some(result) = self.emit_assert_builtin(callee, args)? {
+                        return Ok(result);
+                    }
+                    if let Some(result) = self.emit_print_builtin(callee, args)? {
                         return Ok(result);
                     }
                 }
@@ -6533,6 +7068,17 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return Some(Type::Void);
             }
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
+                && self.load_var("process").is_none()
+            {
+                match method.as_str() {
+                    "cwd" => return Some(Type::Str),
+                    "uptime" => return Some(Type::U64),
+                    "memoryUsage" => return Some(Type::Named("MemoryInfo".to_string())),
+                    "cpuUsage" => return Some(Type::Named("CpuUsage".to_string())),
+                    _ => {}
+                }
+            }
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,
@@ -6548,6 +7094,13 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::FieldAccess { object, field } => {
                 if self.is_process_env(object) {
                     return self.env_declared_type(field);
+                }
+                if self.is_process_namespace(object) {
+                    match field.as_str() {
+                        "argv" => return Some(Type::Array(Box::new(Type::Str))),
+                        "pid" | "ppid" => return Some(Type::U32),
+                        _ => {}
+                    }
                 }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
@@ -6679,6 +7232,61 @@ impl<'ctx> Codegen<'ctx> {
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
+                        "__tyrus_os_hostname"
+                        | "__tyrus_os_release"
+                        | "__tyrus_os_systemName"
+                        | "__tyrus_os_locale"
+                        | "__tyrus_os_language"
+                        | "__tyrus_os_userName"
+                        | "__tyrus_os_homeDir"
+                        | "__tyrus_os_cacheDir"
+                        | "__tyrus_os_configDir"
+                        | "__tyrus_os_dataDir"
+                        | "__tyrus_os_tempDir"
+                        | "__tyrus_os_appDataDir" => Some(Type::Str),
+                        "__tyrus_os_desktopDir"
+                        | "__tyrus_os_documentsDir"
+                        | "__tyrus_os_whoami"
+                        | "__tyrus_os_clipboardRead" => Some(Type::Optional(Box::new(Type::Str))),
+                        "__tyrus_os_userInfo" => Some(Type::Named("UserInfo".to_string())),
+                        "__tyrus_os_cpus" => {
+                            Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))
+                        }
+                        "__tyrus_os_networkInterfaces" => Some(Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        )))),
+                        "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
+                            Some(Type::U64)
+                        }
+                        "__tyrus_os_loadAvg" => Some(Type::Array(Box::new(Type::F64))),
+                        "__tyrus_os_battery" => Some(Type::Optional(Box::new(Type::Named(
+                            "BatteryInfo".to_string(),
+                        )))),
+                        "__tyrus_os_cpuTemp" => Some(Type::Optional(Box::new(Type::F32))),
+                        "__tyrus_os_notify"
+                        | "__tyrus_os_requestAttention"
+                        | "__tyrus_os_revealInFolder"
+                        | "__tyrus_os_openUrl"
+                        | "__tyrus_os_trash"
+                        | "__tyrus_os_clipboardWrite"
+                        | "__tyrus_os_preventSleep"
+                        | "__tyrus_os_allowSleep" => Some(Type::Void),
+                        "__tyrus_os_isDarkMode"
+                        | "__tyrus_os_isScreenLocked"
+                        | "__tyrus_os_isSessionLocked"
+                        | "__tyrus_os_accessibleColorContrast"
+                        | "__tyrus_os_hasCapability" => Some(Type::Bool),
+                        "__tyrus_os_systemFonts" => {
+                            Some(Type::Array(Box::new(Type::Named("FontInfo".to_string()))))
+                        }
+                        "__tyrus_os_terminalSize" => {
+                            Some(Type::Optional(Box::new(Type::Tuple(vec![
+                                Type::U16,
+                                Type::U16,
+                            ]))))
+                        }
+                        "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
+                        "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
                         tyrus_core::crypto::ENCODE_UTF8_TARGET => {
                             Some(Type::Array(Box::new(Type::U8)))
@@ -7458,12 +8066,19 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let then_val = self.emit_expr(then_expr)?;
+        // A native call result recorded here is tracked against `then_val`,
+        // an SSA value local to `then_bb` — it would not dominate a later
+        // use once control reaches `merge_bb` (reachable through `else_bb`
+        // too). Detach it now so nothing downstream tries to read it there;
+        // re-attached to the phi below, which does dominate every later use.
+        let then_owned = self.take_owned_native_result_with_type(then_val);
         self.pop_scope();
         let then_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(else_bb);
         let else_val = self.emit_expr(else_expr)?;
+        let else_owned = self.take_owned_native_result_with_type(else_val);
         let else_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -7473,7 +8088,113 @@ impl<'ctx> Codegen<'ctx> {
             .build_phi(then_val.get_type(), "tern.phi")
             .unwrap();
         phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
-        Ok(phi.as_basic_value())
+        let result = phi.as_basic_value();
+
+        match (then_owned, else_owned) {
+            (Some((ty, plan)), Some(_)) => {
+                // Both branches allocate: ownership moves to the merged
+                // value, whichever branch actually ran.
+                self.record_owned_native_result_with(result, ty, plan);
+            }
+            (None, None) => {}
+            (Some(_), None) | (None, Some(_)) => {
+                // Only one branch allocates; the other is a borrow that must
+                // not be freed. Tracking that correctly needs a runtime
+                // "owned" bit merged through the phi, the same mechanism
+                // `conditionally_owned` already gives function returns — not
+                // wired up for ternaries yet, so this mixed case is left
+                // untracked (leaked) rather than risk a double free.
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Checks for a pending `tyrus:os` error right after a call that may have
+    /// set one (`openUrl`/`trash`), and throws an `OsError` built from it if
+    /// so. Mirrors `guard_crypto_runtime_error` in `crypto.rs` — the
+    /// established pattern for a native call that fails recoverably instead
+    /// of aborting, just with two fields (`code`, `message`) instead of one.
+    fn guard_os_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[pointer.into(), pointer.into()], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_ty, "os.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(taken_slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_os_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[taken_slot.into()], "")
+            .unwrap();
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 0, "os.error.code_field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(pointer, code_field, "os.error.code")
+            .unwrap()
+            .into_pointer_value();
+        let failed = self
+            .builder
+            .build_is_not_null(code, "os.error.present")
+            .map_err(|error| error.to_string())?;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: os call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "os.error");
+        let success = self.context.append_basic_block(function, "os.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 1, "os.error.message_field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(pointer, message_field, "os.error.message")
+            .unwrap();
+        let error_type = Type::Named("OsError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "os.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "os.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message));
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+
+        self.builder.position_at_end(success);
+        Ok(())
     }
 
     pub(super) fn emit_regex_field_access(

@@ -290,12 +290,13 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
         StmtKind::TryCatch {
             try_body,
             catch_binding,
+            catch_type,
             catch_body,
             finally_body,
-            ..
         } => {
             collect_stmt_list_names(try_body, used);
             used.insert(catch_binding.clone());
+            collect_type_names(catch_type, used);
             collect_stmt_list_names(catch_body, used);
             if let Some(stmts) = finally_body {
                 collect_stmt_list_names(stmts, used);
