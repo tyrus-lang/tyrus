@@ -160,6 +160,28 @@ pub struct Codegen<'ctx> {
     /// state of compilation. A name tracked here is never also entered into
     /// `owned_native_vars`: the two are mutually exclusive per binding.
     mutable_string_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
+    /// A synchronous `string[]` local's ownership *mode* — a stack slot holding
+    /// an `i8`, the array sibling of `mutable_string_ownership` and the
+    /// synchronous mirror of the async frame's tracked string-array mode.
+    ///
+    /// `1` means the elements are static (a literal of `.rodata` pointers) and
+    /// only the buffer may be freed; `2` means every element is its own
+    /// allocation, so the whole array is released through
+    /// `tyrus_array_drop_string_contents`. A static `ReleasePlan` cannot answer
+    /// this, for the same reason it cannot answer the mutable-string question
+    /// above: `parts.push(x)` inside an `if` compiles to one point in the AST
+    /// but only sometimes runs, so "were the elements replaced by clones?" is a
+    /// property of the execution, not of the compilation. Freeing on the wrong
+    /// answer is not a leak but a crash — `free` on a `.rodata` pointer — which
+    /// is why the mode is read back at run time instead of assumed.
+    ///
+    /// Mode `1` is what keeps a purely static array allocation-free: it is
+    /// promoted to `2` only when something actually mutates the array, and the
+    /// promotion clones the existing elements exactly once
+    /// (`normalize_string_array_for_mutation`). A name tracked here is never
+    /// also entered into `owned_native_vars`: the two are mutually exclusive
+    /// per binding.
+    string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
     /// Declared functions.

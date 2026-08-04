@@ -12,6 +12,11 @@ crate-type = ["rlib", "staticlib"]
 [features]
 fuzzing = []
 benchmarking = []
+# Additive opt-out from the mimalloc global allocator, so a top-level `cargo build
+# --features tyrus-runtime/system-allocator` can reach it without fighting default-feature
+# resolution through the `tyrus` -> `tyrus-runtime` edge. Used by `scripts/leak-check*`: valgrind
+# cannot see through mimalloc's own arena. See `src/lib.rs` for the full explanation.
+system-allocator = []
 
 [dependencies]
 age.workspace = true

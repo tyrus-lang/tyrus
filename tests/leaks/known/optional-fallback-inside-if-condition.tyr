@@ -1,0 +1,41 @@
+// `(x ?? "fallback").length` used directly as an `if` condition leaks the
+// fallback string — 2 B per iteration here (`"z"` plus its null terminator).
+// Pre-existing and unrelated to any array work: reproduces with a plain
+// `string?`-returning function, no array anywhere in the program.
+//
+// Found while writing `string-array-pop-and-shift.tyr`: the first draft read a
+// popped element through `if ((popped ?? "").length > 99) { ... }`, only to
+// avoid an "unused variable" warning, and that shape alone leaked regardless of
+// what produced the `string?`. Confirmed at `N=1`: valgrind attributes the loss
+// directly to `main` (generated code), 2 bytes for `"z"` + terminator — not to
+// be confused with the loss record `parse_env_file`'s hashmap resize shows at
+// higher iteration counts, which is unrelated env-parsing noise valgrind's
+// symbolizer folds into a nearby frame and happens to total the same byte count
+// at `N=200` by coincidence; `N=1` is what separates the two.
+//
+// `total += (x ?? "z").length` — the same expression, read directly instead of
+// through an `if` — does not leak, so the `if` itself is implicated, not `??`
+// in general. Not investigated further: root cause is presumably in how the
+// condition's `??` temporary is released compared to an ordinary assignment
+// expression, but this file only establishes and measures the shape.
+//
+// Expected output is 200.
+const getIt = (i: i32): string? => {
+    if (i > 100000) {
+        return "even";
+    }
+    return;
+};
+
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const x: string? = getIt(i);
+        if ((x ?? "z").length > 99) {
+            console.log("unreachable");
+        }
+        total += 1;
+    }
+    console.log(total);
+    console.log("assert:", 200);
+};

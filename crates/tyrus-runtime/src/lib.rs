@@ -27,6 +27,16 @@ use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, 
 // crate's own `Vec`/`String`/`HashMap` usage), not the raw libc `malloc`/`free`/`calloc`/`realloc`
 // symbols that the LLVM IR generated for a tyrus program's `string`/array types calls directly
 // (see `declare_libc_fn` in `crates/tyrus-codegen`, which never goes through Rust's allocator API).
+//
+// The `system-allocator` feature opts back out, and `scripts/leak-check*` build with it for a
+// reason: valgrind's memcheck cannot see through mimalloc. mimalloc serves allocations from its own
+// mmap'd arena, which memcheck never records, while the `free` calls still land on memcheck's
+// interposed symbol — every release then reports `Invalid free()` against an address memcheck
+// believes was never allocated. A leak corpus run that way is not merely noisy, it is blind: real
+// leaks cannot be distinguished from that noise. Linking the crate without registering it here is
+// enough to restore a clean memcheck run (verified: 0 errors), so the feature only gates this
+// declaration and leaves the dependency in place.
+#[cfg(not(feature = "system-allocator"))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

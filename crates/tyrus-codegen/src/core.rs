@@ -64,6 +64,7 @@ impl<'ctx> Codegen<'ctx> {
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::new()],
             mutable_string_ownership: vec![HashMap::new()],
+            string_array_ownership: vec![HashMap::new()],
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
@@ -168,6 +169,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_native_vars.push(HashMap::new());
         self.conditionally_owned_vars.push(HashMap::new());
         self.mutable_string_ownership.push(HashMap::new());
+        self.string_array_ownership.push(HashMap::new());
     }
     pub(super) fn pop_scope(&mut self) {
         if !self.current_block_terminated() {
@@ -182,6 +184,10 @@ impl<'ctx> Codegen<'ctx> {
                 self.mutable_string_ownership.len() - 1,
                 None,
             );
+            self.emit_string_array_ownership_cleanups_in_scope(
+                self.string_array_ownership.len() - 1,
+                None,
+            );
         }
         self.vars.pop();
         self.var_concrete_types.pop();
@@ -191,6 +197,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_native_vars.pop();
         self.conditionally_owned_vars.pop();
         self.mutable_string_ownership.pop();
+        self.string_array_ownership.pop();
     }
 
     pub(super) fn store_var(&mut self, name: &str, ptr: PointerValue<'ctx>, ty: Type) {
@@ -444,6 +451,9 @@ impl<'ctx> Codegen<'ctx> {
         }
         for scope_index in (floor..self.mutable_string_ownership.len()).rev() {
             self.emit_mutable_string_ownership_cleanups_in_scope(scope_index, exclude);
+        }
+        for scope_index in (floor..self.string_array_ownership.len()).rev() {
+            self.emit_string_array_ownership_cleanups_in_scope(scope_index, exclude);
         }
         Ok(())
     }
@@ -880,6 +890,308 @@ impl<'ctx> Codegen<'ctx> {
                 bit_slot,
                 self.context.bool_type().const_int(new_owned as u64, false),
             )
+            .unwrap();
+    }
+
+    /// The `string_array_ownership` sibling of
+    /// `emit_mutable_string_ownership_cleanups_in_scope`: releases a tracked
+    /// `string[]` local under whatever mode its slot holds at scope exit.
+    fn emit_string_array_ownership_cleanups_in_scope(
+        &mut self,
+        scope_index: usize,
+        exclude: Option<&str>,
+    ) {
+        let names = self.string_array_ownership[scope_index]
+            .iter()
+            .filter(|(name, _)| exclude != Some(name.as_str()))
+            .map(|(name, mode_slot)| (name.clone(), *mode_slot))
+            .collect::<Vec<_>>();
+        for (name, mode_slot) in names {
+            // Indexed rather than unwrapped: the mode stack and `vars` are
+            // pushed and popped together, but a body emitted with a `vars`
+            // stack of its own (a closure, an HTTP handler) has to swap this
+            // stack too, and a missed swap should not take the compiler down.
+            let Some((slot, ty)) = self
+                .vars
+                .get(scope_index)
+                .and_then(|scope| scope.get(&name))
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            else {
+                continue;
+            };
+            self.emit_string_array_release_by_mode(function, &name, slot, mode_slot, &ty);
+        }
+    }
+
+    /// Releases the `string[]` currently in `slot` under `mode_slot`'s runtime
+    /// mode: `2` frees the elements and the buffer, anything else frees the
+    /// buffer alone. Shared between scope exit and reassignment.
+    ///
+    /// Reading the mode rather than assuming one is the whole point of the
+    /// mechanism: mode `1` holds `.rodata` pointers that must never reach
+    /// `free`, and only the run that actually mutated the array knows it was
+    /// promoted to `2`.
+    pub(super) fn emit_string_array_release_by_mode(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        mode_slot: PointerValue<'ctx>,
+        ty: &Type,
+    ) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let mode = self
+            .builder
+            .build_load(
+                self.context.i8_type(),
+                mode_slot,
+                &format!("str.array.{name}.mode"),
+            )
+            .unwrap()
+            .into_int_value();
+        let deep = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                mode,
+                self.context.i8_type().const_int(2, false),
+                &format!("str.array.{name}.deep"),
+            )
+            .unwrap();
+        let release_deep = self
+            .context
+            .append_basic_block(function, "release.string.array.deep");
+        let check_buffer = self
+            .context
+            .append_basic_block(function, "check.string.array.buffer");
+        let release_buffer = self
+            .context
+            .append_basic_block(function, "release.string.array.buffer");
+        let next = self
+            .context
+            .append_basic_block(function, "release.string.array.next");
+        self.builder
+            .build_conditional_branch(deep, release_deep, check_buffer)
+            .unwrap();
+        // Mode `0` releases nothing: the binding is holding an array it does
+        // not own, which is what a reassignment from another binding leaves
+        // behind. Releasing the buffer there would free it out from under
+        // whoever does own it.
+        self.builder.position_at_end(check_buffer);
+        let shallow = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                mode,
+                self.context.i8_type().const_int(1, false),
+                &format!("str.array.{name}.shallow"),
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(shallow, release_buffer, next)
+            .unwrap();
+
+        self.builder.position_at_end(release_deep);
+        let drop_contents =
+            self.declare_libc_fn("tyrus_array_drop_string_contents", &[pointer.into()], None);
+        self.builder
+            .build_call(drop_contents, &[slot.into()], "")
+            .unwrap();
+        self.builder.build_unconditional_branch(next).unwrap();
+
+        self.builder.position_at_end(release_buffer);
+        let array_type = self.llvm_type(ty);
+        let array = self
+            .builder
+            .build_load(array_type, slot, &format!("str.array.{name}.value"))
+            .unwrap()
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, &format!("str.array.{name}.data"))
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[data.into()], "").unwrap();
+        self.builder.build_unconditional_branch(next).unwrap();
+        self.builder.position_at_end(next);
+    }
+
+    /// Promotes a tracked `string[]` local to mode `2` before it is mutated,
+    /// cloning the elements it still borrows so the array owns every one of
+    /// them afterwards. The synchronous mirror of
+    /// `normalize_async_string_array_for_mutation`.
+    ///
+    /// The clone happens only on the mode-`1` path, so a static array that is
+    /// never mutated never allocates, and one that is mutated pays for the
+    /// promotion exactly once — every later mutation reads mode `2` and skips
+    /// straight through. Promoting before the mutation is what makes `fill`,
+    /// `splice` and `copyWithin` safe to run in their owned-string forms: those
+    /// free whatever element they overwrite, which is only ever correct once
+    /// nothing in the array is a `.rodata` pointer.
+    pub(super) fn normalize_string_array_for_mutation(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        mode_slot: PointerValue<'ctx>,
+        ty: &Type,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let mode = self
+            .builder
+            .build_load(
+                self.context.i8_type(),
+                mode_slot,
+                &format!("str.array.{name}.mutation.mode"),
+            )
+            .unwrap()
+            .into_int_value();
+        let shallow = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                mode,
+                self.context.i8_type().const_int(1, false),
+                &format!("str.array.{name}.mutation.shallow"),
+            )
+            .unwrap();
+        let normalize = self
+            .context
+            .append_basic_block(function, "normalize.string.array.for.mutation");
+        let ready = self
+            .context
+            .append_basic_block(function, "mutate.string.array");
+        self.builder
+            .build_conditional_branch(shallow, normalize, ready)
+            .unwrap();
+
+        self.builder.position_at_end(normalize);
+        let array_type = self.llvm_type(ty);
+        let cloned = self
+            .builder
+            .build_alloca(array_type, &format!("{name}.array.mutation.clone"))
+            .unwrap();
+        let clone = self.declare_libc_fn(
+            "tyrus_array_clone_strings",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                clone,
+                &[slot.into(), cloned.into()],
+                &format!("{name}.array.mutation.clone.status"),
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_abort_if_negative(status, "string-array mutation", "string.array")?;
+        // The elements were never this binding's to free at mode `1`; only the
+        // buffer holding them was, and the clone replaces it.
+        let previous = self
+            .builder
+            .build_load(array_type, slot, &format!("{name}.array.mutation.previous"))
+            .unwrap()
+            .into_struct_value();
+        let previous_data = self
+            .builder
+            .build_extract_value(previous, 0, &format!("{name}.array.mutation.previous.data"))
+            .unwrap()
+            .into_pointer_value();
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[previous_data.into()], "")
+            .unwrap();
+        let cloned_value = self
+            .builder
+            .build_load(array_type, cloned, &format!("{name}.array.mutation.cloned"))
+            .unwrap();
+        self.builder.build_store(slot, cloned_value).unwrap();
+        self.builder
+            .build_store(mode_slot, self.context.i8_type().const_int(2, false))
+            .unwrap();
+        self.builder.build_unconditional_branch(ready).unwrap();
+        self.builder.position_at_end(ready);
+        Ok(())
+    }
+
+    /// The stack slot holding a `string[]` local's runtime ownership mode, if
+    /// `name` is tracked this way — searched innermost scope first, like
+    /// `load_var`.
+    pub(super) fn string_array_ownership_slot(&self, name: &str) -> Option<PointerValue<'ctx>> {
+        self.string_array_ownership
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+    }
+
+    pub(super) fn register_string_array_ownership(
+        &mut self,
+        name: &str,
+        mode_slot: PointerValue<'ctx>,
+    ) {
+        if let Some(scope) = self.string_array_ownership.last_mut() {
+            scope.insert(name.to_string(), mode_slot);
+        }
+    }
+
+    /// The mode a value being bound to a tracked `string[]` should carry:
+    /// `2` when it owns its elements, `1` when it owns only its buffer, and
+    /// `0` when it owns nothing and the binding must release nothing. Consumes
+    /// the pending registration, since the binding takes the value over.
+    pub(super) fn take_string_array_binding_mode(&mut self, value: BasicValueEnum<'ctx>) -> u64 {
+        let Some(index) = self
+            .pending_owned_native_results
+            .iter()
+            .position(|(pending, _, _)| pending.as_value_ref() == value.as_value_ref())
+        else {
+            return 0;
+        };
+        match &self.pending_owned_native_results[index].2 {
+            ReleasePlan::Buffer => {
+                self.pending_owned_native_results.remove(index);
+                1
+            }
+            ReleasePlan::Deep => {
+                self.pending_owned_native_results.remove(index);
+                2
+            }
+            // A plan this mode cannot describe — a mixed literal's
+            // `ArrayElements`, say — is left registered so the value keeps
+            // being released the way it already was, and the binding claims
+            // nothing.
+            _ => 0,
+        }
+    }
+
+    /// Reassigns a tracked `string[]` local: releases the array currently in
+    /// `slot` under its mode, stores the new one, and rewrites the mode for it.
+    /// The array sibling of `replace_mutable_string_ownership`.
+    pub(super) fn replace_string_array_ownership(
+        &mut self,
+        function: FunctionValue<'ctx>,
+        name: &str,
+        slot: PointerValue<'ctx>,
+        mode_slot: PointerValue<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) {
+        let new_mode = self.take_string_array_binding_mode(value);
+        self.emit_string_array_release_by_mode(function, name, slot, mode_slot, ty);
+        self.builder.build_store(slot, value).unwrap();
+        self.builder
+            .build_store(mode_slot, self.context.i8_type().const_int(new_mode, false))
             .unwrap();
     }
 

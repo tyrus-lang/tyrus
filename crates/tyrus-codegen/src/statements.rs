@@ -178,6 +178,65 @@ impl<'ctx> Codegen<'ctx> {
                         self.discard_owned_native_result();
                         return Ok(());
                     }
+                    // A synchronous `string[]` local carries its ownership mode
+                    // at run time, for the same reason the mutable `string`
+                    // above carries an ownership bit: `parts.push(x)` inside a
+                    // branch or a loop is one point in the AST that only
+                    // sometimes runs, so whether the elements are still the
+                    // literal's static `.rodata` pointers or clones the array
+                    // owns is a fact about the execution. Getting it wrong here
+                    // is worse than a leak — `free` on `.rodata` — so the mode
+                    // is stored and read back rather than assumed. See
+                    // `string_array_ownership`.
+                    //
+                    // Only a plan the initializer actually recorded may be
+                    // tracked. `Buffer` means the elements are not this
+                    // binding's to free (a static literal, an empty literal, or
+                    // one built by spreading someone else's array) and `Deep`
+                    // means every element is its own allocation; a mixed
+                    // literal's `ArrayElements` has no mode that describes it
+                    // and keeps its existing static plan. The absence of a plan
+                    // is the load-bearing case: `const alias: string[] = other`
+                    // owns nothing, and tracking it would release another
+                    // binding's buffer twice.
+                    if matches!(
+                        transparent_codegen_type(&ty),
+                        Type::Array(element)
+                            if matches!(transparent_codegen_type(element), Type::Str)
+                    ) && self.async_results.is_empty()
+                        && !self.async_frame_owns_value(name)
+                        && self.async_frame_string_array_ownership(name).is_none()
+                    {
+                        let mode = self
+                            .pending_owned_native_results
+                            .iter()
+                            .position(|(pending, _, _)| {
+                                pending.as_value_ref() == val.as_value_ref()
+                            })
+                            .and_then(|index| match &self.pending_owned_native_results[index].2 {
+                                ReleasePlan::Buffer => Some((index, 1u64)),
+                                ReleasePlan::Deep => Some((index, 2u64)),
+                                _ => None,
+                            });
+                        if let Some((index, mode)) = mode {
+                            self.pending_owned_native_results.remove(index);
+                            self.builder.build_store(alloca, val).unwrap();
+                            let mode_slot = self
+                                .builder
+                                .build_alloca(self.context.i8_type(), &format!("{name}.array.mode"))
+                                .unwrap();
+                            self.builder
+                                .build_store(
+                                    mode_slot,
+                                    self.context.i8_type().const_int(mode, false),
+                                )
+                                .unwrap();
+                            self.register_string_array_ownership(name, mode_slot);
+                            self.store_var(name, alloca, ty);
+                            self.discard_owned_native_result();
+                            return Ok(());
+                        }
+                    }
                     // A `T?` coerced from a bare value — a literal, a numeric
                     // cast, anything whose own type is not already `Optional`
                     // — passed through `emit_optional_box`, which never
@@ -303,6 +362,7 @@ impl<'ctx> Codegen<'ctx> {
                 let tracked_copy_array = self.async_frame_tracks_copy_array(name);
                 let string_array_ownership = self.async_frame_string_array_ownership(name);
                 let mutable_string_ownership = self.mutable_string_ownership_slot(name);
+                let sync_string_array_ownership = self.string_array_ownership_slot(name);
                 if string_ownership.is_some()
                     && !matches!(op, AssignOp::Assign | AssignOp::AddAssign)
                 {
@@ -519,6 +579,19 @@ impl<'ctx> Codegen<'ctx> {
                         ownership,
                         val.into_struct_value(),
                         new_mode,
+                    );
+                } else if let Some(mode_slot) = sync_string_array_ownership {
+                    let stored_type = self
+                        .load_var(name)
+                        .map(|(_, ty)| ty)
+                        .unwrap_or_else(|| Type::Array(Box::new(Type::Str)));
+                    self.replace_string_array_ownership(
+                        fn_val,
+                        name,
+                        ptr,
+                        mode_slot,
+                        val,
+                        &stored_type,
                     );
                 } else if let Some(bit_slot) = mutable_string_ownership {
                     let is_owned = self

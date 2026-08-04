@@ -5282,6 +5282,13 @@ impl<'ctx> Codegen<'ctx> {
         // stack this function never resets either.
         let outer_mutable_string_ownership =
             std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
+        // And again for a `string[]` local's ownership mode. The closure body
+        // resets `vars` to a stack of its own, so leaving the enclosing
+        // function's mode stack in place left the two indexed by the same scope
+        // number while describing different scopes — the cleanup then read
+        // `vars[3]` out of a one-deep stack and panicked outright.
+        let outer_string_array_ownership =
+            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
@@ -5477,6 +5484,7 @@ impl<'ctx> Codegen<'ctx> {
         self.conditionally_owned_vars = outer_conditionally_owned_vars;
         self.pending_conditionally_owned_results = outer_conditionally_owned_results;
         self.mutable_string_ownership = outer_mutable_string_ownership;
+        self.string_array_ownership = outer_string_array_ownership;
         self.async_results = outer_async_results;
         self.return_types.pop();
         if let Some(block) = outer_block {
@@ -5658,6 +5666,8 @@ impl<'ctx> Codegen<'ctx> {
             std::mem::take(&mut self.pending_conditionally_owned_results);
         let outer_mutable_string_ownership =
             std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
+        let outer_string_array_ownership =
+            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
@@ -5667,6 +5677,7 @@ impl<'ctx> Codegen<'ctx> {
         self.conditionally_owned_vars = outer_conditionally_owned_vars;
         self.pending_conditionally_owned_results = outer_conditionally_owned_results;
         self.mutable_string_ownership = outer_mutable_string_ownership;
+        self.string_array_ownership = outer_string_array_ownership;
         emitted?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);

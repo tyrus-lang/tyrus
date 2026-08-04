@@ -825,12 +825,27 @@ impl<'ctx> Codegen<'ctx> {
                             // including no plan at all for a receiver this
                             // function cannot trace, means `Value` is the
                             // only safe choice).
-                            let plan = if matches!(method, "pop" | "shift")
-                                && matches!(
-                                    tyrus_core::ast::place_root_ident(object)
-                                        .and_then(|name| self.owned_native_plan_for(name)),
-                                    Some(crate::ReleasePlan::Deep | crate::ReleasePlan::Fields(_))
-                                ) {
+                            //
+                            // A `string[]` tracked by `string_array_ownership`
+                            // proves the same thing without a registered plan,
+                            // and proves it unconditionally: `emit_array_method`
+                            // above has already normalized the receiver to mode
+                            // `2` for a removal, precisely so the element leaving
+                            // the array is an allocation rather than one of the
+                            // literal's `.rodata` pointers. The promotion runs
+                            // before this decision, so by here there is no
+                            // static-element case left to guard against.
+                            let removal_transfers_element = matches!(method, "pop" | "shift")
+                                && tyrus_core::ast::place_root_ident(object).is_some_and(|name| {
+                                    matches!(
+                                        self.owned_native_plan_for(name),
+                                        Some(
+                                            crate::ReleasePlan::Deep
+                                                | crate::ReleasePlan::Fields(_)
+                                        )
+                                    ) || self.string_array_ownership_slot(name).is_some()
+                                });
+                            let plan = if removal_transfers_element {
                                 crate::ReleasePlan::Deep
                             } else {
                                 crate::ReleasePlan::Value

@@ -356,7 +356,18 @@ impl<'ctx> Codegen<'ctx> {
         // and makes its own copy — and reconstructing both original crash
         // shapes measures zero leaks and zero invalid frees today. See
         // `tests/leaks/clean/array-of-static-strings.tyr`.
-        let claims_buffer = element.is_copy() || (value_elements > 0 && owned_elements == 0);
+        //
+        // An *empty* literal allocates a buffer too, and claiming it is what
+        // distinguishes `let parts: string[] = []` — which owns a fresh, if
+        // empty, allocation — from `const alias: string[] = other`, which owns
+        // nothing and must never release anything. Both reach a binding with no
+        // elements to inspect, and only the literal records a plan here, so the
+        // binding can tell them apart by whether a plan arrived at all. Without
+        // this the empty literal was claimed by nobody and leaked its whole
+        // buffer, which grew with everything later pushed into it.
+        let claims_buffer = element.is_copy()
+            || (value_elements > 0 && owned_elements == 0)
+            || (value_elements == 0 && !has_spread);
 
         // Fill the buffer, advancing a running element offset: a plain value
         // writes one slot; a spread `memcpy`s its whole source.
@@ -891,7 +902,59 @@ impl<'ctx> Codegen<'ctx> {
         let owned_object_string_array = matches!(transparent_codegen_type(element), Type::Str)
             && tyrus_core::ast::place_root_ident(object)
                 .is_some_and(|name| self.async_frame_owns_value(name));
-        let owns_string_elements = async_owned_string_array.is_some() || owned_object_string_array;
+        // The synchronous counterpart of `async_owned_string_array`: a
+        // `string[]` local whose ownership mode is tracked at run time by
+        // `string_array_ownership`. Mutating one promotes it to mode `2` first,
+        // so every element it holds afterwards is an allocation the array owns
+        // — which is what lets the mutation run in its owned-string form and
+        // what lets scope exit release the whole array.
+        //
+        // Before this, a mutation outside an async frame copied the argument's
+        // 8 raw pointer bytes into the array and left ownership untouched, so a
+        // freshly computed element (`parts.push("item-" + i.toString())`) was
+        // released as an ordinary statement temporary right after the call and
+        // the array kept a dangling pointer — a use-after-free that read
+        // recycled heap bytes and segfaulted in `strlen` once anything walked
+        // the element later.
+        // `pop`/`shift` normalize for a different reason than the others: they
+        // hand an element *out* of the array, and the caller can only be given
+        // ownership of it if it is an allocation rather than one of the
+        // literal's `.rodata` pointers. Promoting first makes the removal
+        // uniform, so the result is always the caller's to release.
+        let sync_tracked_string_array =
+            if matches!(
+                method,
+                "push" | "unshift" | "fill" | "copyWithin" | "splice" | "pop" | "shift"
+            ) && matches!(transparent_codegen_type(element), Type::Str)
+                && async_owned_string_array.is_none()
+                && !owned_object_string_array
+            {
+                match object.kind() {
+                    ExprKind::Ident(name) => self
+                        .string_array_ownership_slot(name)
+                        .map(|mode_slot| (name.clone(), mode_slot)),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        if let Some((name, mode_slot)) = &sync_tracked_string_array {
+            let function = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: string-array mutation outside function")?;
+            self.normalize_string_array_for_mutation(
+                function,
+                name,
+                array_slot,
+                *mode_slot,
+                &array_type,
+            )?;
+        }
+        let owns_string_elements = async_owned_string_array.is_some()
+            || owned_object_string_array
+            || sync_tracked_string_array.is_some();
         if let Some((name, ownership)) = async_owned_string_array {
             let function = self
                 .builder
@@ -974,7 +1037,8 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into(), i64_type.into()],
                     Some(pointer.into()),
                 );
-                self.builder
+                let removed = self
+                    .builder
                     .build_call(
                         function,
                         &[array_slot.into(), element_size.into()],
@@ -983,7 +1047,8 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
-                    .ok_or_else(|| format!("internal: array.{method} returned void"))
+                    .ok_or_else(|| format!("internal: array.{method} returned void"))?;
+                Ok(removed)
             }
             "splice" => {
                 let start = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();

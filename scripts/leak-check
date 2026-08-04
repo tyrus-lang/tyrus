@@ -37,10 +37,13 @@ if ! command -v valgrind >/dev/null 2>&1; then
 fi
 
 compiler="${project_dir}/target/debug/tyrus"
-if [[ ! -x ${compiler} ]]; then
-    echo "==> Building the compiler"
-    cargo build --quiet --package tyrus --package tyrus-runtime || exit 1
-fi
+# Always rebuild, and always with `system-allocator`: valgrind cannot see through mimalloc's own
+# arena, so a corpus run against a mimalloc-linked runtime reports `Invalid free()` for every
+# release and hides real leaks behind that noise. Skipping the build when the binary merely exists
+# would silently measure whatever allocator the last ordinary `cargo build` happened to link in.
+echo "==> Building the compiler (system allocator, for a valgrind-visible heap)"
+cargo build --quiet --package tyrus --package tyrus-runtime \
+    --features tyrus-runtime/system-allocator || exit 1
 
 workspace="$(mktemp -d)"
 trap 'rm -rf "${workspace}"' EXIT

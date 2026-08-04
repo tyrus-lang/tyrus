@@ -821,6 +821,12 @@ impl<'ctx> Codegen<'ctx> {
         let previous_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let previous_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // The handler body gets a `vars` stack of its own, and a `string[]`
+        // local's ownership mode is indexed by scope number against that stack:
+        // leaving the enclosing stack in place would have the two disagree
+        // about which scope each index names.
+        let previous_string_array_ownership =
+            std::mem::replace(&mut self.string_array_ownership, vec![HashMap::new()]);
         let previous_concrete =
             std::mem::replace(&mut self.var_concrete_types, vec![HashMap::new()]);
         let previous_non_zero = std::mem::replace(&mut self.non_zero_vars, vec![HashSet::new()]);
@@ -873,6 +879,7 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = previous_owned_closure_drops;
         self.owned_native_vars = previous_owned_native;
         self.pending_owned_native_results = previous_native_results;
+        self.string_array_ownership = previous_string_array_ownership;
         self.var_concrete_types = previous_concrete;
         self.non_zero_vars = previous_non_zero;
         if let Some(block) = previous_block {
