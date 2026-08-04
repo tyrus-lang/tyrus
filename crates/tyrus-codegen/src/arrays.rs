@@ -955,6 +955,19 @@ impl<'ctx> Codegen<'ctx> {
         let owns_string_elements = async_owned_string_array.is_some()
             || owned_object_string_array
             || sync_tracked_string_array.is_some();
+        // `push`/`unshift` specifically may widen further, to a receiver this
+        // function cannot prove anything about at all — an object field
+        // (`bucket.labels.push(...)`, whose `object` is a `FieldAccess`, not an
+        // `Ident`, so none of the three checks above ever match it) chief among
+        // them. Appending is always safe to store as a clone regardless of
+        // proof, because it can only ever add a new slot — never free an
+        // element already in the array, which is the one thing an unproven
+        // receiver could make unsafe (freeing a `.rodata` pointer). `fill`,
+        // `splice`, `copyWithin`, `pop` and `shift` all free or hand out an
+        // *existing* element and must keep using the narrower, proven
+        // `owns_string_elements` above.
+        let appends_owned_string_elements =
+            owns_string_elements || matches!(transparent_codegen_type(element), Type::Str);
         if let Some((name, ownership)) = async_owned_string_array {
             let function = self
                 .builder
@@ -982,6 +995,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let result = match method {
             "push" | "unshift" => {
+                let owns_string_elements = appends_owned_string_elements;
                 let symbol = if owns_string_elements {
                     format!("tyrus_array_{method}_owned_string")
                 } else {
