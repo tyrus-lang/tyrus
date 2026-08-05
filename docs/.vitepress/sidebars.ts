@@ -523,16 +523,17 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
               text: 'Functions',
               collapsed: false,
               items: [
-                { text: t.mathBasicsAndSigns, link: withLocale('/modules/math/functions#basics-and-signs') },
-                { text: t.mathRounding, link: withLocale('/modules/math/functions#rounding') },
-                { text: t.mathTrigonometry, link: withLocale('/modules/math/functions#trigonometry') },
-                { text: t.mathHyperbolic, link: withLocale('/modules/math/functions#hyperbolic') },
-                { text: t.mathExponentialsAndLogarithms, link: withLocale('/modules/math/functions#exponentials-and-logarithms') },
-                { text: t.mathSelectionAndLowLevel, link: withLocale('/modules/math/functions#selection-and-low-level') },
-                { text: t.mathAdvancedUtilities, link: withLocale('/modules/math/functions#advanced-utilities') },
-                { text: t.mathStatisticsAndCombinatorics, link: withLocale('/modules/math/functions#statistics-and-combinatorics') },
-                { text: t.mathNumberTheory, link: withLocale('/modules/math/functions#number-theory') },
-                { text: t.mathGeometryAndNumericUtilities, link: withLocale('/modules/math/functions#geometry-and-numeric-utilities') }
+                { text: t.guideOverview, link: withLocale('/modules/math/functions') },
+                { text: t.mathBasicsAndSigns, link: withLocale('/modules/math/basics-and-signs') },
+                { text: t.mathRounding, link: withLocale('/modules/math/rounding') },
+                { text: t.mathTrigonometry, link: withLocale('/modules/math/trigonometry') },
+                { text: t.mathHyperbolic, link: withLocale('/modules/math/hyperbolic') },
+                { text: t.mathExponentialsAndLogarithms, link: withLocale('/modules/math/exponentials-and-logarithms') },
+                { text: t.mathSelectionAndLowLevel, link: withLocale('/modules/math/selection-and-low-level') },
+                { text: t.mathAdvancedUtilities, link: withLocale('/modules/math/advanced-utilities') },
+                { text: t.mathStatisticsAndCombinatorics, link: withLocale('/modules/math/statistics-and-combinatorics') },
+                { text: t.mathNumberTheory, link: withLocale('/modules/math/number-theory') },
+                { text: t.mathGeometryAndNumericUtilities, link: withLocale('/modules/math/geometry-and-numeric-utilities') }
               ]
             }
           ]

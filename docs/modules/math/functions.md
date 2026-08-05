@@ -7,7 +7,7 @@ description: Mathematical functions exported by tyrus:math.
 
 All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitted as direct native calls.
 
-## Basics and signs
+## [Basics and signs](./basics-and-signs.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -16,7 +16,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `sqrt` | `(x: f64) => f64` | Square root |
 | `cbrt` | `(x: f64) => f64` | Cube root |
 
-## Rounding
+## [Rounding](./rounding.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -26,7 +26,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `round` | `(x: f64) => f64` | Round to nearest integer |
 | `roundTo` | `(x: f64, decimals: i32) => f64` | Round to N decimal places |
 
-## Trigonometry
+## [Trigonometry](./trigonometry.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -40,7 +40,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `degToRad` | `(degrees: f64) => f64` | Convert degrees to radians |
 | `radToDeg` | `(radians: f64) => f64` | Convert radians to degrees |
 
-## Hyperbolic
+## [Hyperbolic](./hyperbolic.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -48,7 +48,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `cosh` | `(x: f64) => f64` | Hyperbolic cosine |
 | `tanh` | `(x: f64) => f64` | Hyperbolic tangent |
 
-## Exponentials and logarithms
+## [Exponentials and logarithms](./exponentials-and-logarithms.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -58,7 +58,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `log2` | `(x: f64) => f64` | Base-2 logarithm |
 | `pow` | `(base: f64, exp: f64) => f64` | Power |
 
-## Selection and low-level
+## [Selection and low-level](./selection-and-low-level.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -70,7 +70,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `imul` | `(a: i32, b: i32) => i32` | C-style 32-bit multiplication |
 | `clz32` | `(x: i32) => i32` | Count leading zeros in 32-bit integer |
 
-## Advanced utilities
+## [Advanced utilities](./advanced-utilities.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -84,7 +84,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `randomRange` | `(min: f64, max: f64) => f64` | Random float in half-open interval |
 | `precise` | `(a: f64, b: f64) => f64` | Exact decimal addition (avoids binary floating-point artifacts) |
 
-## Statistics and combinatorics
+## [Statistics and combinatorics](./statistics-and-combinatorics.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -98,7 +98,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `permutation` | `(n: u128, k: u128) => u128` | `n! / (n - k)!` |
 | `combination` | `(n: u128, k: u128) => u128` | `n! / (k! * (n - k)!)` |
 
-## Number theory
+## [Number theory](./number-theory.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
@@ -107,7 +107,7 @@ All `tyrus:math` functions operate on `f64` unless noted otherwise and are emitt
 | `primeFactors` | `(n: u64) => u64[]` | Prime factors of `n` |
 | `fibonacci` | `(n: u64) => u64` | `n`-th Fibonacci number |
 
-## Geometry and numeric utilities
+## [Geometry and numeric utilities](./geometry-and-numeric-utilities.md)
 
 | Function | Signature | Description |
 |----------|-----------|-------------|
