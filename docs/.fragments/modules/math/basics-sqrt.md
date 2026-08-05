@@ -1,8 +1,7 @@
 ```tyrus
 const value: f64 = 16.0;
 const result: f64 = sqrt(value);
-console.log(result);
-// 4.0
+console.log(result); // 4.0
 ```
 
 ```tyrus
