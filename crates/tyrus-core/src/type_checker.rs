@@ -11304,6 +11304,7 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
     match callee {
         "cpuTemp" => 1,
         "notify" => 1,
+        "approxEqual" => 1,
         _ => 0,
     }
 }

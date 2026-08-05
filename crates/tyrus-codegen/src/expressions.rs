@@ -2762,36 +2762,35 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_abs" | "__tyrus_math_sign" | "__tyrus_math_sqrt"
-                    | "__tyrus_math_cbrt" | "__tyrus_math_floor" | "__tyrus_math_ceil"
-                    | "__tyrus_math_trunc" | "__tyrus_math_round" | "__tyrus_math_sin"
-                    | "__tyrus_math_cos" | "__tyrus_math_tan" | "__tyrus_math_asin"
-                    | "__tyrus_math_acos" | "__tyrus_math_atan" | "__tyrus_math_sinh"
-                    | "__tyrus_math_cosh" | "__tyrus_math_tanh" | "__tyrus_math_exp"
-                    | "__tyrus_math_log" | "__tyrus_math_log10" | "__tyrus_math_log2" => {
+                    "tyrus_math_abs" | "tyrus_math_sign" | "tyrus_math_sqrt"
+                    | "tyrus_math_cbrt" | "tyrus_math_floor" | "tyrus_math_ceil"
+                    | "tyrus_math_trunc" | "tyrus_math_round" | "tyrus_math_sin"
+                    | "tyrus_math_cos" | "tyrus_math_tan" | "tyrus_math_asin"
+                    | "tyrus_math_acos" | "tyrus_math_atan" | "tyrus_math_sinh"
+                    | "tyrus_math_cosh" | "tyrus_math_tanh" | "tyrus_math_exp"
+                    | "tyrus_math_log" | "tyrus_math_log10" | "tyrus_math_log2" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `{}` expects 1 argument, found {}",
-                                callee.strip_prefix("__tyrus_math_").unwrap(),
+                                callee.strip_prefix("tyrus_math_").unwrap(),
                                 args.len()
                             ));
                         }
                         let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
-                        let fn_name = callee.strip_prefix("__tyrus_math_").unwrap();
                         let fn_val = self.declare_libc_fn(
-                            fn_name,
+                            callee,
                             &[self.context.f64_type().into()],
                             Some(self.context.f64_type().into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(fn_val, &[x.into()], fn_name)
+                            .build_call(fn_val, &[x.into()], callee)
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_atan2" => {
+                    "tyrus_math_atan2" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `atan2` expects 2 arguments, found {}",
@@ -2801,7 +2800,7 @@ impl<'ctx> Codegen<'ctx> {
                         let y = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
                         let x = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
                         let fn_val = self.declare_libc_fn(
-                            "atan2",
+                            "tyrus_math_atan2",
                             &[
                                 self.context.f64_type().into(),
                                 self.context.f64_type().into(),
@@ -2816,7 +2815,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_pow" => {
+                    "tyrus_math_pow" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `pow` expects 2 arguments, found {}",
@@ -2826,7 +2825,7 @@ impl<'ctx> Codegen<'ctx> {
                         let base = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
                         let exp = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
                         let fn_val = self.declare_libc_fn(
-                            "pow",
+                            "tyrus_math_pow",
                             &[
                                 self.context.f64_type().into(),
                                 self.context.f64_type().into(),
@@ -2841,19 +2840,18 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_max" | "__tyrus_math_min" => {
+                    "tyrus_math_max" | "tyrus_math_min" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `{}` expects 2 arguments, found {}",
-                                callee.strip_prefix("__tyrus_math_").unwrap(),
+                                callee.strip_prefix("tyrus_math_").unwrap(),
                                 args.len()
                             ));
                         }
                         let a = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
                         let b = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
-                        let fn_name = callee.strip_prefix("__tyrus_math_").unwrap();
                         let fn_val = self.declare_libc_fn(
-                            fn_name,
+                            callee,
                             &[
                                 self.context.f64_type().into(),
                                 self.context.f64_type().into(),
@@ -2862,13 +2860,13 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(self
                             .builder
-                            .build_call(fn_val, &[a.into(), b.into()], fn_name)
+                            .build_call(fn_val, &[a.into(), b.into()], callee)
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_imul" => {
+                    "tyrus_math_imul" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `imul` expects 2 arguments, found {}",
@@ -2893,7 +2891,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_clz32" => {
+                    "tyrus_math_clz32" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `clz32` expects 1 argument, found {}",
@@ -2914,7 +2912,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_approx_equal" => {
+                    "tyrus_math_approx_equal" => {
                         if !(2..=3).contains(&args.len()) {
                             return Err(format!(
                                 "error: `approxEqual` expects 2 or 3 arguments, found {}",
@@ -2960,7 +2958,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_clamp" => {
+                    "tyrus_math_clamp" => {
                         if args.len() != 3 {
                             return Err(format!(
                                 "error: `clamp` expects 3 arguments, found {}",
@@ -2991,7 +2989,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_clamp_min" => {
+                    "tyrus_math_clamp_min" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `clampMin` expects 2 arguments, found {}",
@@ -3016,7 +3014,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_clamp_max" => {
+                    "tyrus_math_clamp_max" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `clampMax` expects 2 arguments, found {}",
@@ -3041,7 +3039,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_lerp" => {
+                    "tyrus_math_lerp" => {
                         if args.len() != 3 {
                             return Err(format!(
                                 "error: `lerp` expects 3 arguments, found {}",
@@ -3072,7 +3070,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_inverse_lerp" => {
+                    "tyrus_math_inverse_lerp" => {
                         if args.len() != 3 {
                             return Err(format!(
                                 "error: `inverseLerp` expects 3 arguments, found {}",
@@ -3103,7 +3101,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_remap" => {
+                    "tyrus_math_remap" => {
                         if args.len() != 5 {
                             return Err(format!(
                                 "error: `remap` expects 5 arguments, found {}",
@@ -3144,7 +3142,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_deg_to_rad" => {
+                    "tyrus_math_deg_to_rad" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `degToRad` expects 1 argument, found {}",
@@ -3165,7 +3163,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_rad_to_deg" => {
+                    "tyrus_math_rad_to_deg" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `radToDeg` expects 1 argument, found {}",
@@ -3186,7 +3184,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_gcd" => {
+                    "tyrus_math_gcd" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `gcd` expects 2 arguments, found {}",
@@ -3211,7 +3209,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_lcm" => {
+                    "tyrus_math_lcm" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `lcm` expects 2 arguments, found {}",
@@ -3236,7 +3234,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_random_range" => {
+                    "tyrus_math_random_range" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `randomRange` expects 2 arguments, found {}",
@@ -3261,7 +3259,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_smoothstep" => {
+                    "tyrus_math_smoothstep" => {
                         if args.len() != 3 {
                             return Err(format!(
                                 "error: `smoothstep` expects 3 arguments, found {}",
@@ -3292,7 +3290,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_round_to" => {
+                    "tyrus_math_round_to" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `roundTo` expects 2 arguments, found {}",
@@ -3317,36 +3315,49 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_mean"
-                    | "__tyrus_math_median"
-                    | "__tyrus_math_mode"
-                    | "__tyrus_math_variance"
-                    | "__tyrus_math_std_dev" => {
+                    "tyrus_math_mean"
+                    | "tyrus_math_median"
+                    | "tyrus_math_mode"
+                    | "tyrus_math_variance"
+                    | "tyrus_math_std_dev" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `{}` expects 1 argument, found {}",
-                                callee.strip_prefix("__tyrus_math_").unwrap(),
+                                callee.strip_prefix("tyrus_math_").unwrap(),
                                 args.len()
                             ));
                         }
                         let array = self
                             .emit_expr_as(&args[0], &Type::Array(Box::new(Type::F64)))?
                             .into_struct_value();
-                        let fn_name = callee.strip_prefix("__tyrus_math_").unwrap();
+                        let fn_name = callee.strip_prefix("tyrus_math_").unwrap();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "math.array.data")
+                            .unwrap();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "math.array.len")
+                            .unwrap();
+                        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
                         let fn_val = self.declare_libc_fn(
-                            fn_name,
-                            &[self.llvm_type(&Type::Array(Box::new(Type::F64))).into()],
+                            callee,
+                            &[ptr_ty.into(), self.usize_type().into()],
                             Some(self.context.f64_type().into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(fn_val, &[array.into()], format!("math.{fn_name}").as_str())
+                            .build_call(
+                                fn_val,
+                                &[data.into(), length.into()],
+                                format!("math.{fn_name}").as_str(),
+                            )
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_percentile" => {
+                    "tyrus_math_percentile" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `percentile` expects 2 arguments, found {}",
@@ -3357,25 +3368,39 @@ impl<'ctx> Codegen<'ctx> {
                         let array = self
                             .emit_expr_as(&args[1], &Type::Array(Box::new(Type::F64)))?
                             .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "math.array.data")
+                            .unwrap();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "math.array.len")
+                            .unwrap();
+                        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
                         let fn_val = self.declare_libc_fn(
                             "tyrus_math_percentile",
                             &[
                                 self.context.f64_type().into(),
-                                self.llvm_type(&Type::Array(Box::new(Type::F64))).into(),
+                                ptr_ty.into(),
+                                self.usize_type().into(),
                             ],
                             Some(self.context.f64_type().into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(fn_val, &[p.into(), array.into()], "math.percentile")
+                            .build_call(
+                                fn_val,
+                                &[p.into(), data.into(), length.into()],
+                                "math.percentile",
+                            )
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_factorial"
-                    | "__tyrus_math_permutation"
-                    | "__tyrus_math_combination" => {
+                    "tyrus_math_factorial"
+                    | "tyrus_math_permutation"
+                    | "tyrus_math_combination" => {
                         let (arg1, arg2) = match args.len() {
                             1 => (
                                 self.emit_expr_as(&args[0], &Type::U128)?.into_int_value(),
@@ -3388,18 +3413,18 @@ impl<'ctx> Codegen<'ctx> {
                             _ => {
                                 return Err(format!(
                                     "error: `{}` expects 1 or 2 arguments, found {}",
-                                    callee.strip_prefix("__tyrus_math_").unwrap(),
+                                    callee.strip_prefix("tyrus_math_").unwrap(),
                                     args.len()
                                 ));
                             }
                         };
-                        let fn_name = callee.strip_prefix("__tyrus_math_").unwrap();
+                        let fn_name = callee.strip_prefix("tyrus_math_").unwrap();
                         let mut param_types = vec![self.context.i128_type().into()];
                         if arg2.is_some() {
                             param_types.push(self.context.i128_type().into());
                         }
                         let fn_val = self.declare_libc_fn(
-                            fn_name,
+                            callee,
                             &param_types,
                             Some(self.context.i128_type().into()),
                         );
@@ -3415,7 +3440,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_is_prime" => {
+                    "tyrus_math_is_prime" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `isPrime` expects 1 argument, found {}",
@@ -3436,7 +3461,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_next_prime" => {
+                    "tyrus_math_next_prime" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `nextPrime` expects 1 argument, found {}",
@@ -3457,7 +3482,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_prime_factors" => {
+                    "tyrus_math_prime_factors" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `primeFactors` expects 1 argument, found {}",
@@ -3465,20 +3490,28 @@ impl<'ctx> Codegen<'ctx> {
                             ));
                         }
                         let n = self.emit_expr_as(&args[0], &Type::U64)?.into_int_value();
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U64)));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "math.primeFactors.slot")
+                            .unwrap();
+                        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
                         let fn_val = self.declare_libc_fn(
                             "tyrus_math_prime_factors",
-                            &[self.context.i64_type().into()],
-                            Some(self.llvm_type(&Type::Array(Box::new(Type::U64))).into()),
+                            &[self.context.i64_type().into(), ptr_ty.into()],
+                            None,
                         );
-                        return Ok(self
+                        self.builder
+                            .build_call(fn_val, &[n.into(), slot.into()], "math.primeFactors.call")
+                            .unwrap();
+                        let value = self
                             .builder
-                            .build_call(fn_val, &[n.into()], "math.primeFactors")
-                            .unwrap()
-                            .try_as_basic_value()
-                            .basic()
-                            .unwrap());
+                            .build_load(array_ty, slot, "math.primeFactors")
+                            .unwrap();
+                        self.record_owned_native_result(value, Type::Array(Box::new(Type::U64)));
+                        return Ok(value);
                     }
-                    "__tyrus_math_fibonacci" => {
+                    "tyrus_math_fibonacci" => {
                         if args.len() != 1 {
                             return Err(format!(
                                 "error: `fibonacci` expects 1 argument, found {}",
@@ -3499,7 +3532,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_hypot" => {
+                    "tyrus_math_hypot" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `hypot` expects 2 arguments, found {}",
@@ -3524,7 +3557,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_copysign" => {
+                    "tyrus_math_copysign" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `copysign` expects 2 arguments, found {}",
@@ -3549,7 +3582,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_fmod" => {
+                    "tyrus_math_fmod" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `fmod` expects 2 arguments, found {}",
@@ -3574,7 +3607,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_log_base" => {
+                    "tyrus_math_log_base" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `logBase` expects 2 arguments, found {}",
@@ -3599,7 +3632,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_powi" => {
+                    "tyrus_math_powi" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `powi` expects 2 arguments, found {}",
@@ -3624,7 +3657,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_to_polar" => {
+                    "tyrus_math_to_polar" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `toPolar` expects 2 arguments, found {}",
@@ -3652,7 +3685,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_to_cartesian" => {
+                    "tyrus_math_to_cartesian" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `toCartesian` expects 2 arguments, found {}",
@@ -3680,7 +3713,7 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "__tyrus_math_precise" => {
+                    "tyrus_math_precise" => {
                         if args.len() != 2 {
                             return Err(format!(
                                 "error: `precise` expects 2 arguments, found {}",
@@ -8235,6 +8268,7 @@ impl<'ctx> Codegen<'ctx> {
                             Some(Type::Array(Box::new(Type::U8)))
                         }
                         tyrus_core::crypto::DECODE_UTF8_TARGET => Some(Type::Str),
+                        "tyrus_math_is_prime" | "tyrus_math_approx_equal" => Some(Type::Bool),
                         _ => None,
                     }
                 }),

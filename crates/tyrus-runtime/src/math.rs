@@ -4,8 +4,6 @@
 //! integer helpers so the codegen can emit direct `extern "C"` calls without
 //! depending on libm or any extra runtime allocation.
 
-use std::ffi::c_char;
-
 use crate::types::TyrusArray;
 
 /// Returns the absolute value of `x`.
@@ -267,8 +265,12 @@ pub extern "C" fn tyrus_math_lcm(a: u32, b: u32) -> u32 {
 }
 
 /// Returns a random `f64` in the half-open interval `[min, max)`.
+/// Panics if `min` is not strictly less than `max`.
 #[no_mangle]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
+    if !(min < max) {
+        unsafe { crate::tyrus_panic(c"randomRange: min must be less than max".as_ptr()) }
+    }
     use rand::RngExt;
     let mut rng = rand::rng();
     rng.random_range(min..max)
@@ -288,27 +290,43 @@ pub extern "C" fn tyrus_math_round_to(x: f64, decimals: i32) -> f64 {
     (x * factor).round() / factor
 }
 
-/// Returns the arithmetic mean of the `f64` values in `array`.
+/// Returns the arithmetic mean of the `length` `f64` values at `data`.
 /// Returns `0.0` for an empty array.
+///
+/// # Safety
+///
+/// `data` must point to `length` valid, initialized `f64` values.
+///
+/// Takes `(data, length)` rather than a `TyrusArray` by value: a 24-byte
+/// aggregate is classified `MEMORY` under the x86-64 System V ABI, and
+/// nothing in this codegen backend performs that classification for a
+/// struct-by-value call — passing `TyrusArray` directly here previously
+/// desynced the caller and callee's view of the struct's fields, reading
+/// garbage lengths and segfaulting. The two-scalar form matches every other
+/// native call in this codebase that borrows an array's contents (see
+/// `emit_bytes_as_ptr_len` in `tyrus-codegen/src/crypto.rs`).
 #[no_mangle]
-pub extern "C" fn tyrus_math_mean(array: TyrusArray) -> f64 {
-    if array.length == 0 {
+pub extern "C" fn tyrus_math_mean(data: *const f64, length: usize) -> f64 {
+    if length == 0 {
         return 0.0;
     }
-    let slice = unsafe { std::slice::from_raw_parts(array.data as *const f64, array.length) };
+    let slice = unsafe { std::slice::from_raw_parts(data, length) };
     let sum: f64 = slice.iter().sum();
     sum / slice.len() as f64
 }
 
-/// Returns the median of the `f64` values in `array`.
+/// Returns the median of the `length` `f64` values at `data`.
 /// Returns `0.0` for an empty array.
+///
+/// # Safety
+///
+/// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_median(array: TyrusArray) -> f64 {
-    if array.length == 0 {
+pub extern "C" fn tyrus_math_median(data: *const f64, length: usize) -> f64 {
+    if length == 0 {
         return 0.0;
     }
-    let mut slice =
-        unsafe { std::slice::from_raw_parts(array.data as *const f64, array.length) }.to_vec();
+    let mut slice = unsafe { std::slice::from_raw_parts(data, length) }.to_vec();
     slice.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mid = slice.len() / 2;
     if slice.len() % 2 == 0 {
@@ -318,14 +336,19 @@ pub extern "C" fn tyrus_math_median(array: TyrusArray) -> f64 {
     }
 }
 
-/// Returns the mode (most frequent value) of the `f64` values in `array`.
-/// Returns `0.0` for an empty array. On ties, returns the smallest value.
+/// Returns the mode (most frequent value) of the `length` `f64` values at
+/// `data`. Returns `0.0` for an empty array. On ties, returns the smallest
+/// value.
+///
+/// # Safety
+///
+/// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_mode(array: TyrusArray) -> f64 {
-    if array.length == 0 {
+pub extern "C" fn tyrus_math_mode(data: *const f64, length: usize) -> f64 {
+    if length == 0 {
         return 0.0;
     }
-    let slice = unsafe { std::slice::from_raw_parts(array.data as *const f64, array.length) };
+    let slice = unsafe { std::slice::from_raw_parts(data, length) };
     use std::collections::HashMap;
     let mut counts: HashMap<u64, (f64, usize)> = HashMap::new();
     let mut best_value = slice[0];
@@ -342,34 +365,45 @@ pub extern "C" fn tyrus_math_mode(array: TyrusArray) -> f64 {
     best_value
 }
 
-/// Returns the population variance of the `f64` values in `array`.
+/// Returns the population variance of the `length` `f64` values at `data`.
 /// Returns `0.0` for an empty array.
+///
+/// # Safety
+///
+/// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_variance(array: TyrusArray) -> f64 {
-    if array.length == 0 {
+pub extern "C" fn tyrus_math_variance(data: *const f64, length: usize) -> f64 {
+    if length == 0 {
         return 0.0;
     }
-    let slice = unsafe { std::slice::from_raw_parts(array.data as *const f64, array.length) };
+    let slice = unsafe { std::slice::from_raw_parts(data, length) };
     let mean = slice.iter().sum::<f64>() / slice.len() as f64;
     slice.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / slice.len() as f64
 }
 
-/// Returns the population standard deviation of the `f64` values in `array`.
-/// Returns `0.0` for an empty array.
+/// Returns the population standard deviation of the `length` `f64` values at
+/// `data`. Returns `0.0` for an empty array.
+///
+/// # Safety
+///
+/// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_std_dev(array: TyrusArray) -> f64 {
-    tyrus_math_variance(array).sqrt()
+pub extern "C" fn tyrus_math_std_dev(data: *const f64, length: usize) -> f64 {
+    tyrus_math_variance(data, length).sqrt()
 }
 
-/// Returns the `p`-th percentile (0-100) of the `f64` values in `array`
-/// using linear interpolation. Returns `0.0` for an empty array.
+/// Returns the `p`-th percentile (0-100) of the `length` `f64` values at
+/// `data`, using linear interpolation. Returns `0.0` for an empty array.
+///
+/// # Safety
+///
+/// `data` must point to `length` valid, initialized `f64` values.
 #[no_mangle]
-pub extern "C" fn tyrus_math_percentile(p: f64, array: TyrusArray) -> f64 {
-    if array.length == 0 {
+pub extern "C" fn tyrus_math_percentile(p: f64, data: *const f64, length: usize) -> f64 {
+    if length == 0 {
         return 0.0;
     }
-    let mut slice =
-        unsafe { std::slice::from_raw_parts(array.data as *const f64, array.length) }.to_vec();
+    let mut slice = unsafe { std::slice::from_raw_parts(data, length) }.to_vec();
     slice.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let rank = (p / 100.0) * (slice.len() - 1) as f64;
     let lower = rank.floor() as usize;
@@ -382,29 +416,54 @@ pub extern "C" fn tyrus_math_percentile(p: f64, array: TyrusArray) -> f64 {
     }
 }
 
-/// Returns `n!` (factorial). Returns `0` on overflow.
+/// Returns `n!` (factorial). Panics on overflow.
 #[no_mangle]
 pub extern "C" fn tyrus_math_factorial(n: u128) -> u128 {
-    (1u128..=n).product()
+    let mut result: u128 = 1;
+    for i in 2..=n {
+        result = result
+            .checked_mul(i)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"factorial overflow".as_ptr()) });
+    }
+    result
 }
 
-/// Returns `n! / (n - k)!`. Returns `0` on overflow or if `k > n`.
+/// Returns `n! / (n - k)!`. Returns `0` if `k > n`. Panics on overflow.
 #[no_mangle]
 pub extern "C" fn tyrus_math_permutation(n: u128, k: u128) -> u128 {
     if k > n {
         return 0;
     }
-    (n - k + 1..=n).product()
+    let mut result: u128 = 1;
+    for i in (n - k + 1)..=n {
+        result = result
+            .checked_mul(i)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"permutation overflow".as_ptr()) });
+    }
+    result
 }
 
-/// Returns `n! / (k! * (n - k)!)`. Returns `0` on overflow or if `k > n`.
+/// Returns `n! / (k! * (n - k)!)`. Returns `0` if `k > n`. Panics on overflow.
+///
+/// Accumulates the product incrementally (`result * (n - k + i) / i`) rather
+/// than dividing each factor independently: the running product is always
+/// exactly divisible by `i` at every step, while dividing factors one at a
+/// time before multiplying them is not equivalent in general and silently
+/// produces wrong results for most `n`, `k`.
 #[no_mangle]
 pub extern "C" fn tyrus_math_combination(n: u128, k: u128) -> u128 {
     if k > n {
         return 0;
     }
     let k = k.min(n - k);
-    (1u128..=k).map(|i| (n + 1 - i) / i).product()
+    let mut result: u128 = 1;
+    for i in 1..=k {
+        result = result
+            .checked_mul(n - k + i)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"combination overflow".as_ptr()) })
+            / i;
+    }
+    result
 }
 
 /// Returns `true` if `n` is prime, `false` otherwise.
@@ -446,15 +505,31 @@ pub extern "C" fn tyrus_math_next_prime(n: u64) -> u64 {
     candidate
 }
 
-/// Returns the prime factors of `n` as a `u64[]`.
+/// Writes the prime factors of `n` as a `u64[]` into `*out_array`.
+///
+/// # Safety
+///
+/// `out_array` must be either null (in which case this is a no-op) or a
+/// valid, writable pointer to a `TyrusArray`.
+///
+/// Writes through an out-parameter rather than returning `TyrusArray` by
+/// value, mirroring `tyrus_process_argv` (`tyrus-runtime/src/process.rs`):
+/// a 24-byte aggregate is classified `MEMORY` under the x86-64 System V
+/// ABI, and this codegen backend does not perform that classification for
+/// a struct-by-value return — returning `TyrusArray` directly previously
+/// desynced the caller and callee's view of the struct, corrupting memory.
 #[no_mangle]
-pub extern "C" fn tyrus_math_prime_factors(n: u64) -> TyrusArray {
+pub unsafe extern "C" fn tyrus_math_prime_factors(n: u64, out_array: *mut TyrusArray) {
+    if out_array.is_null() {
+        return;
+    }
     if n < 2 {
-        return TyrusArray {
-            data: std::ptr::null_mut(),
-            length: 0,
-            capacity: 0,
-        };
+        unsafe {
+            (*out_array).data = std::ptr::null_mut();
+            (*out_array).length = 0;
+            (*out_array).capacity = 0;
+        }
+        return;
     }
     let mut factors = Vec::new();
     let mut remainder = n;
@@ -478,10 +553,10 @@ pub extern "C" fn tyrus_math_prime_factors(n: u64) -> TyrusArray {
     let len = data.len();
     let cap = data.capacity();
     std::mem::forget(data);
-    TyrusArray {
-        data: ptr,
-        length: len,
-        capacity: cap,
+    unsafe {
+        (*out_array).data = ptr;
+        (*out_array).length = len;
+        (*out_array).capacity = cap;
     }
 }
 
@@ -497,9 +572,9 @@ pub extern "C" fn tyrus_math_fibonacci(n: u64) -> u64 {
     let mut a: u64 = 0;
     let mut b: u64 = 1;
     for _ in 2..=n {
-        let c = a.checked_add(b).unwrap_or_else(|| unsafe {
-            crate::tyrus_panic("fibonacci overflow".as_ptr() as *const c_char)
-        });
+        let c = a
+            .checked_add(b)
+            .unwrap_or_else(|| unsafe { crate::tyrus_panic(c"fibonacci overflow".as_ptr()) });
         a = b;
         b = c;
     }
