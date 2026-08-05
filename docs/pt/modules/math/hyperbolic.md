@@ -10,3 +10,27 @@ description: Funções hiperbólicas exportadas por tyrus:math.
 | `sinh` | `(x: f64) => f64` | Seno hiperbólico |
 | `cosh` | `(x: f64) => f64` | Cosseno hiperbólico |
 | `tanh` | `(x: f64) => f64` | Tangente hiperbólica |
+
+#### `sinh()`
+
+Retorna o seno hiperbólico de um número.
+
+<SignatureBlock>sinh(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/hyperbolic-sinh.md -->
+
+#### `cosh()`
+
+Retorna o cosseno hiperbólico de um número.
+
+<SignatureBlock>cosh(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/hyperbolic-cosh.md -->
+
+#### `tanh()`
+
+Retorna a tangente hiperbólica de um número.
+
+<SignatureBlock>tanh(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/hyperbolic-tanh.md -->

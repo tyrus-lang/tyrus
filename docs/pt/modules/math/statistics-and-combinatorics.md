@@ -16,3 +16,75 @@ description: Funções estatísticas e combinatórias exportadas por tyrus:math.
 | `factorial` | `(n: u128) => u128` | `n!` |
 | `permutation` | `(n: u128, k: u128) => u128` | `n! / (n - k)!` |
 | `combination` | `(n: u128, k: u128) => u128` | `n! / (k! * (n - k)!)` |
+
+#### `mean()`
+
+Retorna a média aritmética de um array de floats.
+
+<SignatureBlock>mean(values: f64[]): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-mean.md -->
+
+#### `median()`
+
+Retorna a mediana de um array de floats.
+
+<SignatureBlock>median(values: f64[]): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-median.md -->
+
+#### `mode()`
+
+Retorna o valor mais frequente em um array.
+
+<SignatureBlock>mode(values: f64[]): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-mode.md -->
+
+#### `variance()`
+
+Retorna a variância populacional de um array de floats.
+
+<SignatureBlock>variance(values: f64[]): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-variance.md -->
+
+#### `stdDev()`
+
+Retorna o desvio padrão populacional de um array de floats.
+
+<SignatureBlock>stdDev(values: f64[]): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-stdDev.md -->
+
+#### `percentile()`
+
+Retorna o percentil `p` de um array usando interpolação linear.
+
+<SignatureBlock>percentile(p: f64, values: f64[]): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-percentile.md -->
+
+#### `factorial()`
+
+Retorna o fatorial de `n` (`n!`).
+
+<SignatureBlock>factorial(n: u128): u128</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-factorial.md -->
+
+#### `permutation()`
+
+Retorna o número de permutações de `k` elementos de `n` (`n! / (n - k)!`).
+
+<SignatureBlock>permutation(n: u128, k: u128): u128</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-permutation.md -->
+
+#### `combination()`
+
+Retorna o número de combinações de `k` elementos de `n` (`n! / (k! * (n - k)!)`).
+
+<SignatureBlock>combination(n: u128, k: u128): u128</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/statistics-combination.md -->

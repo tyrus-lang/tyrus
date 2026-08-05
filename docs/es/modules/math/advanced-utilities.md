@@ -16,3 +16,75 @@ description: Funciones de utilidad avanzadas exportadas por tyrus:math.
 | `lcm` | `(a: u32, b: u32) => u32` | Mínimo múltiplo común |
 | `randomRange` | `(min: f64, max: f64) => f64` | Float aleatorio en el intervalo semiabierto |
 | `precise` | `(a: f64, b: f64) => f64` | Suma decimal exacta (evita artefactos de punto flotante binario) |
+
+#### `approxEqual()`
+
+Verifica si dos floats son iguales dentro de una tolerancia opcional.
+
+<SignatureBlock>approxEqual(a: f64, b: f64, tolerance?: f64): boolean</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-approxEqual.md -->
+
+#### `lerp()`
+
+Interpola linealmente entre dos valores.
+
+<SignatureBlock>lerp(start: f64, end: f64, amount: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-lerp.md -->
+
+#### `inverseLerp()`
+
+Devuelve la fracción normalizada de donde un valor está entre dos extremos.
+
+<SignatureBlock>inverseLerp(start: f64, end: f64, value: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-inverseLerp.md -->
+
+#### `remap()`
+
+Remapea un valor de un rango a otro.
+
+<SignatureBlock>remap(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-remap.md -->
+
+#### `smoothstep()`
+
+Devuelve interpolación suave de Hermite entre dos bordes.
+
+<SignatureBlock>smoothstep(edge0: f64, edge1: f64, x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-smoothstep.md -->
+
+#### `gcd()`
+
+Devuelve el máximo divisor común de dos enteros sin signo.
+
+<SignatureBlock>gcd(a: u32, b: u32): u32</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-gcd.md -->
+
+#### `lcm()`
+
+Devuelve el mínimo múltiplo común de dos enteros sin signo.
+
+<SignatureBlock>lcm(a: u32, b: u32): u32</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-lcm.md -->
+
+#### `randomRange()`
+
+Devuelve un número floating-point aleatorio en el intervalo semiabierto `[min, max)`.
+
+<SignatureBlock>randomRange(min: f64, max: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-randomRange.md -->
+
+#### `precise()`
+
+Realiza suma decimal exacta para evitar artefactos de punto flotante binario.
+
+<SignatureBlock>precise(a: f64, b: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/advanced-precise.md -->

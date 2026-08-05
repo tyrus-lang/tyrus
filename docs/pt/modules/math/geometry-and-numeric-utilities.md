@@ -14,3 +14,59 @@ description: Funções de geometria e utilitários numéricos exportadas por tyr
 | `fmod` | `(x: f64, y: f64) => f64` | Resto floating-point de `x / y` |
 | `logBase` | `(x: f64, base: f64) => f64` | Logaritmo de `x` na `base` dada |
 | `powi` | `(x: f64, exp: i32) => f64` | `x` elevado à potência inteira `exp` |
+
+#### `hypot()`
+
+Retorna a norma Euclidiana (hipotenusa) `sqrt(x^2 + y^2)` sem overflow intermediário.
+
+<SignatureBlock>hypot(x: f64, y: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-hypot.md -->
+
+#### `toPolar()`
+
+Converte coordenadas Cartesianas `(x, y)` para coordenadas polares `(r, theta)`.
+
+<SignatureBlock>toPolar(x: f64, y: f64): [f64, f64]</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-toPolar.md -->
+
+#### `toCartesian()`
+
+Converte coordenadas polares `(r, theta)` para coordenadas Cartesianas `(x, y)`.
+
+<SignatureBlock>toCartesian(r: f64, theta: f64): [f64, f64]</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-toCartesian.md -->
+
+#### `copysign()`
+
+Retorna um valor com a magnitude de `x` e o sinal de `y`.
+
+<SignatureBlock>copysign(x: f64, y: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-copysign.md -->
+
+#### `fmod()`
+
+Retorna o resto floating-point de `x / y`.
+
+<SignatureBlock>fmod(x: f64, y: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-fmod.md -->
+
+#### `logBase()`
+
+Retorna o logaritmo de `x` na `base` dada.
+
+<SignatureBlock>logBase(x: f64, base: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-logBase.md -->
+
+#### `powi()`
+
+Retorna `x` elevado a uma potência inteira `exp`.
+
+<SignatureBlock>powi(x: f64, exp: i32): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/geometry-powi.md -->

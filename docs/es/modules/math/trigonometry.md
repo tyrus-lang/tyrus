@@ -16,3 +16,75 @@ description: Funciones trigonométricas exportadas por tyrus:math.
 | `atan2` | `(y: f64, x: f64) => f64` | Arco tangente de `y/x` |
 | `degToRad` | `(degrees: f64) => f64` | Convierte grados a radianes |
 | `radToDeg` | `(radians: f64) => f64` | Convierte radianes a grados |
+
+#### `sin()`
+
+Devuelve el seno de un ángulo en radianes.
+
+<SignatureBlock>sin(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-sin.md -->
+
+#### `cos()`
+
+Devuelve el coseno de un ángulo en radianes.
+
+<SignatureBlock>cos(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-cos.md -->
+
+#### `tan()`
+
+Devuelve la tangente de un ángulo en radianes.
+
+<SignatureBlock>tan(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-tan.md -->
+
+#### `asin()`
+
+Devuelve el arco seno (seno inverso) de un valor en radianes.
+
+<SignatureBlock>asin(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-asin.md -->
+
+#### `acos()`
+
+Devuelve el arco coseno (coseno inverso) de un valor en radianes.
+
+<SignatureBlock>acos(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-acos.md -->
+
+#### `atan()`
+
+Devuelve el arco tangente (tangente inversa) de un valor en radianes.
+
+<SignatureBlock>atan(x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-atan.md -->
+
+#### `atan2()`
+
+Devuelve el arco tangente de `y/x`, manejando correctamente el cuadrante.
+
+<SignatureBlock>atan2(y: f64, x: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-atan2.md -->
+
+#### `degToRad()`
+
+Convierte un ángulo de grados a radianes.
+
+<SignatureBlock>degToRad(degrees: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-degToRad.md -->
+
+#### `radToDeg()`
+
+Convierte un ángulo de radianes a grados.
+
+<SignatureBlock>radToDeg(radians: f64): f64</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/math/trigonometry-radToDeg.md -->

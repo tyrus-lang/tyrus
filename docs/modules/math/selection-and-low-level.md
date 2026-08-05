@@ -14,3 +14,59 @@ description: Selection and low-level math functions exported by tyrus:math.
 | `clampMax` | `(value: f64, max: f64) => f64` | Enforce maximum |
 | `imul` | `(a: i32, b: i32) => i32` | C-style 32-bit multiplication |
 | `clz32` | `(x: i32) => i32` | Count leading zeros in 32-bit integer |
+
+#### `max()`
+
+Returns the larger of two numbers.
+
+<SignatureBlock>max(a: f64, b: f64): f64</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-max.md -->
+
+#### `min()`
+
+Returns the smaller of two numbers.
+
+<SignatureBlock>min(a: f64, b: f64): f64</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-min.md -->
+
+#### `clamp()`
+
+Restricts a value to a given range.
+
+<SignatureBlock>clamp(value: f64, min: f64, max: f64): f64</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-clamp.md -->
+
+#### `clampMin()`
+
+Enforces a minimum value.
+
+<SignatureBlock>clampMin(value: f64, min: f64): f64</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-clampMin.md -->
+
+#### `clampMax()`
+
+Enforces a maximum value.
+
+<SignatureBlock>clampMax(value: f64, max: f64): f64</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-clampMax.md -->
+
+#### `imul()`
+
+Performs C-style 32-bit integer multiplication, truncating overflow.
+
+<SignatureBlock>imul(a: i32, b: i32): i32</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-imul.md -->
+
+#### `clz32()`
+
+Counts the leading zero bits in a 32-bit integer.
+
+<SignatureBlock>clz32(x: i32): i32</SignatureBlock>
+
+<!-- @include: ../../.fragments/modules/math/selection-clz32.md -->
