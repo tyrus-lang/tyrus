@@ -2722,6 +2722,142 @@ impl<'ctx> Codegen<'ctx> {
                         self.guard_os_runtime_error()?;
                         return Ok(self.context.i32_type().const_zero().into());
                     }
+                    "__tyrus_temporal_timezone_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `timeZone` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let name = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_timezone_from",
+                            &[pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        let ordinal = self
+                            .builder
+                            .build_call(function, &[name.into()], "temporal.timezone")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(ordinal);
+                    }
+                    "__tyrus_temporal_instant_now" => {
+                        if !args.is_empty() {
+                            return Err(format!(
+                                "error: `instantNow` expects 0 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_now",
+                            &[],
+                            Some(instant_type),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(function, &[], "temporal.instant.now")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: instantNow returned no value".to_string()
+                            })?);
+                    }
+                    "__tyrus_temporal_instant_fromEpochMilliseconds" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantFromEpochMilliseconds` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let milliseconds = self.emit_expr_as(&args[0], &Type::I64)?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_from_epoch_milliseconds",
+                            &[self.context.i64_type().into()],
+                            Some(instant_type),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[milliseconds.into()],
+                                "temporal.instant.from_ms",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: instantFromEpochMilliseconds returned no value"
+                                    .to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_instant_toEpochMilliseconds" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantToEpochMilliseconds` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant =
+                            self.emit_expr_as(&args[0], &Type::Named("Instant".to_string()))?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_to_epoch_milliseconds",
+                            &[instant_type.into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(function, &[instant.into()], "temporal.instant.to_ms")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: instantToEpochMilliseconds returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_instant_toString" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantToString` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant =
+                            self.emit_expr_as(&args[0], &Type::Named("Instant".to_string()))?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_to_string",
+                            &[instant_type.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(function, &[instant.into()], "temporal.instant.string")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: instantToString returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
                     "__tyrus_os_isDarkMode"
                     | "__tyrus_os_isScreenLocked"
                     | "__tyrus_os_isSessionLocked" => {
@@ -8406,6 +8542,15 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
                         "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
+                        "__tyrus_temporal_timezone_from" => {
+                            Some(Type::Named("TimeZone".to_string()))
+                        }
+                        "__tyrus_temporal_instant_now"
+                        | "__tyrus_temporal_instant_fromEpochMilliseconds" => {
+                            Some(Type::Named("Instant".to_string()))
+                        }
+                        "__tyrus_temporal_instant_toEpochMilliseconds" => Some(Type::I64),
+                        "__tyrus_temporal_instant_toString" => Some(Type::Str),
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
                         tyrus_core::crypto::ENCODE_UTF8_TARGET => {
                             Some(Type::Array(Box::new(Type::U8)))
@@ -9313,6 +9458,80 @@ impl<'ctx> Codegen<'ctx> {
             self.context.bool_type().const_zero(),
         )?;
 
+        self.builder.position_at_end(success);
+        Ok(())
+    }
+
+    fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[pointer.into(), pointer.into()], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_ty, "temporal.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(taken_slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_temporal_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[taken_slot.into()], "")
+            .unwrap();
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 0, "temporal.error.code_field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(pointer, code_field, "temporal.error.code")
+            .unwrap()
+            .into_pointer_value();
+        let failed = self
+            .builder
+            .build_is_not_null(code, "temporal.error.present")
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: temporal call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "temporal.error");
+        let success = self.context.append_basic_block(function, "temporal.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 1, "temporal.error.message_field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(pointer, message_field, "temporal.error.message")
+            .unwrap();
+        let error_type = Type::Named("TemporalError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "temporal.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "temporal.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            None,
+            self.context.bool_type().const_zero(),
+        )?;
         self.builder.position_at_end(success);
         Ok(())
     }

@@ -102,6 +102,20 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn temporal_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn instant_fields() -> Vec<Field> {
+    vec![
+        readonly_field("seconds", Type::I64),
+        readonly_field("nanoseconds", Type::I32),
+    ]
+}
+
 pub fn notify_options_fields() -> Vec<Field> {
     vec![
         optional_field("icon", Type::Str),
@@ -331,6 +345,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("TemporalError".to_string(), temporal_error_fields());
+    interfaces.insert("Instant".to_string(), instant_fields());
     interfaces.insert("NotifyOptions".to_string(), notify_options_fields());
     interfaces.insert("FontInfo".to_string(), font_info_fields());
     interfaces.insert("Color".to_string(), color_fields());
@@ -389,5 +405,6 @@ pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
             "SystemCapability".to_string(),
             crate::os::system_capability_enum(),
         ),
+        ("TimeZone".to_string(), crate::temporal::time_zone_enum()),
     ])
 }

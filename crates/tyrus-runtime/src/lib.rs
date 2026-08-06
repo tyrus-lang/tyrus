@@ -52,6 +52,7 @@ mod promise_combinators;
 mod set;
 mod strings;
 mod style;
+mod temporal;
 mod types;
 mod validation;
 
