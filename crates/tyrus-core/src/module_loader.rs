@@ -23,6 +23,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     }),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -37,6 +38,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -54,6 +56,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     }),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -68,6 +71,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -82,6 +86,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Bool),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -99,6 +104,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     }),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -110,6 +116,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "FsError".to_string(),
                 ty: Type::Named("FsError".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::fs_error_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -121,6 +128,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "FileStats".to_string(),
                 ty: Type::Named("FileStats".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::file_stats_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -132,6 +140,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "DirEntry".to_string(),
                 ty: Type::Named("DirEntry".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::dir_entry_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -143,6 +152,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "DirEntryType".to_string(),
                 ty: Type::Named("DirEntryType".to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: Some(dir_entry_type_enum()),
                 throws: Vec::new(),
@@ -154,6 +164,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "ReaddirOptions".to_string(),
                 ty: Type::Named("ReaddirOptions".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::readdir_options_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -165,6 +176,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "RmOptions".to_string(),
                 ty: Type::Named("RmOptions".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::rm_options_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -176,6 +188,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "CpOptions".to_string(),
                 ty: Type::Named("CpOptions".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::cp_options_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -193,6 +206,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Array(Box::new(Type::Named("DirEntry".to_string())))),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -207,6 +221,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -224,6 +239,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -242,6 +258,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -256,6 +273,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -270,6 +288,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -284,6 +303,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("FileStats".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -295,6 +315,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "FileMode".to_string(),
                 ty: Type::Named("FileMode".to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: Some(file_mode_enum()),
                 throws: Vec::new(),
@@ -309,6 +330,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("Metadata".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -320,6 +342,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "Metadata".to_string(),
                 ty: Type::Named("Metadata".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::metadata_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -334,6 +357,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("DiskUsage".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -345,6 +369,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "DiskUsage".to_string(),
                 ty: Type::Named("DiskUsage".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::disk_usage_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -359,6 +384,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Optional(Box::new(Type::Str))),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -373,6 +399,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -387,6 +414,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -401,6 +429,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -415,6 +444,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -429,6 +459,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -443,6 +474,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -457,6 +489,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Array(Box::new(Type::Str))),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -474,6 +507,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Array(Box::new(Type::Str))),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -485,6 +519,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "SearchOptions".to_string(),
                 ty: Type::Named("SearchOptions".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::search_options_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -499,6 +534,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("DiffResult".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -510,6 +546,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "DiffResult".to_string(),
                 ty: Type::Named("DiffResult".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::diff_result_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -524,6 +561,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Void),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -538,6 +576,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("TempDir".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -549,6 +588,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "TempDir".to_string(),
                 ty: Type::Named("TempDir".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::temp_dir_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -563,6 +603,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -577,6 +618,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("FSWatcher".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("FsError".to_string())],
@@ -588,6 +630,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "FSWatcher".to_string(),
                 ty: Type::Named("FSWatcher".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::fs_watcher_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -599,6 +642,7 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 target: "FSWatcherEvent".to_string(),
                 ty: Type::Named("FSWatcherEvent".to_string()),
                 interface_fields: Some(crate::builtin_interfaces::fs_watcher_event_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -713,6 +757,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Named("HttpRouter".to_string())),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -724,6 +769,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 target: "HttpStatus".to_string(),
                 ty: Type::Named("HttpStatus".to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: Some(http_status_enum()),
                 throws: Vec::new(),
@@ -735,6 +781,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 target: "HttpReply".to_string(),
                 ty: Type::Named("HttpReply".to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -746,6 +793,7 @@ fn http_builtins() -> HashMap<String, ExportInfo> {
                 target: "HttpError".to_string(),
                 ty: Type::Named("HttpError".to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -819,6 +867,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
                 target: "styleText".to_string(),
                 ty: Type::Named(crate::style_text::STYLE_TEXT_MARKER.to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -832,6 +881,7 @@ fn utils_builtins() -> HashMap<String, ExportInfo> {
                 target: "figlet".to_string(),
                 ty: Type::Named(crate::figlet::FIGLET_MARKER.to_string()),
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -850,6 +900,7 @@ fn cli_builtins() -> HashMap<String, ExportInfo> {
                     target: builtin.target.to_string(),
                     ty: crate::cli::prompt_type(builtin),
                     interface_fields: None,
+                    behavior_info: None,
                     type_alias_ty: None,
                     enum_info: None,
                     throws: Vec::new(),
@@ -867,6 +918,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_PI".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -878,6 +930,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_E".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -889,6 +942,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_LN2".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -900,6 +954,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_LN10".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -911,6 +966,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_LOG2E".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -922,6 +978,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_LOG10E".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -933,6 +990,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_SQRT2".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -944,6 +1002,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_EPSILON".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -955,6 +1014,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                 target: "__tyrus_math_TAU".to_string(),
                 ty: Type::F64,
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -969,6 +1029,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -983,6 +1044,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -997,6 +1059,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1011,6 +1074,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1025,6 +1089,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1039,6 +1104,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1053,6 +1119,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1067,6 +1134,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1081,6 +1149,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1095,6 +1164,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1109,6 +1179,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1123,6 +1194,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1137,6 +1209,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1151,6 +1224,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1165,6 +1239,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1179,6 +1254,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1193,6 +1269,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1207,6 +1284,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1221,6 +1299,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1235,6 +1314,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1249,6 +1329,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1263,6 +1344,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1277,6 +1359,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1291,6 +1374,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1305,6 +1389,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1319,6 +1404,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::I32),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1333,6 +1419,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::I32),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1347,6 +1434,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Bool),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1361,6 +1449,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1375,6 +1464,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1389,6 +1479,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1403,6 +1494,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1417,6 +1509,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1431,6 +1524,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1445,6 +1539,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1459,6 +1554,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1473,6 +1569,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U32),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1487,6 +1584,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U32),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1501,6 +1599,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1515,6 +1614,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1529,6 +1629,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1543,6 +1644,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1557,6 +1659,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1571,6 +1674,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1585,6 +1689,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1599,6 +1704,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1613,6 +1719,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1627,6 +1734,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1641,6 +1749,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U128),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1655,6 +1764,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U128),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1669,6 +1779,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U128),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1683,6 +1794,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Bool),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1697,6 +1809,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1711,6 +1824,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Array(Box::new(Type::U64))),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1725,6 +1839,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::U64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1739,6 +1854,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1753,6 +1869,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1767,6 +1884,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1781,6 +1899,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1795,6 +1914,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1809,6 +1929,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Tuple(vec![Type::F64, Type::F64])),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1823,6 +1944,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
                     ret: Box::new(Type::Tuple(vec![Type::F64, Type::F64])),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: Vec::new(),
@@ -1866,6 +1988,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     target: crate::tasks::CANCEL_TARGET.to_string(),
                     ty: crate::tasks::cancel_type(),
                     interface_fields: None,
+                    behavior_info: None,
                     type_alias_ty: None,
                     enum_info: None,
                     throws: Vec::new(),
@@ -1877,6 +2000,7 @@ fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
                     target: crate::tasks::SLEEP_TARGET.to_string(),
                     ty: crate::tasks::sleep_type(),
                     interface_fields: None,
+                    behavior_info: None,
                     type_alias_ty: None,
                     enum_info: None,
                     throws: Vec::new(),
@@ -1974,6 +2098,7 @@ pub(crate) struct ExportInfo {
     pub(crate) target: String,
     pub(crate) ty: Type,
     pub(crate) interface_fields: Option<Vec<Field>>,
+    pub(crate) behavior_info: Option<BehaviorInterfaceInfo>,
     pub(crate) type_alias_ty: Option<Type>,
     pub(crate) enum_info: Option<ResolvedEnum>,
     pub(crate) throws: Vec<Type>,
@@ -2106,6 +2231,7 @@ impl ModuleLoader<'_> {
         let mut symbols = HashMap::new();
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
+        let mut import_behaviors = HashMap::new();
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
         let mut import_throws = HashMap::new();
@@ -2144,6 +2270,9 @@ impl ModuleLoader<'_> {
                         if let Some(fields) = &target.interface_fields {
                             import_interfaces.insert(local.clone(), fields.clone());
                         }
+                        if let Some(behavior) = &target.behavior_info {
+                            import_behaviors.insert(local.clone(), behavior.clone());
+                        }
                         if let Some(alias_ty) = &target.type_alias_ty {
                             import_type_aliases.insert(local.clone(), alias_ty.clone());
                         }
@@ -2179,6 +2308,9 @@ impl ModuleLoader<'_> {
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
                 }
+                if let Some(behavior) = &target.behavior_info {
+                    import_behaviors.insert(specifier.local.clone(), behavior.clone());
+                }
                 if let Some(alias_ty) = &target.type_alias_ty {
                     import_type_aliases.insert(specifier.local.clone(), alias_ty.clone());
                 }
@@ -2201,6 +2333,7 @@ impl ModuleLoader<'_> {
                 // own has no `main` to declare.
                 entry_point: is_entry && crate::project::is_entry_module(path),
                 import_interfaces: Some(&import_interfaces),
+                import_behaviors: Some(&import_behaviors),
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: Some(&import_throws),
@@ -2284,6 +2417,7 @@ impl ModuleLoader<'_> {
                 target,
                 ty,
                 interface_fields: item_interface_fields(item),
+                behavior_info: item_behavior_info(item, &program.items),
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
                 throws: item_throws(item),
@@ -2438,7 +2572,8 @@ fn item_name(item: &Item) -> Option<&str> {
         // resolved against the wrong enum and code generation failed with
         // `cannot infer object type for field ...`, while `tyrus check` passed.
         | Item::EnumDecl { name, .. }
-        | Item::InterfaceDecl { name, .. } => Some(name),
+        | Item::InterfaceDecl { name, .. }
+        | Item::BehaviorInterfaceDecl { name, .. } => Some(name),
         _ => None,
     }
 }
@@ -2457,9 +2592,9 @@ fn item_type(item: &Item) -> Option<Type> {
         }) => Some(ty.clone()),
         Item::TypeAlias { ty, .. } => Some(ty.clone()),
         // An enum's own name is its type; members are read through `enum_info`.
-        Item::EnumDecl { name, .. } | Item::InterfaceDecl { name, .. } => {
-            Some(Type::Named(name.clone()))
-        }
+        Item::EnumDecl { name, .. }
+        | Item::InterfaceDecl { name, .. }
+        | Item::BehaviorInterfaceDecl { name, .. } => Some(Type::Named(name.clone())),
         _ => None,
     }
 }
@@ -2467,8 +2602,85 @@ fn item_type(item: &Item) -> Option<Type> {
 fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     match item {
         Item::InterfaceDecl { fields, .. } => Some(fields.clone()),
+        Item::BehaviorInterfaceDecl { .. } => Some(Vec::new()),
         _ => None,
     }
+}
+
+fn item_behavior_info(item: &Item, items: &[Item]) -> Option<BehaviorInterfaceInfo> {
+    let Item::BehaviorInterfaceDecl {
+        targets,
+        extends,
+        methods,
+        bindings,
+        ..
+    } = item
+    else {
+        return None;
+    };
+    let binding_methods = bindings
+        .iter()
+        .filter_map(|binding| {
+            let item = items.iter().find(|item| match item {
+                Item::FnDecl { name, .. } => name == binding,
+                Item::Stmt(Stmt {
+                    kind: StmtKind::VarDecl { name, .. },
+                    ..
+                }) => name == binding,
+                _ => false,
+            })?;
+            match item {
+                Item::FnDecl {
+                    name,
+                    type_params,
+                    params,
+                    ret_type,
+                    throws,
+                    span,
+                    ..
+                } => Some(BehaviorMethod {
+                    name: name.clone(),
+                    type_params: type_params.clone(),
+                    params: params.clone(),
+                    ret_type: ret_type.clone(),
+                    throws: throws.clone(),
+                    body: Vec::new(),
+                    span: *span,
+                }),
+                Item::Stmt(Stmt {
+                    kind:
+                        StmtKind::VarDecl {
+                            value:
+                                Some(Expr {
+                                    kind:
+                                        ExprKind::ArrowFn {
+                                            params, ret_type, ..
+                                        },
+                                    ..
+                                }),
+                            ..
+                        },
+                    span,
+                }) => Some(BehaviorMethod {
+                    name: binding.clone(),
+                    type_params: Vec::new(),
+                    params: params.clone(),
+                    ret_type: ret_type.clone(),
+                    throws: Vec::new(),
+                    body: Vec::new(),
+                    span: *span,
+                }),
+                _ => None,
+            }
+        })
+        .collect();
+    Some(BehaviorInterfaceInfo {
+        targets: targets.clone(),
+        extends: extends.clone(),
+        methods: methods.clone(),
+        bindings: bindings.clone(),
+        binding_methods,
+    })
 }
 
 fn item_throws(item: &Item) -> Vec<Type> {
@@ -2581,6 +2793,53 @@ impl Renamer {
                     extends,
                     fields,
                     from_type_alias,
+                    span,
+                }
+            }
+            Item::BehaviorInterfaceDecl {
+                name,
+                mut type_params,
+                mut targets,
+                mut extends,
+                mut methods,
+                mut bindings,
+                span,
+            } => {
+                self.rename_type_param_constraints(&mut type_params);
+                for target in &mut targets {
+                    self.rename_type(target);
+                }
+                for supertype in &mut extends {
+                    self.rename_type(supertype);
+                }
+                for method in &mut methods {
+                    self.rename_type_param_constraints(&mut method.type_params);
+                    for param in &mut method.params {
+                        self.rename_type(&mut param.ty);
+                    }
+                    self.rename_type(&mut method.ret_type);
+                    for ty in &mut method.throws {
+                        self.rename_type(ty);
+                    }
+                    self.push_scope();
+                    for param in &method.params {
+                        for binding in param.pattern.binding_names() {
+                            self.declare_local(binding);
+                        }
+                    }
+                    self.rename_stmts(&mut method.body);
+                    self.pop_scope();
+                }
+                for binding in &mut bindings {
+                    *binding = self.rename_global(binding);
+                }
+                Item::BehaviorInterfaceDecl {
+                    name: self.rename_global(&name),
+                    type_params,
+                    targets,
+                    extends,
+                    methods,
+                    bindings,
                     span,
                 }
             }

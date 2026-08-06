@@ -112,7 +112,7 @@ pub fn temporal_error_fields() -> Vec<Field> {
 pub fn instant_fields() -> Vec<Field> {
     vec![
         readonly_field("seconds", Type::I64),
-        readonly_field("nanoseconds", Type::I32),
+        readonly_field("nanoseconds", Type::U32),
     ]
 }
 

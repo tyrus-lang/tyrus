@@ -13,6 +13,14 @@ Tyrus uses TypeScript-style object syntax, but named interfaces and object alias
 
 `readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object. When a field's value is a local variable with the same name, write the name once — `{ active }` is shorthand for `{ active: active }`, and mixes freely with explicit `key: value` fields and with a spread update.
 
+## Behavior Interfaces
+
+Behavior interfaces attach executable methods to one or more receiver types with `at`. The receiver is an explicit first parameter, so the method remains ordinary and its call-site syntax is `value.method()`. A behavior interface contains methods or shorthand bindings, not data fields.
+
+<!-- @include: ../.fragments/language/objects/behavior-interfaces.md -->
+
+Shorthand bindings name functions declared in the same module or imported from another module. Their signatures are checked when the behavior is declared, and the imported signature is retained across module boundaries for type checking and native code generation. Behavior interfaces can also `extend` other behavior interfaces to inherit their methods.
+
 ## Field assignment
 
 A field can be assigned in place with `object.field = value`, including compound forms such as `+=`, through nested receivers, and on indexed elements.

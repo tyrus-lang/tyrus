@@ -643,6 +643,22 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if let Some(object_type) = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty)) {
+            if let Some(extension) = self.extension_methods.iter().rev().find(|extension| {
+                extension.name == method && self.resolve_type(&extension.target) == object_type
+            }) {
+                let mut call_args = Vec::with_capacity(args.len() + 1);
+                call_args.push(object.clone());
+                call_args.extend(args.iter().cloned());
+                let call = Expr::synthetic(ExprKind::FnCall {
+                    callee: extension.symbol.clone(),
+                    type_args: type_args.to_vec(),
+                    args: call_args,
+                });
+                return self.emit_expr(&call);
+            }
+        }
+
         // The `char` methods: case mapping and the Unicode predicates.
         if self
             .expr_type_hint(object)

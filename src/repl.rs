@@ -312,6 +312,7 @@ fn token_style(
         // `keyword.other`, `keyword.operator.expression` in the grammar)
         Token::Const
         | Token::Let
+        | Token::At
         | Token::Interface
         | Token::Enum
         | Token::Type

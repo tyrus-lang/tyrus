@@ -149,6 +149,41 @@ fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
                 collect_type_names(&field.ty, used);
             }
         }
+        Item::BehaviorInterfaceDecl {
+            type_params,
+            targets,
+            extends,
+            methods,
+            bindings,
+            ..
+        } => {
+            for type_param in type_params {
+                if let Some(constraint) = &type_param.constraint {
+                    collect_type_names(constraint, used);
+                }
+            }
+            for target in targets {
+                collect_type_names(target, used);
+            }
+            for supertype in extends {
+                collect_type_names(supertype, used);
+            }
+            for method in methods {
+                for param in &method.params {
+                    collect_param_names(param, used);
+                }
+                collect_type_names(&method.ret_type, used);
+                for ty in &method.throws {
+                    collect_type_names(ty, used);
+                }
+                for statement in &method.body {
+                    collect_stmt_names(statement, used);
+                }
+            }
+            for binding in bindings {
+                used.insert(binding.clone());
+            }
+        }
         Item::TypeAlias {
             ty, merged_fields, ..
         } => {

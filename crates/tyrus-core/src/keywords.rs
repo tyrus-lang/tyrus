@@ -39,6 +39,7 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "and",
     "as",
     "async",
+    "at",
     "await",
     "boolean",
     "break",

@@ -11,7 +11,7 @@ use std::ffi::{c_char, CStr};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Instant {
     pub seconds: i64,
-    pub nanoseconds: i32,
+    pub nanoseconds: u32,
 }
 
 thread_local! {
@@ -114,14 +114,27 @@ pub extern "C" fn tyrus_temporal_timezone_count() -> i32 {
 }
 
 fn instant_from_timestamp(timestamp: Timestamp) -> Instant {
+    let subsecond = timestamp.subsec_nanosecond();
+    // Jiff exposes the fractional part with the sign of the timestamp. Keep
+    // the public representation canonical: nanoseconds are always unsigned
+    // and therefore negative instants borrow one second.
+    let (seconds, nanoseconds) = if subsecond < 0 {
+        (
+            timestamp.as_second() - 1,
+            (subsecond + 1_000_000_000) as u32,
+        )
+    } else {
+        (timestamp.as_second(), subsecond as u32)
+    };
     Instant {
-        seconds: timestamp.as_second(),
-        nanoseconds: timestamp.subsec_nanosecond(),
+        seconds,
+        nanoseconds,
     }
 }
 
 fn timestamp_from_instant(instant: Instant) -> Result<Timestamp, ()> {
-    Timestamp::new(instant.seconds, instant.nanoseconds).map_err(|_| ())
+    let nanoseconds = i32::try_from(instant.nanoseconds).map_err(|_| ())?;
+    Timestamp::new(instant.seconds, nanoseconds).map_err(|_| ())
 }
 
 #[no_mangle]

@@ -67,6 +67,8 @@ impl<'ctx> Codegen<'ctx> {
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
+            extension_methods: Vec::new(),
+            behavior_targets: HashMap::new(),
             fn_owned_returns: HashSet::new(),
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
@@ -2499,6 +2501,86 @@ impl<'ctx> Codegen<'ctx> {
             &std::collections::HashMap::new(),
         );
         let program = &program;
+        for item in &program.items {
+            if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
+                self.behavior_targets.insert(name.clone(), targets.clone());
+            }
+        }
+        for _ in 0..program.items.len() {
+            let mut changed = false;
+            for item in &program.items {
+                let Item::BehaviorInterfaceDecl { name, extends, .. } = item else {
+                    continue;
+                };
+                let inherited = extends
+                    .iter()
+                    .filter_map(|supertype| {
+                        let Type::Named(super_name) = supertype else {
+                            return None;
+                        };
+                        self.behavior_targets.get(super_name).cloned()
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = self.behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl {
+                name,
+                targets,
+                methods,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let effective_targets = self
+                .behavior_targets
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| targets.clone());
+            for (target_index, target) in effective_targets.iter().enumerate() {
+                for method in methods {
+                    if !method.type_params.is_empty() {
+                        return Err(format!(
+                            "error: generic extension method `{}` is not supported yet",
+                            method.name
+                        ));
+                    }
+                    if matches!(method.ret_type, Type::Infer) {
+                        return Err(format!(
+                            "error: extension method `{}` must declare a return type",
+                            method.name
+                        ));
+                    }
+                    let symbol = format!("__tyrus_at_{}_{}_{}", name, method.name, target_index);
+                    self.extension_methods.push(ExtensionMethod {
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        symbol: symbol.clone(),
+                    });
+                }
+                if let Item::BehaviorInterfaceDecl { bindings, .. } = item {
+                    for binding in bindings {
+                        self.extension_methods.push(ExtensionMethod {
+                            target: target.clone(),
+                            name: binding.clone(),
+                            symbol: binding.clone(),
+                        });
+                    }
+                }
+            }
+        }
         // `assertThrows` generates a `catch` for the type its argument
         // declares, so the declared effects have to be known before any body
         // is emitted.
@@ -2603,6 +2685,24 @@ impl<'ctx> Codegen<'ctx> {
                     if !fields.is_empty() {
                         self.interfaces.insert(name.clone(), fields);
                     }
+                }
+            }
+        }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl {
+                name,
+                targets: _,
+                methods,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let effective_targets = self.behavior_targets.get(name).cloned().unwrap_or_default();
+            for (target_index, _) in effective_targets.iter().enumerate() {
+                for method in methods {
+                    let symbol = format!("__tyrus_at_{}_{}_{}", name, method.name, target_index);
+                    self.forward_declare_fn(&symbol, &method.params, &method.ret_type);
                 }
             }
         }
@@ -3237,6 +3337,26 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_item(&mut self, item: &Item) -> Result<(), String> {
         match item {
             Item::InterfaceDecl { .. } => Ok(()),
+            Item::BehaviorInterfaceDecl { name, methods, .. } => {
+                let effective_targets =
+                    self.behavior_targets.get(name).cloned().unwrap_or_default();
+                for (target_index, _) in effective_targets.iter().enumerate() {
+                    for method in methods {
+                        let synthetic = Item::FnDecl {
+                            name: format!("__tyrus_at_{}_{}_{}", name, method.name, target_index),
+                            is_async: false,
+                            type_params: method.type_params.clone(),
+                            params: method.params.clone(),
+                            ret_type: method.ret_type.clone(),
+                            throws: method.throws.clone(),
+                            body: method.body.clone(),
+                            span: method.span,
+                        };
+                        self.emit_item(&synthetic)?;
+                    }
+                }
+                Ok(())
+            }
             Item::TypeAlias { .. } => Ok(()),
             // Enums carry no runtime declaration; members lower at use sites.
             Item::EnumDecl { .. } => Ok(()),
@@ -16602,6 +16722,20 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
         Item::InterfaceDecl { fields, .. } => {
             for field in fields {
                 validate_codegen_type(&field.ty)?;
+            }
+        }
+        Item::BehaviorInterfaceDecl {
+            methods, targets, ..
+        } => {
+            for target in targets {
+                validate_codegen_type(target)?;
+            }
+            for method in methods {
+                for param in &method.params {
+                    validate_codegen_type(&param.ty)?;
+                }
+                validate_codegen_type(&method.ret_type)?;
+                validate_codegen_stmts(&method.body)?;
             }
         }
         Item::TypeAlias { ty, .. } => validate_codegen_type(ty)?,

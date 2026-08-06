@@ -432,6 +432,63 @@ impl Printer {
                     self.print_interface(name, type_params, extends, fields);
                 }
             }
+            Item::BehaviorInterfaceDecl {
+                name,
+                type_params,
+                targets,
+                extends,
+                methods,
+                bindings,
+                ..
+            } => {
+                self.push("interface ");
+                self.push(name);
+                self.print_type_params(type_params);
+                self.push(" at ");
+                for (index, target) in targets.iter().enumerate() {
+                    if index > 0 {
+                        self.push(", ");
+                    }
+                    self.print_type(target);
+                }
+                for (index, supertype) in extends.iter().enumerate() {
+                    if index == 0 {
+                        self.push(" extends ");
+                    } else {
+                        self.push(", ");
+                    }
+                    self.print_type(supertype);
+                }
+                self.push_space();
+                self.push("{");
+                for method in methods {
+                    self.newline_indent();
+                    self.push(&method.name);
+                    self.push("(");
+                    self.print_params(&method.params);
+                    self.push(")");
+                    self.print_type_annotation(&method.ret_type);
+                    self.print_throws_clause(&method.throws);
+                    self.push(" ");
+                    self.open_block();
+                    if !method.body.is_empty() {
+                        self.print_body(&method.body);
+                        self.newline();
+                    }
+                    self.push("}");
+                }
+                for binding in bindings {
+                    self.newline_indent();
+                    self.push(binding);
+                    self.push(";");
+                }
+                if !methods.is_empty() {
+                    self.newline_dedent();
+                } else {
+                    self.push_space();
+                }
+                self.push("}");
+            }
             Item::EnumDecl {
                 name,
                 repr,

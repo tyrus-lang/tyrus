@@ -1,8 +1,8 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, resolve_enum, Expr, Field, Item, Param, ParamPattern, Program, Stmt,
-    TemplatePart, Type,
+    contains_outer_topic, resolve_enum, BehaviorInterfaceInfo, Expr, Field, Item, Param,
+    ParamPattern, Program, Stmt, TemplatePart, Type,
 };
 use crate::borrow_checker::BorrowChecker;
 use crate::doc_comments::{doc_comment_before_decl, extract_doc_comments, DocComment};
@@ -223,6 +223,7 @@ pub struct AnalyzeContext<'a> {
     /// declaration rule apply.
     pub entry_point: bool,
     pub import_interfaces: Option<&'a HashMap<String, Vec<Field>>>,
+    pub import_behaviors: Option<&'a HashMap<String, BehaviorInterfaceInfo>>,
     pub import_type_aliases: Option<&'a HashMap<String, Type>>,
     pub import_enums: Option<&'a HashMap<String, crate::ast::ResolvedEnum>>,
     pub import_throws: Option<&'a HashMap<String, Vec<Type>>>,
@@ -246,6 +247,7 @@ pub fn analyze_with_imports(
             import_targets: None,
             entry_point: false,
             import_interfaces: Some(import_interfaces),
+            import_behaviors: None,
             import_type_aliases: Some(import_type_aliases),
             import_enums: None,
             import_throws: None,
@@ -262,6 +264,8 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     let empty_throws = HashMap::new();
     let import_types = context.import_types.unwrap_or(&empty_types);
     let import_interfaces = context.import_interfaces.unwrap_or(&empty_interfaces);
+    let empty_behaviors = HashMap::new();
+    let import_behaviors = context.import_behaviors.unwrap_or(&empty_behaviors);
     let import_type_aliases = context.import_type_aliases.unwrap_or(&empty_aliases);
     let import_enums = context.import_enums.unwrap_or(&empty_enums);
     let import_throws = context.import_throws.unwrap_or(&empty_throws);
@@ -469,6 +473,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         &program,
         import_types,
         import_interfaces,
+        import_behaviors,
         import_type_aliases,
         import_enums,
         import_throws,
@@ -1143,6 +1148,11 @@ impl<'a> NodeSpanCollector<'a> {
                 for field in fields {
                     self.seek(|token| matches!(token, Token::Ident(value) if value == &field.name));
                 }
+                self.seek(|token| matches!(token, Token::RBrace));
+            }
+            Item::BehaviorInterfaceDecl { name, .. } => {
+                self.seek(|token| matches!(token, Token::Interface));
+                self.seek(|token| matches!(token, Token::Ident(value) if value == name));
                 self.seek(|token| matches!(token, Token::RBrace));
             }
             Item::FnDecl {
@@ -3674,6 +3684,32 @@ fn collect_type_declaration_symbols(
 ) {
     let mut cursor = 0;
     for item in &program.items {
+        if let Item::BehaviorInterfaceDecl { name, .. } = item {
+            cursor = advance_token(tokens, cursor, |token| matches!(token, Token::Interface));
+            cursor = advance_token(
+                tokens,
+                cursor,
+                |token| matches!(token, Token::Ident(value) if value == name),
+            );
+            let index = cursor.saturating_sub(1);
+            if index < tokens.len() && declarations.insert(index) {
+                symbols.push(Symbol {
+                    name: name.clone(),
+                    ty: format!("behavior interface {name}"),
+                    semantic_type: Some(Type::Named(name.clone())),
+                    parameters: Vec::new(),
+                    kind: SymbolKind::Interface,
+                    declaration: tokens[index].range.clone(),
+                    scope: 0..source.len(),
+                    exported: exported.contains(name),
+                    import_source: None,
+                    imported_name: None,
+                    documentation: None,
+                });
+            }
+            cursor = advance_token(tokens, cursor, |token| matches!(token, Token::RBrace));
+            continue;
+        }
         match item {
             Item::InterfaceDecl {
                 name,
@@ -3839,6 +3875,7 @@ fn collect_type_declaration_symbols(
                     }
                 }
             }
+            Item::BehaviorInterfaceDecl { .. } => {}
             Item::FnDecl {
                 name,
                 params,
@@ -3987,6 +4024,7 @@ fn collect_program_prototypes(
     for item in &program.items {
         match item {
             Item::InterfaceDecl { .. } => {}
+            Item::BehaviorInterfaceDecl { .. } => {}
             Item::TypeAlias { .. } => {}
             Item::EnumDecl { .. } => {}
             Item::FnDecl {

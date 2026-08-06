@@ -165,6 +165,8 @@ pub struct Codegen<'ctx> {
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    extension_methods: Vec<ExtensionMethod>,
+    behavior_targets: HashMap<String, Vec<Type>>,
     /// Functions that hand the caller a container it must release, rather than
     /// a handle someone else still owns. See `returns_owned_container`.
     fn_owned_returns: HashSet<String>,
@@ -263,6 +265,13 @@ pub struct Codegen<'ctx> {
     validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+}
+
+#[derive(Clone)]
+struct ExtensionMethod {
+    target: Type,
+    name: String,
+    symbol: String,
 }
 
 #[derive(Clone, Copy)]

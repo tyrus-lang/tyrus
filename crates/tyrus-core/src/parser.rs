@@ -181,6 +181,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Import => "import",
         Token::Export => "export",
         Token::Interface => "interface",
+        Token::At => "at",
         Token::Enum => "enum",
         Token::Type => "type",
         Token::From => "from",
@@ -332,6 +333,12 @@ impl Parser {
             Some(Token::Ident(name)) => {
                 self.advance();
                 Ok(name)
+            }
+            // `at` is a contextual keyword: it introduces behavior-interface
+            // targets, but remains available as an ordinary binding name.
+            Some(Token::At) => {
+                self.advance();
+                Ok("at".to_string())
             }
             Some(ref token) if keyword_as_name(token).is_some() => {
                 let name = keyword_as_name(token).unwrap().to_string();
@@ -1177,6 +1184,7 @@ impl Parser {
             if exported {
                 let name = match &item {
                     Item::InterfaceDecl { name, .. }
+                    | Item::BehaviorInterfaceDecl { name, .. }
                     | Item::FnDecl { name, .. }
                     | Item::TypeAlias { name, .. }
                     | Item::EnumDecl { name, .. }
@@ -1506,6 +1514,18 @@ impl Parser {
             let type_params = self.parse_type_params()?;
             self.type_parameter_scopes
                 .push(type_params.iter().map(|param| param.name.clone()).collect());
+            let mut targets = Vec::new();
+            if matches!(self.peek(), Some(Token::At)) {
+                self.advance();
+                loop {
+                    targets.push(self.parse_type()?);
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+            }
             // extends Super1, Super2, ...
             let mut extends = Vec::new();
             if matches!(self.peek(), Some(Token::Extends)) {
@@ -1520,6 +1540,50 @@ impl Parser {
                 }
             }
             self.expect(&Token::LBrace)?;
+            let behavior_body = matches!(
+                (self.peek(), self.peek2()),
+                (
+                    Some(Token::Ident(_)),
+                    Some(Token::LParen | Token::Semicolon)
+                )
+            );
+            if !targets.is_empty() || behavior_body {
+                let mut methods = Vec::new();
+                let mut bindings = Vec::new();
+                while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let method_start = self.start_span();
+                    let method_name = self.expect_binding_ident(BindingKind::Function)?;
+                    if !matches!(self.peek(), Some(Token::LParen)) {
+                        bindings.push(method_name);
+                        self.skip_semicolon();
+                        continue;
+                    }
+                    let (method_type_params, params, ret_type, throws, body) =
+                        self.parse_fn_body_parts()?;
+                    methods.push(BehaviorMethod {
+                        name: method_name,
+                        type_params: method_type_params,
+                        params,
+                        ret_type,
+                        throws,
+                        body,
+                        span: self.finish_span(method_start),
+                    });
+                    self.skip_semicolon();
+                }
+                self.expect(&Token::RBrace)?;
+                self.skip_semicolon();
+                self.type_parameter_scopes.pop();
+                return Ok(Item::BehaviorInterfaceDecl {
+                    name,
+                    type_params,
+                    targets,
+                    extends,
+                    methods,
+                    bindings,
+                    span: self.finish_span(__stmt_start),
+                });
+            }
             let mut fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 // The field's span opens on its first token, which is the first

@@ -657,6 +657,7 @@ impl BorrowChecker {
     fn check_item(&mut self, item: &Item) {
         match item {
             Item::InterfaceDecl { .. } => {}
+            Item::BehaviorInterfaceDecl { .. } => {}
             Item::TypeAlias { .. } => {}
             Item::EnumDecl { .. } => {}
             Item::FnDecl {

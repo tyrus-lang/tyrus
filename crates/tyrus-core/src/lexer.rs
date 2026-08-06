@@ -340,6 +340,9 @@ pub enum Token {
     #[token("interface")]
     Interface,
 
+    #[token("at")]
+    At,
+
     #[token("enum")]
     Enum,
 

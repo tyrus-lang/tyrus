@@ -928,6 +928,30 @@ fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 resolve_in_place(&mut field.ty, defs, diags);
             }
         }
+        Item::BehaviorInterfaceDecl {
+            type_params,
+            targets,
+            extends,
+            methods,
+            ..
+        } => {
+            normalize_type_params(type_params, defs, diags);
+            for target in targets {
+                resolve_in_place(target, defs, diags);
+            }
+            for supertype in extends {
+                resolve_in_place(supertype, defs, diags);
+            }
+            for method in methods {
+                normalize_type_params(&mut method.type_params, defs, diags);
+                normalize_params(&mut method.params, defs, diags);
+                resolve_in_place(&mut method.ret_type, defs, diags);
+                for ty in &mut method.throws {
+                    resolve_in_place(ty, defs, diags);
+                }
+                normalize_block(&mut method.body, defs, diags);
+            }
+        }
         Item::TypeAlias {
             type_params, ty, ..
         } => {

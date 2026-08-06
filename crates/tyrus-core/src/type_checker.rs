@@ -1,9 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BinOp, Expr, Field, FormatSpec,
-    Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
-    ValidatorDecorator,
+    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
+    Expr, Field, FormatSpec, Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt,
+    TemplatePart, Type, ValidatorDecorator,
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -107,6 +107,14 @@ struct FunctionBodyMetadata {
     body: Vec<Stmt>,
 }
 
+#[derive(Debug, Clone)]
+struct ExtensionMethod {
+    target: Type,
+    name: String,
+    params: Vec<Param>,
+    ret_type: Type,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HttpReplyFlowPath {
     sent: bool,
@@ -168,6 +176,7 @@ impl ValueType {
             ),
             Self::Union(variants) => variants
                 .iter()
+                .rev()
                 .map(|v| v.display())
                 .collect::<Vec<_>>()
                 .join(" | "),
@@ -265,6 +274,7 @@ pub struct TypeChecker {
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
+    extension_methods: Vec<ExtensionMethod>,
     fn_throws: HashMap<String, Vec<Type>>,
     current_throws: Vec<Vec<Type>>,
     /// Enclosing loops and branch constructs, innermost last, so `break` and
@@ -328,6 +338,7 @@ impl TypeChecker {
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
+            extension_methods: Vec::new(),
             fn_throws: HashMap::new(),
             current_throws: Vec::new(),
             control_stack: Vec::new(),
@@ -475,6 +486,7 @@ impl TypeChecker {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
         )
         .diagnostics
     }
@@ -491,6 +503,7 @@ impl TypeChecker {
             &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
+            &HashMap::new(),
         )
         .diagnostics
     }
@@ -500,6 +513,7 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
         import_interfaces: &HashMap<String, Vec<Field>>,
+        import_behaviors: &HashMap<String, BehaviorInterfaceInfo>,
         import_type_aliases: &HashMap<String, Type>,
         import_enums: &HashMap<String, ResolvedEnum>,
         import_throws: &HashMap<String, Vec<Type>>,
@@ -527,6 +541,11 @@ impl TypeChecker {
                 .entry(name.clone())
                 .or_insert_with(|| fields.clone());
         }
+        let mut behavior_targets: HashMap<String, Vec<Type>> = HashMap::new();
+        for (name, behavior) in import_behaviors {
+            self.interfaces.entry(name.clone()).or_default();
+            behavior_targets.insert(name.clone(), behavior.targets.clone());
+        }
         for (name, ty) in import_type_aliases {
             self.type_aliases
                 .entry(name.clone())
@@ -539,6 +558,118 @@ impl TypeChecker {
         }
         self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
+        for item in &program.items {
+            if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
+                behavior_targets.insert(name.clone(), targets.clone());
+                self.interfaces.entry(name.clone()).or_default();
+            }
+        }
+        for _ in 0..program.items.len() {
+            let mut changed = false;
+            for (name, behavior) in import_behaviors {
+                let inherited = behavior
+                    .extends
+                    .iter()
+                    .filter_map(|supertype| {
+                        let Type::Named(super_name) = supertype else {
+                            return None;
+                        };
+                        behavior_targets.get(super_name).cloned()
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            for item in &program.items {
+                let Item::BehaviorInterfaceDecl { name, extends, .. } = item else {
+                    continue;
+                };
+                let inherited = extends
+                    .iter()
+                    .filter_map(|supertype| {
+                        let Type::Named(super_name) = supertype else {
+                            return None;
+                        };
+                        behavior_targets.get(super_name).cloned()
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for (name, behavior) in import_behaviors {
+            let targets = behavior_targets
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| behavior.targets.clone());
+            for target in targets {
+                for method in behavior.methods.iter().chain(&behavior.binding_methods) {
+                    if method.params.is_empty() {
+                        continue;
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        params: method.params.clone(),
+                        ret_type: method.ret_type.clone(),
+                    });
+                }
+            }
+        }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl { name, methods, .. } = item else {
+                continue;
+            };
+            let targets = behavior_targets.get(name).cloned().unwrap_or_default();
+            for target in targets {
+                self.check_type_name(&target, item.span());
+                for method in methods {
+                    if method.params.is_empty() {
+                        self.error_at(
+                            "E0315",
+                            format!(
+                                "extension method `{}` must declare its receiver as the first parameter",
+                                method.name
+                            ),
+                            method.span,
+                        );
+                        continue;
+                    }
+                    let receiver = &method.params[0].ty;
+                    if !self.is_assignable(receiver, &ValueType::Known(target.clone())) {
+                        self.error_at(
+                            "E0308",
+                            format!(
+                                "receiver of extension method `{}` must accept `{target}`, found `{receiver}`",
+                                method.name
+                            ),
+                            method.params[0].span,
+                        );
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        params: method.params.clone(),
+                        ret_type: method.ret_type.clone(),
+                    });
+                }
+            }
+        }
         for item in &program.items {
             self.item_span = Some(item.span());
             match item {
@@ -747,6 +878,66 @@ impl TypeChecker {
         }
 
         for item in &program.items {
+            let Item::BehaviorInterfaceDecl { name, bindings, .. } = item else {
+                continue;
+            };
+            let targets = behavior_targets.get(name).cloned().unwrap_or_default();
+            for binding in bindings {
+                let Some(ValueType::Known(Type::Function { params, ret })) =
+                    self.lookup(binding).map(|symbol| symbol.ty.clone())
+                else {
+                    self.error_at(
+                        "E0433",
+                        format!("shorthand extension binding `{binding}` must name a function"),
+                        item.span(),
+                    );
+                    continue;
+                };
+                if params.is_empty() {
+                    self.error_at(
+                        "E0315",
+                        format!(
+                            "extension binding `{binding}` must accept its receiver as the first parameter"
+                        ),
+                        item.span(),
+                    );
+                    continue;
+                }
+                for target in &targets {
+                    if !self.is_assignable(&params[0], &ValueType::Known(target.clone())) {
+                        self.error_at(
+                            "E0308",
+                            format!(
+                                "receiver of extension binding `{binding}` must accept `{target}`, found `{}`",
+                                params[0]
+                            ),
+                            item.span(),
+                        );
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        target: target.clone(),
+                        name: binding.clone(),
+                        params: params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| Param {
+                                pattern: ParamPattern::Name(format!("__at_param_{index}")),
+                                ty: ty.clone(),
+                                mutable: false,
+                                optional: false,
+                                rest: false,
+                                default_value: None,
+                                decorators: Vec::new(),
+                                span: item.span(),
+                            })
+                            .collect(),
+                        ret_type: (*ret).clone(),
+                    });
+                }
+            }
+        }
+
+        for item in &program.items {
             self.item_span = Some(item.span());
             self.check_item(item);
         }
@@ -850,6 +1041,37 @@ impl TypeChecker {
                         field.span
                     };
                     self.check_type_name(&field.ty, anchor);
+                }
+                self.pop_type_param_constraints();
+            }
+            Item::BehaviorInterfaceDecl {
+                name,
+                type_params,
+                targets,
+                extends,
+                methods,
+                span,
+                ..
+            } => {
+                self.push_type_param_constraints(type_params);
+                for target in targets {
+                    self.check_type_name(target, *span);
+                }
+                for supertype in extends {
+                    self.check_type_name(supertype, *span);
+                }
+                for method in methods {
+                    let synthetic = Item::FnDecl {
+                        name: format!("__tyrus_at_{name}_{}", method.name),
+                        is_async: false,
+                        type_params: method.type_params.clone(),
+                        params: method.params.clone(),
+                        ret_type: method.ret_type.clone(),
+                        throws: method.throws.clone(),
+                        body: method.body.clone(),
+                        span: method.span,
+                    };
+                    self.check_item(&synthetic);
                 }
                 self.pop_type_param_constraints();
             }
@@ -5960,6 +6182,43 @@ impl TypeChecker {
             },
             _ => object_ty,
         };
+        if let ValueType::Known(receiver_ty) = &object_ty {
+            if let Some(extension) = self
+                .extension_methods
+                .iter()
+                .rev()
+                .find(|candidate| {
+                    candidate.name == method
+                        && self.is_assignable(
+                            &candidate.target,
+                            &ValueType::Known(receiver_ty.clone()),
+                        )
+                })
+                .cloned()
+            {
+                let expected_args = extension.params.len().saturating_sub(1);
+                if args.len() != expected_args {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "extension method `{method}` expects {expected_args} argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    if let Some(parameter) = extension.params.get(index + 1) {
+                        self.require_assignable(&parameter.ty, &actual, method, "E0308");
+                    }
+                }
+                return optional_value_type(
+                    ValueType::Known(extension.ret_type),
+                    optional_receiver,
+                );
+            }
+        }
         if let ValueType::Known(ty) = &object_ty {
             if let Some(payload) = promise_payload(ty) {
                 let result = self.check_promise_instance_method(payload, method, args);

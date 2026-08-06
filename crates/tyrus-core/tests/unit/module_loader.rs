@@ -936,6 +936,82 @@ fn an_exported_binding_without_an_annotation_keeps_its_inferred_type() {
 }
 
 #[test]
+fn imports_and_renames_behavior_interfaces_with_their_targets() {
+    let root = module_test_root("behavior-interface");
+    fs::write(
+        root.join("model.tyr"),
+        r#"
+            export interface User { age: u32; }
+            export interface UserMethods at User {
+                isAdult(user: User): boolean { return user.age >= 18; }
+            }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { User, UserMethods } from "./model";
+            const accept = (rules: UserMethods): void => {};
+            const main = (): void => {
+                const user: User = { age: 21 };
+                console.log(user.isAdult());
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let behavior = program.items.iter().find_map(|item| match item {
+        Item::BehaviorInterfaceDecl {
+            name,
+            targets,
+            methods,
+            ..
+        } => Some((name.clone(), targets.clone(), methods.clone())),
+        _ => None,
+    });
+    let Some((name, targets, methods)) = behavior else {
+        panic!("expected imported behavior interface in merged program");
+    };
+    assert!(name.starts_with("__tyrus_module_"));
+    assert!(
+        matches!(targets.first(), Some(Type::Named(target)) if target.starts_with("__tyrus_module_"))
+    );
+    assert_eq!(methods[0].name, "isAdult");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn imports_behavior_interfaces_with_shorthand_bindings() {
+    let root = module_test_root("behavior-shorthand-import");
+    fs::write(
+        root.join("model.tyr"),
+        r#"
+            export interface User { age: u32; }
+            export const ageText = (user: User): string => user.age.toString();
+            export interface UserMethods at User { ageText; }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { User, UserMethods } from "./model";
+            const accept = (rules: UserMethods): void => {};
+            const main = (): void => {
+                const user: User = { age: 21 };
+                console.log(user.ageText());
+            };
+        "#,
+    )
+    .unwrap();
+
+    assert!(load_program(&root.join("main.tyr"), None).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     // Regression: `item_name` did not cover `Item::EnumDecl`, so a local enum
     // was never renamed per module. Two modules each declaring `enum Status`

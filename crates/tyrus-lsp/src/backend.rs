@@ -246,10 +246,17 @@ impl Backend {
                 ..AnalyzeContext::default()
             },
         );
-        let (import_types, import_interfaces, import_type_aliases, import_enums, import_throws) =
-            self.add_import_diagnostics(uri, &mut analysis).await;
+        let (
+            import_types,
+            import_interfaces,
+            import_behaviors,
+            import_type_aliases,
+            import_enums,
+            import_throws,
+        ) = self.add_import_diagnostics(uri, &mut analysis).await;
         if !import_types.is_empty()
             || !import_interfaces.is_empty()
+            || !import_behaviors.is_empty()
             || !import_type_aliases.is_empty()
             || !import_enums.is_empty()
             || !import_throws.is_empty()
@@ -267,6 +274,7 @@ impl Backend {
                     import_targets: None,
                     entry_point,
                     import_interfaces: Some(&import_interfaces),
+                    import_behaviors: Some(&import_behaviors),
                     import_type_aliases: Some(&import_type_aliases),
                     import_enums: Some(&import_enums),
                     import_throws: Some(&import_throws),
@@ -329,12 +337,14 @@ impl Backend {
     ) -> (
         HashMap<String, Type>,
         HashMap<String, Vec<Field>>,
+        HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
         HashMap<String, Type>,
         HashMap<String, tyrus_core::ast::ResolvedEnum>,
         HashMap<String, Vec<Type>>,
     ) {
         let mut import_types = HashMap::new();
         let mut import_interfaces = HashMap::new();
+        let mut import_behaviors = HashMap::new();
         let mut import_type_aliases = HashMap::new();
         let mut import_enums = HashMap::new();
         let mut import_throws = HashMap::new();
@@ -342,6 +352,7 @@ impl Backend {
             return (
                 import_types,
                 import_interfaces,
+                import_behaviors,
                 import_type_aliases,
                 import_enums,
                 import_throws,
@@ -430,6 +441,36 @@ impl Backend {
                 } else if let Some(ty) = &target.semantic_type {
                     import_types.insert(import.name.clone(), ty.clone());
                 }
+                if target.kind == SymbolKind::Interface {
+                    if let Some(program) = Parser::from_source(&target_source)
+                        .ok()
+                        .and_then(|mut parser| parser.parse_program().ok())
+                    {
+                        if let Some(Item::BehaviorInterfaceDecl {
+                            targets,
+                            extends,
+                            methods,
+                            bindings,
+                            ..
+                        }) = program.items.iter().find(|item| {
+                            matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == imported)
+                        })
+                        {
+                            import_types
+                                .insert(import.name.clone(), Type::Named(imported.to_string()));
+                            import_behaviors.insert(
+                                import.name.clone(),
+                                tyrus_core::ast::BehaviorInterfaceInfo {
+                                    targets: targets.clone(),
+                                    extends: extends.clone(),
+                                    methods: methods.clone(),
+                                    bindings: bindings.clone(),
+                                    binding_methods: Vec::new(),
+                                },
+                            );
+                        }
+                    }
+                }
                 if let Some(effects) = function_throws_from_source(&target_source, imported) {
                     if !effects.is_empty() {
                         import_throws.insert(import.name.clone(), effects);
@@ -449,6 +490,7 @@ impl Backend {
         (
             import_types,
             import_interfaces,
+            import_behaviors,
             import_type_aliases,
             import_enums,
             import_throws,
@@ -679,6 +721,44 @@ impl Backend {
         symbol: &Symbol,
         source: &str,
     ) -> Option<String> {
+        let (name, target_source, link, documentation) = if symbol.kind == SymbolKind::Import {
+            let location = self.imported_definition(document_uri, symbol).await?;
+            let target_source = self.source(&location.uri).await?;
+            (
+                symbol.imported_name.as_deref().unwrap_or(&symbol.name),
+                target_source,
+                format!("{}#L{}", location.uri, location.range.start.line + 1),
+                None,
+            )
+        } else {
+            (
+                symbol.name.as_str(),
+                source.to_string(),
+                String::new(),
+                symbol.documentation.clone(),
+            )
+        };
+        if let Some(behavior) = Parser::from_source(&target_source)
+            .ok()
+            .and_then(|mut parser| parser.parse_program().ok())
+            .and_then(|program| {
+                program.items.into_iter().find_map(|item| match item {
+                    tyrus_core::ast::Item::BehaviorInterfaceDecl {
+                        name: item_name,
+                        methods,
+                        ..
+                    } if item_name == name => Some(methods),
+                    _ => None,
+                })
+            })
+        {
+            return Some(Self::behavior_interface_hover_markdown(
+                name,
+                &behavior,
+                documentation.as_ref(),
+                (!link.is_empty()).then_some(link.as_str()),
+            ));
+        }
         let info = self.interface_info(document_uri, symbol, source).await?;
         Some(interface_hover_markdown(
             &info.name,
@@ -686,6 +766,46 @@ impl Backend {
             info.documentation.as_ref(),
             Some(&info.link),
         ))
+    }
+
+    fn behavior_interface_hover_markdown(
+        name: &str,
+        methods: &[tyrus_core::ast::BehaviorMethod],
+        documentation: Option<&DocComment>,
+        definition_link: Option<&str>,
+    ) -> String {
+        let mut sections = Vec::new();
+        if let Some(doc) = documentation {
+            let markdown = doc.to_markdown();
+            if !markdown.is_empty() {
+                sections.push(markdown);
+            }
+        }
+        let mut body = format!("interface {name} {{");
+        for method in methods {
+            let params = method
+                .params
+                .iter()
+                .map(|param| {
+                    let name = match &param.pattern {
+                        tyrus_core::ast::ParamPattern::Name(name) => name.as_str(),
+                        _ => "value",
+                    };
+                    format!("{name}: {}", param.ty)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            body.push_str(&format!(
+                "\n    {}({}): {};",
+                method.name, params, method.ret_type
+            ));
+        }
+        body.push_str("\n}");
+        sections.push(format!("```tyrus\n{body}\n```"));
+        if let Some(link) = definition_link {
+            sections.push(format!("[Go to definition]({link})"));
+        }
+        sections.join("\n\n")
     }
 
     pub(super) async fn imported_definition(

@@ -362,12 +362,104 @@ pub(super) fn member_completion_items(
         .find(|symbol| symbol.name == receiver)
         .and_then(|symbol| symbol.semantic_type.clone())
         .or(declared_type);
-    Some(
-        receiver_type
-            .as_ref()
-            .and_then(member_completion_items_for_type)
-            .unwrap_or_default(),
-    )
+    let mut items = receiver_type
+        .as_ref()
+        .and_then(member_completion_items_for_type)
+        .unwrap_or_default();
+    if let Some(behavior_items) = behavior_member_completion_items(source, offset, &receiver_type) {
+        items.extend(behavior_items);
+    }
+    Some(items)
+}
+
+fn behavior_member_completion_items(
+    source: &str,
+    offset: usize,
+    receiver_type: &Option<Type>,
+) -> Option<Vec<CompletionItem>> {
+    let Type::Named(receiver_name) = receiver_type.as_ref()? else {
+        return None;
+    };
+    let prefix = source.get(..offset)?.trim_end();
+    let parse_source = prefix
+        .strip_suffix("?.")
+        .or_else(|| prefix.strip_suffix('.'))
+        .unwrap_or(prefix);
+    let program = Parser::from_source(parse_source)
+        .ok()?
+        .parse_program()
+        .ok()?;
+    let mut behaviors = std::collections::HashMap::new();
+    for item in &program.items {
+        if let Item::BehaviorInterfaceDecl {
+            name,
+            targets,
+            extends,
+            methods,
+            ..
+        } = item
+        {
+            behaviors.insert(name.as_str(), (targets, extends, methods));
+        }
+    }
+    let mut matching = Vec::new();
+    let mut pending = behaviors
+        .iter()
+        .filter(|(_, (targets, _, _))| {
+            targets
+                .iter()
+                .any(|target| matches!(target, Type::Named(name) if name == receiver_name))
+        })
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    while let Some(name) = pending.pop() {
+        if matching.contains(&name) {
+            continue;
+        }
+        matching.push(name);
+        for (child, (_, extends, _)) in &behaviors {
+            if extends
+                .iter()
+                .any(|ty| matches!(ty, Type::Named(parent) if parent == name))
+            {
+                pending.push(*child);
+            }
+        }
+    }
+    let mut items = Vec::new();
+    for name in matching {
+        let Some((_, _, methods)) = behaviors.get(name) else {
+            continue;
+        };
+        for method in *methods {
+            let parameters = method
+                .params
+                .iter()
+                .skip(1)
+                .map(|param| {
+                    let name = match &param.pattern {
+                        tyrus_core::ast::ParamPattern::Name(name) => name.as_str(),
+                        _ => "value",
+                    };
+                    format!("{name}: {}", param.ty)
+                })
+                .collect::<Vec<_>>();
+            items.push(CompletionItem {
+                label: method.name.clone(),
+                kind: Some(CompletionItemKind::METHOD),
+                detail: Some(format!(
+                    "({receiver_name}) {}({}): {}",
+                    method.name,
+                    parameters.join(", "),
+                    method.ret_type
+                )),
+                insert_text: Some(format!("{}($0)", method.name)),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                ..CompletionItem::default()
+            });
+        }
+    }
+    Some(items)
 }
 
 fn native_static_completion_items(
@@ -2049,5 +2141,29 @@ mod tests {
         for expected in ["has", "delete", "keys", "size"] {
             assert!(labels.contains(&expected.to_string()), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn member_completion_offers_behavior_interface_methods() {
+        let source = r#"
+            interface User { age: u32; }
+            interface UserMethods at User {
+                isAdult(user: User): boolean { return user.age >= 18; }
+            }
+            const user: User = { age: 21 };
+            user.
+        "#;
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let method = items
+            .iter()
+            .find(|item| item.label == "isAdult")
+            .expect("behavior method should be offered");
+        assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
+        assert!(method
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("isAdult(): boolean")));
     }
 }

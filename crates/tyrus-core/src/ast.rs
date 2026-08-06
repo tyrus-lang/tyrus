@@ -1178,6 +1178,30 @@ pub enum AssignOp {
     UShrAssign,
 }
 
+#[derive(Debug, Clone)]
+pub struct BehaviorMethod {
+    pub name: String,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    pub ret_type: Type,
+    pub throws: Vec<Type>,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+/// Signature metadata carried across module boundaries for a behavior
+/// interface. The implementation remains in the defining module; consumers
+/// only need the targets and method signatures to type-check member calls.
+#[derive(Debug, Clone)]
+pub struct BehaviorInterfaceInfo {
+    pub targets: Vec<Type>,
+    pub extends: Vec<Type>,
+    pub methods: Vec<BehaviorMethod>,
+    pub bindings: Vec<String>,
+    /// Signatures of shorthand bindings declared in the defining module.
+    pub binding_methods: Vec<BehaviorMethod>,
+}
+
 /// Top-level items in a .tyr file.
 #[derive(Debug, Clone)]
 #[allow(
@@ -1199,6 +1223,18 @@ pub enum Item {
         /// formatter.
         from_type_alias: bool,
         /// Where the declaration was written.
+        span: Span,
+    },
+    /// An extension-method interface declared with `at`. Unlike a data
+    /// interface, it has no runtime fields: its methods are attached to the
+    /// listed receiver types by the semantic checker and code generator.
+    BehaviorInterfaceDecl {
+        name: String,
+        type_params: Vec<TypeParam>,
+        targets: Vec<Type>,
+        extends: Vec<Type>,
+        methods: Vec<BehaviorMethod>,
+        bindings: Vec<String>,
         span: Span,
     },
     /// type Name = TypeExpr;
@@ -1243,6 +1279,7 @@ impl Item {
     pub fn span(&self) -> Span {
         match self {
             Item::InterfaceDecl { span, .. }
+            | Item::BehaviorInterfaceDecl { span, .. }
             | Item::TypeAlias { span, .. }
             | Item::EnumDecl { span, .. }
             | Item::FnDecl { span, .. } => *span,

@@ -289,6 +289,22 @@ fn accepts_interface_typed_objects() {
 }
 
 #[test]
+fn accepts_extension_methods_at_their_declared_receiver_type() {
+    assert_well_typed(
+        r#"
+        interface User { age: u32; }
+        interface UserMethods at User {
+            isAdult(user: User): boolean { return user.age >= 18; }
+        }
+        const main = (): void => {
+            const user: User = { age: 30 };
+            console.log(user.isAdult());
+        };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
