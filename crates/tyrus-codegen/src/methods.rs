@@ -766,11 +766,15 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::RedBlackTree(_)
                     | Type::SplayTree(_)
                     | Type::Treap(_)
+                    | Type::SortedSet(_)
+                    | Type::SortedMap(_, _)
             );
-            if is_algorithm {
-                if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
-                    return result;
-                }
+            if !is_algorithm {
+                eprintln!("DEBUG not-algorithm: object={object:?} ty={ty:?}");
+            } else if self.emit_algorithm_method_call(object, method, args).is_none() {
+                eprintln!("DEBUG algo-returned-none: method={method} ty={ty:?}");
+            } else if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+                return result;
             }
         }
 

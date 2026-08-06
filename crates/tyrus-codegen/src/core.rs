@@ -874,6 +874,20 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::SortedSet(_) => {
+                let free = self.declare_libc_fn("tyrus_sorted_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sorted_set.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SortedMap(_, _) => {
+                let free = self.declare_libc_fn("tyrus_sorted_map_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sorted_map.drop")
+                    .unwrap();
+                return;
+            }
             Type::SegmentTreeLazy => {
                 let free =
                     self.declare_libc_fn("tyrus_segment_tree_lazy_free", &[pointer.into()], None);
@@ -2353,7 +2367,9 @@ impl<'ctx> Codegen<'ctx> {
             | Type::AvlTree(_)
             | Type::RedBlackTree(_)
             | Type::SplayTree(_)
-            | Type::Treap(_) => self
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SortedMap(_, _) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2460,7 +2476,9 @@ impl<'ctx> Codegen<'ctx> {
             | Type::AvlTree(_)
             | Type::RedBlackTree(_)
             | Type::SplayTree(_)
-            | Type::Treap(_) => (8, 8),
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SortedMap(_, _) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -2632,6 +2650,26 @@ impl<'ctx> Codegen<'ctx> {
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
         tyrus_core::type_resolve::normalize_program(&mut program);
+        for item in &program.items {
+            match item {
+                Item::FnDecl { name, body, .. } => {
+                    for stmt in body {
+                        if let tyrus_core::ast::StmtKind::VarDecl { name: var, ty, .. } =
+                            stmt.kind()
+                        {
+                            eprintln!(
+                                "DEBUG compile-after-normalize fn={} var={} ty={:?}",
+                                name, var, ty
+                            );
+                        }
+                    }
+                }
+                other => eprintln!(
+                    "DEBUG compile-after-normalize ITEM={:?}",
+                    tyrus_core::ast::item_name(other)
+                ),
+            }
+        }
         tyrus_core::validators::resolve_membership_decorator_constants(
             &mut program,
             &std::collections::HashMap::new(),
@@ -15556,6 +15594,11 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::RedBlackTree(value) => validate_codegen_type(value),
         Type::SplayTree(value) => validate_codegen_type(value),
         Type::Treap(value) => validate_codegen_type(value),
+        Type::SortedSet(value) => validate_codegen_type(value),
+        Type::SortedMap(key, value) => {
+            validate_codegen_type(key)?;
+            validate_codegen_type(value)
+        }
         Type::FenwickTree
         | Type::SegmentTree
         | Type::SparseTable

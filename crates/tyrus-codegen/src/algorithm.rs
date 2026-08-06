@@ -26,6 +26,8 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::SplayTree(element) => ("SplayTree".to_string(), Some(element.as_ref().clone())),
             Type::Treap(element) => ("Treap".to_string(), Some(element.as_ref().clone())),
+            Type::SortedSet(element) => ("SortedSet".to_string(), Some(element.as_ref().clone())),
+            Type::SortedMap(key, _) => ("SortedMap".to_string(), Some(key.as_ref().clone())),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
             Type::SegmentTree => ("SegmentTree".to_string(), None),
             Type::SparseTable => ("SparseTable".to_string(), None),
@@ -42,6 +44,8 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "RedBlackTree"
                     || name == "SplayTree"
                     || name == "Treap"
+                    || name == "SortedSet"
+                    || name == "SortedMap"
                     || name == "FenwickTree"
                     || name == "SegmentTree"
                     || name == "SparseTable"
@@ -56,7 +60,16 @@ impl<'ctx> Codegen<'ctx> {
         if let Some(target) = tyrus_core::algorithm::algorithm_method_target(&ty_name, method) {
             let mut full_args = vec![object.clone()];
             full_args.extend(args.iter().cloned());
-            let result = self.emit_algorithm_runtime_call(target, &full_args, element_ty.as_ref());
+            let map_value_ty = match &obj_ty {
+                Type::SortedMap(_, value) => Some(value.as_ref()),
+                _ => None,
+            };
+            let result = self.emit_algorithm_runtime_call(
+                target,
+                &full_args,
+                element_ty.as_ref(),
+                map_value_ty,
+            );
             // Set operations build a fresh `BitSet`; the caller owns it. The
             // pending entry is what lets `VarDecl` transfer it to the binding
             // (freed at scope exit) or `discard_owned_native_result` release
@@ -72,6 +85,47 @@ impl<'ctx> Codegen<'ctx> {
                     self.record_owned_native_result(value, Type::BitSet);
                 }
             }
+            // `min`/`max` and `SortedMap.get` hand back a freshly `malloc`ed
+            // `T?` box (null when absent). The box owns only its own allocation
+            // — the payload is a borrowed copy of the stored element bytes — so
+            // it is released with `Value`, never recursed into.
+            let optional_ty = if matches!(
+                target,
+                tyrus_core::algorithm::SORTED_SET_MIN_TARGET
+                    | tyrus_core::algorithm::SORTED_SET_MAX_TARGET
+            ) {
+                match &obj_ty {
+                    Type::SortedSet(element) => Some(Type::Optional(Box::new((**element).clone()))),
+                    _ => None,
+                }
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::SORTED_MAP_MIN_TARGET
+                    | tyrus_core::algorithm::SORTED_MAP_MAX_TARGET
+            ) {
+                match &obj_ty {
+                    Type::SortedMap(key, _) => Some(Type::Optional(Box::new((**key).clone()))),
+                    _ => None,
+                }
+            } else if matches!(target, tyrus_core::algorithm::SORTED_MAP_GET_TARGET) {
+                match &obj_ty {
+                    Type::SortedMap(_, value) => {
+                        Some(Type::Optional(Box::new((**value).clone())))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            if let Some(optional_ty) = optional_ty {
+                if let Ok(value) = result {
+                    self.record_owned_native_result_with(
+                        value,
+                        optional_ty,
+                        crate::ReleasePlan::Value,
+                    );
+                }
+            }
             return Some(result);
         }
 
@@ -83,6 +137,7 @@ impl<'ctx> Codegen<'ctx> {
         target: &str,
         args: &[Expr],
         element_type: Option<&Type>,
+        value_type: Option<&Type>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
@@ -1059,6 +1114,66 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
+            // SortedSet.new(element_size, compare) -> *mut TyrusSortedSet
+            tyrus_core::algorithm::SORTED_SET_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: `SortedSet` requires a type argument like `SortedSet<i32>()`"
+                        .to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let saved_block = self.builder.get_insert_block();
+                let compare_fn = self.emit_ordered_comparator(elem_ty)?;
+                if let Some(block) = saved_block {
+                    self.builder.position_at_end(block);
+                }
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_set_new",
+                    &[self.context.i64_type().into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[element_size.into(), compare_fn.into()], "sset.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedMap.new(key_size, value_size, compare) -> *mut TyrusSortedMap
+            tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => {
+                let key_ty = element_type.ok_or_else(|| {
+                    "error: `SortedMap` requires type arguments like `SortedMap<i32, string>()`"
+                        .to_string()
+                })?;
+                let key_size = self.type_size(key_ty)?;
+                let value_ty = value_type.ok_or_else(|| {
+                    "error: cannot infer value type for `SortedMap`".to_string()
+                })?;
+                let value_size = self.type_size(value_ty)?;
+                let saved_block = self.builder.get_insert_block();
+                let compare_fn = self.emit_ordered_comparator(key_ty)?;
+                if let Some(block) = saved_block {
+                    self.builder.position_at_end(block);
+                }
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_map_new",
+                    &[
+                        self.context.i64_type().into(),
+                        self.context.i64_type().into(),
+                        pointer.into(),
+                    ],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[key_size.into(), value_size.into(), compare_fn.into()],
+                        "smap.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
             // Ordered tree insert(key) -> void
             tyrus_core::algorithm::AVL_TREE_INSERT_TARGET
             | tyrus_core::algorithm::RED_BLACK_TREE_INSERT_TARGET
@@ -1195,7 +1310,277 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
-            // SegmentTreeLazy.updateRange(from, to, delta) -> void
+            // SortedSet insert(item) -> bool
+            tyrus_core::algorithm::SORTED_SET_INSERT_TARGET
+            | tyrus_core::algorithm::SORTED_SET_REMOVE_TARGET
+            | tyrus_core::algorithm::SORTED_SET_CONTAINS_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `insert`/`remove`/`contains` expect 1 argument".into());
+                }
+                let set = self.emit_expr(&args[0])?;
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `SortedSet` method".to_string()
+                })?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::SORTED_SET_INSERT_TARGET => {
+                        ("tyrus_sorted_set_insert", "sset.insert")
+                    }
+                    tyrus_core::algorithm::SORTED_SET_REMOVE_TARGET => {
+                        ("tyrus_sorted_set_remove", "sset.remove")
+                    }
+                    _ => ("tyrus_sorted_set_contains", "sset.contains"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[set.into(), slot.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedSet min()/max() -> T?
+            tyrus_core::algorithm::SORTED_SET_MIN_TARGET
+            | tyrus_core::algorithm::SORTED_SET_MAX_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `min`/`max` expect 0 arguments".into());
+                }
+                let set = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::SORTED_SET_MIN_TARGET => {
+                        ("tyrus_sorted_set_min", "sset.min")
+                    }
+                    _ => ("tyrus_sorted_set_max", "sset.max"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[set.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedSet len() -> usize
+            tyrus_core::algorithm::SORTED_SET_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let set = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_set_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[set.into()], "sset.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedSet isEmpty() -> bool
+            tyrus_core::algorithm::SORTED_SET_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let set = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_set_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[set.into()], "sset.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedSet clear() -> void
+            tyrus_core::algorithm::SORTED_SET_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let set = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_set_clear",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[set.into()], "sset.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // SortedMap set(key, value) -> void
+            tyrus_core::algorithm::SORTED_MAP_SET_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `set` expects 2 arguments".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let key_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer key type for `SortedMap.set`".to_string()
+                })?;
+                let key = self.emit_expr_as(&args[1], key_ty)?;
+                let key_slot = self.emit_value_slot(key, key_ty);
+                let value_ty = value_type.ok_or_else(|| {
+                    "error: cannot infer value type for `SortedMap.set`".to_string()
+                })?;
+                let value = self.emit_expr_as(&args[2], value_ty)?;
+                let value_slot = self.emit_value_slot(value, value_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_map_set",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[map.into(), key_slot.into(), value_slot.into()],
+                        "smap.set",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // SortedMap get(key) -> V?
+            tyrus_core::algorithm::SORTED_MAP_GET_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `get` expects 1 argument".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let key_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer key type for `SortedMap.get`".to_string()
+                })?;
+                let key = self.emit_expr_as(&args[1], key_ty)?;
+                let key_slot = self.emit_value_slot(key, key_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_map_get",
+                    &[pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[map.into(), key_slot.into()], "smap.get")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedMap has(key)/delete(key) -> bool
+            tyrus_core::algorithm::SORTED_MAP_HAS_TARGET
+            | tyrus_core::algorithm::SORTED_MAP_DELETE_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `has`/`delete` expect 1 argument".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let key_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer key type for `SortedMap.has`/`delete`".to_string()
+                })?;
+                let key = self.emit_expr_as(&args[1], key_ty)?;
+                let key_slot = self.emit_value_slot(key, key_ty);
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::SORTED_MAP_HAS_TARGET => {
+                        ("tyrus_sorted_map_has", "smap.has")
+                    }
+                    _ => ("tyrus_sorted_map_delete", "smap.delete"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[map.into(), key_slot.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedMap min()/max() -> K?
+            tyrus_core::algorithm::SORTED_MAP_MIN_TARGET
+            | tyrus_core::algorithm::SORTED_MAP_MAX_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `min`/`max` expect 0 arguments".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::SORTED_MAP_MIN_TARGET => {
+                        ("tyrus_sorted_map_min", "smap.min")
+                    }
+                    _ => ("tyrus_sorted_map_max", "smap.max"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[map.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedMap len() -> usize
+            tyrus_core::algorithm::SORTED_MAP_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_map_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[map.into()], "smap.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedMap isEmpty() -> bool
+            tyrus_core::algorithm::SORTED_MAP_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_map_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[map.into()], "smap.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SortedMap clear() -> void
+            tyrus_core::algorithm::SORTED_MAP_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let map = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_sorted_map_clear",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[map.into()], "smap.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
             tyrus_core::algorithm::SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET => {
                 if args.len() != 4 {
                     return Err("error: `updateRange` expects 3 arguments".into());

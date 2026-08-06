@@ -114,6 +114,10 @@ pub enum Type {
     SplayTree(Box<Type>),
     /// `Treap<T>` — a runtime randomized treap (randomized BST).
     Treap(Box<Type>),
+    /// `SortedSet<T>` — a runtime ordered set backed by a balanced BST.
+    SortedSet(Box<Type>),
+    /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
+    SortedMap(Box<Type>, Box<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,6 +263,8 @@ impl std::fmt::Display for Type {
             Type::RedBlackTree(value) => write!(f, "RedBlackTree<{value}>"),
             Type::SplayTree(value) => write!(f, "SplayTree<{value}>"),
             Type::Treap(value) => write!(f, "Treap<{value}>"),
+            Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
+            Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

@@ -72,6 +72,14 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Array(Box::new(Type::I32))],
             ret: Box::new(Type::Named("SegmentTreeLazy".to_string())),
         }),
+        ("tyrus:algorithm", "SortedSet") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("SortedSet".to_string())),
+        }),
+        ("tyrus:algorithm", "SortedMap") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("SortedMap".to_string())),
+        }),
         _ => None,
     }
 }
@@ -120,6 +128,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SegmentTree") => Some("(data: i32[]) => SegmentTree — segment tree for range queries and point updates (update, query, len, isEmpty)"),
         ("tyrus:algorithm", "SparseTable") => Some("(data: i32[]) => SparseTable — immutable RMQ table for range minimum queries (query, len, isEmpty)"),
         ("tyrus:algorithm", "SegmentTreeLazy") => Some("(data: i32[]) => SegmentTreeLazy — segment tree with lazy range updates (updateRange, query, len, isEmpty)"),
+        ("tyrus:algorithm", "SortedSet") => Some("<T: ordered>() => SortedSet<T> — balanced ordered set (insert, remove, contains, min, max, len, isEmpty, clear)"),
+        ("tyrus:algorithm", "SortedMap") => Some("<K: ordered, V>() => SortedMap<K, V> — balanced ordered key → value map (set, get, has, delete, min, max, len, isEmpty, clear)"),
         _ => None,
     }
 }
@@ -234,6 +244,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:algorithm", "SegmentTreeLazy") => Some(format!(
             "const st: {local} = {local}([1, 2, 3]);"
+        )),
+        ("tyrus:algorithm", "SortedSet") => Some(format!(
+            "const sset: {local}<i32> = {local}<i32>();"
+        )),
+        ("tyrus:algorithm", "SortedMap") => Some(format!(
+            "const smap: {local}<i32, string> = {local}<i32, string>();"
         )),
         _ => None,
     }
@@ -461,6 +477,12 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::BitSet
                 | Type::LinkedList(_)
                 | Type::DoubleLinkedList(_)
+                | Type::AvlTree(_)
+                | Type::RedBlackTree(_)
+                | Type::SplayTree(_)
+                | Type::Treap(_)
+                | Type::SortedSet(_)
+                | Type::SortedMap(_, _)
                 | Type::Range(_) => param_name,
             }
         })

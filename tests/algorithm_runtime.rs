@@ -243,7 +243,483 @@ const main = (): void => {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "false\nassert: false\n6\nassert: 6\n0\nassert: 0\n1\nassert: 1\n3\nassert: 3\n6\nassert: 6\n21\nassert: 21\n"
+        "false\nassert: false\n6\nassert: 6\n0\nassert: 0\n1\nassert: 1\n\
+         3\nassert: 3\n6\nassert: 6\n21\nassert: 21\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn avl_tree_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { AvlTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const t = AvlTree<i32>();
+    console.log(t.isEmpty());
+    console.log("assert:", true);
+
+    t.insert(5);
+    t.insert(3);
+    t.insert(8);
+    t.insert(1);
+    t.insert(4);
+    t.insert(7);
+    t.insert(9);
+    console.log(t.len());
+    console.log("assert:", 7);
+
+    console.log(t.contains(4));
+    console.log("assert:", true);
+    console.log(t.contains(6));
+    console.log("assert:", false);
+
+    // Duplicates are ignored.
+    t.insert(4);
+    console.log(t.len());
+    console.log("assert:", 7);
+    console.log(t.contains(1));
+    console.log("assert:", true);
+    console.log(t.contains(9));
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n7\nassert: 7\ntrue\nassert: true\nfalse\nassert: false\n\
+         7\nassert: 7\ntrue\nassert: true\ntrue\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn avl_tree_string_elements() {
+    let project = AlgorithmProject::new(
+        r#"import { AvlTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const t = AvlTree<string>();
+    t.insert("banana");
+    t.insert("apple");
+    t.insert("cherry");
+    t.insert("apple");
+    console.log(t.len());
+    console.log("assert:", 3);
+    console.log(t.contains("apple"));
+    console.log("assert:", true);
+    console.log(t.contains("grape"));
+    console.log("assert:", false);
+    t.insert("grape");
+    console.log(t.contains("grape"));
+    console.log("assert:", true);
+    console.log(t.len());
+    console.log("assert:", 4);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\ntrue\nassert: true\nfalse\nassert: false\n\
+         true\nassert: true\n4\nassert: 4\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn avl_tree_boolean_and_float_elements() {
+    let project = AlgorithmProject::new(
+        r#"import { AvlTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const b = AvlTree<boolean>();
+    b.insert(true);
+    b.insert(false);
+    b.insert(true);
+    console.log(b.contains(false));
+    console.log("assert:", true);
+    console.log(b.len());
+    console.log("assert:", 2);
+
+    const f = AvlTree<f64>();
+    f.insert(1.5);
+    f.insert(2.5);
+    f.insert(0.5);
+    console.log(f.contains(2.5));
+    console.log("assert:", true);
+    console.log(f.len());
+    console.log("assert:", 3);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n2\nassert: 2\ntrue\nassert: true\n3\nassert: 3\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn red_black_tree_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { RedBlackTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const t = RedBlackTree<i32>();
+    console.log(t.isEmpty());
+    console.log("assert:", true);
+
+    const vals = [5, 3, 8, 1, 4, 7, 9, 6, 2, 0];
+    for (const v of vals) { t.insert(v); }
+    t.insert(4);
+    console.log(t.len());
+    console.log("assert:", 10);
+    console.log(t.contains(6));
+    console.log("assert:", true);
+    console.log(t.contains(11));
+    console.log("assert:", false);
+    console.log(t.contains(0));
+    console.log("assert:", true);
+    console.log(t.contains(9));
+    console.log("assert:", true);
+
+    const s = RedBlackTree<string>();
+    s.insert("banana");
+    s.insert("apple");
+    s.insert("cherry");
+    s.insert("apple");
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains("banana"));
+    console.log("assert:", true);
+    console.log(s.contains("grape"));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n10\nassert: 10\ntrue\nassert: true\nfalse\nassert: false\n\
+         true\nassert: true\ntrue\nassert: true\n3\nassert: 3\ntrue\nassert: true\n\
+         false\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn splay_tree_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { SplayTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const t = SplayTree<i32>();
+    console.log(t.isEmpty());
+    console.log("assert:", true);
+
+    const vals = [5, 3, 8, 1, 4, 7, 9, 6, 2, 0];
+    for (const v of vals) { t.insert(v); }
+    t.insert(4);
+    console.log(t.len());
+    console.log("assert:", 10);
+    console.log(t.contains(6));
+    console.log("assert:", true);
+    console.log(t.contains(11));
+    console.log("assert:", false);
+    console.log(t.contains(0));
+    console.log("assert:", true);
+    console.log(t.contains(9));
+    console.log("assert:", true);
+
+    const s = SplayTree<string>();
+    s.insert("banana");
+    s.insert("apple");
+    s.insert("cherry");
+    s.insert("apple");
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains("banana"));
+    console.log("assert:", true);
+    console.log(s.contains("grape"));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n10\nassert: 10\ntrue\nassert: true\nfalse\nassert: false\n\
+         true\nassert: true\ntrue\nassert: true\n3\nassert: 3\ntrue\nassert: true\n\
+         false\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn treap_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { Treap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const t = Treap<i32>();
+    console.log(t.isEmpty());
+    console.log("assert:", true);
+
+    const vals = [5, 3, 8, 1, 4, 7, 9, 6, 2, 0];
+    for (const v of vals) { t.insert(v); }
+    t.insert(4);
+    console.log(t.len());
+    console.log("assert:", 10);
+    console.log(t.contains(6));
+    console.log("assert:", true);
+    console.log(t.contains(11));
+    console.log("assert:", false);
+    console.log(t.contains(0));
+    console.log("assert:", true);
+    console.log(t.contains(9));
+    console.log("assert:", true);
+
+    const s = Treap<string>();
+    s.insert("banana");
+    s.insert("apple");
+    s.insert("cherry");
+    s.insert("apple");
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains("banana"));
+    console.log("assert:", true);
+    console.log(s.contains("grape"));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n10\nassert: 10\ntrue\nassert: true\nfalse\nassert: false\n\
+         true\nassert: true\ntrue\nassert: true\n3\nassert: 3\ntrue\nassert: true\n\
+         false\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn ordered_trees_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { RedBlackTree, SplayTree, Treap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: i32 = 0; i < 1024; i++) {
+        const r = RedBlackTree<i32>();
+        r.insert(i);
+        r.insert(i + 1);
+        r.insert(i - 1);
+        r.contains(i);
+        r.contains(i + 100);
+        r.len();
+        r.isEmpty();
+        const s = SplayTree<i32>();
+        s.insert(i);
+        s.insert(i + 1);
+        s.insert(i - 1);
+        s.contains(i);
+        s.contains(i + 100);
+        s.len();
+        s.isEmpty();
+        const t = Treap<i32>();
+        t.insert(i);
+        t.insert(i + 1);
+        t.insert(i - 1);
+        t.contains(i);
+        t.contains(i + 100);
+        t.len();
+        t.isEmpty();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn avl_tree_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { AvlTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: i32 = 0; i < 1024; i++) {
+        const t = AvlTree<i32>();
+        t.insert(i);
+        t.insert(i + 1);
+        t.insert(i - 1);
+        t.contains(i);
+        t.contains(i + 100);
+        t.len();
+        t.isEmpty();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
     );
     assert!(output.stderr.is_empty());
 }

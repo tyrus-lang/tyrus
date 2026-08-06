@@ -307,6 +307,11 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         }
         Type::SplayTree(value) => Type::SplayTree(Box::new(substitute_type(value, substitutions))),
         Type::Treap(value) => Type::Treap(Box::new(substitute_type(value, substitutions))),
+        Type::SortedSet(value) => Type::SortedSet(Box::new(substitute_type(value, substitutions))),
+        Type::SortedMap(key, value) => Type::SortedMap(
+            Box::new(substitute_type(key, substitutions)),
+            Box::new(substitute_type(value, substitutions)),
+        ),
         Type::Tuple(elements) => Type::Tuple(
             elements
                 .iter()
@@ -437,6 +442,10 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::RedBlackTree(value) => format!("red_black_tree_{}", mangle_type(value)),
         Type::SplayTree(value) => format!("splay_tree_{}", mangle_type(value)),
         Type::Treap(value) => format!("treap_{}", mangle_type(value)),
+        Type::SortedSet(value) => format!("sorted_set_{}", mangle_type(value)),
+        Type::SortedMap(key, value) => {
+            format!("sorted_map_{}_{}", mangle_type(key), mangle_type(value))
+        }
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
             "tuple_{}",

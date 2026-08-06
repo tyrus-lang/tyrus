@@ -510,6 +510,12 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::BitSet => Some(bit_set_completion_items()),
         Type::LinkedList(_) => Some(linked_list_completion_items()),
         Type::DoubleLinkedList(_) => Some(double_linked_list_completion_items()),
+        Type::AvlTree(_) => Some(avl_tree_completion_items()),
+        Type::RedBlackTree(_) => Some(red_black_tree_completion_items()),
+        Type::SplayTree(_) => Some(splay_tree_completion_items()),
+        Type::Treap(_) => Some(treap_completion_items()),
+        Type::SortedSet(_) => Some(sorted_set_completion_items()),
+        Type::SortedMap(_, _) => Some(sorted_map_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -704,6 +710,51 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::DoubleLinkedList(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("AvlTree<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::AvlTree(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("RedBlackTree<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::RedBlackTree(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SplayTree<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SplayTree(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("Treap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::Treap(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SortedSet<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SortedSet(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SortedMap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        if let Some((key, value)) = inner.split_once(',') {
+            let key_ty = parse_completion_type(key.trim()).unwrap_or(Type::Unknown);
+            let value_ty = parse_completion_type(value.trim()).unwrap_or(Type::Unknown);
+            return Some(Type::SortedMap(Box::new(key_ty), Box::new(value_ty)));
+        }
     }
     if let Some(inner) = source
         .strip_prefix("Promise<")
@@ -1801,6 +1852,58 @@ pub(super) fn double_linked_list_completion_items() -> Vec<CompletionItem> {
         ("popBack", "() => T?", &[]),
         ("front", "() => T?", &[]),
         ("back", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+fn ordered_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(item: T) => void", &["item"]),
+        ("contains", "(item: T) => boolean", &["item"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+    ])
+}
+
+pub(super) fn avl_tree_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn red_black_tree_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn splay_tree_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn treap_completion_items() -> Vec<CompletionItem> {
+    ordered_tree_completion_items()
+}
+
+pub(super) fn sorted_set_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(item: T) => boolean", &["item"]),
+        ("remove", "(item: T) => boolean", &["item"]),
+        ("contains", "(item: T) => boolean", &["item"]),
+        ("min", "() => T?", &[]),
+        ("max", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn sorted_map_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("set", "(key: K, value: V) => void", &["key", "value"]),
+        ("get", "(key: K) => V?", &["key"]),
+        ("has", "(key: K) => boolean", &["key"]),
+        ("delete", "(key: K) => boolean", &["key"]),
+        ("min", "() => K?", &[]),
+        ("max", "() => K?", &[]),
         ("len", "() => usize", &[]),
         ("isEmpty", "() => boolean", &[]),
         ("clear", "() => void", &[]),

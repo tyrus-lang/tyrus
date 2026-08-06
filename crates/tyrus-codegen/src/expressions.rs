@@ -2279,7 +2279,7 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::UNION_FIND_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let uf_ty = Type::UnionFind(Box::new(elem_ty.unwrap_or(Type::Usize)));
                         self.record_owned_native_result(result, uf_ty);
                         return Ok(result);
@@ -2287,7 +2287,7 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let heap_ty = Type::BinaryHeap(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, heap_ty);
                         return Ok(result);
@@ -2295,7 +2295,7 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::COUNTER_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let counter_ty = Type::Counter(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, counter_ty);
                         return Ok(result);
@@ -2303,13 +2303,13 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::DEQUE_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let deque_ty = Type::Deque(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, deque_ty);
                         return Ok(result);
                     }
                     tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => {
-                        let result = self.emit_algorithm_runtime_call(callee, args, None)?;
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         self.record_owned_native_result(result, Type::FenwickTree);
                         return Ok(result);
                     }
@@ -2443,14 +2443,14 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(result);
                     }
                     tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
-                        let result = self.emit_algorithm_runtime_call(callee, args, None)?;
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         self.record_owned_native_result(result, Type::BitSet);
                         return Ok(result);
                     }
                     tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let ll_ty = Type::LinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, ll_ty);
                         return Ok(result);
@@ -2458,7 +2458,7 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let dll_ty =
                             Type::DoubleLinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, dll_ty);
@@ -2470,7 +2470,7 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::TREAP_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
-                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref())?;
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let tree_ty = match callee.as_str() {
                             tyrus_core::algorithm::AVL_TREE_NEW_TARGET => {
                                 Type::AvlTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
@@ -2484,6 +2484,34 @@ impl<'ctx> Codegen<'ctx> {
                             _ => Type::Treap(Box::new(elem_ty.unwrap_or(Type::Unknown))),
                         };
                         self.record_owned_native_result(result, tree_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SORTED_SET_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::SortedSet(Box::new(elem_ty.unwrap_or(Type::Unknown))),
+                        );
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => {
+                        let key_ty = type_args.first().cloned();
+                        let value_ty = type_args.get(1).cloned();
+                        let result = self.emit_algorithm_runtime_call(
+                            callee,
+                            args,
+                            key_ty.as_ref(),
+                            value_ty.as_ref(),
+                        )?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::SortedMap(
+                                Box::new(key_ty.unwrap_or(Type::Unknown)),
+                                Box::new(value_ty.unwrap_or(Type::Unknown)),
+                            ),
+                        );
                         return Ok(result);
                     }
                     _ => {}
@@ -6781,6 +6809,46 @@ impl<'ctx> Codegen<'ctx> {
                     ) => {
                         return Some(Type::Bool);
                     }
+                    (Type::SortedSet(_), "insert" | "remove" | "contains") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SortedSet(_), "min" | "max") => {
+                        let inner = match &obj_ty {
+                            Type::SortedSet(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::SortedSet(_), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::SortedSet(_), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SortedSet(_), "clear") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::SortedMap(_, value), "get") => {
+                        return Some(Type::Optional(Box::new((**value).clone())));
+                    }
+                    (Type::SortedMap(_, _), "has" | "delete") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SortedMap(_, _), "set") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::SortedMap(key, _), "min" | "max") => {
+                        return Some(Type::Optional(Box::new((**key).clone())));
+                    }
+                    (Type::SortedMap(_, _), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::SortedMap(_, _), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SortedMap(_, _), "clear") => {
+                        return Some(Type::Void);
+                    }
                     (Type::FenwickTree, "add") => {
                         return Some(Type::Void);
                     }
@@ -7080,6 +7148,20 @@ impl<'ctx> Codegen<'ctx> {
                             .cloned()
                             .map(|t| Type::Treap(Box::new(t)))
                             .or_else(|| Some(Type::Treap(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::SORTED_SET_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::SortedSet(Box::new(t)))
+                            .or_else(|| Some(Type::SortedSet(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => Some(Type::SortedMap(
+                            Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
+                            Box::new(
+                                type_args
+                                    .get(1)
+                                    .cloned()
+                                    .unwrap_or(Type::Unknown),
+                            ),
+                        )),
                         _ => None,
                     }
                 }),
@@ -7296,6 +7378,28 @@ impl<'ctx> Codegen<'ctx> {
                         "contains" => Some(Type::Bool),
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::SortedSet(element) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" | "remove" | "contains" => Some(Type::Bool),
+                        "min" | "max" => Some(Type::Optional(Box::new((**element).clone()))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::SortedMap(key, value) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "set" => Some(Type::Void),
+                        "get" => Some(Type::Optional(Box::new((**value).clone()))),
+                        "has" | "delete" => Some(Type::Bool),
+                        "min" | "max" => Some(Type::Optional(Box::new((**key).clone()))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "clear" => Some(Type::Void),
                         _ => None,
                     };
                 }

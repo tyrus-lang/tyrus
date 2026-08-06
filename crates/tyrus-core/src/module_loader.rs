@@ -1401,7 +1401,12 @@ impl Renamer {
             | Type::RedBlackTree(inner)
             | Type::SplayTree(inner)
             | Type::Treap(inner)
+            | Type::SortedSet(inner)
             | Type::Range(inner) => self.rename_type(inner),
+            Type::SortedMap(key, value) => {
+                self.rename_type(key);
+                self.rename_type(value);
+            }
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
                     self.rename_type(element);

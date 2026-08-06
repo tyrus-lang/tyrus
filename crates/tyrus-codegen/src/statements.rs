@@ -76,7 +76,9 @@ impl<'ctx> Codegen<'ctx> {
                     self.store_var(name, alloca, resolved);
                     return Ok(());
                 };
+                eprintln!("DEBUG vardecl {} raw={:?}", name, ty);
                 let ty = self.resolve_binding_type(ty, Some(value))?;
+                eprintln!("DEBUG vardecl {} resolved={:?}", name, ty);
                 if let Type::Union(variants) = transparent_codegen_type(&ty).clone() {
                     let union_ty = self.union_llvm_type(&variants);
                     let alloca = self

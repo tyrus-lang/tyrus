@@ -836,6 +836,38 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::AvlTree(value) => {
+                self.push("AvlTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::RedBlackTree(value) => {
+                self.push("RedBlackTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SplayTree(value) => {
+                self.push("SplayTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Treap(value) => {
+                self.push("Treap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SortedSet(value) => {
+                self.push("SortedSet<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SortedMap(key, value) => {
+                self.push("SortedMap<");
+                self.print_type(key);
+                self.push(", ");
+                self.print_type(value);
+                self.push(">");
+            }
             Type::Range(element) => {
                 self.push("Range<");
                 self.print_type(element);
@@ -2682,6 +2714,14 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::BitSet => 6,
         Type::LinkedList(value) => 13 + type_inline_len(value),
         Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
+        Type::AvlTree(value) => 10 + type_inline_len(value),
+        Type::RedBlackTree(value) => 15 + type_inline_len(value),
+        Type::SplayTree(value) => 11 + type_inline_len(value),
+        Type::Treap(value) => 7 + type_inline_len(value),
+        Type::SortedSet(value) => 12 + type_inline_len(value),
+        Type::SortedMap(key, value) => {
+            12 + type_inline_len(key) + 2 + type_inline_len(value)
+        }
         Type::Range(element) => 8 + type_inline_len(element),
     }
 }

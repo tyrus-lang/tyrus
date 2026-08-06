@@ -3606,7 +3606,12 @@ impl TypeChecker {
             | Type::RedBlackTree(inner)
             | Type::SplayTree(inner)
             | Type::Treap(inner)
+            | Type::SortedSet(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
+            Type::SortedMap(key, value) => {
+                self.mark_type_names_used(key);
+                self.mark_type_names_used(value);
+            }
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
                     self.mark_type_names_used(ty);
@@ -5964,6 +5969,73 @@ impl TypeChecker {
                 _ => Type::Treap(Box::new(element)),
             });
         }
+        // SortedSet<T> is a generic ordered set: thread the element type through
+        // the return type.
+        if callee == "SortedSet" {
+            let element = if type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`SortedSet` requires exactly one explicit element type".to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            } else {
+                type_args[0].clone()
+            };
+            if !ordered_tree_element_allowed(&element) {
+                self.error(
+                    "E0277",
+                    format!("`SortedSet` element type must be an ordered type (numeric, boolean, or string), found `{element}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SortedSet` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::SortedSet(Box::new(element)));
+        }
+        // SortedMap<K, V> is a generic ordered map: thread the key and value
+        // types through the return type.
+        if callee == "SortedMap" {
+            if type_args.len() < 2 {
+                self.error(
+                    "E0107",
+                    "`SortedMap` requires exactly two explicit type arguments, like `SortedMap<i32, string>()`"
+                        .to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            let key = type_args[0].clone();
+            let value = type_args[1].clone();
+            if !ordered_tree_element_allowed(&key) {
+                self.error(
+                    "E0277",
+                    format!("`SortedMap` key type must be an ordered type (numeric, boolean, or string), found `{key}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`SortedMap` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::SortedMap(Box::new(key), Box::new(value)));
+        }
         ValueType::Known(*ret)
     }
 
@@ -6805,6 +6877,110 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_sorted_set_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" | "remove" | "contains" => (1, 1, Type::Bool),
+            "min" | "max" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SortedSet<{element}>`; use `insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "insert" || method == "remove" || method == "contains" {
+            if let Some(item_arg) = args.first() {
+                let actual = self.check_expr_as(item_arg, element);
+                self.require_assignable(element, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_sorted_map_method(
+        &mut self,
+        _object: &Expr,
+        key: &Type,
+        value: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "set" => (2, 2, Type::Void),
+            "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
+            "has" | "delete" => (1, 1, Type::Bool),
+            "min" | "max" => (0, 0, Type::Optional(Box::new(key.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `SortedMap<{key}, {value}>`; use `set`, `get`, `has`, `delete`, `min`, `max`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        if method == "set" {
+            if let Some(key_arg) = args.first() {
+                let actual = self.check_expr_as(key_arg, key);
+                self.require_assignable(key, &actual, method, "E0308");
+            }
+            if let Some(value_arg) = args.get(1) {
+                let actual = self.check_expr_as(value_arg, value);
+                self.require_assignable(value, &actual, method, "E0308");
+            }
+        } else if method == "get" || method == "has" || method == "delete" {
+            if let Some(key_arg) = args.first() {
+                let actual = self.check_expr_as(key_arg, key);
+                self.require_assignable(key, &actual, method, "E0308");
+            }
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_algorithm_static_method(
         &mut self,
         type_name: &str,
@@ -7410,6 +7586,17 @@ impl TypeChecker {
                     self.check_ordered_tree_method(object, &element, type_name, method, args);
                 return optional_value_type(result, optional_receiver);
             }
+        }
+        if let ValueType::Known(Type::SortedSet(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_sorted_set_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SortedMap(key, value)) = &object_ty {
+            let key = key.as_ref().clone();
+            let value = value.as_ref().clone();
+            let result = self.check_sorted_map_method(object, &key, &value, method, args);
+            return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
             let element = element.as_ref().clone();
@@ -9880,6 +10067,8 @@ impl TypeChecker {
             | Type::RedBlackTree(_)
             | Type::SplayTree(_)
             | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SortedMap(_, _)
             | Type::FenwickTree
             | Type::SegmentTree
             | Type::SegmentTreeLazy
@@ -13022,6 +13211,8 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::RedBlackTree(_)
         | Type::SplayTree(_)
         | Type::Treap(_)
+        | Type::SortedSet(_)
+        | Type::SortedMap(_, _)
         | Type::FenwickTree
         | Type::SegmentTree
         | Type::SegmentTreeLazy

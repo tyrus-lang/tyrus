@@ -150,6 +150,29 @@ pub const TREAP_LEN_TARGET: &str = "__tyrus_algorithm_treap_len";
 pub const TREAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_treap_is_empty";
 pub const TREAP_FREE_TARGET: &str = "__tyrus_algorithm_treap_free";
 
+pub const SORTED_SET_NEW_TARGET: &str = "__tyrus_algorithm_sorted_set_new";
+pub const SORTED_SET_INSERT_TARGET: &str = "__tyrus_algorithm_sorted_set_insert";
+pub const SORTED_SET_REMOVE_TARGET: &str = "__tyrus_algorithm_sorted_set_remove";
+pub const SORTED_SET_CONTAINS_TARGET: &str = "__tyrus_algorithm_sorted_set_contains";
+pub const SORTED_SET_MIN_TARGET: &str = "__tyrus_algorithm_sorted_set_min";
+pub const SORTED_SET_MAX_TARGET: &str = "__tyrus_algorithm_sorted_set_max";
+pub const SORTED_SET_LEN_TARGET: &str = "__tyrus_algorithm_sorted_set_len";
+pub const SORTED_SET_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sorted_set_is_empty";
+pub const SORTED_SET_CLEAR_TARGET: &str = "__tyrus_algorithm_sorted_set_clear";
+pub const SORTED_SET_FREE_TARGET: &str = "__tyrus_algorithm_sorted_set_free";
+
+pub const SORTED_MAP_NEW_TARGET: &str = "__tyrus_algorithm_sorted_map_new";
+pub const SORTED_MAP_SET_TARGET: &str = "__tyrus_algorithm_sorted_map_set";
+pub const SORTED_MAP_GET_TARGET: &str = "__tyrus_algorithm_sorted_map_get";
+pub const SORTED_MAP_HAS_TARGET: &str = "__tyrus_algorithm_sorted_map_has";
+pub const SORTED_MAP_DELETE_TARGET: &str = "__tyrus_algorithm_sorted_map_delete";
+pub const SORTED_MAP_MIN_TARGET: &str = "__tyrus_algorithm_sorted_map_min";
+pub const SORTED_MAP_MAX_TARGET: &str = "__tyrus_algorithm_sorted_map_max";
+pub const SORTED_MAP_LEN_TARGET: &str = "__tyrus_algorithm_sorted_map_len";
+pub const SORTED_MAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sorted_map_is_empty";
+pub const SORTED_MAP_CLEAR_TARGET: &str = "__tyrus_algorithm_sorted_map_clear";
+pub const SORTED_MAP_FREE_TARGET: &str = "__tyrus_algorithm_sorted_map_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -842,6 +865,148 @@ pub fn treap_interface_fields() -> Vec<Field> {
     ordered_tree_interface_fields()
 }
 
+// ─── SortedSet interface fields ───
+//
+// SortedSet<T> is an ordered set backed by a balanced BST: `insert` reports
+// whether a fresh element was added and `remove`/`min`/`max` complete the
+// ordered surface. The element type is erased at the C ABI boundary; the type
+// parameter T is tracked only at the type-checker level.
+
+pub fn sorted_set_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "insert",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "remove",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "contains",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "min",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "max",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
+// ─── SortedMap interface fields ───
+//
+// SortedMap<K, V> is an ordered key → value map backed by a balanced BST. The
+// key and value types are erased at the C ABI boundary; the type parameters K
+// and V are tracked only at the type-checker level.
+
+pub fn sorted_map_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "set",
+            Type::Function {
+                params: vec![Type::Unknown, Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "get",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "has",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "delete",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "min",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "max",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -1021,6 +1186,16 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             TREAP_NEW_TARGET,
             treap_interface_fields(),
         ),
+        (
+            "SortedSet",
+            SORTED_SET_NEW_TARGET,
+            sorted_set_interface_fields(),
+        ),
+        (
+            "SortedMap",
+            SORTED_MAP_NEW_TARGET,
+            sorted_map_interface_fields(),
+        ),
     ] {
         builtins.insert(
             name.to_string(),
@@ -1064,6 +1239,8 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("RedBlackTree".to_string(), red_black_tree_interface_fields()),
         ("SplayTree".to_string(), splay_tree_interface_fields()),
         ("Treap".to_string(), treap_interface_fields()),
+        ("SortedSet".to_string(), sorted_set_interface_fields()),
+        ("SortedMap".to_string(), sorted_map_interface_fields()),
     ]
 }
 
@@ -1158,6 +1335,23 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("Treap", "contains") => Some(TREAP_CONTAINS_TARGET),
         ("Treap", "len") => Some(TREAP_LEN_TARGET),
         ("Treap", "isEmpty") => Some(TREAP_IS_EMPTY_TARGET),
+        ("SortedSet", "insert") => Some(SORTED_SET_INSERT_TARGET),
+        ("SortedSet", "remove") => Some(SORTED_SET_REMOVE_TARGET),
+        ("SortedSet", "contains") => Some(SORTED_SET_CONTAINS_TARGET),
+        ("SortedSet", "min") => Some(SORTED_SET_MIN_TARGET),
+        ("SortedSet", "max") => Some(SORTED_SET_MAX_TARGET),
+        ("SortedSet", "len") => Some(SORTED_SET_LEN_TARGET),
+        ("SortedSet", "isEmpty") => Some(SORTED_SET_IS_EMPTY_TARGET),
+        ("SortedSet", "clear") => Some(SORTED_SET_CLEAR_TARGET),
+        ("SortedMap", "set") => Some(SORTED_MAP_SET_TARGET),
+        ("SortedMap", "get") => Some(SORTED_MAP_GET_TARGET),
+        ("SortedMap", "has") => Some(SORTED_MAP_HAS_TARGET),
+        ("SortedMap", "delete") => Some(SORTED_MAP_DELETE_TARGET),
+        ("SortedMap", "min") => Some(SORTED_MAP_MIN_TARGET),
+        ("SortedMap", "max") => Some(SORTED_MAP_MAX_TARGET),
+        ("SortedMap", "len") => Some(SORTED_MAP_LEN_TARGET),
+        ("SortedMap", "isEmpty") => Some(SORTED_MAP_IS_EMPTY_TARGET),
+        ("SortedMap", "clear") => Some(SORTED_MAP_CLEAR_TARGET),
         _ => None,
     }
 }
@@ -1261,6 +1455,23 @@ pub fn algorithm_method_parameter_names(
         ("Treap", "contains") => Some(&["key"]),
         ("Treap", "len") => Some(&[]),
         ("Treap", "isEmpty") => Some(&[]),
+        ("SortedSet", "insert") => Some(&["item"]),
+        ("SortedSet", "remove") => Some(&["item"]),
+        ("SortedSet", "contains") => Some(&["item"]),
+        ("SortedSet", "min") => Some(&[]),
+        ("SortedSet", "max") => Some(&[]),
+        ("SortedSet", "len") => Some(&[]),
+        ("SortedSet", "isEmpty") => Some(&[]),
+        ("SortedSet", "clear") => Some(&[]),
+        ("SortedMap", "set") => Some(&["key", "value"]),
+        ("SortedMap", "get") => Some(&["key"]),
+        ("SortedMap", "has") => Some(&["key"]),
+        ("SortedMap", "delete") => Some(&["key"]),
+        ("SortedMap", "min") => Some(&[]),
+        ("SortedMap", "max") => Some(&[]),
+        ("SortedMap", "len") => Some(&[]),
+        ("SortedMap", "isEmpty") => Some(&[]),
+        ("SortedMap", "clear") => Some(&[]),
         _ => None,
     }
 }

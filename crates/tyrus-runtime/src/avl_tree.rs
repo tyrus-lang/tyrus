@@ -35,6 +35,10 @@ fn balance_factor(node: &AvlNode) -> i32 {
     height(&node.left) - height(&node.right)
 }
 
+fn node_balance_factor(node: &Box<AvlNode>) -> i32 {
+    balance_factor(node)
+}
+
 fn rotate_right(mut node: Box<AvlNode>) -> Box<AvlNode> {
     let mut pivot = node.left.take().expect("rotate_right requires a left child");
     node.left = pivot.right.take();
@@ -56,13 +60,7 @@ fn rotate_left(mut node: Box<AvlNode>) -> Box<AvlNode> {
 fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
     let balance = balance_factor(&node);
     if balance > 1 {
-        if node
-            .left
-            .as_ref()
-            .map(balance_factor)
-            .unwrap_or(0)
-            >= 0
-        {
+        if node.left.as_ref().map(node_balance_factor).unwrap_or(0) >= 0 {
             rotate_right(node)
         } else {
             let left = node.left.take().unwrap();
@@ -70,13 +68,7 @@ fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
             rotate_right(node)
         }
     } else if balance < -1 {
-        if node
-            .right
-            .as_ref()
-            .map(balance_factor)
-            .unwrap_or(0)
-            <= 0
-        {
+        if node.right.as_ref().map(node_balance_factor).unwrap_or(0) <= 0 {
             rotate_left(node)
         } else {
             let right = node.right.take().unwrap();

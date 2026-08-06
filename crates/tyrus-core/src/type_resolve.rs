@@ -267,6 +267,18 @@ impl GenericDefs {
             "Deque" if args.len() == 1 => {
                 return Type::Deque(Box::new(args.into_iter().next().unwrap()))
             }
+            "SortedSet" if args.len() == 1 => {
+                eprintln!("DEBUG resolve_apply SortedSet args={:?}", args);
+                return Type::SortedSet(Box::new(args.into_iter().next().unwrap()))
+            }
+            "SortedMap" if args.len() == 2 => {
+                eprintln!("DEBUG resolve_apply SortedMap args={:?}", args);
+                let mut args = args.into_iter();
+                return Type::SortedMap(
+                    Box::new(args.next().unwrap()),
+                    Box::new(args.next().unwrap()),
+                );
+            }
             "LinkedList" if args.len() == 1 => {
                 return Type::LinkedList(Box::new(args.into_iter().next().unwrap()))
             }
@@ -958,7 +970,13 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
     // Rewriting in place keeps the node's span: only the kind changes.
     match &mut stmt.kind {
         StmtKind::VarDecl { ty, value, .. } => {
+            eprintln!(
+                "DEBUG normalize_stmt raw={:?} value_is_some={}",
+                ty,
+                value.is_some()
+            );
             resolve_in_place(ty, defs, diags);
+            eprintln!("DEBUG normalize_stmt resolved={:?}", ty);
             if let Some(value) = value {
                 normalize_expr(value, defs, diags);
             }
