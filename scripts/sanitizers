@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# Runs the Rust workspace tests with AddressSanitizer and LeakSanitizer.
+#
+# AddressSanitizer enables LeakSanitizer's leak detection on Linux when
+# `detect_leaks=1` is set. The nightly toolchain and rust-src are required by
+# Rust's `-Zsanitizer` and `-Zbuild-std` options.
+#
+# Usage:
+#   scripts/sanitizers
+#   scripts/sanitizers --package tyrus-runtime
+#
+# Optional environment variables:
+#   TYRUS_SANITIZER_TOOLCHAIN  Rust toolchain (default: nightly)
+#   TYRUS_SANITIZER_TARGET     Rust target (default: host target)
+#   TYRUS_SANITIZER_TARGET_DIR Cargo target directory (default: target/sanitizers)
+
+set -euo pipefail
+
+project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${project_dir}"
+
+toolchain="${TYRUS_SANITIZER_TOOLCHAIN:-nightly}"
+target_dir="${TYRUS_SANITIZER_TARGET_DIR:-${project_dir}/target/sanitizers}"
+
+if ! command -v rustup >/dev/null 2>&1; then
+    echo "rustup is required to run sanitizer builds." >&2
+    exit 1
+fi
+
+if ! rustup run "${toolchain}" rustc --version >/dev/null 2>&1; then
+    echo "Rust toolchain '${toolchain}' is not installed." >&2
+    echo "Install it with: rustup toolchain install ${toolchain}" >&2
+    exit 1
+fi
+
+target="${TYRUS_SANITIZER_TARGET:-}"
+if [[ -z ${target} ]]; then
+    target="$(rustup run "${toolchain}" rustc -vV | sed -n 's/^host: //p')"
+fi
+
+if [[ -z ${target} ]]; then
+    echo "Could not determine the Rust target for toolchain '${toolchain}'." >&2
+    exit 1
+fi
+
+if ! rustup run "${toolchain}" rustup component list --installed 2>/dev/null | grep -q '^rust-src'; then
+    echo "The '${toolchain}' toolchain requires the rust-src component." >&2
+    echo "Install it with: rustup component add rust-src --toolchain ${toolchain}" >&2
+    exit 1
+fi
+
+echo "==> Running AddressSanitizer + LeakSanitizer"
+echo "    toolchain: ${toolchain}"
+echo "    target:    ${target}"
+echo "    directory: ${target_dir}"
+
+RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address" \
+ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1}" \
+LSAN_OPTIONS="${LSAN_OPTIONS:-halt_on_error=1}" \
+CARGO_TARGET_DIR="${target_dir}" \
+cargo "+${toolchain}" test \
+    --workspace \
+    -Zbuild-std \
+    --target "${target}" \
+    "$@"
