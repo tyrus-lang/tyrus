@@ -1095,6 +1095,11 @@ impl<'ctx> Codegen<'ctx> {
             .last()
             .copied()
             .map(|promise| (promise, message));
+        // The error path jumps straight to the active catch context, so it
+        // never reaches the statement's ordinary end-of-expression cleanup.
+        // Emit cleanup for this branch without consuming the bookkeeping that
+        // the success branch still needs for its ordinary statement cleanup.
+        self.emit_pending_owned_native_result_cleanup();
         self.emit_throw_value_in_async(
             error.into(),
             super::statements::ThrownValue::Other,

@@ -1204,6 +1204,27 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Emits the cleanup for the currently pending temporary results without
+    /// consuming their bookkeeping. This is for generated failure branches:
+    /// the branch leaves the expression at runtime, while the compiler must
+    /// retain the same records to emit the ordinary cleanup on the success
+    /// branch.
+    pub(super) fn emit_pending_owned_native_result_cleanup(&mut self) {
+        for (value, ty, plan) in self.pending_owned_native_results.clone() {
+            self.emit_owned_native_release(value, &ty, &plan);
+        }
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
+            return;
+        };
+        for (value, ty, bit) in self.pending_conditionally_owned_results.clone() {
+            self.emit_conditionally_owned_release(value, &ty, bit, function);
+        }
+    }
+
     pub(super) fn transfer_owned_native_return(&mut self, value: BasicValueEnum<'ctx>) {
         if let Some(index) = self
             .pending_owned_native_results
