@@ -18,7 +18,9 @@ fn resolves_local_and_native_named_imports() {
             import { add as sum } from "./math";
             import { readFileSync } from "tyrus:fs";
             const result: i32 = sum(20, 22);
-            const text: string = readFileSync("message.txt", "utf8");
+            try {
+                const text: string = readFileSync("message.txt");
+            } catch (e: FsError) {}
         "#,
     )
     .unwrap();
@@ -42,11 +44,18 @@ fn resolves_local_and_native_named_imports() {
         Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }) if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
     ));
     let Item::Stmt(Stmt {
-        kind: StmtKind::VarDecl { value, .. },
+        kind: StmtKind::TryCatch { try_body, .. },
         ..
     }) = &program.items[2]
     else {
-        panic!("expected native function call");
+        panic!("expected try-catch block for native function call");
+    };
+    let Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    } = &try_body[0]
+    else {
+        panic!("expected native function call inside try block");
     };
     assert!(matches!(
         value,

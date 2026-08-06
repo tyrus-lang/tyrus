@@ -1293,6 +1293,8 @@ pub enum ImportKind {
     Default,
     /// `import * as m from "./m"`.
     Namespace,
+    /// `import { type a } from "./m"` — a type-only import.
+    Type,
 }
 
 #[derive(Debug, Clone)]

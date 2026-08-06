@@ -1,6 +1,6 @@
 ```tyrus
 import { readFileSync } from "tyrus:fs";
 
-const readme: string = readFileSync("README.md", "utf8");
+const readme: string = readFileSync("README.md");
 console.log(readme); // "# project"
 ```

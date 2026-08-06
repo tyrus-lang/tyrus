@@ -1256,6 +1256,12 @@ impl Parser {
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
                     let specifier_start = self.start_span();
                     let imported_span = self.token_ranges.get(self.pos).cloned();
+                    // `import { type X }` is an inline type-only import: `type`
+                    // is a modifier, not the imported name.
+                    let is_type_only = matches!(self.peek(), Some(Token::Type));
+                    if is_type_only {
+                        self.advance();
+                    }
                     // `import { default as x }` is the explicit spelling of a
                     // default import, so `default` is accepted as a name here.
                     let imported = match self.advance() {
@@ -1280,7 +1286,11 @@ impl Parser {
                     specifiers.push(ImportSpecifier {
                         imported,
                         local,
-                        kind: ImportKind::Named,
+                        kind: if is_type_only {
+                            ImportKind::Type
+                        } else {
+                            ImportKind::Named
+                        },
                         span: self.finish_span(specifier_start),
                     });
                     if matches!(self.peek(), Some(Token::Comma)) {

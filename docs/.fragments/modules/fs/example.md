@@ -1,8 +1,10 @@
 ```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
+import { readFile, writeFile, mkdir, rm } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from tyrus", "utf8");
-const message: string = readFileSync("message.txt", "utf8");
-
+await writeFile("message.txt", "hello from tyrus");
+const message: string = await readFile("message.txt");
 console.log(message); // "hello from tyrus"
+
+mkdir("subdir");
+rm("message.txt");
 ```

@@ -6450,6 +6450,38 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Void);
         }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "FSWatcher") {
+            let expected: Option<Vec<Type>> = match method {
+                "close" => Some(vec![]),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `FSWatcher`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return optional_value_type(ValueType::Known(Type::Void), optional_receiver);
+        }
         if let Some(reply_result) =
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)
         {
@@ -11279,6 +11311,111 @@ fn native_function_type(name: &str) -> Option<Type> {
             params: vec![Type::Str, Type::Str, Type::Str],
             ret: Box::new(Type::Void),
         }),
+        "__tyrus_fs_readdir" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("ReaddirOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Array(Box::new(Type::Named("DirEntry".to_string())))),
+        }),
+        "__tyrus_fs_mkdir" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_rm" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("RmOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_cp" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("CpOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_mv" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_removeAll" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_stat" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("FileStats".to_string())),
+        }),
+        "__tyrus_fs_metadata" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("Metadata".to_string())),
+        }),
+        "__tyrus_fs_disk_usage" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("DiskUsage".to_string())),
+        }),
+        "__tyrus_fs_mime" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        "__tyrus_fs_chmod" => Some(Type::Function {
+            params: vec![Type::Str, Type::Named("FileMode".to_string())],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_chown" => Some(Type::Function {
+            params: vec![Type::Str, Type::U32, Type::U32],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_readlink" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        "__tyrus_fs_symlink" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_hard_link" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_canonicalize" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        "__tyrus_fs_glob" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Str))),
+        }),
+        "__tyrus_fs_search" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("SearchOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Array(Box::new(Type::Str))),
+        }),
+        "__tyrus_fs_diff" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Named("DiffResult".to_string())),
+        }),
+        "__tyrus_fs_atomic_write" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_temp_dir" => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("TempDir".to_string())),
+        }),
+        "__tyrus_fs_temp_file" => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Str),
+        }),
+        "__tyrus_fs_watch" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("FSWatcher".to_string())),
+        }),
         "__tyrus_http_serve" => Some(Type::Function {
             params: vec![
                 Type::I32,
@@ -11305,6 +11442,8 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         "cpuTemp" => 1,
         "notify" => 1,
         "approxEqual" => 1,
+        "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
+        "__tyrus_fs_search" => 1,
         _ => 0,
     }
 }

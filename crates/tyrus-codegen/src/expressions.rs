@@ -2183,6 +2183,101 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(result);
                     }
                     "__tyrus_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    "__tyrus_fs_readFile" => {
+                        let result = self.emit_fs_read_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_writeFile" => {
+                        let result = self.emit_fs_write_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_exists" => return self.emit_fs_exists(args),
+                    "__tyrus_fs_appendFile" => {
+                        let result = self.emit_fs_append_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_readdir" => {
+                        let result = self.emit_fs_readdir(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_mkdir" => {
+                        return self.emit_fs_mkdir(args);
+                    }
+                    "__tyrus_fs_rm" => {
+                        return self.emit_fs_rm(args);
+                    }
+                    "__tyrus_fs_cp" => {
+                        return self.emit_fs_cp(args);
+                    }
+                    "__tyrus_fs_mv" => {
+                        return self.emit_fs_mv(args);
+                    }
+                    "__tyrus_fs_removeAll" => {
+                        return self.emit_fs_remove_all(args);
+                    }
+                    "__tyrus_fs_stat" => {
+                        let result = self.emit_fs_stat(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_metadata" => {
+                        let result = self.emit_fs_metadata(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_disk_usage" => {
+                        let result = self.emit_fs_disk_usage(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_mime" => {
+                        let result = self.emit_fs_mime(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_chmod" => {
+                        return self.emit_fs_chmod(args);
+                    }
+                    "__tyrus_fs_chown" => {
+                        return self.emit_fs_chown(args);
+                    }
+                    "__tyrus_fs_readlink" => {
+                        let result = self.emit_fs_readlink(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_symlink" => {
+                        return self.emit_fs_symlink(args);
+                    }
+                    "__tyrus_fs_hard_link" => {
+                        return self.emit_fs_hard_link(args);
+                    }
+                    "__tyrus_fs_canonicalize" => {
+                        let result = self.emit_fs_canonicalize(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_glob" => {
+                        let result = self.emit_fs_glob(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_search" => {
+                        let result = self.emit_fs_search(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_diff" => {
+                        let result = self.emit_fs_diff(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_atomic_write" => {
+                        return self.emit_fs_atomic_write(args);
+                    }
+                    "__tyrus_fs_temp_dir" => {
+                        let result = self.emit_fs_temp_dir(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_temp_file" => {
+                        let result = self.emit_fs_temp_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_watch" => {
+                        let result = self.emit_fs_watch(args)?;
+                        return Ok(result);
+                    }
                     "__tyrus_tasks_cancel" => {
                         if args.len() != 2 {
                             return Err(format!(
@@ -2326,6 +2421,10 @@ impl<'ctx> Codegen<'ctx> {
                             .try_as_basic_value()
                             .basic()
                             .unwrap();
+                        // Already boxed on the runtime side (`box_optional_pointer` in
+                        // `os.rs`): the pointer this call returns already *is* the
+                        // `Optional<Str>` box — malloc'd storage holding the payload
+                        // pointer — never the raw payload pointer standing in for one.
                         self.record_owned_native_result(
                             result,
                             Type::Optional(Box::new(Type::Str)),
@@ -7467,11 +7566,29 @@ impl<'ctx> Codegen<'ctx> {
         // before this was narrowed. An `OptionalMethodCall` is different: every
         // string-returning method reachable through `?.` genuinely allocates,
         // matching the same reasoning `async_owned_string_expression` already
-        // relies on elsewhere. A `left` that is neither — an `Ident` referring
-        // to an optional bound earlier, say — is conservatively left alone too:
-        // its provenance is not visible here.
-        let present_payload_is_provably_owned =
-            owned_result && matches!(left.kind(), ExprKind::OptionalMethodCall { .. });
+        // relies on elsewhere. So does a direct call to one of the handful of
+        // native builtins that return `Optional<Str>` already boxed on the
+        // runtime side (`box_optional_pointer` in `os.rs`/`fs.rs`) — `mime`,
+        // `clipboardRead`, `desktopDir`, `documentsDir`, `whoami` — every
+        // present payload there is a fresh `alloc_string`/native allocation,
+        // never a borrowed or static string, matching `OptionalMethodCall`'s
+        // guarantee exactly. A `left` that is none of these — an `Ident`
+        // referring to an optional bound earlier, say — is conservatively left
+        // alone too: its provenance is not visible here.
+        let present_payload_is_provably_owned = owned_result
+            && (matches!(left.kind(), ExprKind::OptionalMethodCall { .. })
+                || matches!(
+                    left.kind(),
+                    ExprKind::FnCall { callee, .. }
+                        if matches!(
+                            callee.as_str(),
+                            "__tyrus_fs_mime"
+                                | "__tyrus_os_desktopDir"
+                                | "__tyrus_os_documentsDir"
+                                | "__tyrus_os_whoami"
+                                | "__tyrus_os_clipboardRead"
+                        )
+                ));
         let left_value = self.emit_expr(left)?;
         let left_pointer = left_value.into_pointer_value();
         // Whether `left` evaluated to a box this expression is the sole,
@@ -8208,6 +8325,32 @@ impl<'ctx> Codegen<'ctx> {
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
+                        "__tyrus_fs_readdir" => {
+                            Some(Type::Array(Box::new(Type::Named("DirEntry".to_string()))))
+                        }
+                        "__tyrus_fs_mkdir"
+                        | "__tyrus_fs_rm"
+                        | "__tyrus_fs_cp"
+                        | "__tyrus_fs_mv"
+                        | "__tyrus_fs_removeAll"
+                        | "__tyrus_fs_chmod"
+                        | "__tyrus_fs_chown"
+                        | "__tyrus_fs_symlink"
+                        | "__tyrus_fs_hard_link"
+                        | "__tyrus_fs_atomic_write" => Some(Type::Void),
+                        "__tyrus_fs_readlink"
+                        | "__tyrus_fs_canonicalize"
+                        | "__tyrus_fs_temp_file" => Some(Type::Str),
+                        "__tyrus_fs_stat" => Some(Type::Named("FileStats".to_string())),
+                        "__tyrus_fs_metadata" => Some(Type::Named("Metadata".to_string())),
+                        "__tyrus_fs_disk_usage" => Some(Type::Named("DiskUsage".to_string())),
+                        "__tyrus_fs_diff" => Some(Type::Named("DiffResult".to_string())),
+                        "__tyrus_fs_temp_dir" => Some(Type::Named("TempDir".to_string())),
+                        "__tyrus_fs_watch" => Some(Type::Named("FSWatcher".to_string())),
+                        "__tyrus_fs_glob" | "__tyrus_fs_search" => {
+                            Some(Type::Array(Box::new(Type::Str)))
+                        }
+                        "__tyrus_fs_mime" => Some(Type::Optional(Box::new(Type::Str))),
                         "__tyrus_os_hostname"
                         | "__tyrus_os_release"
                         | "__tyrus_os_systemName"

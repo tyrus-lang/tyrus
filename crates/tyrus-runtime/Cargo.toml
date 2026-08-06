@@ -53,6 +53,8 @@ sysinfo.workspace = true
 trash.workspace = true
 uom.workspace = true
 whoami.workspace = true
+notify = { version = "8", default-features = false, features = ["crossbeam-channel"] }
+
 
 [dev-dependencies]
 criterion = "0.8.2"

@@ -12,11 +12,392 @@ use std::path::{Path, PathBuf};
 fn fs_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (
+            "readFile".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_readFile".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Str],
+                    }),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
             "readFileSync".to_string(),
             ExportInfo {
                 target: "__tyrus_fs_readFileSync".to_string(),
                 ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "writeFile".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_writeFile".to_string(),
+                ty: Type::Function {
                     params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Void],
+                    }),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "writeFileSync".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_writeFileSync".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "exists".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_exists".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Bool),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "appendFile".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_appendFile".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Void],
+                    }),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "FsError".to_string(),
+            ExportInfo {
+                target: "FsError".to_string(),
+                ty: Type::Named("FsError".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fs_error_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "FileStats".to_string(),
+            ExportInfo {
+                target: "FileStats".to_string(),
+                ty: Type::Named("FileStats".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::file_stats_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "DirEntry".to_string(),
+            ExportInfo {
+                target: "DirEntry".to_string(),
+                ty: Type::Named("DirEntry".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::dir_entry_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "DirEntryType".to_string(),
+            ExportInfo {
+                target: "DirEntryType".to_string(),
+                ty: Type::Named("DirEntryType".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(dir_entry_type_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "ReaddirOptions".to_string(),
+            ExportInfo {
+                target: "ReaddirOptions".to_string(),
+                ty: Type::Named("ReaddirOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::readdir_options_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "RmOptions".to_string(),
+            ExportInfo {
+                target: "RmOptions".to_string(),
+                ty: Type::Named("RmOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::rm_options_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "CpOptions".to_string(),
+            ExportInfo {
+                target: "CpOptions".to_string(),
+                ty: Type::Named("CpOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::cp_options_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "readdir".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_readdir".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Named("ReaddirOptions".to_string()))),
+                    ],
+                    ret: Box::new(Type::Array(Box::new(Type::Named("DirEntry".to_string())))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "mkdir".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_mkdir".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "rm".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_rm".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Named("RmOptions".to_string()))),
+                    ],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "cp".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_cp".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Named("CpOptions".to_string()))),
+                    ],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "mv".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_mv".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "removeAll".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_removeAll".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "stat".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_stat".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Named("FileStats".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "FileMode".to_string(),
+            ExportInfo {
+                target: "FileMode".to_string(),
+                ty: Type::Named("FileMode".to_string()),
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: Some(file_mode_enum()),
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "metadata".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_metadata".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Named("Metadata".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "Metadata".to_string(),
+            ExportInfo {
+                target: "Metadata".to_string(),
+                ty: Type::Named("Metadata".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::metadata_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "diskUsage".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_disk_usage".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Named("DiskUsage".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "DiskUsage".to_string(),
+            ExportInfo {
+                target: "DiskUsage".to_string(),
+                ty: Type::Named("DiskUsage".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::disk_usage_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "mime".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_mime".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Optional(Box::new(Type::Str))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "chmod".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_chmod".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Named("FileMode".to_string())],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "chown".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_chown".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::U32, Type::U32],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "readlink".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_readlink".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
@@ -26,12 +407,54 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
             },
         ),
         (
-            "writeFileSync".to_string(),
+            "symlink".to_string(),
             ExportInfo {
-                target: "__tyrus_fs_writeFileSync".to_string(),
+                target: "__tyrus_fs_symlink".to_string(),
                 ty: Type::Function {
-                    params: vec![Type::Str, Type::Str, Type::Str],
+                    params: vec![Type::Str, Type::Str],
                     ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "hardLink".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_hard_link".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "canonicalize".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_canonicalize".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "glob".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_glob".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Array(Box::new(Type::Str))),
                 },
                 interface_fields: None,
                 type_alias_ty: None,
@@ -39,7 +462,244 @@ fn fs_builtins() -> HashMap<String, ExportInfo> {
                 throws: Vec::new(),
             },
         ),
+        (
+            "search".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_search".to_string(),
+                ty: Type::Function {
+                    params: vec![
+                        Type::Str,
+                        Type::Optional(Box::new(Type::Named("SearchOptions".to_string()))),
+                    ],
+                    ret: Box::new(Type::Array(Box::new(Type::Str))),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "SearchOptions".to_string(),
+            ExportInfo {
+                target: "SearchOptions".to_string(),
+                ty: Type::Named("SearchOptions".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::search_options_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "diff".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_diff".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Named("DiffResult".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "DiffResult".to_string(),
+            ExportInfo {
+                target: "DiffResult".to_string(),
+                ty: Type::Named("DiffResult".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::diff_result_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "atomicWrite".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_atomic_write".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str, Type::Str],
+                    ret: Box::new(Type::Void),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "tempDir".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_temp_dir".to_string(),
+                ty: Type::Function {
+                    params: vec![],
+                    ret: Box::new(Type::Named("TempDir".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "TempDir".to_string(),
+            ExportInfo {
+                target: "TempDir".to_string(),
+                ty: Type::Named("TempDir".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::temp_dir_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "tempFile".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_temp_file".to_string(),
+                ty: Type::Function {
+                    params: vec![],
+                    ret: Box::new(Type::Str),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "watch".to_string(),
+            ExportInfo {
+                target: "__tyrus_fs_watch".to_string(),
+                ty: Type::Function {
+                    params: vec![Type::Str],
+                    ret: Box::new(Type::Named("FSWatcher".to_string())),
+                },
+                interface_fields: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Type::Named("FsError".to_string())],
+            },
+        ),
+        (
+            "FSWatcher".to_string(),
+            ExportInfo {
+                target: "FSWatcher".to_string(),
+                ty: Type::Named("FSWatcher".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fs_watcher_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "FSWatcherEvent".to_string(),
+            ExportInfo {
+                target: "FSWatcherEvent".to_string(),
+                ty: Type::Named("FSWatcherEvent".to_string()),
+                interface_fields: Some(crate::builtin_interfaces::fs_watcher_event_fields()),
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
     ])
+}
+
+pub fn dir_entry_type_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("File".to_string(), Expr::synthetic(ExprKind::IntLit(0))),
+            (
+                "Directory".to_string(),
+                Expr::synthetic(ExprKind::IntLit(1)),
+            ),
+            ("Symlink".to_string(), Expr::synthetic(ExprKind::IntLit(2))),
+            ("Other".to_string(), Expr::synthetic(ExprKind::IntLit(3))),
+        ],
+    }
+}
+
+pub fn file_mode_enum() -> ResolvedEnum {
+    ResolvedEnum {
+        repr: Type::I32,
+        nominal: false,
+        members: vec![
+            ("Read".to_string(), Expr::synthetic(ExprKind::IntLit(0o400))),
+            (
+                "Write".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o200)),
+            ),
+            (
+                "Execute".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o100)),
+            ),
+            (
+                "OwnerRead".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o400)),
+            ),
+            (
+                "OwnerWrite".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o200)),
+            ),
+            (
+                "OwnerExecute".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o100)),
+            ),
+            (
+                "GroupRead".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o040)),
+            ),
+            (
+                "GroupWrite".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o020)),
+            ),
+            (
+                "GroupExecute".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o010)),
+            ),
+            (
+                "OtherRead".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o004)),
+            ),
+            (
+                "OtherWrite".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o002)),
+            ),
+            (
+                "OtherExecute".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o001)),
+            ),
+            (
+                "AllRead".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o444)),
+            ),
+            (
+                "AllWrite".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o222)),
+            ),
+            (
+                "AllExecute".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o111)),
+            ),
+            (
+                "FullOwner".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o700)),
+            ),
+            (
+                "FullGroup".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o070)),
+            ),
+            (
+                "FullOther".to_string(),
+                Expr::synthetic(ExprKind::IntLit(0o007)),
+            ),
+            ("Full".to_string(), Expr::synthetic(ExprKind::IntLit(0o777))),
+        ],
+    }
 }
 
 fn http_builtins() -> HashMap<String, ExportInfo> {
@@ -1501,7 +2161,14 @@ impl ModuleLoader<'_> {
                         import.source, specifier.imported
                     )
                 })?;
-                symbols.insert(specifier.local.clone(), target.target.clone());
+                // A type-only import (`import { type X }`) is not available as a
+                // runtime symbol, so it is excluded from the `symbols` map that
+                // codegen uses to resolve bare identifiers at runtime. It still
+                // participates in type resolution via `import_types` and the
+                // interface/alias/enum/thrown-type maps below.
+                if specifier.kind != ImportKind::Type {
+                    symbols.insert(specifier.local.clone(), target.target.clone());
+                }
                 let ty = if target.enum_info.is_some() {
                     Type::Named(specifier.local.clone())
                 } else {

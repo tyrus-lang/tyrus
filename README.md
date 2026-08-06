@@ -317,7 +317,7 @@ A static library written in Rust that provides the runtime services the generate
 
 - **Console I/O** — `print`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
-- **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **File system** — `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
 - **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
@@ -1192,19 +1192,49 @@ The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real t
 
 ### `fs` methods
 
-Synchronous UTF-8 file operations use the same method names as Node.js:
+UTF-8 file operations use the same method names as Node.js, with both synchronous and asynchronous variants:
 
 ```typescript
-import { readFileSync, writeFileSync } from "tyrus:fs";
+import { readFile, readFileSync, writeFile, writeFileSync, exists, appendFile } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from tyrus", "utf8");
-const message: string = readFileSync("message.txt", "utf8");
+writeFileSync("message.txt", "hello from tyrus");
+const message: string = readFileSync("message.txt");
 console.log(message);
+
+const ok: boolean = exists("message.txt");
+appendFile("message.txt", "\nappended text");
+
+await writeFile("output.txt", "hello from tyrus");
+const data: string = await readFile("output.txt");
+console.log(data);
 ```
 
-`writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
+Directory and path manipulation:
 
-Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+```typescript
+import { mkdir, readdir, rm, cp, mv, removeAll } from "tyrus:fs";
+
+mkdir("./test-dir");
+await readdir("./"); // DirEntry[]
+rm("./test.txt");
+cp("./a.txt", "./b.txt", { recursive: true, force: true });
+mv("./a.txt", "./b.txt");
+removeAll("./test-dir");
+```
+
+Functions that can fail recoverably (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`) throw an `FsError` with a stable `code` field (e.g. `ERR_FS_NOT_FOUND`, `ERR_FS_PERMISSION_DENIED`) and a human-readable `message`. Wrap them in `try`/`catch` or declare `throws FsError`:
+
+```typescript
+import { readFile, type FsError } from "tyrus:fs";
+
+function loadConfig(path: string): string
+    throws FsError
+{
+    return readFile(path);
+}
+```
+
+`exists` returns `boolean` and never throws. Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
 
 ### `os` methods
 

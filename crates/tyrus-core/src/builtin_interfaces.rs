@@ -28,7 +28,7 @@
 //! exports in `os_builtins` (`os.rs`), which calls the same per-interface
 //! field functions below to avoid a second, divergent field list.
 
-use crate::ast::{Expr, ExprKind, Field, Type};
+use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type};
 use crate::span::Span;
 use std::collections::HashMap;
 
@@ -128,6 +128,106 @@ pub fn color_fields() -> Vec<Field> {
         field("r", Type::U8),
         field("g", Type::U8),
         field("b", Type::U8),
+        field("a", Type::U8),
+    ]
+}
+
+pub fn fs_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn file_stats_fields() -> Vec<Field> {
+    vec![
+        readonly_field("size", Type::U64),
+        readonly_field("isFile", Type::Bool),
+        readonly_field("isDirectory", Type::Bool),
+        readonly_field("isSymlink", Type::Bool),
+        readonly_field("modified", Type::U64),
+        readonly_field("created", Type::U64),
+        readonly_field("permissions", Type::U32),
+    ]
+}
+
+pub fn dir_entry_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("type", Type::Named("DirEntryType".to_string())),
+    ]
+}
+
+pub fn readdir_options_fields() -> Vec<Field> {
+    vec![optional_field("recursive", Type::Bool)]
+}
+
+pub fn rm_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("recursive", Type::Bool),
+        optional_field("force", Type::Bool),
+    ]
+}
+
+pub fn cp_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("recursive", Type::Bool),
+        optional_field("force", Type::Bool),
+    ]
+}
+
+pub fn metadata_fields() -> Vec<Field> {
+    vec![
+        readonly_field("size", Type::U64),
+        readonly_field("isFile", Type::Bool),
+        readonly_field("isDirectory", Type::Bool),
+        readonly_field("isSymlink", Type::Bool),
+        readonly_field("modified", Type::U64),
+        readonly_field("created", Type::U64),
+        readonly_field("accessed", Type::U64),
+        readonly_field("permissions", Type::U32),
+        readonly_field("uid", Type::U32),
+        readonly_field("gid", Type::U32),
+        readonly_field("mode", Type::U32),
+    ]
+}
+
+pub fn disk_usage_fields() -> Vec<Field> {
+    vec![
+        readonly_field("total", Type::U64),
+        readonly_field("used", Type::U64),
+        readonly_field("free", Type::U64),
+    ]
+}
+
+pub fn search_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("recursive", Type::Bool),
+        optional_field("maxResults", Type::U32),
+    ]
+}
+
+pub fn temp_dir_fields() -> Vec<Field> {
+    vec![readonly_field("path", Type::Str)]
+}
+
+pub fn diff_result_fields() -> Vec<Field> {
+    vec![
+        readonly_field("added", Type::Array(Box::new(Type::Str))),
+        readonly_field("removed", Type::Array(Box::new(Type::Str))),
+        readonly_field("modified", Type::Array(Box::new(Type::Str))),
+        readonly_field("unchanged", Type::Array(Box::new(Type::Str))),
+    ]
+}
+
+pub fn fs_watcher_fields() -> Vec<Field> {
+    vec![]
+}
+
+pub fn fs_watcher_event_fields() -> Vec<Field> {
+    vec![
+        readonly_field("kind", Type::Str),
+        readonly_field("path", Type::Str),
     ]
 }
 
@@ -234,5 +334,60 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("NotifyOptions".to_string(), notify_options_fields());
     interfaces.insert("FontInfo".to_string(), font_info_fields());
     interfaces.insert("Color".to_string(), color_fields());
+    interfaces.insert("FsError".to_string(), fs_error_fields());
+    interfaces.insert("FileStats".to_string(), file_stats_fields());
+    interfaces.insert("DirEntry".to_string(), dir_entry_fields());
+    interfaces.insert("ReaddirOptions".to_string(), readdir_options_fields());
+    interfaces.insert("RmOptions".to_string(), rm_options_fields());
+    interfaces.insert("CpOptions".to_string(), cp_options_fields());
+    interfaces.insert("Metadata".to_string(), metadata_fields());
+    interfaces.insert("DiskUsage".to_string(), disk_usage_fields());
+    interfaces.insert("SearchOptions".to_string(), search_options_fields());
+    interfaces.insert("TempDir".to_string(), temp_dir_fields());
+    interfaces.insert("DiffResult".to_string(), diff_result_fields());
+    interfaces.insert("FSWatcher".to_string(), fs_watcher_fields());
+    interfaces.insert("FSWatcherEvent".to_string(), fs_watcher_event_fields());
     interfaces
+}
+
+/// Every built-in `ResolvedEnum`, regardless of import — the enum-typed
+/// sibling of [`builtin_interfaces`], for the same reason: codegen's
+/// `async_owned_value_supported`/`is_copy_for_async` (`crates/tyrus-codegen/
+/// src/core.rs`) needs to know a field like `DirEntry.type: DirEntryType` is
+/// a plain integer repr, not a heap-owning value, to decide whether an
+/// aggregate containing it needs drop glue at all. That lookup used to go
+/// through `Codegen::enums`, populated only from `Item::EnumDecl` nodes the
+/// *user's own source* declares — so a native enum the type checker already
+/// knew about (registered as `ResolvedEnum` in each module's `ExportInfo`,
+/// per `AGENTS.md`'s convention) was invisible to it unless the file
+/// happened to import that exact enum by name. `readdir()`'s result leaked
+/// its whole `Array<DirEntry>` — buffer and every entry's `name` — whenever
+/// the file imported `readdir`/`DirEntry` without also importing the
+/// `DirEntryType` it never spells out by name, because `is_copy_for_async`
+/// answered "not Copy, not supported" for a field it did not recognize.
+pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
+    HashMap::from([
+        (
+            "DirEntryType".to_string(),
+            crate::module_loader::dir_entry_type_enum(),
+        ),
+        (
+            "FileMode".to_string(),
+            crate::module_loader::file_mode_enum(),
+        ),
+        (
+            "HttpStatus".to_string(),
+            crate::module_loader::http_status_enum(),
+        ),
+        ("OsPlatform".to_string(), crate::os::os_platform_enum()),
+        ("OsArch".to_string(), crate::os::os_arch_enum()),
+        (
+            "NotifyUrgency".to_string(),
+            crate::os::notify_urgency_enum(),
+        ),
+        (
+            "SystemCapability".to_string(),
+            crate::os::system_capability_enum(),
+        ),
+    ])
 }

@@ -1,3 +1,7 @@
 ```tyrus
-import { readFileSync, writeFileSync } from "tyrus:fs";
+import {
+    readFile, readFileSync, writeFile, writeFileSync,
+    exists, appendFile,
+    readdir, mkdir, rm, cp, mv, removeAll,
+} from "tyrus:fs";
 ```

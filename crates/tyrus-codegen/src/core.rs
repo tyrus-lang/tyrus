@@ -89,7 +89,7 @@ impl<'ctx> Codegen<'ctx> {
             async_prescan_types: HashMap::new(),
             type_aliases: HashMap::new(),
             interfaces,
-            enums: HashMap::new(),
+            enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
             validation_depth: 0,
@@ -2137,7 +2137,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" {
+                if name == "HttpRouter" || name == "DigestStream" || name == "FSWatcher" {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -14235,11 +14235,32 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// `Type::is_copy()` has no case for `Type::Named` at all — it cannot see
+    /// past the name to know whether it is a `ResolvedEnum` (a plain integer
+    /// repr, genuinely `Copy`, e.g. `DirEntryType`) or a heap-owning
+    /// interface/class, since that distinction lives in the codegen's own
+    /// `self.enums` registry, not in the AST-level `Type`. Every `is_copy()`
+    /// check below that decides whether a value needs drop glue must go
+    /// through this instead: undercounting a `ResolvedEnum` field as "not
+    /// Copy" does not just skip an optimization, it makes `async_frame_object`
+    /// answer "not supported" for the whole enclosing struct (its `.all(...)`
+    /// over fields), so a struct with an enum field never gets the owned-drop
+    /// path — and the fallback in `emit_owned_native_value_free` is a no-op
+    /// for named non-interface types, so no field, array buffer, or nested
+    /// allocation is ever freed. `DirEntry { name: string, type: DirEntryType
+    /// }` hit exactly this: `type` sank the whole struct's "supported" check,
+    /// and `readdir`'s `Array<DirEntry>` leaked both the array buffer and
+    /// every entry's `name` on every call.
+    fn is_copy_for_async(&self, ty: &Type) -> bool {
+        ty.is_copy()
+            || matches!(transparent_codegen_type(ty), Type::Named(name) if self.enums.contains_key(name))
+    }
+
     fn async_frame_object(&self, ty: &Type) -> bool {
         self.async_object_fields(ty).is_some_and(|fields| {
             fields.iter().all(|field| {
                 let field_type = self.resolve_type(&field_storage_type(field));
-                field_type.is_copy() || self.async_owned_value_supported(&field_type)
+                self.is_copy_for_async(&field_type) || self.async_owned_value_supported(&field_type)
             })
         })
     }
@@ -14251,14 +14272,18 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "Error" => true,
             Type::Lit(_) => true,
             Type::Str => true,
-            Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
-            Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
-            Type::Union(variants) => variants
-                .iter()
-                .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
-            Type::Tuple(elements) => elements
-                .iter()
-                .all(|element| element.is_copy() || self.async_owned_value_supported(element)),
+            Type::Array(element) => {
+                self.is_copy_for_async(element) || self.async_owned_value_supported(element)
+            }
+            Type::Optional(inner) => {
+                self.is_copy_for_async(inner) || self.async_owned_value_supported(inner)
+            }
+            Type::Union(variants) => variants.iter().all(|variant| {
+                self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
+            }),
+            Type::Tuple(elements) => elements.iter().all(|element| {
+                self.is_copy_for_async(element) || self.async_owned_value_supported(element)
+            }),
             Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
             _ => false,
         }
@@ -16065,7 +16090,7 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self.llvm_type(&ty).into_struct_type();
                 for (index, field) in fields.iter().enumerate() {
                     let field_type = self.resolve_type(&field_storage_type(field));
-                    if field_type.is_copy() {
+                    if self.is_copy_for_async(&field_type) {
                         continue;
                     }
                     let field_slot = self
