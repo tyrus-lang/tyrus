@@ -47,3 +47,6 @@ pub mod tasks;
 pub mod type_checker;
 pub mod type_resolve;
 pub mod validators;
+
+#[cfg(kani)]
+mod kani_proofs;
