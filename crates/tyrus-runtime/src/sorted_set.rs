@@ -77,12 +77,12 @@ pub unsafe extern "C" fn tyrus_sorted_set_remove(
 ) -> bool {
     let set = &mut *set;
     let key = std::slice::from_raw_parts(element, set.element_size);
-    let (root, deleted, _) = delete(set.root.take(), key, &with_compare(set));
-    set.root = root;
-    if deleted {
+    let result = delete(set.root.take(), key, &with_compare(set));
+    set.root = result.root;
+    if result.deleted {
         set.len -= 1;
     }
-    deleted
+    result.deleted
 }
 
 /// Returns true if the set contains the given element.

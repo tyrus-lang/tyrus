@@ -972,3 +972,105 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     );
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn explicit_algorithm_type_annotations_survive_renaming() {
+    let root = module_test_root("algorithm-annotations");
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import {
+                BinaryHeap,
+                SortedSet,
+                SortedMap,
+                UnionFind,
+                AvlTree,
+                RedBlackTree,
+                SplayTree,
+                Treap,
+                Counter,
+                Deque,
+                LinkedList,
+                DoubleLinkedList,
+                FenwickTree,
+                SegmentTree,
+                SparseTable,
+                SegmentTreeLazy,
+                BitSet,
+                Trie,
+            } from "tyrus:algorithm";
+
+            function sizeOf(tree: AvlTree<i32>): usize {
+                return tree.len();
+            }
+
+            function runChecks(): void {
+                const h: BinaryHeap<i32> = BinaryHeap<i32>();
+                const s: SortedSet<i32> = SortedSet<i32>();
+                const m: SortedMap<string, i32> = SortedMap<string, i32>();
+                const u: UnionFind = UnionFind(8);
+                const um: UnionFind<u32> = UnionFind<u32>(8);
+                const t: AvlTree<i32> = AvlTree<i32>();
+                const r: RedBlackTree<i32> = RedBlackTree<i32>();
+                const sp: SplayTree<i32> = SplayTree<i32>();
+                const tr: Treap<i32> = Treap<i32>();
+                const c: Counter<i32> = Counter<i32>();
+                const d: Deque<i32> = Deque<i32>();
+                const ll: LinkedList<i32> = LinkedList<i32>();
+                const dll: DoubleLinkedList<i32> = DoubleLinkedList<i32>();
+                const f: FenwickTree = FenwickTree(8);
+                const seg: SegmentTree = SegmentTree([1, 2, 3]);
+                const stab: SparseTable = SparseTable([1, 2, 3]);
+                const segl: SegmentTreeLazy = SegmentTreeLazy([1, 2, 3]);
+                const b: BitSet = BitSet(16);
+                const trie: Trie = Trie();
+
+                h.push(9);
+                c.add(5);
+                d.pushBack(7);
+                ll.pushBack(3);
+                dll.pushBack(2);
+                f.add(0, 1);
+                u.union(1, 2);
+                um.union(1, 2);
+                sizeOf(t);
+                s.insert(4);
+                m.set("a", 1);
+                r.insert(8);
+                sp.insert(8);
+                tr.insert(8);
+                seg.query(0, 2);
+                stab.query(0, 2);
+                segl.query(0, 2);
+                b.count();
+                trie.insert("apple");
+                trie.startsWith("app");
+            }
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let annotations = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Stmt(Stmt {
+                kind: StmtKind::VarDecl { ty, .. },
+                ..
+            }) => Some(ty),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        annotations.iter().all(|ty| {
+            match ty {
+                Type::Apply { name, .. } => !name.starts_with("__tyrus_algorithm_"),
+                Type::Named(name) => !name.starts_with("__tyrus_algorithm_"),
+                _ => true,
+            }
+        }),
+        "a `tyrus:algorithm` type annotation was renamed to an FFI symbol: {annotations:?}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}

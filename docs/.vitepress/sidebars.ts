@@ -71,8 +71,15 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sparseTable: 'SparseTable',
     segmentTreeLazy: 'SegmentTreeLazy',
     bitSet: 'BitSet',
+    trie: 'Trie',
     linkedList: 'LinkedList',
-    doubleLinkedList: 'DoubleLinkedList'
+    doubleLinkedList: 'DoubleLinkedList',
+    sortedSet: 'SortedSet',
+    sortedMap: 'SortedMap',
+    avlTree: 'AvlTree',
+    redBlackTree: 'RedBlackTree',
+    splayTree: 'SplayTree',
+    treap: 'Treap'
   },
   pt: {
     docs: 'Docs',
@@ -142,8 +149,15 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sparseTable: 'SparseTable',
     segmentTreeLazy: 'SegmentTreeLazy',
     bitSet: 'BitSet',
+    trie: 'Trie',
     linkedList: 'LinkedList',
-    doubleLinkedList: 'DoubleLinkedList'
+    doubleLinkedList: 'DoubleLinkedList',
+    sortedSet: 'SortedSet',
+    sortedMap: 'SortedMap',
+    avlTree: 'AvlTree',
+    redBlackTree: 'RedBlackTree',
+    splayTree: 'SplayTree',
+    treap: 'Treap'
   },
   es: {
     docs: 'Docs',
@@ -213,8 +227,15 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     sparseTable: 'SparseTable',
     segmentTreeLazy: 'SegmentTreeLazy',
     bitSet: 'BitSet',
+    trie: 'Trie',
     linkedList: 'LinkedList',
-    doubleLinkedList: 'DoubleLinkedList'
+    doubleLinkedList: 'DoubleLinkedList',
+    sortedSet: 'SortedSet',
+    sortedMap: 'SortedMap',
+    avlTree: 'AvlTree',
+    redBlackTree: 'RedBlackTree',
+    splayTree: 'SplayTree',
+    treap: 'Treap'
   }
 }
 
@@ -343,8 +364,15 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.sparseTable, link: withLocale('/modules/algorithm/sparse-table') },
             { text: t.segmentTreeLazy, link: withLocale('/modules/algorithm/segment-tree-lazy') },
             { text: t.bitSet, link: withLocale('/modules/algorithm/bit-set') },
+            { text: t.trie, link: withLocale('/modules/algorithm/trie') },
             { text: t.linkedList, link: withLocale('/modules/algorithm/linked-list') },
-            { text: t.doubleLinkedList, link: withLocale('/modules/algorithm/double-linked-list') }
+            { text: t.doubleLinkedList, link: withLocale('/modules/algorithm/double-linked-list') },
+            { text: t.avlTree, link: withLocale('/modules/algorithm/avl-tree') },
+            { text: t.redBlackTree, link: withLocale('/modules/algorithm/red-black-tree') },
+            { text: t.splayTree, link: withLocale('/modules/algorithm/splay-tree') },
+            { text: t.treap, link: withLocale('/modules/algorithm/treap') },
+            { text: t.sortedSet, link: withLocale('/modules/algorithm/sorted-set') },
+            { text: t.sortedMap, link: withLocale('/modules/algorithm/sorted-map') }
           ]
         }
       ]

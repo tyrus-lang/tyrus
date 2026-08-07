@@ -918,6 +918,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::Trie => {
+                let free = self.declare_libc_fn("tyrus_trie_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "trie.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -2362,6 +2369,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SparseTable
             | Type::SegmentTreeLazy
             | Type::BitSet
+            | Type::Trie
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -2471,6 +2479,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SparseTable
             | Type::SegmentTreeLazy
             | Type::BitSet
+            | Type::Trie
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -2650,26 +2659,6 @@ impl<'ctx> Codegen<'ctx> {
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
         tyrus_core::type_resolve::normalize_program(&mut program);
-        for item in &program.items {
-            match item {
-                Item::FnDecl { name, body, .. } => {
-                    for stmt in body {
-                        if let tyrus_core::ast::StmtKind::VarDecl { name: var, ty, .. } =
-                            stmt.kind()
-                        {
-                            eprintln!(
-                                "DEBUG compile-after-normalize fn={} var={} ty={:?}",
-                                name, var, ty
-                            );
-                        }
-                    }
-                }
-                other => eprintln!(
-                    "DEBUG compile-after-normalize ITEM={:?}",
-                    tyrus_core::ast::item_name(other)
-                ),
-            }
-        }
         tyrus_core::validators::resolve_membership_decorator_constants(
             &mut program,
             &std::collections::HashMap::new(),
@@ -15604,6 +15593,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::SparseTable
         | Type::SegmentTreeLazy
         | Type::BitSet
+        | Type::Trie
         | Type::Infer
         | Type::Char
         | Type::I8

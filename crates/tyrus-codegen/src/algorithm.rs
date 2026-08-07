@@ -33,6 +33,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::SparseTable => ("SparseTable".to_string(), None),
             Type::SegmentTreeLazy => ("SegmentTreeLazy".to_string(), None),
             Type::BitSet => ("BitSet".to_string(), None),
+            Type::Trie => ("Trie".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
                     || name == "UnionFind"
@@ -50,7 +51,8 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "SegmentTree"
                     || name == "SparseTable"
                     || name == "SegmentTreeLazy"
-                    || name == "BitSet" =>
+                    || name == "BitSet"
+                    || name == "Trie" =>
             {
                 (name.clone(), None)
             }
@@ -109,9 +111,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             } else if matches!(target, tyrus_core::algorithm::SORTED_MAP_GET_TARGET) {
                 match &obj_ty {
-                    Type::SortedMap(_, value) => {
-                        Some(Type::Optional(Box::new((**value).clone())))
-                    }
+                    Type::SortedMap(_, value) => Some(Type::Optional(Box::new((**value).clone()))),
                     _ => None,
                 }
             } else {
@@ -1081,8 +1081,7 @@ impl<'ctx> Codegen<'ctx> {
             | tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET
             | tyrus_core::algorithm::TREAP_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
-                    "error: ordered tree requires a type argument like `AvlTree<i32>()`"
-                        .to_string()
+                    "error: ordered tree requires a type argument like `AvlTree<i32>()`".to_string()
                 })?;
                 let element_size = self.type_size(elem_ty)?;
                 let saved_block = self.builder.get_insert_block();
@@ -1091,9 +1090,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder.position_at_end(block);
                 }
                 let (runtime_name, label) = match target {
-                    tyrus_core::algorithm::AVL_TREE_NEW_TARGET => {
-                        ("tyrus_avl_tree_new", "avl.new")
-                    }
+                    tyrus_core::algorithm::AVL_TREE_NEW_TARGET => ("tyrus_avl_tree_new", "avl.new"),
                     tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET => {
                         ("tyrus_red_black_tree_new", "rbtree.new")
                     }
@@ -1132,7 +1129,11 @@ impl<'ctx> Codegen<'ctx> {
                     Some(pointer.into()),
                 );
                 self.builder
-                    .build_call(fn_val, &[element_size.into(), compare_fn.into()], "sset.new")
+                    .build_call(
+                        fn_val,
+                        &[element_size.into(), compare_fn.into()],
+                        "sset.new",
+                    )
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .basic()
@@ -1145,9 +1146,8 @@ impl<'ctx> Codegen<'ctx> {
                         .to_string()
                 })?;
                 let key_size = self.type_size(key_ty)?;
-                let value_ty = value_type.ok_or_else(|| {
-                    "error: cannot infer value type for `SortedMap`".to_string()
-                })?;
+                let value_ty = value_type
+                    .ok_or_else(|| "error: cannot infer value type for `SortedMap`".to_string())?;
                 let value_size = self.type_size(value_ty)?;
                 let saved_block = self.builder.get_insert_block();
                 let compare_fn = self.emit_ordered_comparator(key_ty)?;
@@ -1199,11 +1199,8 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     _ => ("tyrus_treap_insert", "treap.insert"),
                 };
-                let fn_val = self.declare_libc_fn(
-                    runtime_name,
-                    &[pointer.into(), pointer.into()],
-                    None,
-                );
+                let fn_val =
+                    self.declare_libc_fn(runtime_name, &[pointer.into(), pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[tree.into(), slot.into()], label)
                     .map_err(|e| e.to_string())?;
@@ -1357,11 +1354,8 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     _ => ("tyrus_sorted_set_max", "sset.max"),
                 };
-                let fn_val = self.declare_libc_fn(
-                    runtime_name,
-                    &[pointer.into()],
-                    Some(pointer.into()),
-                );
+                let fn_val =
+                    self.declare_libc_fn(runtime_name, &[pointer.into()], Some(pointer.into()));
                 self.builder
                     .build_call(fn_val, &[set.into()], label)
                     .map_err(|e| e.to_string())?
@@ -1411,11 +1405,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `clear` expects 0 arguments".into());
                 }
                 let set = self.emit_expr(&args[0])?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_sorted_set_clear",
-                    &[pointer.into()],
-                    None,
-                );
+                let fn_val =
+                    self.declare_libc_fn("tyrus_sorted_set_clear", &[pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[set.into()], "sset.clear")
                     .map_err(|e| e.to_string())?;
@@ -1517,11 +1508,8 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     _ => ("tyrus_sorted_map_max", "smap.max"),
                 };
-                let fn_val = self.declare_libc_fn(
-                    runtime_name,
-                    &[pointer.into()],
-                    Some(pointer.into()),
-                );
+                let fn_val =
+                    self.declare_libc_fn(runtime_name, &[pointer.into()], Some(pointer.into()));
                 self.builder
                     .build_call(fn_val, &[map.into()], label)
                     .map_err(|e| e.to_string())?
@@ -1571,11 +1559,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: `clear` expects 0 arguments".into());
                 }
                 let map = self.emit_expr(&args[0])?;
-                let fn_val = self.declare_libc_fn(
-                    "tyrus_sorted_map_clear",
-                    &[pointer.into()],
-                    None,
-                );
+                let fn_val =
+                    self.declare_libc_fn("tyrus_sorted_map_clear", &[pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[map.into()], "smap.clear")
                     .map_err(|e| e.to_string())?;
@@ -1689,6 +1674,19 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: bit_set_new did not return a value")?
+            }
+            // Trie.new() -> *mut TyrusTrie
+            tyrus_core::algorithm::TRIE_NEW_TARGET => {
+                if !args.is_empty() {
+                    return Err("error: `Trie` expects 0 arguments".into());
+                }
+                let fn_val = self.declare_libc_fn("tyrus_trie_new", &[], Some(pointer.into()));
+                self.builder
+                    .build_call(fn_val, &[], "trie.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: trie_new did not return a value")?
             }
             // BitSet.set(index, value = true) -> void
             tyrus_core::algorithm::BIT_SET_SET_TARGET => {
@@ -2361,6 +2359,109 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
+            // Trie.insert(word) -> void
+            tyrus_core::algorithm::TRIE_INSERT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `insert` expects 1 argument".into());
+                }
+                let trie = self.emit_expr(&args[0])?;
+                let word = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_trie_insert",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[trie.into(), word.into()], "trie.insert")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // Trie.search(word) -> bool
+            tyrus_core::algorithm::TRIE_SEARCH_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `search` expects 1 argument".into());
+                }
+                let trie = self.emit_expr(&args[0])?;
+                let word = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_trie_search",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[trie.into(), word.into()], "trie.search")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: trie_search did not return a value")?
+            }
+            // Trie.startsWith(prefix) -> bool
+            tyrus_core::algorithm::TRIE_STARTS_WITH_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `startsWith` expects 1 argument".into());
+                }
+                let trie = self.emit_expr(&args[0])?;
+                let prefix = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_trie_starts_with",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[trie.into(), prefix.into()], "trie.starts_with")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: trie_starts_with did not return a value")?
+            }
+            // Trie.len() -> usize
+            tyrus_core::algorithm::TRIE_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let trie = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_trie_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[trie.into()], "trie.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: trie_len did not return a value")?
+            }
+            // Trie.isEmpty() -> bool
+            tyrus_core::algorithm::TRIE_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let trie = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_trie_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[trie.into()], "trie.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: trie_is_empty did not return a value")?
+            }
+            // Trie.clear() -> void
+            tyrus_core::algorithm::TRIE_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let trie = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn("tyrus_trie_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[trie.into()], "trie.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
             _ => {
                 return Err(format!(
                     "error: unknown algorithm runtime target `{target}`"
@@ -2574,11 +2675,7 @@ impl<'ctx> Codegen<'ctx> {
                     Some(i32_type.into()),
                 );
                 self.builder
-                    .build_call(
-                        strcmp,
-                        &[a_val.into(), b_val.into()],
-                        "cmp",
-                    )
+                    .build_call(strcmp, &[a_val.into(), b_val.into()], "cmp")
                     .map_err(|e| e.to_string())?
                     .try_as_basic_value()
                     .basic()

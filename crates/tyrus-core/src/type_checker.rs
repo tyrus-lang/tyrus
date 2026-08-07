@@ -3687,7 +3687,8 @@ impl TypeChecker {
             | Type::SegmentTree
             | Type::SegmentTreeLazy
             | Type::SparseTable
-            | Type::BitSet => {}
+            | Type::BitSet
+            | Type::Trie => {}
         }
     }
 
@@ -5822,6 +5823,20 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::BitSet);
         }
+        // Trie is non-generic: it stores strings and accepts no arguments.
+        if callee == "Trie" {
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`Trie` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::Trie);
+        }
         // LinkedList<T> is generic: thread the type argument.
         if callee == "LinkedList" {
             let element = if type_args.is_empty() {
@@ -6729,6 +6744,49 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_trie_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "insert" => (1, 1, Type::Void),
+            "search" | "startsWith" => (1, 1, Type::Bool),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Trie`; use `insert`, `search`, `startsWith`, `len`, `isEmpty`, or `clear`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "insert" | "search" | "startsWith" => {
+                if let Some(word_arg) = args.first() {
+                    let actual = self.check_expr_as(word_arg, &Type::Str);
+                    self.require_assignable(&Type::Str, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_linked_list_method(
         &mut self,
         _object: &Expr,
@@ -7561,6 +7619,10 @@ impl TypeChecker {
         }
         if let ValueType::Known(Type::BitSet) = &object_ty {
             let result = self.check_bit_set_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Trie) = &object_ty {
+            let result = self.check_trie_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::LinkedList(element)) = &object_ty {

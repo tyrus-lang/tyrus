@@ -32,14 +32,20 @@ unsafe impl Send for TyrusSplayTree {}
 unsafe impl Sync for TyrusSplayTree {}
 
 fn rotate_right(mut node: Box<SplayNode>) -> Box<SplayNode> {
-    let mut pivot = node.left.take().expect("rotate_right requires a left child");
+    let mut pivot = node
+        .left
+        .take()
+        .expect("rotate_right requires a left child");
     node.left = pivot.right.take();
     pivot.right = Some(node);
     pivot
 }
 
 fn rotate_left(mut node: Box<SplayNode>) -> Box<SplayNode> {
-    let mut pivot = node.right.take().expect("rotate_left requires a right child");
+    let mut pivot = node
+        .right
+        .take()
+        .expect("rotate_left requires a right child");
     node.right = pivot.left.take();
     pivot.left = Some(node);
     pivot
@@ -64,10 +70,7 @@ fn splay(
         if lcmp < 0 {
             // zig-zig (left-left): splay within left.left, then two right rotations.
             let ll = left.left.take();
-            let new_ll = match ll {
-                Some(ll) => Some(splay(ll, key, compare)),
-                None => None,
-            };
+            let new_ll = ll.map(|ll| splay(ll, key, compare));
             left.left = new_ll;
             root.left = Some(left);
             let first = rotate_right(root);
@@ -80,10 +83,7 @@ fn splay(
             // zig-zag (left-right): splay within left.right, rotate left child
             // left, then root right.
             let lr = left.right.take();
-            let new_lr = match lr {
-                Some(lr) => Some(splay(lr, key, compare)),
-                None => None,
-            };
+            let new_lr = lr.map(|lr| splay(lr, key, compare));
             left.right = new_lr;
             if left.right.is_some() {
                 left = rotate_left(left);
@@ -104,10 +104,7 @@ fn splay(
         if rcmp > 0 {
             // zig-zig (right-right).
             let rr = right.right.take();
-            let new_rr = match rr {
-                Some(rr) => Some(splay(rr, key, compare)),
-                None => None,
-            };
+            let new_rr = rr.map(|rr| splay(rr, key, compare));
             right.right = new_rr;
             root.right = Some(right);
             let first = rotate_left(root);
@@ -119,10 +116,7 @@ fn splay(
         } else if rcmp < 0 {
             // zig-zag (right-left).
             let rl = right.left.take();
-            let new_rl = match rl {
-                Some(rl) => Some(splay(rl, key, compare)),
-                None => None,
-            };
+            let new_rl = rl.map(|rl| splay(rl, key, compare));
             right.left = new_rl;
             if right.left.is_some() {
                 right = rotate_right(right);
@@ -158,17 +152,13 @@ pub unsafe extern "C" fn tyrus_splay_tree_new(
 
 /// Inserts a copy of the element, splaying it to the root. Duplicates are ignored.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_splay_tree_insert(
-    tree: *mut TyrusSplayTree,
-    element: *const u8,
-) {
+pub unsafe extern "C" fn tyrus_splay_tree_insert(tree: *mut TyrusSplayTree, element: *const u8) {
     let tree = &mut *tree;
     let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 =
-        &move |a: &[u8], b: &[u8]| match compare_fn {
-            Some(f) => f(a.as_ptr(), b.as_ptr()),
-            None => 0,
-        };
+    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+        Some(f) => f(a.as_ptr(), b.as_ptr()),
+        None => 0,
+    };
     let key = std::slice::from_raw_parts(element, tree.element_size);
     let splayed = match tree.root.take() {
         Some(root) => splay(root, key, compare),
@@ -217,11 +207,10 @@ pub unsafe extern "C" fn tyrus_splay_tree_contains(
 ) -> bool {
     let tree = &mut *tree;
     let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 =
-        &move |a: &[u8], b: &[u8]| match compare_fn {
-            Some(f) => f(a.as_ptr(), b.as_ptr()),
-            None => 0,
-        };
+    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+        Some(f) => f(a.as_ptr(), b.as_ptr()),
+        None => 0,
+    };
     let key = std::slice::from_raw_parts(element, tree.element_size);
     let Some(splayed) = tree.root.take().map(|root| splay(root, key, compare)) else {
         return false;

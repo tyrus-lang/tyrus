@@ -55,14 +55,20 @@ fn next_priority(state: &mut u64) -> u32 {
 }
 
 fn rotate_right(mut node: Box<TreapNode>) -> Box<TreapNode> {
-    let mut pivot = node.left.take().expect("rotate_right requires a left child");
+    let mut pivot = node
+        .left
+        .take()
+        .expect("rotate_right requires a left child");
     node.left = pivot.right.take();
     pivot.right = Some(node);
     pivot
 }
 
 fn rotate_left(mut node: Box<TreapNode>) -> Box<TreapNode> {
-    let mut pivot = node.right.take().expect("rotate_left requires a right child");
+    let mut pivot = node
+        .right
+        .take()
+        .expect("rotate_left requires a right child");
     node.right = pivot.left.take();
     pivot.left = Some(node);
     pivot
@@ -156,11 +162,10 @@ pub unsafe extern "C" fn tyrus_treap_new(
 pub unsafe extern "C" fn tyrus_treap_insert(tree: *mut TyrusTreap, element: *const u8) {
     let tree = &mut *tree;
     let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 =
-        &move |a: &[u8], b: &[u8]| match compare_fn {
-            Some(f) => f(a.as_ptr(), b.as_ptr()),
-            None => 0,
-        };
+    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+        Some(f) => f(a.as_ptr(), b.as_ptr()),
+        None => 0,
+    };
     let key = std::slice::from_raw_parts(element, tree.element_size);
     let priority = next_priority(&mut tree.prng);
     let (root, inserted) = treap_insert(tree.root.take(), key, priority, compare);
@@ -172,17 +177,13 @@ pub unsafe extern "C" fn tyrus_treap_insert(tree: *mut TyrusTreap, element: *con
 
 /// Returns true if the tree contains the given element.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_treap_contains(
-    tree: *const TyrusTreap,
-    element: *const u8,
-) -> bool {
+pub unsafe extern "C" fn tyrus_treap_contains(tree: *const TyrusTreap, element: *const u8) -> bool {
     let tree = &*tree;
     let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 =
-        &move |a: &[u8], b: &[u8]| match compare_fn {
-            Some(f) => f(a.as_ptr(), b.as_ptr()),
-            None => 0,
-        };
+    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+        Some(f) => f(a.as_ptr(), b.as_ptr()),
+        None => 0,
+    };
     let key = std::slice::from_raw_parts(element, tree.element_size);
     treap_contains(&tree.root, key, compare)
 }

@@ -1,11 +1,11 @@
 ---
 title: Algorithm
-description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, Fenwick trees, segment trees, sparse tables, bit sets, and linked lists."
+description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, Fenwick trees, segment trees, sparse tables, bit sets, prefix trees, and linked lists."
 ---
 
 # Algorithm
 
-Import algorithm data structures from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures. All types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
+Import algorithm data structures from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures. All types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
 
 | Algorithm | Description | Page |
 |-----------|-------------|------|
@@ -18,5 +18,12 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `SparseTable` | Immutable RMQ table for range minimum queries | [SparseTable](./sparse-table) |
 | `SegmentTreeLazy` | Segment tree for range queries and range additions | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
+| `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `LinkedList<T>` | Singly linked list | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Doubly linked list | [DoubleLinkedList](./double-linked-list) |
+| `AvlTree<T>` | Self-balancing AVL tree (ordered set) | [AvlTree](./avl-tree) |
+| `RedBlackTree<T>` | Self-balancing red-black tree (ordered set) | [RedBlackTree](./red-black-tree) |
+| `SplayTree<T>` | Self-adjusting splay tree (ordered set) | [SplayTree](./splay-tree) |
+| `Treap<T>` | Randomized treap (ordered set) | [Treap](./treap) |
+| `SortedSet<T>` | Ordered set backed by a balanced binary search tree | [SortedSet](./sorted-set) |
+| `SortedMap<K, V>` | Ordered key → value map backed by a balanced binary search tree | [SortedMap](./sorted-map) |

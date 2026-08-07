@@ -80,6 +80,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![],
             ret: Box::new(Type::Named("SortedMap".to_string())),
         }),
+        ("tyrus:algorithm", "Trie") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("Trie".to_string())),
+        }),
         _ => None,
     }
 }
@@ -130,6 +134,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SegmentTreeLazy") => Some("(data: i32[]) => SegmentTreeLazy — segment tree with lazy range updates (updateRange, query, len, isEmpty)"),
         ("tyrus:algorithm", "SortedSet") => Some("<T: ordered>() => SortedSet<T> — balanced ordered set (insert, remove, contains, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "SortedMap") => Some("<K: ordered, V>() => SortedMap<K, V> — balanced ordered key → value map (set, get, has, delete, min, max, len, isEmpty, clear)"),
+        ("tyrus:algorithm", "Trie") => Some("() => Trie — prefix tree for string word storage (insert, search, startsWith, len, isEmpty, clear)"),
         _ => None,
     }
 }
@@ -162,6 +167,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SegmentTree") => &["data"][..],
         ("tyrus:algorithm", "SparseTable") => &["data"][..],
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
+        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie") => &[][..],
         _ => return None,
     };
     Some(
@@ -251,6 +257,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "SortedMap") => Some(format!(
             "const smap: {local}<i32, string> = {local}<i32, string>();"
         )),
+        ("tyrus:algorithm", "Trie") => Some(format!("const trie: {local} = {local}();")),
         _ => None,
     }
 }
@@ -475,6 +482,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::SparseTable
                 | Type::SegmentTreeLazy
                 | Type::BitSet
+                | Type::Trie
                 | Type::LinkedList(_)
                 | Type::DoubleLinkedList(_)
                 | Type::AvlTree(_)
@@ -587,6 +595,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "SegmentTree"),
         ("tyrus:algorithm", "SparseTable"),
         ("tyrus:algorithm", "SegmentTreeLazy"),
+        ("tyrus:algorithm", "Trie"),
     ]
     .into_iter()
     .map(|(module, name)| {

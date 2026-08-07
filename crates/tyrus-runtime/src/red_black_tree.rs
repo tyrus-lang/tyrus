@@ -38,14 +38,20 @@ fn color_of(node: &Option<Box<RbNode>>) -> bool {
 }
 
 fn rotate_left(mut node: Box<RbNode>) -> Box<RbNode> {
-    let mut pivot = node.right.take().expect("rotate_left requires a right child");
+    let mut pivot = node
+        .right
+        .take()
+        .expect("rotate_left requires a right child");
     node.right = pivot.left.take();
     pivot.left = Some(node);
     pivot
 }
 
 fn rotate_right(mut node: Box<RbNode>) -> Box<RbNode> {
-    let mut pivot = node.left.take().expect("rotate_right requires a left child");
+    let mut pivot = node
+        .left
+        .take()
+        .expect("rotate_right requires a left child");
     node.left = pivot.right.take();
     pivot.right = Some(node);
     pivot
@@ -97,7 +103,10 @@ fn rb_insert(
         node = rotate_left(node);
     }
     if color_of(&node.left) == RED
-        && node.left.as_ref().is_some_and(|left| color_of(&left.left) == RED)
+        && node
+            .left
+            .as_ref()
+            .is_some_and(|left| color_of(&left.left) == RED)
     {
         node = rotate_right(node);
     }
@@ -148,11 +157,10 @@ pub unsafe extern "C" fn tyrus_red_black_tree_insert(
 ) {
     let tree = &mut *tree;
     let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 =
-        &move |a: &[u8], b: &[u8]| match compare_fn {
-            Some(f) => f(a.as_ptr(), b.as_ptr()),
-            None => 0,
-        };
+    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+        Some(f) => f(a.as_ptr(), b.as_ptr()),
+        None => 0,
+    };
     let key = std::slice::from_raw_parts(element, tree.element_size);
     let (root, inserted) = rb_insert(tree.root.take(), key, compare);
     let mut root = root;
@@ -173,11 +181,10 @@ pub unsafe extern "C" fn tyrus_red_black_tree_contains(
 ) -> bool {
     let tree = &*tree;
     let compare_fn = tree.compare;
-    let compare: &dyn Fn(&[u8], &[u8]) -> i32 =
-        &move |a: &[u8], b: &[u8]| match compare_fn {
-            Some(f) => f(a.as_ptr(), b.as_ptr()),
-            None => 0,
-        };
+    let compare: &dyn Fn(&[u8], &[u8]) -> i32 = &move |a: &[u8], b: &[u8]| match compare_fn {
+        Some(f) => f(a.as_ptr(), b.as_ptr()),
+        None => 0,
+    };
     let key = std::slice::from_raw_parts(element, tree.element_size);
     rb_contains(&tree.root, key, compare)
 }

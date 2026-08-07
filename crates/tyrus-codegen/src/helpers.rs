@@ -297,7 +297,9 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         Type::UnionFind(value) => Type::UnionFind(Box::new(substitute_type(value, substitutions))),
         Type::Counter(value) => Type::Counter(Box::new(substitute_type(value, substitutions))),
         Type::Deque(value) => Type::Deque(Box::new(substitute_type(value, substitutions))),
-        Type::LinkedList(value) => Type::LinkedList(Box::new(substitute_type(value, substitutions))),
+        Type::LinkedList(value) => {
+            Type::LinkedList(Box::new(substitute_type(value, substitutions)))
+        }
         Type::DoubleLinkedList(value) => {
             Type::DoubleLinkedList(Box::new(substitute_type(value, substitutions)))
         }
@@ -436,6 +438,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::SparseTable => "sparse_table".to_string(),
         Type::SegmentTreeLazy => "segment_tree_lazy".to_string(),
         Type::BitSet => "bit_set".to_string(),
+        Type::Trie => "trie".to_string(),
         Type::LinkedList(value) => format!("linked_list_{}", mangle_type(value)),
         Type::DoubleLinkedList(value) => format!("double_linked_list_{}", mangle_type(value)),
         Type::AvlTree(value) => format!("avl_tree_{}", mangle_type(value)),

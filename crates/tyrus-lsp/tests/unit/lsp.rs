@@ -1652,6 +1652,30 @@ fn completes_sparse_table_methods() {
 }
 
 #[test]
+fn completes_trie_methods() {
+    let items = member_completion_items_for_type(&Type::Trie).unwrap();
+    let insert = items.iter().find(|item| item.label == "insert").unwrap();
+    assert_eq!(insert.detail.as_deref(), Some("(word: string) => void"));
+    assert_eq!(insert.insert_text.as_deref(), Some("insert(${1:word})"));
+    let starts_with = items
+        .iter()
+        .find(|item| item.label == "startsWith")
+        .unwrap();
+    assert_eq!(
+        starts_with.detail.as_deref(),
+        Some("(prefix: string) => boolean")
+    );
+    assert_eq!(
+        starts_with.insert_text.as_deref(),
+        Some("startsWith(${1:prefix})")
+    );
+    assert!(items.iter().any(|item| item.label == "search"));
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+    assert!(items.iter().any(|item| item.label == "clear"));
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);

@@ -516,6 +516,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Treap(_) => Some(treap_completion_items()),
         Type::SortedSet(_) => Some(sorted_set_completion_items()),
         Type::SortedMap(_, _) => Some(sorted_map_completion_items()),
+        Type::Trie => Some(trie_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -696,6 +697,9 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     }
     if source.trim() == "BitSet" {
         return Some(Type::BitSet);
+    }
+    if source.trim() == "Trie" {
+        return Some(Type::Trie);
     }
     if let Some(inner) = source
         .strip_prefix("LinkedList<")
@@ -1827,6 +1831,17 @@ pub(super) fn bit_set_completion_items() -> Vec<CompletionItem> {
         ("intersection", "(other: BitSet) => BitSet", &["other"]),
         ("difference", "(other: BitSet) => BitSet", &["other"]),
         ("complement", "() => BitSet", &[]),
+    ])
+}
+
+pub(super) fn trie_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(word: string) => void", &["word"]),
+        ("search", "(word: string) => boolean", &["word"]),
+        ("startsWith", "(prefix: string) => boolean", &["prefix"]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
     ])
 }
 

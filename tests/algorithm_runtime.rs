@@ -411,7 +411,261 @@ const main = (): void => {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "true\nassert: true\n2\nassert: 2\ntrue\nassert: true\n3\nassert: 3\n"
+        "true\nassert: true\n2\nassert: 2\n\
+         true\nassert: true\n3\nassert: 3\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── SortedSet ───
+
+#[test]
+fn sorted_set_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { SortedSet } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const s = SortedSet<i32>();
+    console.log(s.isEmpty());
+    console.log("assert:", true);
+
+    s.insert(3);
+    s.insert(1);
+    s.insert(2);
+    s.insert(2);
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains(2));
+    console.log("assert:", true);
+    console.log(s.contains(9));
+    console.log("assert:", false);
+
+    console.log(s.min() ?? 0);
+    console.log("assert:", 1);
+    console.log(s.max() ?? 0);
+    console.log("assert:", 3);
+
+    s.remove(2);
+    console.log(s.contains(2));
+    console.log("assert:", false);
+    console.log(s.len());
+    console.log("assert:", 2);
+
+    s.clear();
+    console.log(s.isEmpty());
+    console.log("assert:", true);
+    console.log(s.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n\
+         3\nassert: 3\ntrue\nassert: true\nfalse\nassert: false\n\
+         1\nassert: 1\n3\nassert: 3\n\
+         false\nassert: false\n2\nassert: 2\n\
+         true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sorted_set_string_elements() {
+    let project = AlgorithmProject::new(
+        r#"import { SortedSet } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const s = SortedSet<string>();
+    s.insert("banana");
+    s.insert("apple");
+    s.insert("cherry");
+    s.insert("apple");
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains("apple"));
+    console.log("assert:", true);
+    console.log(s.min() ?? "none");
+    console.log("assert:", "apple");
+    console.log(s.max() ?? "none");
+    console.log("assert:", "cherry");
+    s.remove("apple");
+    console.log(s.contains("apple"));
+    console.log("assert:", false);
+    console.log(s.len());
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\ntrue\nassert: true\n\
+         apple\nassert: apple\ncherry\nassert: cherry\n\
+         false\nassert: false\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── SortedMap ───
+
+#[test]
+fn sorted_map_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { SortedMap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const m = SortedMap<i32, string>();
+    console.log(m.isEmpty());
+    console.log("assert:", true);
+
+    m.set(3, "three");
+    m.set(1, "one");
+    m.set(2, "two");
+    console.log(m.get(2) ?? "none");
+    console.log("assert:", "two");
+    console.log(m.get(9) ?? "none");
+    console.log("assert:", "none");
+    console.log(m.has(1));
+    console.log("assert:", true);
+    console.log(m.min() ?? 0);
+    console.log("assert:", 1);
+    console.log(m.max() ?? 0);
+    console.log("assert:", 3);
+
+    m.delete(1);
+    console.log(m.has(1));
+    console.log("assert:", false);
+    console.log(m.len());
+    console.log("assert:", 2);
+
+    m.clear();
+    console.log(m.isEmpty());
+    console.log("assert:", true);
+    console.log(m.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n\
+         two\nassert: two\nnone\nassert: none\n\
+         true\nassert: true\n1\nassert: 1\n3\nassert: 3\n\
+         false\nassert: false\n2\nassert: 2\n\
+         true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn sorted_map_string_keys_and_values() {
+    let project = AlgorithmProject::new(
+        r#"import { SortedMap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const m = SortedMap<string, i32>();
+    m.set("x", 1);
+    m.set("a", 2);
+    m.set("m", 3);
+    console.log(m.get("a") ?? 0);
+    console.log("assert:", 2);
+    console.log(m.has("z"));
+    console.log("assert:", false);
+    console.log(m.min() ?? "none");
+    console.log("assert:", "a");
+    console.log(m.max() ?? "none");
+    console.log("assert:", "x");
+    console.log(m.len());
+    console.log("assert:", 3);
+    m.set("a", 5);
+    console.log(m.get("a") ?? 0);
+    console.log("assert:", 5);
+    console.log(m.len());
+    console.log("assert:", 3);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "2\nassert: 2\nfalse\nassert: false\n\
+         a\nassert: a\nx\nassert: x\n\
+         3\nassert: 3\n5\nassert: 5\n3\nassert: 3\n"
     );
     assert!(output.stderr.is_empty());
 }
@@ -3558,6 +3812,319 @@ const main = (): void => {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn explicit_type_annotations_match_inferred_types() {
+    let project = AlgorithmProject::new(
+        r#"import {
+    BinaryHeap,
+    SortedSet,
+    SortedMap,
+    UnionFind,
+    AvlTree,
+    RedBlackTree,
+    SplayTree,
+    Treap,
+    Counter,
+    Deque,
+    LinkedList,
+    DoubleLinkedList,
+    FenwickTree,
+    SegmentTree,
+    SparseTable,
+    SegmentTreeLazy,
+    BitSet,
+} from "tyrus:algorithm";
+
+function sizeOf(tree: AvlTree<i32>): usize {
+    return tree.len();
+}
+
+function makeSet(): SortedSet<i32> {
+    const s: SortedSet<i32> = SortedSet<i32>();
+    s.insert(4);
+    return s;
+}
+
+function runChecks(): void {
+    const h: BinaryHeap<i32> = BinaryHeap<i32>();
+    const s: SortedSet<i32> = makeSet();
+    const m: SortedMap<string, i32> = SortedMap<string, i32>();
+    const u: UnionFind = UnionFind(8);
+    const um: UnionFind<u32> = UnionFind<u32>(8);
+    const t: AvlTree<i32> = AvlTree<i32>();
+    const r: RedBlackTree<i32> = RedBlackTree<i32>();
+    const sp: SplayTree<i32> = SplayTree<i32>();
+    const tr: Treap<i32> = Treap<i32>();
+    const c: Counter<i32> = Counter<i32>();
+    const d: Deque<i32> = Deque<i32>();
+    const ll: LinkedList<i32> = LinkedList<i32>();
+    const dll: DoubleLinkedList<i32> = DoubleLinkedList<i32>();
+    const f: FenwickTree = FenwickTree(8);
+    const seg: SegmentTree = SegmentTree([1, 2, 3]);
+    const stab: SparseTable = SparseTable([1, 2, 3]);
+    const segl: SegmentTreeLazy = SegmentTreeLazy([1, 2, 3]);
+    const b: BitSet = BitSet(16);
+
+    h.push(9);
+    c.add(5);
+    d.pushBack(7);
+    ll.pushBack(3);
+    dll.pushBack(2);
+    f.add(0, 1);
+    f.add(1, 2);
+    u.union(1, 2);
+    um.union(1, 2);
+    t.insert(8);
+    r.insert(8);
+    sp.insert(8);
+    tr.insert(8);
+    m.set("a", 1);
+
+    console.log(h.peek() ?? 0);
+    console.log("assert:", 9);
+    console.log(s.contains(4));
+    console.log("assert:", true);
+    console.log(m.get("a") ?? 0);
+    console.log("assert:", 1);
+    console.log(u.find(2));
+    console.log("assert:", 1);
+    console.log(um.find(2));
+    console.log("assert:", 1);
+    console.log(sizeOf(t));
+    console.log("assert:", 1);
+    console.log(r.contains(8));
+    console.log("assert:", true);
+    console.log(sp.contains(8));
+    console.log("assert:", true);
+    console.log(tr.contains(8));
+    console.log("assert:", true);
+    console.log(c.total());
+    console.log("assert:", 1);
+    console.log(d.peekBack() ?? 0);
+    console.log("assert:", 7);
+    console.log(ll.back() ?? 0);
+    console.log("assert:", 3);
+    console.log(dll.back() ?? 0);
+    console.log("assert:", 2);
+    console.log(f.sum(2));
+    console.log("assert:", 3);
+    console.log(seg.query(0, 2));
+    console.log("assert:", 3);
+    console.log(stab.query(0, 2));
+    console.log("assert:", 1);
+    console.log(segl.query(0, 2));
+    console.log("assert:", 3);
+    console.log(b.count());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "9\nassert: 9\ntrue\nassert: true\n1\nassert: 1\n1\nassert: 1\n1\nassert: 1\n\
+         1\nassert: 1\ntrue\nassert: true\ntrue\nassert: true\ntrue\nassert: true\n\
+         1\nassert: 1\n7\nassert: 7\n3\nassert: 3\n2\nassert: 2\n3\nassert: 3\n\
+         3\nassert: 3\n1\nassert: 1\n3\nassert: 3\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+// ─── Trie ───
+
+#[test]
+fn trie_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { Trie } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const trie = Trie();
+    console.log(trie.isEmpty());
+    console.log("assert:", true);
+    console.log(trie.len());
+    console.log("assert:", 0);
+
+    trie.insert("apple");
+    trie.insert("app");
+    trie.insert("apply");
+    trie.insert("banana");
+    console.log(trie.len());
+    console.log("assert:", 4);
+    console.log(trie.isEmpty());
+    console.log("assert:", false);
+
+    console.log(trie.search("apple"));
+    console.log("assert:", true);
+    console.log(trie.search("app"));
+    console.log("assert:", true);
+    console.log(trie.search("ap"));
+    console.log("assert:", false);
+    console.log(trie.search("banana"));
+    console.log("assert:", true);
+    console.log(trie.search("grape"));
+    console.log("assert:", false);
+
+    console.log(trie.startsWith("app"));
+    console.log("assert:", true);
+    console.log(trie.startsWith("ban"));
+    console.log("assert:", true);
+    console.log(trie.startsWith("gra"));
+    console.log("assert:", false);
+
+    trie.clear();
+    console.log(trie.len());
+    console.log("assert:", 0);
+    console.log(trie.isEmpty());
+    console.log("assert:", true);
+    console.log(trie.search("apple"));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         4\nassert: 4\nfalse\nassert: false\n\
+         true\nassert: true\ntrue\nassert: true\nfalse\nassert: false\n\
+         true\nassert: true\nfalse\nassert: false\n\
+         true\nassert: true\ntrue\nassert: true\nfalse\nassert: false\n\
+         0\nassert: 0\ntrue\nassert: true\nfalse\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn trie_duplicate_insert_ignored() {
+    let project = AlgorithmProject::new(
+        r#"import { Trie } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const trie = Trie();
+    trie.insert("hello");
+    trie.insert("hello");
+    trie.insert("hello");
+    console.log(trie.len());
+    console.log("assert:", 1);
+    console.log(trie.search("hello"));
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1\nassert: 1\ntrue\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn trie_prefix_and_empty_word() {
+    let project = AlgorithmProject::new(
+        r#"import { Trie } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const trie = Trie();
+    trie.insert("");
+    console.log(trie.len());
+    console.log("assert:", 1);
+    console.log(trie.search(""));
+    console.log("assert:", true);
+    console.log(trie.startsWith(""));
+    console.log("assert:", true);
+
+    trie.insert("x");
+    console.log(trie.startsWith(""));
+    console.log("assert:", true);
+    console.log(trie.search("x"));
+    console.log("assert:", true);
+    console.log(trie.startsWith("xy"));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1\nassert: 1\ntrue\nassert: true\ntrue\nassert: true\n\
+         true\nassert: true\ntrue\nassert: true\nfalse\nassert: false\n"
     );
     assert!(output.stderr.is_empty());
 }

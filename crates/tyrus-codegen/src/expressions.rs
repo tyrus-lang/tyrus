@@ -2447,6 +2447,11 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::BitSet);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::TRIE_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Trie);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
@@ -6788,23 +6793,38 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::Deque(_), "clear") => {
                         return Some(Type::Void);
                     }
-                    (Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_), "insert") => {
+                    (
+                        Type::AvlTree(_)
+                        | Type::RedBlackTree(_)
+                        | Type::SplayTree(_)
+                        | Type::Treap(_),
+                        "insert",
+                    ) => {
                         return Some(Type::Void);
                     }
                     (
-                        Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_),
+                        Type::AvlTree(_)
+                        | Type::RedBlackTree(_)
+                        | Type::SplayTree(_)
+                        | Type::Treap(_),
                         "contains",
                     ) => {
                         return Some(Type::Bool);
                     }
                     (
-                        Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_),
+                        Type::AvlTree(_)
+                        | Type::RedBlackTree(_)
+                        | Type::SplayTree(_)
+                        | Type::Treap(_),
                         "len",
                     ) => {
                         return Some(Type::Usize);
                     }
                     (
-                        Type::AvlTree(_) | Type::RedBlackTree(_) | Type::SplayTree(_) | Type::Treap(_),
+                        Type::AvlTree(_)
+                        | Type::RedBlackTree(_)
+                        | Type::SplayTree(_)
+                        | Type::Treap(_),
                         "isEmpty",
                     ) => {
                         return Some(Type::Bool);
@@ -6911,6 +6931,15 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     (Type::BitSet, "union" | "intersection" | "difference" | "complement") => {
                         return Some(Type::BitSet);
+                    }
+                    (Type::Trie, "insert" | "clear") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::Trie, "search" | "startsWith" | "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::Trie, "len") => {
+                        return Some(Type::Usize);
                     }
                     (
                         Type::LinkedList(_) | Type::DoubleLinkedList(_),
@@ -7118,6 +7147,7 @@ impl<'ctx> Codegen<'ctx> {
                             Some(Type::SegmentTreeLazy)
                         }
                         tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
+                        tyrus_core::algorithm::TRIE_NEW_TARGET => Some(Type::Trie),
                         tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => type_args
                             .first()
                             .cloned()
@@ -7155,12 +7185,7 @@ impl<'ctx> Codegen<'ctx> {
                             .or_else(|| Some(Type::SortedSet(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => Some(Type::SortedMap(
                             Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
-                            Box::new(
-                                type_args
-                                    .get(1)
-                                    .cloned()
-                                    .unwrap_or(Type::Unknown),
-                            ),
+                            Box::new(type_args.get(1).cloned().unwrap_or(Type::Unknown)),
                         )),
                         _ => None,
                     }

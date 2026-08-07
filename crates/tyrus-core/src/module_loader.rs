@@ -1383,7 +1383,11 @@ impl Renamer {
 
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
-            Type::Named(name) => *name = self.rename_global(name),
+            Type::Named(name) => {
+                if !crate::algorithm::is_algorithm_type_name(name) {
+                    *name = self.rename_global(name);
+                }
+            }
             Type::Array(inner)
             | Type::Readonly(inner)
             | Type::Ref(inner)
@@ -1424,7 +1428,9 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
-                *name = self.rename_global(name);
+                if !crate::algorithm::is_algorithm_type_name(name) {
+                    *name = self.rename_global(name);
+                }
                 for arg in args {
                     self.rename_type(arg);
                 }
@@ -1474,7 +1480,8 @@ impl Renamer {
             | Type::SegmentTree
             | Type::SegmentTreeLazy
             | Type::SparseTable
-            | Type::BitSet => {}
+            | Type::BitSet
+            | Type::Trie => {}
         }
     }
 

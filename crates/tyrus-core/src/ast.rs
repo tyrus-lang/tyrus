@@ -118,6 +118,8 @@ pub enum Type {
     SortedSet(Box<Type>),
     /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
     SortedMap(Box<Type>, Box<Type>),
+    /// `Trie` — a runtime prefix tree storing strings.
+    Trie,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -265,6 +267,7 @@ impl std::fmt::Display for Type {
             Type::Treap(value) => write!(f, "Treap<{value}>"),
             Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
             Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
+            Type::Trie => write!(f, "Trie"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

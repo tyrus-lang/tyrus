@@ -1,11 +1,11 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits e listas encadeadas."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, árvores de prefixo e listas encadeadas."
 ---
 
 # Algorithm
 
-Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornece implementações nativas e de alto desempenho de estruturas de dados clássicas. Todos os tipos são genéricos exceto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy` e `BitSet`. Handles nativos são liberados automaticamente quando a variável sai de escopo.
+Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornece implementações nativas e de alto desempenho de estruturas de dados clássicas. Todos os tipos são genéricos exceto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet` e `Trie`. Handles nativos são liberados automaticamente quando a variável sai de escopo.
 
 | Algoritmo | Descrição | Página |
 |-----------|-----------|--------|
@@ -18,5 +18,12 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `SparseTable` | Tabela RMQ imutável para consultas de mínimo por intervalo | [SparseTable](./sparse-table) |
 | `SegmentTreeLazy` | Árvore de segmentos para consultas e adições por intervalo | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Conjunto de bits compacto com operações de conjunto | [BitSet](./bit-set) |
+| `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `LinkedList<T>` | Lista simplesmente encadeada | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Lista duplamente encadeada | [DoubleLinkedList](./double-linked-list) |
+| `AvlTree<T>` | Árvore AVL autobalanceada (conjunto ordenado) | [AvlTree](./avl-tree) |
+| `RedBlackTree<T>` | Árvore rubro-negra autobalanceada (conjunto ordenado) | [RedBlackTree](./red-black-tree) |
+| `SplayTree<T>` | Árvore de splay autoadjustável (conjunto ordenado) | [SplayTree](./splay-tree) |
+| `Treap<T>` | Treap aleatório (conjunto ordenado) | [Treap](./treap) |
+| `SortedSet<T>` | Conjunto ordenado sobre uma árvore binária de busca balanceada | [SortedSet](./sorted-set) |
+| `SortedMap<K, V>` | Mapa ordenado de chave → valor sobre uma árvore binária de busca balanceada | [SortedMap](./sorted-map) |

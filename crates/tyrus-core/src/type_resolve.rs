@@ -131,6 +131,40 @@ impl GenericDefs {
                 let args: Vec<Type> = args.iter().map(|arg| recur(arg, diags)).collect();
                 self.resolve_apply(name, args, diags, depth)
             }
+            // A non-generic type alias expands to its body; interfaces stay
+            // nominal (they keep their name and by-name field layout). Native
+            // non-generic `tyrus:algorithm` types are written with their bare
+            // name, so an explicit annotation reaches this point as `Named`;
+            // lowering them to the dedicated variant keeps the annotation equal
+            // to the type the constructor call infers.
+            Type::Named(name) => match name.as_str() {
+                "FenwickTree" => Type::FenwickTree,
+                "SegmentTree" => Type::SegmentTree,
+                "SparseTable" => Type::SparseTable,
+                "SegmentTreeLazy" => Type::SegmentTreeLazy,
+                "BitSet" => Type::BitSet,
+                "Trie" => Type::Trie,
+                // `UnionFind` is generic in the type system but its constructor
+                // defaults to `usize`, so the bare annotation is the default.
+                "UnionFind" => Type::UnionFind(Box::new(Type::Usize)),
+                _ => {
+                    if let Some(def) = self.aliases.get(name) {
+                        if def.type_params.is_empty() {
+                            return self.resolve_depth(&def.body, diags, depth + 1);
+                        }
+                    }
+                    if let Some(arity) = self.arity(name) {
+                        if arity > 0 {
+                            diags.push(ResolveDiag {
+                                code: "generic-missing-arguments",
+                                message: format!("type `{name}` expects {arity} type argument(s)"),
+                                subject: Some(name.clone()),
+                            });
+                        }
+                    }
+                    ty.clone()
+                }
+            },
             Type::KeyOf(inner) => {
                 let inner = recur(inner, diags);
                 self.resolve_keyof(&inner, diags)
@@ -175,25 +209,6 @@ impl GenericDefs {
                 then,
                 otherwise,
             } => self.resolve_conditional(check, bound, then, otherwise, diags, depth),
-            // A non-generic type alias expands to its body; interfaces stay
-            // nominal (they keep their name and by-name field layout).
-            Type::Named(name) => {
-                if let Some(def) = self.aliases.get(name) {
-                    if def.type_params.is_empty() {
-                        return self.resolve_depth(&def.body, diags, depth + 1);
-                    }
-                }
-                if let Some(arity) = self.arity(name) {
-                    if arity > 0 {
-                        diags.push(ResolveDiag {
-                            code: "generic-missing-arguments",
-                            message: format!("type `{name}` expects {arity} type argument(s)"),
-                            subject: Some(name.clone()),
-                        });
-                    }
-                }
-                ty.clone()
-            }
             _ => ty.clone(),
         }
     }
@@ -268,11 +283,9 @@ impl GenericDefs {
                 return Type::Deque(Box::new(args.into_iter().next().unwrap()))
             }
             "SortedSet" if args.len() == 1 => {
-                eprintln!("DEBUG resolve_apply SortedSet args={:?}", args);
                 return Type::SortedSet(Box::new(args.into_iter().next().unwrap()))
             }
             "SortedMap" if args.len() == 2 => {
-                eprintln!("DEBUG resolve_apply SortedMap args={:?}", args);
                 let mut args = args.into_iter();
                 return Type::SortedMap(
                     Box::new(args.next().unwrap()),
@@ -284,6 +297,18 @@ impl GenericDefs {
             }
             "DoubleLinkedList" if args.len() == 1 => {
                 return Type::DoubleLinkedList(Box::new(args.into_iter().next().unwrap()))
+            }
+            "AvlTree" if args.len() == 1 => {
+                return Type::AvlTree(Box::new(args.into_iter().next().unwrap()))
+            }
+            "RedBlackTree" if args.len() == 1 => {
+                return Type::RedBlackTree(Box::new(args.into_iter().next().unwrap()))
+            }
+            "SplayTree" if args.len() == 1 => {
+                return Type::SplayTree(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Treap" if args.len() == 1 => {
+                return Type::Treap(Box::new(args.into_iter().next().unwrap()))
             }
             "Map" if args.len() == 2 => {
                 let mut args = args.into_iter();
@@ -970,13 +995,7 @@ fn normalize_stmt(stmt: &mut Stmt, defs: &GenericDefs, diags: &mut Vec<ResolveDi
     // Rewriting in place keeps the node's span: only the kind changes.
     match &mut stmt.kind {
         StmtKind::VarDecl { ty, value, .. } => {
-            eprintln!(
-                "DEBUG normalize_stmt raw={:?} value_is_some={}",
-                ty,
-                value.is_some()
-            );
             resolve_in_place(ty, defs, diags);
-            eprintln!("DEBUG normalize_stmt resolved={:?}", ty);
             if let Some(value) = value {
                 normalize_expr(value, defs, diags);
             }
@@ -1513,6 +1532,89 @@ mod tests {
         assert_eq!(
             resolve_ok(&defs, &cond),
             Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))))
+        );
+    }
+
+    #[test]
+    fn resolves_native_algorithm_type_annotations() {
+        let (defs, _) = defs("");
+        // Generic `tyrus:algorithm` collections written with type arguments.
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "BinaryHeap".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::BinaryHeap(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "AvlTree".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::AvlTree(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "RedBlackTree".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::RedBlackTree(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "SplayTree".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::SplayTree(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "Treap".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::Treap(Box::new(Type::I32))
+        );
+        // Non-generic collections are written with their bare name.
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("FenwickTree".into())),
+            Type::FenwickTree
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("SegmentTree".into())),
+            Type::SegmentTree
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("SparseTable".into())),
+            Type::SparseTable
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("SegmentTreeLazy".into())),
+            Type::SegmentTreeLazy
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("BitSet".into())),
+            Type::BitSet
+        );
+        // `UnionFind` defaults its element type to `usize`, matching the
+        // constructor when no type argument is given.
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("UnionFind".into())),
+            Type::UnionFind(Box::new(Type::Usize))
         );
     }
 }

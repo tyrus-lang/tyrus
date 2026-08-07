@@ -27,12 +27,15 @@ fn balance_factor(node: &AvlNode) -> i32 {
     height(&node.left) - height(&node.right)
 }
 
-fn node_balance_factor(node: &Box<AvlNode>) -> i32 {
+fn node_balance_factor(node: &AvlNode) -> i32 {
     balance_factor(node)
 }
 
 fn rotate_right(mut node: Box<AvlNode>) -> Box<AvlNode> {
-    let mut pivot = node.left.take().expect("rotate_right requires a left child");
+    let mut pivot = node
+        .left
+        .take()
+        .expect("rotate_right requires a left child");
     node.left = pivot.right.take();
     update_height(&mut node);
     pivot.right = Some(node);
@@ -41,7 +44,10 @@ fn rotate_right(mut node: Box<AvlNode>) -> Box<AvlNode> {
 }
 
 fn rotate_left(mut node: Box<AvlNode>) -> Box<AvlNode> {
-    let mut pivot = node.right.take().expect("rotate_left requires a right child");
+    let mut pivot = node
+        .right
+        .take()
+        .expect("rotate_left requires a right child");
     node.right = pivot.left.take();
     update_height(&mut node);
     pivot.left = Some(node);
@@ -52,7 +58,13 @@ fn rotate_left(mut node: Box<AvlNode>) -> Box<AvlNode> {
 fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
     let balance = balance_factor(&node);
     if balance > 1 {
-        if node.left.as_ref().map(node_balance_factor).unwrap_or(0) >= 0 {
+        if node
+            .left
+            .as_ref()
+            .map(|n| node_balance_factor(n))
+            .unwrap_or(0)
+            >= 0
+        {
             rotate_right(node)
         } else {
             let left = node.left.take().unwrap();
@@ -60,7 +72,13 @@ fn rebalance(mut node: Box<AvlNode>) -> Box<AvlNode> {
             rotate_right(node)
         }
     } else if balance < -1 {
-        if node.right.as_ref().map(node_balance_factor).unwrap_or(0) <= 0 {
+        if node
+            .right
+            .as_ref()
+            .map(|n| node_balance_factor(n))
+            .unwrap_or(0)
+            <= 0
+        {
             rotate_left(node)
         } else {
             let right = node.right.take().unwrap();
@@ -130,48 +148,63 @@ fn take_min(mut node: Box<AvlNode>) -> (Option<Box<AvlNode>>, Box<AvlNode>) {
     }
 }
 
+/// Result of a deletion: the new root, whether a key was removed and the
+/// removed value blob (maps) or `None` (sets).
+pub struct RemoveResult {
+    pub root: Option<Box<AvlNode>>,
+    pub deleted: bool,
+    pub removed: Option<Box<[u8]>>,
+}
+
+impl RemoveResult {
+    fn new(root: Option<Box<AvlNode>>, deleted: bool, removed: Option<Box<[u8]>>) -> Self {
+        Self {
+            root,
+            deleted,
+            removed,
+        }
+    }
+}
+
 /// Removes `key` from the subtree rooted at `node`.
-///
-/// Returns the new root, whether a key was removed and the removed value blob
-/// (maps) or `None` (sets).
 pub fn delete(
     node: Option<Box<AvlNode>>,
     key: &[u8],
     compare: &dyn Fn(&[u8], &[u8]) -> i32,
-) -> (Option<Box<AvlNode>>, bool, Option<Box<[u8]>>) {
+) -> RemoveResult {
     let Some(mut node) = node else {
-        return (None, false, None);
+        return RemoveResult::new(None, false, None);
     };
     let cmp = compare(key, &node.key);
     if cmp < 0 {
-        let (left, deleted, removed) = delete(node.left.take(), key, compare);
-        node.left = left;
-        if deleted {
+        let result = delete(node.left.take(), key, compare);
+        node.left = result.root;
+        if result.deleted {
             update_height(&mut node);
-            return (Some(rebalance(node)), true, removed);
+            return RemoveResult::new(Some(rebalance(node)), true, result.removed);
         }
-        return (Some(node), false, None);
+        return RemoveResult::new(Some(node), false, None);
     }
     if cmp > 0 {
-        let (right, deleted, removed) = delete(node.right.take(), key, compare);
-        node.right = right;
-        if deleted {
+        let result = delete(node.right.take(), key, compare);
+        node.right = result.root;
+        if result.deleted {
             update_height(&mut node);
-            return (Some(rebalance(node)), true, removed);
+            return RemoveResult::new(Some(rebalance(node)), true, result.removed);
         }
-        return (Some(node), false, None);
+        return RemoveResult::new(Some(node), false, None);
     }
     let removed = node.value.take();
     match (node.left.take(), node.right.take()) {
-        (None, None) => (None, true, removed),
-        (Some(left), None) => (Some(left), true, removed),
-        (None, Some(right)) => (Some(right), true, removed),
+        (None, None) => RemoveResult::new(None, true, removed),
+        (Some(left), None) => RemoveResult::new(Some(left), true, removed),
+        (None, Some(right)) => RemoveResult::new(Some(right), true, removed),
         (Some(left), Some(right)) => {
             let (right_remaining, mut successor) = take_min(right);
             successor.left = Some(left);
             successor.right = right_remaining;
             update_height(&mut successor);
-            (Some(rebalance(successor)), true, removed)
+            RemoveResult::new(Some(rebalance(successor)), true, removed)
         }
     }
 }

@@ -106,7 +106,8 @@ pub const LINKED_LIST_FREE_TARGET: &str = "__tyrus_algorithm_linked_list_free";
 
 pub const DOUBLE_LINKED_LIST_NEW_TARGET: &str = "__tyrus_algorithm_double_linked_list_new";
 pub const DOUBLE_LINKED_LIST_FROM_ARRAY_TARGET: &str =
-    "__tyrus_algorithm_double_linked_list_from_array";pub const DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET: &str =
+    "__tyrus_algorithm_double_linked_list_from_array";
+pub const DOUBLE_LINKED_LIST_PUSH_FRONT_TARGET: &str =
     "__tyrus_algorithm_double_linked_list_push_front";
 pub const DOUBLE_LINKED_LIST_PUSH_BACK_TARGET: &str =
     "__tyrus_algorithm_double_linked_list_push_back";
@@ -172,6 +173,15 @@ pub const SORTED_MAP_LEN_TARGET: &str = "__tyrus_algorithm_sorted_map_len";
 pub const SORTED_MAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sorted_map_is_empty";
 pub const SORTED_MAP_CLEAR_TARGET: &str = "__tyrus_algorithm_sorted_map_clear";
 pub const SORTED_MAP_FREE_TARGET: &str = "__tyrus_algorithm_sorted_map_free";
+
+pub const TRIE_NEW_TARGET: &str = "__tyrus_algorithm_trie_new";
+pub const TRIE_INSERT_TARGET: &str = "__tyrus_algorithm_trie_insert";
+pub const TRIE_SEARCH_TARGET: &str = "__tyrus_algorithm_trie_search";
+pub const TRIE_STARTS_WITH_TARGET: &str = "__tyrus_algorithm_trie_starts_with";
+pub const TRIE_LEN_TARGET: &str = "__tyrus_algorithm_trie_len";
+pub const TRIE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_trie_is_empty";
+pub const TRIE_CLEAR_TARGET: &str = "__tyrus_algorithm_trie_clear";
+pub const TRIE_FREE_TARGET: &str = "__tyrus_algorithm_trie_free";
 
 // ─── Helpers ───
 
@@ -1007,6 +1017,58 @@ pub fn sorted_map_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── Trie interface fields ───
+//
+// `Trie` stores strings: `insert`/`search`/`startsWith` operate on the string
+// type at the type-checker level; the runtime receives NUL-terminated buffers.
+
+pub fn trie_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "insert",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "search",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "startsWith",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -1166,11 +1228,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         },
     );
     for (name, target, fields) in [
-        (
-            "AvlTree",
-            AVL_TREE_NEW_TARGET,
-            avl_tree_interface_fields(),
-        ),
+        ("AvlTree", AVL_TREE_NEW_TARGET, avl_tree_interface_fields()),
         (
             "RedBlackTree",
             RED_BLACK_TREE_NEW_TARGET,
@@ -1181,11 +1239,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             SPLAY_TREE_NEW_TARGET,
             splay_tree_interface_fields(),
         ),
-        (
-            "Treap",
-            TREAP_NEW_TARGET,
-            treap_interface_fields(),
-        ),
+        ("Treap", TREAP_NEW_TARGET, treap_interface_fields()),
         (
             "SortedSet",
             SORTED_SET_NEW_TARGET,
@@ -1196,6 +1250,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             SORTED_MAP_NEW_TARGET,
             sorted_map_interface_fields(),
         ),
+        ("Trie", TRIE_NEW_TARGET, trie_interface_fields()),
     ] {
         builtins.insert(
             name.to_string(),
@@ -1236,11 +1291,15 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
             double_linked_list_interface_fields(),
         ),
         ("AvlTree".to_string(), avl_tree_interface_fields()),
-        ("RedBlackTree".to_string(), red_black_tree_interface_fields()),
+        (
+            "RedBlackTree".to_string(),
+            red_black_tree_interface_fields(),
+        ),
         ("SplayTree".to_string(), splay_tree_interface_fields()),
         ("Treap".to_string(), treap_interface_fields()),
         ("SortedSet".to_string(), sorted_set_interface_fields()),
         ("SortedMap".to_string(), sorted_map_interface_fields()),
+        ("Trie".to_string(), trie_interface_fields()),
     ]
 }
 
@@ -1352,6 +1411,12 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("SortedMap", "len") => Some(SORTED_MAP_LEN_TARGET),
         ("SortedMap", "isEmpty") => Some(SORTED_MAP_IS_EMPTY_TARGET),
         ("SortedMap", "clear") => Some(SORTED_MAP_CLEAR_TARGET),
+        ("Trie", "insert") => Some(TRIE_INSERT_TARGET),
+        ("Trie", "search") => Some(TRIE_SEARCH_TARGET),
+        ("Trie", "startsWith") => Some(TRIE_STARTS_WITH_TARGET),
+        ("Trie", "len") => Some(TRIE_LEN_TARGET),
+        ("Trie", "isEmpty") => Some(TRIE_IS_EMPTY_TARGET),
+        ("Trie", "clear") => Some(TRIE_CLEAR_TARGET),
         _ => None,
     }
 }
@@ -1472,6 +1537,42 @@ pub fn algorithm_method_parameter_names(
         ("SortedMap", "len") => Some(&[]),
         ("SortedMap", "isEmpty") => Some(&[]),
         ("SortedMap", "clear") => Some(&[]),
+        ("Trie", "insert") => Some(&["word"]),
+        ("Trie", "search") => Some(&["word"]),
+        ("Trie", "startsWith") => Some(&["prefix"]),
+        ("Trie", "len") => Some(&[]),
+        ("Trie", "isEmpty") => Some(&[]),
+        ("Trie", "clear") => Some(&[]),
         _ => None,
     }
+}
+
+/// Whether `name` is a native `tyrus:algorithm` type. The loader must keep
+/// these names untouched when renaming type applications: the checker and the
+/// code generator recognize them by their literal, user-facing names (the
+/// `Type::BinaryHeap`-style variants and `resolve_apply` arms), so rewriting
+/// them to their FFI symbols would make every explicit annotation resolve to
+/// `Unknown`.
+pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "UnionFind"
+            | "BinaryHeap"
+            | "Counter"
+            | "Deque"
+            | "FenwickTree"
+            | "SegmentTree"
+            | "SparseTable"
+            | "SegmentTreeLazy"
+            | "BitSet"
+            | "LinkedList"
+            | "DoubleLinkedList"
+            | "AvlTree"
+            | "RedBlackTree"
+            | "SplayTree"
+            | "Treap"
+            | "SortedSet"
+            | "SortedMap"
+            | "Trie"
+    )
 }

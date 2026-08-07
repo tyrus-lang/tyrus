@@ -1468,3 +1468,45 @@ fn chained_comparison_reports_every_mismatched_pair_independently() {
         .count();
     assert_eq!(count, 2, "expected one E0369 per mismatched pair");
 }
+
+/// Type-checks a body against the `tyrus:algorithm` surface, wiring up the
+/// native module targets the way the module loader does.
+fn algorithm_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!(
+        "import {{ Trie }} from \"tyrus:algorithm\";\nconst main = (): void => {{ {body} }};"
+    );
+    let tokens = tyrus_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let import_types = std::collections::HashMap::from([(
+        "Trie".to_string(),
+        tyrus_core::ast::Type::Function {
+            params: vec![],
+            ret: Box::new(tyrus_core::ast::Type::Named("Trie".to_string())),
+        },
+    )]);
+    TypeChecker::new()
+        .check_program_with_imports(&program, &import_types)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn rejects_trie_constructor_and_method_errors() {
+    let trie: Vec<(&str, &str)> = vec![
+        ("const t = Trie(5);", "E0061"),
+        ("const t = Trie(); t.insert();", "E0061"),
+        ("const t = Trie(); t.insert(\"a\", \"b\");", "E0061"),
+        ("const t = Trie(); t.search(5);", "E0308"),
+        ("const t = Trie(); t.startsWith(5);", "E0308"),
+        ("const t = Trie(); t.notAMethod();", "E0599"),
+    ];
+    for (body, expected) in trie {
+        let codes = algorithm_error_codes(body);
+        assert!(
+            codes.contains(&expected),
+            "expected {expected} for `{body}`, got {codes:?}"
+        );
+    }
+}

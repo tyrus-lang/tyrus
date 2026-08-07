@@ -110,18 +110,15 @@ pub unsafe extern "C" fn tyrus_sorted_map_has(map: *const TyrusSortedMap, key: *
 
 /// Removes `key`, returning whether it was present.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_sorted_map_delete(
-    map: *mut TyrusSortedMap,
-    key: *const u8,
-) -> bool {
+pub unsafe extern "C" fn tyrus_sorted_map_delete(map: *mut TyrusSortedMap, key: *const u8) -> bool {
     let map = &mut *map;
     let key_bytes = std::slice::from_raw_parts(key, map.key_size);
-    let (root, deleted, _) = delete(map.root.take(), key_bytes, &with_compare(map));
-    map.root = root;
-    if deleted {
+    let result = delete(map.root.take(), key_bytes, &with_compare(map));
+    map.root = result.root;
+    if result.deleted {
         map.len -= 1;
     }
-    deleted
+    result.deleted
 }
 
 fn extreme_key(map: &TyrusSortedMap, key: Option<&[u8]>) -> *mut u8 {

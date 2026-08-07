@@ -85,7 +85,7 @@ const MAX_RECURSION_DEPTH: usize = 32;
 /// Maximum number of tokens the parser accepts, bounding total work and AST
 /// size for a single compilation unit. Generous — a real source file is orders
 /// of magnitude smaller — but finite, so a giant crafted input fails cleanly.
-pub(crate) const MAX_TOKENS: usize = 2_000_000;
+pub const MAX_TOKENS: usize = 2_000_000;
 
 /// The kind of declaration whose name is being parsed. Used to word the generic
 /// "expected <kind> name" error; reserved-keyword diagnostics do not depend on

@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `LinkedList<T>` (singly linked list), and `DoubleLinkedList<T>` (doubly linked list) backed by Rust implementations
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,7 +2122,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, and `BitSet`. Native handles are released automatically when their binding goes out of scope.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
 
 ```typescript
 import {
@@ -2135,6 +2135,7 @@ import {
     SparseTable,
     SegmentTreeLazy,
     BitSet,
+    Trie,
     LinkedList,
     DoubleLinkedList,
 } from "tyrus:algorithm";
@@ -2675,6 +2676,54 @@ console.log(bs.get(4));   // false
 | `difference` | O(n) — number of machine words |
 | `complement` | O(n) — number of machine words |
 | `clear` | O(n) — number of machine words |
+
+#### Trie
+
+`Trie` implements a prefix tree for string words with O(m) search, prefix, insertion, and lookup, where m is the length of the word. It is non-generic: `Trie()` creates an empty trie storing arbitrary-length strings.
+
+```typescript
+const t = Trie();
+
+t.insert("apple");
+t.insert("app");
+t.insert("banana");
+
+console.log(t.search("apple"));     // true
+console.log(t.search("apricot"));   // false
+console.log(t.startsWith("app"));   // true
+console.log(t.len());               // 3
+
+t.clear();
+console.log(t.isEmpty());           // true
+```
+
+##### Construction — Trie
+
+| Syntax | Description |
+|--------|-------------|
+| `Trie()` | Create a new empty trie |
+
+##### Methods — Trie
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `insert` | `(word: string) => void` | `void` | Insert a copy of `word`; duplicate insertions are ignored |
+| `search` | `(word: string) => boolean` | `boolean` | Whether `word` is stored as a complete word |
+| `startsWith` | `(prefix: string) => boolean` | `boolean` | Whether any stored word has the given prefix |
+| `len` | `() => usize` | `usize` | Number of distinct stored words |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the trie stores no words |
+| `clear` | `() => void` | `void` | Remove all words |
+
+##### Complexity — Trie
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `insert` | O(m) — word length |
+| `search` | O(m) — word length |
+| `startsWith` | O(m) — prefix length |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(n) — number of stored nodes |
 
 #### LinkedList
 
