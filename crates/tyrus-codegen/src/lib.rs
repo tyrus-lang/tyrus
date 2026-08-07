@@ -240,7 +240,7 @@ pub struct Codegen<'ctx> {
     async_catch_cleanup_scopes: Vec<AsyncCatchCleanupScope<'ctx>>,
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
-    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
+    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>, usize)>,
     /// A live `catch` binding's name and the slot holding whether its value is
     /// an allocation, for a `string` catch type only. Consulted when that exact
     /// binding is rethrown, so the runtime bit a `throw` set travels through a
@@ -269,9 +269,20 @@ pub struct Codegen<'ctx> {
 
 #[derive(Clone)]
 struct ExtensionMethod {
+    owner: String,
     target: Type,
     name: String,
     symbol: String,
+}
+
+fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
+    let mut params = params.to_vec();
+    if let Some(receiver) = params.first_mut() {
+        if matches!(receiver.ty, Type::Infer) {
+            receiver.ty = target.clone();
+        }
+    }
+    params
 }
 
 #[derive(Clone, Copy)]

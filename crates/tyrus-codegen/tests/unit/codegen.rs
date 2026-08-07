@@ -12,6 +12,247 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
+fn emits_behavior_methods_and_shorthand_bindings() {
+    let source = r#"
+        interface User { age: u32; }
+        interface UserMethods at User {
+            isAdult(user: User): boolean { return user.age >= 18; }
+        }
+        const ageText = (user: User): string => user.age.toString();
+        interface UserText at User { ageText; }
+        const main = (): void => {
+            const user: User = { age: 21 };
+            console.log(user.isAdult(), user.ageText());
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-plain-date-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-behavior-{}", std::process::id()));
+    compile(
+        &program,
+        "behavior_interfaces",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__tyrus_at_UserMethods_isAdult_0"));
+    assert!(ir.contains("@ageText"));
+}
+
+#[test]
+fn rejects_ambiguous_behavior_dispatch_even_without_a_checker_pass() {
+    let error = compile_error(
+        r#"
+        interface Account { age: u32; }
+        interface FirstRules at Account {
+            label(account: Account): string { return account.age.toString(); }
+        }
+        interface SecondRules at Account {
+            label(account: Account): string { return "account"; }
+        }
+        const main = (): void => {
+            const account: Account = { age: 21 };
+            console.log(account.label());
+        };
+        "#,
+    );
+    assert!(error.contains("error[E0034]"), "got: {error}");
+    assert!(error.contains("`FirstRules`"), "got: {error}");
+    assert!(error.contains("`SecondRules`"), "got: {error}");
+}
+
+#[test]
+fn emits_inherited_behavior_methods_for_every_effective_target() {
+    let source = r#"
+        interface Account { age: u32; }
+        interface NumericRules at i32, u32 {
+            isPositive(value): boolean { return value > 0; }
+        }
+        interface AccountRules at Account {
+            isAdult(account: Account): boolean { return account.age >= 18; }
+        }
+        interface PremiumAccountRules extends AccountRules {
+            hasPriority(account: Account): boolean { return account.isAdult(); }
+        }
+        const main = (): void => {
+            const account: Account = { age: 21 };
+            const signed: i32 = 1;
+            const unsigned: u32 = 1;
+            console.log(account.isAdult(), account.hasPriority());
+            console.log(signed.isPositive(), unsigned.isPositive());
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-inherited-behavior-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-inherited-behavior-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "inherited_behavior_interfaces",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__tyrus_at_AccountRules_isAdult_0"));
+    assert!(ir.contains("__tyrus_at_PremiumAccountRules_hasPriority_0"));
+    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_0"));
+    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_1"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_plain_date_temporal_calls() {
+    let source = r#"
+        import { Duration, PlainDate, PlainTime, TemporalError, plainDateAddDays, plainDateAddDuration, plainDateAddMonths, plainDateAddYears, plainDateDayOfWeek, plainDateDayOfYear, plainDateDaysUntil, plainDateFrom, plainDateToString, plainDateEquals, plainTimeAddDuration, plainTimeAddNanoseconds, plainTimeAddSeconds, plainTimeEquals, plainTimeFrom, plainTimeNanosecondsUntil, plainTimeSecondsUntil, plainTimeToString, durationFromFields, durationTotal } from "tyrus:temporal";
+        const main = (): void => {
+            try {
+                const date: PlainDate = plainDateFrom("2026-07-09");
+                console.log(plainDateToString(date));
+                console.log(plainDateEquals(date, date));
+                console.log(plainDateToString(plainDateAddDays(date, 1)));
+                console.log(plainDateDayOfWeek(date));
+                console.log(plainDateDayOfYear(date));
+                console.log(plainDateToString(plainDateAddMonths(date, 1)));
+                console.log(plainDateToString(plainDateAddYears(date, 1)));
+                console.log(plainDateDaysUntil(date, plainDateAddDays(date, 1)));
+                const time: PlainTime = plainTimeFrom("14:30:15.500");
+                console.log(plainTimeToString(time));
+                console.log(plainTimeEquals(time, time));
+                const later: PlainTime = plainTimeAddSeconds(time, 60);
+                console.log(plainTimeSecondsUntil(time, later));
+                const precise: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
+                console.log(plainTimeNanosecondsUntil(time, precise));
+                const duration: Duration = durationFromFields({ years: 0, months: 0, weeks: 0, days: 0, hours: 1, minutes: 30, seconds: 0, milliseconds: 0, microseconds: 0, nanoseconds: 0 });
+                console.log(durationTotal(duration, "minutes"));
+                console.log(plainDateToString(plainDateAddDuration(date, duration)));
+                console.log(plainTimeToString(plainTimeAddDuration(time, duration)));
+            } catch (error: TemporalError) {
+                console.error(error.message);
+            }
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-plain-date-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-plain-date-{}", std::process::id()));
+    compile(
+        &program,
+        "plain_date_temporal",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_temporal_plain_date_from"));
+    assert!(ir.contains("tyrus_temporal_plain_date_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_date_equals"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_days"));
+    assert!(ir.contains("tyrus_temporal_plain_date_day_of_week"));
+    assert!(ir.contains("tyrus_temporal_plain_date_day_of_year"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_months"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_years"));
+    assert!(ir.contains("tyrus_temporal_plain_date_days_until"));
+    assert!(ir.contains("tyrus_temporal_plain_time_from"));
+    assert!(ir.contains("tyrus_temporal_plain_time_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_time_equals"));
+    assert!(ir.contains("tyrus_temporal_plain_time_add_seconds"));
+    assert!(ir.contains("tyrus_temporal_plain_time_seconds_until"));
+    assert!(ir.contains("tyrus_temporal_plain_time_add_nanoseconds"));
+    assert!(ir.contains("tyrus_temporal_plain_time_nanoseconds_until"));
+    assert!(ir.contains("tyrus_temporal_duration_from_fields"));
+    assert!(ir.contains("tyrus_temporal_duration_total"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_duration"));
+    assert!(ir.contains("tyrus_temporal_plain_time_add_duration"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_duration_from_fields(ptr, ptr)"));
+    assert!(ir.contains("declare i64 @tyrus_temporal_duration_total(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_add_duration(ptr, ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_add_duration(ptr, ptr, ptr)"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn releases_every_owned_temporal_string_result() {
+    let source = r#"
+        import { PlainDateTime, PlainMonthDay, PlainYearMonth, TemporalError, ZonedDateTime, plainDateTimeFrom, plainDateTimeToString, plainMonthDayFrom, plainMonthDayToString, plainYearMonthFrom, plainYearMonthToString, zonedDateTimeFormat, zonedDateTimeFrom, zonedDateTimeToString } from "tyrus:temporal";
+        const main = (): void => {
+            try {
+                const dateTime: PlainDateTime = plainDateTimeFrom("2026-08-07T14:30:00");
+                const yearMonth: PlainYearMonth = plainYearMonthFrom("2026-08");
+                const monthDay: PlainMonthDay = plainMonthDayFrom("08-07");
+                const zoned: ZonedDateTime = zonedDateTimeFrom("2026-08-07T14:30:00-03:00[America/Sao_Paulo]");
+                const dateTimeText: string = plainDateTimeToString(dateTime);
+                const yearMonthText: string = plainYearMonthToString(yearMonth);
+                const monthDayText: string = plainMonthDayToString(monthDay);
+                const zonedText: string = zonedDateTimeToString(zoned);
+                const formatted: string = zonedDateTimeFormat(zoned, "yyyy-MM-dd HH:mm");
+                console.log(dateTimeText, yearMonthText, monthDayText, zonedText, formatted);
+            } catch (error: TemporalError) {
+                console.error(error.message);
+            }
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-owned-temporal-strings-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-owned-temporal-strings-output-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "owned_temporal_strings",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_temporal_plain_date_time_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_year_month_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_month_day_to_string"));
+    assert!(ir.contains("tyrus_temporal_zoned_date_time_to_string"));
+    assert!(ir.contains("tyrus_temporal_zoned_date_time_format"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_time_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_year_month_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_month_day_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_zoned_date_time_from(ptr, ptr)"));
+    assert!(
+        ir.matches("call void @free(").count() >= 5,
+        "expected every owned temporal string to be released:\n{ir}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
         import { argon2, cipher, decodeUtf8, digest, encodeUtf8, hmac, rand, timingSafeEqual } from "tyrus:crypto";
@@ -76,6 +317,12 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let output = std::env::temp_dir().join(format!("tyrus-crypto-abi-{}", std::process::id()));
     compile(&program, "crypto_abi", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.split("\n\n").any(|block| {
+            block.starts_with("crypto.error") && block.contains("call void @free(")
+        }),
+        "recoverable crypto failures must release values owned by the abandoned try scope:\n{ir}"
+    );
     for symbol in [
         "tyrus_crypto_encode_utf8",
         "tyrus_crypto_decode_utf8",
@@ -1562,7 +1809,7 @@ fn deeply_clones_and_releases_string_array_async_parameters() {
     assert!(ir.contains("@tyrus_array_clone_strings"));
     assert!(ir.contains("async.param.string.array.clone"));
     assert!(ir.contains("@tyrus_array_drop_string_contents"));
-    assert!(ir.contains("async.param.rest.array.data"));
+    assert!(ir.contains("async.return.source.array.data"));
     assert!(ir.contains("__tyrus_async_poll_fromPattern"));
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -6681,6 +6928,84 @@ fn caught_validation_error_releases_aggregated_issues() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call void @tyrus_validation_issues_free"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn validation_failure_releases_owned_temporaries_before_longjmp() {
+    let source = r#"
+        interface Input { @minLength(3) name: string; }
+        const read = (): string => "x";
+        const check = (@minLength(3) name: string): void => { console.log(name); };
+        const main = (): void => {
+            try { const input: Input = { name: read() }; console.log(input.name); }
+            catch (_error: ValidationError) {}
+            try { check(read()); }
+            catch (_error: ValidationError) {}
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-validator-failure-cleanup-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_failure_cleanup",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let failure_blocks = ir
+        .split("\n\n")
+        .filter(|block| block.starts_with("validation.collection.failure"))
+        .collect::<Vec<_>>();
+    assert!(
+        failure_blocks
+            .iter()
+            .any(|block| block.contains("call void @free("))
+            && ir.matches("call void @free(").count() >= 4,
+        "object and parameter validation failures must release their owned temporaries:\n{ir}"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn returning_validation_issues_clones_before_releasing_the_catch_binding() {
+    let source = r#"
+        const check = (@min(5) n: i32): void => { console.log(n); };
+        const collect = (): readonly ValidationIssue[] => {
+            try { check(1); }
+            catch (error: ValidationError) { return error.issues; }
+            return [];
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-validator-return-cleanup-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_return_cleanup",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let clone_at = ir
+        .find("call i32 @tyrus_array_clone_owned")
+        .expect("the returned issue array should be deeply cloned");
+    let free_at = ir
+        .find("call void @tyrus_validation_issues_free")
+        .expect("the original caught issue array should be released");
+    assert!(
+        clone_at < free_at,
+        "the return clone must complete before catch cleanup releases its source:\n{ir}"
+    );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 

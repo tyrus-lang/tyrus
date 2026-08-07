@@ -322,6 +322,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
+- **Temporal values** — `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -1659,6 +1660,30 @@ const users: User[] = [
     { kind: "admin", name: "Ada", permissions: "root" },
     { kind: "guest", name: "Bob", expiresAt: 999 },
 ];
+```
+
+Behavior interfaces attach executable methods to named interfaces or primitive receivers with `at`. The receiver is an explicit first parameter, and the method is called with ordinary member syntax. An inferred receiver in a behavior with multiple `at` targets is specialized and checked separately for each target. Shorthand bindings can reference a local or imported function, and their signatures remain available across module boundaries:
+
+```typescript
+interface AgedUser {
+    id: i32;
+    name: string;
+    age: u32;
+    active: boolean;
+}
+
+interface UserMethods at AgedUser {
+    isAdult(user: AgedUser): boolean {
+        return user.age >= 18;
+    }
+}
+
+const ageText = (user: AgedUser): string => user.age.toString();
+interface UserText at AgedUser { ageText; }
+
+const user: AgedUser = { id: 1, name: "Ada", age: 21, active: true };
+console.log(user.isAdult()); // true
+console.log(user.ageText()); // "21"
 ```
 
 Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).

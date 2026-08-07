@@ -22,6 +22,21 @@ cd "${project_dir}"
 
 toolchain="${TYRUS_SANITIZER_TOOLCHAIN:-nightly}"
 target_dir="${TYRUS_SANITIZER_TARGET_DIR:-${project_dir}/target/sanitizers}"
+run_stamp="$(date -u +%Y%m%d-%H%M%S)"
+report_dir="${target_dir}/reports/${run_stamp}-$$"
+mkdir -p "${report_dir}"
+
+report_exit() {
+    status=$?
+    trap - EXIT
+    if [[ ${status} -ne 0 ]]; then
+        echo "Sanitizer run failed. Full reports are in: ${report_dir}" >&2
+    elif compgen -G "${report_dir}/*" >/dev/null; then
+        echo "Sanitizer reports: ${report_dir}"
+    fi
+    exit "${status}"
+}
+trap report_exit EXIT
 
 if ! command -v rustup >/dev/null 2>&1; then
     echo "rustup is required to run sanitizer builds." >&2
@@ -54,6 +69,8 @@ echo "==> Running AddressSanitizer + LeakSanitizer"
 echo "    toolchain: ${toolchain}"
 echo "    target:    ${target}"
 echo "    directory: ${target_dir}"
+echo "    reports:   ${report_dir}"
+echo "    threads:   1 for in-process JIT tests; parallel elsewhere"
 
 test_scope=(--workspace)
 for arg in "$@"; do
@@ -65,12 +82,39 @@ for arg in "$@"; do
     esac
 done
 
-RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address" \
-ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1}" \
-LSAN_OPTIONS="${LSAN_OPTIONS:-halt_on_error=1}" \
-CARGO_TARGET_DIR="${target_dir}" \
-cargo "+${toolchain}" test \
-    "${test_scope[@]}" \
-    -Zbuild-std \
-    --target "${target}" \
-    "$@"
+RUSTFLAGS="${RUSTFLAGS:-} -Zsanitizer=address"
+ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1}"
+LSAN_OPTIONS="${LSAN_OPTIONS:-halt_on_error=1}"
+if [[ ${ASAN_OPTIONS} != *log_path=* ]]; then
+    ASAN_OPTIONS="${ASAN_OPTIONS}:log_path=${report_dir}/address"
+fi
+if [[ ${LSAN_OPTIONS} != *log_path=* ]]; then
+    LSAN_OPTIONS="${LSAN_OPTIONS}:log_path=${report_dir}/leak"
+fi
+TYRUS_LINK_ADDRESS_SANITIZER=1
+CARGO_TARGET_DIR="${target_dir}"
+export RUSTFLAGS ASAN_OPTIONS LSAN_OPTIONS TYRUS_LINK_ADDRESS_SANITIZER CARGO_TARGET_DIR
+
+sanitizer_cargo=(
+    cargo "+${toolchain}" test
+    -Zbuild-std
+    --target "${target}"
+)
+
+if [[ $# -eq 0 ]]; then
+    RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus --bin tyrus
+
+    integration_targets=()
+    for test_file in tests/*.rs; do
+        [[ -e ${test_file} ]] || continue
+        test_name="${test_file##*/}"
+        integration_targets+=(--test "${test_name%.rs}")
+    done
+    if [[ ${#integration_targets[@]} -gt 0 ]]; then
+        "${sanitizer_cargo[@]}" --package tyrus "${integration_targets[@]}"
+    fi
+
+    "${sanitizer_cargo[@]}" --workspace --exclude tyrus
+else
+    RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" "${test_scope[@]}" "$@"
+fi

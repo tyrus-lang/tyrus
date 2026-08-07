@@ -116,6 +116,70 @@ pub fn instant_fields() -> Vec<Field> {
     ]
 }
 
+pub fn zoned_date_time_fields() -> Vec<Field> {
+    vec![
+        readonly_field("seconds", Type::I64),
+        readonly_field("nanoseconds", Type::U32),
+        readonly_field("timeZone", Type::Named("TimeZone".to_string())),
+    ]
+}
+
+pub fn plain_date_fields() -> Vec<Field> {
+    vec![
+        readonly_field("year", Type::I32),
+        readonly_field("month", Type::U32),
+        readonly_field("day", Type::U32),
+    ]
+}
+
+pub fn plain_time_fields() -> Vec<Field> {
+    vec![
+        readonly_field("hour", Type::U32),
+        readonly_field("minute", Type::U32),
+        readonly_field("second", Type::U32),
+        readonly_field("nanosecond", Type::U32),
+    ]
+}
+
+pub fn duration_fields() -> Vec<Field> {
+    [
+        "years",
+        "months",
+        "weeks",
+        "days",
+        "hours",
+        "minutes",
+        "seconds",
+        "milliseconds",
+        "microseconds",
+        "nanoseconds",
+    ]
+    .into_iter()
+    .map(|name| readonly_field(name, Type::I64))
+    .collect()
+}
+
+pub fn plain_date_time_fields() -> Vec<Field> {
+    vec![
+        readonly_field("date", Type::Named("PlainDate".to_string())),
+        readonly_field("time", Type::Named("PlainTime".to_string())),
+    ]
+}
+
+pub fn plain_year_month_fields() -> Vec<Field> {
+    vec![
+        readonly_field("year", Type::I32),
+        readonly_field("month", Type::U32),
+    ]
+}
+
+pub fn plain_month_day_fields() -> Vec<Field> {
+    vec![
+        readonly_field("month", Type::U32),
+        readonly_field("day", Type::U32),
+    ]
+}
+
 pub fn notify_options_fields() -> Vec<Field> {
     vec![
         optional_field("icon", Type::Str),
@@ -347,6 +411,13 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("OsError".to_string(), os_error_fields());
     interfaces.insert("TemporalError".to_string(), temporal_error_fields());
     interfaces.insert("Instant".to_string(), instant_fields());
+    interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());
+    interfaces.insert("PlainDate".to_string(), plain_date_fields());
+    interfaces.insert("PlainTime".to_string(), plain_time_fields());
+    interfaces.insert("Duration".to_string(), duration_fields());
+    interfaces.insert("PlainDateTime".to_string(), plain_date_time_fields());
+    interfaces.insert("PlainYearMonth".to_string(), plain_year_month_fields());
+    interfaces.insert("PlainMonthDay".to_string(), plain_month_day_fields());
     interfaces.insert("NotifyOptions".to_string(), notify_options_fields());
     interfaces.insert("FontInfo".to_string(), font_info_fields());
     interfaces.insert("Color".to_string(), color_fields());

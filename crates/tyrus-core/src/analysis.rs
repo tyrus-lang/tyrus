@@ -471,12 +471,14 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
     checker.set_entry_point(context.entry_point);
     let mut check_result = checker.analyze_program_with_imports(
         &program,
-        import_types,
-        import_interfaces,
-        import_behaviors,
-        import_type_aliases,
-        import_enums,
-        import_throws,
+        crate::type_checker::ImportedProgramSymbols {
+            types: import_types,
+            interfaces: import_interfaces,
+            behaviors: import_behaviors,
+            type_aliases: import_type_aliases,
+            enums: import_enums,
+            throws: import_throws,
+        },
     );
     for symbol in symbols
         .iter_mut()
@@ -657,6 +659,22 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
             if let Some(subject) = &diagnostic.subject {
                 if let Some(enriched) = enrich_duplicate_declaration(subject, &range, &symbols) {
                     related = enriched.related;
+                }
+            }
+        }
+        if diagnostic.code == "E0034" {
+            if let Some(owners) = message.split_once(" through ").map(|(_, owners)| owners) {
+                for symbol in symbols.iter().filter(|symbol| {
+                    symbol.kind == SymbolKind::Interface
+                        && owners.contains(&format!("`{}`", symbol.name))
+                }) {
+                    related.push(AnalysisRelatedInformation {
+                        range: symbol.declaration.clone(),
+                        message: format!(
+                            "behavior interface `{}` contributes this method",
+                            symbol.name
+                        ),
+                    });
                 }
             }
         }

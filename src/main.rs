@@ -1146,6 +1146,7 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
         clang_command.arg(runtime);
         clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
     }
+    compile::configure_sanitizer_linking(&mut clang_command);
     let binary_arg = binary_path.to_string_lossy().to_string();
     let status = clang_command
         .args(["-o", &binary_arg])

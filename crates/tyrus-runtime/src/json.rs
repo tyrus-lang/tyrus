@@ -436,6 +436,7 @@ mod tests {
                 0
             );
             assert_eq!(text(name).unwrap(), "Ada");
+            drop(CString::from_raw(name as *mut c_char));
             assert_eq!(
                 tyrus_json_get_i64(body.as_ptr(), age_key.as_ptr(), &mut age),
                 0
@@ -466,9 +467,10 @@ mod tests {
                 0
             );
             let output = tyrus_json_builder_finish(builder);
-            let output = text(output).unwrap();
-            assert!(output.contains("\"id\":\"user-1\""));
-            assert!(output.contains("\"active\":true"));
+            let output_text = text(output).unwrap();
+            assert!(output_text.contains("\"id\":\"user-1\""));
+            assert!(output_text.contains("\"active\":true"));
+            drop(CString::from_raw(output as *mut c_char));
             tyrus_json_builder_free(builder);
         }
     }

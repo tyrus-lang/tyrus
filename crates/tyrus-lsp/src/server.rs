@@ -540,7 +540,9 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let analysis = analyze(&source);
+        let mut analysis = analyze(&source);
+        let (_, _, import_behaviors, _, _, _) =
+            self.add_import_diagnostics(&uri, &mut analysis).await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
@@ -558,7 +560,9 @@ impl LanguageServer for Backend {
         if in_string_literal(&source, offset) {
             return Ok(None);
         }
-        if let Some(items) = member_completion_items(&source, offset, &analysis) {
+        if let Some(items) =
+            member_completion_items_with_behaviors(&source, offset, &analysis, &import_behaviors)
+        {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);

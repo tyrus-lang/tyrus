@@ -87,6 +87,12 @@ body {
   display: block;
 }
 
+.hero-subtitle {
+  display: block;
+  font-size: 1.2rem;
+  margin-top: 2rem;
+}
+
 .VPHome .VPHero .tagline {
   font-size: 17px !important;
   line-height: 1.65 !important;

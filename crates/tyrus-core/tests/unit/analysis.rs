@@ -2,6 +2,36 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn ambiguous_behavior_method_points_to_call_and_both_origins() {
+    let source = r#"
+interface User { age: u32; }
+interface FirstRules at User { label(user: User): string { return user.age.toString(); } }
+interface SecondRules at User { label(user: User): string { return "user"; } }
+const main = (): void => {
+    const user: User = { age: 21 };
+    console.log(user.label());
+};
+"#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0034")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call = source.rfind("label").unwrap();
+    assert_eq!(diagnostic.range, call..call + "label".len());
+    assert_eq!(diagnostic.related.len(), 2);
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "FirstRules"
+            && related.message.contains("contributes this method")
+    }));
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "SecondRules"
+            && related.message.contains("contributes this method")
+    }));
+}
+
+#[test]
 fn md5_security_warning_points_to_the_method_and_explains_safe_alternatives() {
     let source = r#"import { digest } from "tyrus:crypto";
 const legacy: u8[] = digest.md5("data");

@@ -252,10 +252,20 @@ pub(super) fn member_completion_receiver(source: &str, offset: usize) -> Option<
     (!receiver.is_empty()).then(|| receiver.to_string())
 }
 
+#[cfg(test)]
 pub(super) fn member_completion_items(
     source: &str,
     offset: usize,
     analysis: &DocumentAnalysis,
+) -> Option<Vec<CompletionItem>> {
+    member_completion_items_with_behaviors(source, offset, analysis, &HashMap::new())
+}
+
+pub(super) fn member_completion_items_with_behaviors(
+    source: &str,
+    offset: usize,
+    analysis: &DocumentAnalysis,
+    import_behaviors: &HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
 ) -> Option<Vec<CompletionItem>> {
     let receiver = member_completion_receiver(source, offset)?;
     if receiver == "console" {
@@ -366,7 +376,9 @@ pub(super) fn member_completion_items(
         .as_ref()
         .and_then(member_completion_items_for_type)
         .unwrap_or_default();
-    if let Some(behavior_items) = behavior_member_completion_items(source, offset, &receiver_type) {
+    if let Some(behavior_items) =
+        behavior_member_completion_items(source, offset, &receiver_type, import_behaviors)
+    {
         items.extend(behavior_items);
     }
     Some(items)
@@ -376,10 +388,10 @@ fn behavior_member_completion_items(
     source: &str,
     offset: usize,
     receiver_type: &Option<Type>,
+    import_behaviors: &HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
 ) -> Option<Vec<CompletionItem>> {
-    let Type::Named(receiver_name) = receiver_type.as_ref()? else {
-        return None;
-    };
+    let receiver_type = receiver_type.as_ref()?;
+    let receiver_name = receiver_type.to_string();
     let prefix = source.get(..offset)?.trim_end();
     let parse_source = prefix
         .strip_suffix("?.")
@@ -389,49 +401,61 @@ fn behavior_member_completion_items(
         .ok()?
         .parse_program()
         .ok()?;
-    let mut behaviors = std::collections::HashMap::new();
+    let mut behaviors = HashMap::new();
     for item in &program.items {
-        if let Item::BehaviorInterfaceDecl {
-            name,
-            targets,
-            extends,
-            methods,
-            ..
-        } = item
-        {
-            behaviors.insert(name.as_str(), (targets, extends, methods));
+        if let Item::BehaviorInterfaceDecl { name, .. } = item {
+            if let Some(behavior) =
+                tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+            {
+                behaviors.insert(
+                    name.clone(),
+                    (
+                        behavior.targets,
+                        behavior.extends,
+                        behavior.methods,
+                        behavior.binding_methods,
+                    ),
+                );
+            }
         }
+    }
+    for (name, behavior) in import_behaviors {
+        behaviors.insert(
+            name.clone(),
+            (
+                behavior.targets.clone(),
+                behavior.extends.clone(),
+                behavior.methods.clone(),
+                behavior.binding_methods.clone(),
+            ),
+        );
     }
     let mut matching = Vec::new();
     let mut pending = behaviors
         .iter()
-        .filter(|(_, (targets, _, _))| {
-            targets
-                .iter()
-                .any(|target| matches!(target, Type::Named(name) if name == receiver_name))
-        })
-        .map(|(name, _)| *name)
+        .filter(|(_, (targets, _, _, _))| targets.iter().any(|target| target == receiver_type))
+        .map(|(name, _)| name.clone())
         .collect::<Vec<_>>();
     while let Some(name) = pending.pop() {
         if matching.contains(&name) {
             continue;
         }
-        matching.push(name);
-        for (child, (_, extends, _)) in &behaviors {
+        matching.push(name.clone());
+        for (child, (_, extends, _, _)) in &behaviors {
             if extends
                 .iter()
-                .any(|ty| matches!(ty, Type::Named(parent) if parent == name))
+                .any(|ty| matches!(ty, Type::Named(parent) if parent == &name))
             {
-                pending.push(*child);
+                pending.push(child.clone());
             }
         }
     }
     let mut items = Vec::new();
     for name in matching {
-        let Some((_, _, methods)) = behaviors.get(name) else {
+        let Some((_, _, methods, binding_methods)) = behaviors.get(&name) else {
             continue;
         };
-        for method in *methods {
+        for method in methods.iter().chain(binding_methods) {
             let parameters = method
                 .params
                 .iter()
@@ -2165,5 +2189,75 @@ mod tests {
             .detail
             .as_deref()
             .is_some_and(|detail| detail.contains("isAdult(): boolean")));
+    }
+
+    #[test]
+    fn member_completion_offers_behavior_methods_for_primitive_receivers() {
+        let source = r#"
+            interface NumberMethods at i32 {
+                isPositive(value: i32): boolean { return value > 0; }
+            }
+            const number: i32 = 4;
+            number.
+        "#;
+        let offset = source.rfind("number.").unwrap() + "number.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let method = items
+            .iter()
+            .find(|item| item.label == "isPositive")
+            .expect("primitive behavior method should be offered");
+        assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
+        assert!(method
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("isPositive(): boolean")));
+    }
+
+    #[test]
+    fn member_completion_offers_imported_behavior_methods() {
+        let source = r#"
+            import { User, UserMethods } from "./model";
+            const user: User = { age: 21 };
+            user.
+        "#;
+        let model = r#"
+            export interface User { age: u32; }
+            export const ageText = (user: User): string => user.age.toString();
+            export interface UserMethods at User { ageText; }
+        "#;
+        let program = Parser::from_source(model).unwrap().parse_program().unwrap();
+        let behavior = program
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::BehaviorInterfaceDecl { .. } => {
+                    tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+                }
+                _ => None,
+            })
+            .expect("behavior interface should parse");
+        let mut imports = HashMap::new();
+        imports.insert("UserMethods".to_string(), behavior);
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items =
+            member_completion_items_with_behaviors(source, offset, &analysis, &imports).unwrap();
+        assert!(items.iter().any(|item| item.label == "ageText"));
+    }
+
+    #[test]
+    fn member_completion_offers_local_shorthand_behavior_bindings() {
+        let source = r#"
+            interface User { age: u32; }
+            const ageText = (user: User): string => user.age.toString();
+            interface UserMethods at User { ageText; }
+            const user: User = { age: 21 };
+            user.
+        "#;
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        assert!(items.iter().any(|item| item.label == "ageText"));
     }
 }

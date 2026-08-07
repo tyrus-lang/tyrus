@@ -53,9 +53,8 @@ impl AsyncProject {
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
-            .output()
-            .unwrap()
+        let binary = self.root.join("target").join(&self.name);
+        Command::new(binary).output().unwrap()
     }
 }
 

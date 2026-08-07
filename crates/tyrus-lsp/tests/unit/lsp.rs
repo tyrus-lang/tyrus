@@ -2164,6 +2164,52 @@ fn exposes_native_module_signatures() {
         .contains("HttpError.custom"));
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
+    assert_eq!(
+        native_import_type("tyrus:temporal", "PlainDate")
+            .unwrap()
+            .to_string(),
+        "PlainDate"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateFrom"),
+        Some("(value: string) => PlainDate throws TemporalError")
+    );
+    assert_eq!(
+        native_import_type("tyrus:temporal", "plainDateAddDays")
+            .unwrap()
+            .to_string(),
+        "(PlainDate, i64) => PlainDate"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateDaysUntil"),
+        Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateDayOfWeek"),
+        Some("(date: PlainDate) => u32 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_type("tyrus:temporal", "PlainTime")
+            .unwrap()
+            .to_string(),
+        "PlainTime"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeFrom"),
+        Some("(value: string) => PlainTime throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeSecondsUntil"),
+        Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
+        Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
+    );
+    assert!(native_enum_member_names("tyrus:temporal", "TimeZone")
+        .unwrap()
+        .iter()
+        .any(|name| name == "Europe_Paris"));
     // tyrus:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("tyrus:cli", "multiselect")

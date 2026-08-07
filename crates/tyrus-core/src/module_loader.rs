@@ -2417,7 +2417,7 @@ impl ModuleLoader<'_> {
                 target,
                 ty,
                 interface_fields: item_interface_fields(item),
-                behavior_info: item_behavior_info(item, &program.items),
+                behavior_info: behavior_interface_info(item, &program.items),
                 type_alias_ty: item_type_alias_ty(item),
                 enum_info: item_enum_info(item),
                 throws: item_throws(item),
@@ -2607,7 +2607,7 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     }
 }
 
-fn item_behavior_info(item: &Item, items: &[Item]) -> Option<BehaviorInterfaceInfo> {
+pub fn behavior_interface_info(item: &Item, items: &[Item]) -> Option<BehaviorInterfaceInfo> {
     let Item::BehaviorInterfaceDecl {
         targets,
         extends,

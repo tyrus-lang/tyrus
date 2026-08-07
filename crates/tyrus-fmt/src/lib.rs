@@ -1181,6 +1181,21 @@ mod utility_type_fmt_tests {
     }
 
     #[test]
+    fn formats_behavior_interfaces_and_shorthand_bindings() {
+        let out = fmt(
+            "interface User { age: u32; }\n\
+             interface UserMethods at User { isAdult(user: User): boolean { return user.age >= 18; } }\n\
+             const ageText = (user: User): string => user.age.toString();\n\
+             interface UserText at User { ageText; }\n",
+        );
+        assert!(out.contains("interface UserMethods at User"));
+        assert!(out.contains("isAdult(user: User): boolean"));
+        assert!(out.contains("interface UserText at User"));
+        assert!(out.contains("ageText;"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
     fn formats_every_import_and_export_form() {
         let out = fmt(concat!(
             "import sum, { minus as sub } from \"./math\";\n",

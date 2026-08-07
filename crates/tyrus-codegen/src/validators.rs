@@ -1519,7 +1519,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_call(begin, &[], "").unwrap();
     }
 
-    pub(super) fn emit_validation_issues_finish(&self) {
+    pub(super) fn emit_validation_issues_finish(&mut self) {
         let function = self
             .builder
             .get_insert_block()
@@ -1624,6 +1624,13 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(error, issues, 2, "validation.error.issues")
             .unwrap()
             .into_struct_value();
+        // Validation leaves the current operation through longjmp. Release
+        // temporaries and bindings owned by the abandoned try scopes while
+        // preserving everything outside the matching catch boundary. The
+        // transferred issue array is intentionally not part of those plans:
+        // its catch binding owns it until normal catch cleanup or rethrow.
+        self.emit_recoverable_runtime_error_cleanups()
+            .expect("validation failure cleanup emission failed");
         self.emit_throw_value(error.into(), ThrownValue::Validation, function)
             .expect("validation throw emission failed");
         self.builder.position_at_end(valid);

@@ -19,6 +19,7 @@ Módulos nativos expõem funcionalidades de runtime por caminhos de import está
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT e aleatório seguro. |
 | [`tyrus:tasks`](./tasks/) | Gerenciamento cooperativo de async tasks: cancelamento e suspensão temporizada. |
 | [`tyrus:math`](./math/) | Constantes e funções matemáticas. |
+| [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendário, durações e fusos horários IANA. |
 
 ## Estilo de import
 

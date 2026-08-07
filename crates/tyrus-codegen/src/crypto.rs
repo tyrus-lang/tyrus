@@ -591,6 +591,7 @@ impl<'ctx> Codegen<'ctx> {
             .last()
             .copied()
             .map(|promise| (promise, message.into()));
+        self.emit_recoverable_runtime_error_cleanups()?;
         self.emit_throw_value_in_async(
             error.into(),
             super::statements::ThrownValue::Other,

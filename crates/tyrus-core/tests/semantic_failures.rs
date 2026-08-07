@@ -1550,3 +1550,37 @@ fn chained_comparison_reports_every_mismatched_pair_independently() {
         .count();
     assert_eq!(count, 2, "expected one E0369 per mismatched pair");
 }
+
+#[test]
+fn overlapping_behavior_interfaces_require_unambiguous_method_names() {
+    let source = r#"
+        interface User { age: u32; }
+        interface FirstUserMethods at User {
+            label(user: User): string { return user.age.toString(); }
+        }
+        interface SecondUserMethods at User {
+            label(user: User): string { return "user"; }
+        }
+        const main = (): void => {
+            const user: User = { age: 21 };
+            console.log(user.label());
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostic = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "E0034")
+        .expect("overlapping behavior methods must be rejected");
+    assert!(diagnostic.message.contains("`FirstUserMethods`"));
+    assert!(diagnostic.message.contains("`SecondUserMethods`"));
+    assert!(diagnostic.help.iter().any(|help| help.contains("`label`")));
+    assert_eq!(
+        &source[diagnostic.span.unwrap().to_range()],
+        "label",
+        "the primary range must point at the ambiguous method"
+    );
+}

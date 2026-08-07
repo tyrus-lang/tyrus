@@ -455,10 +455,24 @@ impl<'ctx> Codegen<'ctx> {
         exclude: Option<&str>,
     ) -> Result<(), String> {
         self.emit_owned_value_cleanups(exclude)?;
-        for (catch_top, previous) in self.catch_context_restores.iter().rev() {
+        for (catch_top, previous, _) in self.catch_context_restores.iter().rev() {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }
         Ok(())
+    }
+
+    /// Releases temporaries and bindings in the scopes a recoverable native
+    /// error abandons before it jumps to the nearest catch context. Ownership
+    /// outside that try boundary remains live for code that continues after
+    /// the catch.
+    pub(super) fn emit_recoverable_runtime_error_cleanups(&mut self) -> Result<(), String> {
+        self.emit_pending_owned_native_result_cleanup();
+        let catch_scope_depth = self
+            .catch_context_restores
+            .last()
+            .map(|(_, _, depth)| *depth)
+            .unwrap_or(0);
+        self.emit_owned_value_cleanups_to_depth(catch_scope_depth, None)
     }
 
     /// Releases a value under its plan. The single place ownership turns into
@@ -734,6 +748,22 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(self.llvm_type(&ty), slot, "native.cleanup")
                 .unwrap();
             self.emit_owned_native_value_free(value, &ty);
+        }
+    }
+
+    fn emit_owned_native_cleanups_for_names(&mut self, scope_index: usize, names: &[String]) {
+        for name in names {
+            let Some(plan) = self.owned_native_vars[scope_index].get(name).cloned() else {
+                continue;
+            };
+            let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
+                continue;
+            };
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "repl.cleanup")
+                .unwrap();
+            self.emit_owned_native_release(value, &ty, &plan);
         }
     }
 
@@ -2491,7 +2521,16 @@ impl<'ctx> Codegen<'ctx> {
     /// Common codegen pipeline: normalize, resolve, forward-declare, emit,
     /// verify. Returns the verified module. Used by both file-based and JIT
     /// compilation.
-    pub(crate) fn codegen_and_verify(mut self, program: &Program) -> Result<Module<'ctx>, String> {
+    pub(crate) fn codegen_and_verify(self, program: &Program) -> Result<Module<'ctx>, String> {
+        self.codegen_and_verify_with_repl_cleanup(program, None, &[])
+    }
+
+    pub(crate) fn codegen_and_verify_with_repl_cleanup(
+        mut self,
+        program: &Program,
+        cleanup_name: Option<&str>,
+        cleanup_globals: &[String],
+    ) -> Result<Module<'ctx>, String> {
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
@@ -2564,7 +2603,18 @@ impl<'ctx> Codegen<'ctx> {
                         ));
                     }
                     let symbol = format!("__tyrus_at_{}_{}_{}", name, method.name, target_index);
+                    if let Some(existing) = self
+                        .extension_methods
+                        .iter()
+                        .find(|existing| existing.target == *target && existing.name == method.name)
+                    {
+                        return Err(format!(
+                            "error[E0034]: multiple extension methods named `{}` apply to `{target}` through `{}` and `{name}`",
+                            method.name, existing.owner
+                        ));
+                    }
                     self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
                         target: target.clone(),
                         name: method.name.clone(),
                         symbol: symbol.clone(),
@@ -2572,7 +2622,16 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if let Item::BehaviorInterfaceDecl { bindings, .. } = item {
                     for binding in bindings {
+                        if let Some(existing) = self.extension_methods.iter().find(|existing| {
+                            existing.target == *target && existing.name == *binding
+                        }) {
+                            return Err(format!(
+                                "error[E0034]: multiple extension methods named `{binding}` apply to `{target}` through `{}` and `{name}`",
+                                existing.owner
+                            ));
+                        }
                         self.extension_methods.push(ExtensionMethod {
+                            owner: name.clone(),
                             target: target.clone(),
                             name: binding.clone(),
                             symbol: binding.clone(),
@@ -2699,10 +2758,11 @@ impl<'ctx> Codegen<'ctx> {
                 continue;
             };
             let effective_targets = self.behavior_targets.get(name).cloned().unwrap_or_default();
-            for (target_index, _) in effective_targets.iter().enumerate() {
+            for (target_index, target) in effective_targets.iter().enumerate() {
                 for method in methods {
                     let symbol = format!("__tyrus_at_{}_{}_{}", name, method.name, target_index);
-                    self.forward_declare_fn(&symbol, &method.params, &method.ret_type);
+                    let params = specialize_extension_receiver(&method.params, target);
+                    self.forward_declare_fn(&symbol, &params, &method.ret_type);
                 }
             }
         }
@@ -2871,6 +2931,10 @@ impl<'ctx> Codegen<'ctx> {
 
         self.finish_main();
 
+        if let Some(cleanup_name) = cleanup_name {
+            self.emit_repl_cleanup(cleanup_name, cleanup_globals)?;
+        }
+
         self.module.verify().map_err(|error| {
             if std::env::var("TYRUS_DUMP_IR").is_ok() {
                 eprintln!("{}", self.module.print_to_string().to_string());
@@ -2879,6 +2943,24 @@ impl<'ctx> Codegen<'ctx> {
         })?;
 
         Ok(self.module)
+    }
+
+    pub(crate) fn emit_repl_cleanup(
+        &mut self,
+        cleanup_name: &str,
+        globals: &[String],
+    ) -> Result<(), String> {
+        let function_type = self.context.void_type().fn_type(&[], false);
+        let function = self.module.add_function(cleanup_name, function_type, None);
+        let entry = self.context.append_basic_block(function, "entry");
+        let previous_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        self.emit_owned_native_cleanups_for_names(0, globals);
+        self.builder.build_return(None).unwrap();
+        if let Some(previous_block) = previous_block {
+            self.builder.position_at_end(previous_block);
+        }
+        Ok(())
     }
 
     pub fn compile(self, program: &Program, output: &str) -> Result<(), String> {
@@ -2943,8 +3025,8 @@ impl<'ctx> Codegen<'ctx> {
         if let Ok(target) = Target::from_triple(&target_triple) {
             if let Some(target_machine) = target.create_target_machine(
                 &target_triple,
-                &"",
-                &"",
+                "",
+                "",
                 inkwell::OptimizationLevel::None,
                 RelocMode::Default,
                 CodeModel::Default,
@@ -3340,13 +3422,13 @@ impl<'ctx> Codegen<'ctx> {
             Item::BehaviorInterfaceDecl { name, methods, .. } => {
                 let effective_targets =
                     self.behavior_targets.get(name).cloned().unwrap_or_default();
-                for (target_index, _) in effective_targets.iter().enumerate() {
+                for (target_index, target) in effective_targets.iter().enumerate() {
                     for method in methods {
                         let synthetic = Item::FnDecl {
                             name: format!("__tyrus_at_{}_{}_{}", name, method.name, target_index),
                             is_async: false,
                             type_params: method.type_params.clone(),
-                            params: method.params.clone(),
+                            params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),
                             throws: method.throws.clone(),
                             body: method.body.clone(),
@@ -5781,6 +5863,14 @@ impl<'ctx> Codegen<'ctx> {
         promise_free: FunctionValue<'ctx>,
     ) -> Result<Option<BasicBlock<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        if let AsyncAwaitKind::SwitchCaseExpression {
+            subject_storage,
+            subject_type,
+            ..
+        } = &await_site.kind
+        {
+            self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
+        }
         let recovered = match &await_site.kind {
             _ if control_flow_contexts(await_site).is_some_and(|contexts| {
                 contexts
@@ -7365,6 +7455,14 @@ impl<'ctx> Codegen<'ctx> {
                             "async.finally.throw.reject",
                         )
                         .unwrap();
+                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[message.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(throw_slot, pointer.const_null())
+                        .unwrap();
+                    self.mark_async_frame_value_initialized(throw_storage, false);
                     self.builder
                         .build_return(Some(&self.context.i32_type().const_int(1, false)))
                         .unwrap();
@@ -8060,7 +8158,9 @@ impl<'ctx> Codegen<'ctx> {
             });
         }
         self.push_scope();
-        self.catch_context_restores.push((catch_top, previous));
+        let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.catch_context_restores
+            .push((catch_top, previous, catch_scope_depth));
         for statement in try_body {
             if self.current_block_terminated() {
                 break;
@@ -8099,6 +8199,7 @@ impl<'ctx> Codegen<'ctx> {
         // catch frame outlives the setjmp stack storage and owns its cleanup, so
         // clone the value deeply instead of treating borrowed fields as owned.
         self.emit_async_clone_value_into(error_frame_slot, error, &error_type)?;
+        self.mark_async_frame_slot_initialized(error_frame_slot, true);
         if !group.finally_body.is_empty() {
             self.finally_scopes.push(FinallyScope {
                 body: group.finally_body.clone(),
@@ -13200,13 +13301,26 @@ impl<'ctx> Codegen<'ctx> {
             .chain(catch_await_groups.iter().map(|group| group.outer_index))
             .chain(finally_await_groups.iter().map(|group| group.outer_index))
             .max();
-        if let Some(last_suspending_outer) = last_suspending_outer {
-            let mut frame_candidates = Vec::new();
-            for statement in &body[..=last_suspending_outer] {
-                frame_candidates.push(statement);
-                collect_nested_async_statements(statement, &mut frame_candidates);
+        {
+            let mut frame_candidates: Vec<(&Stmt, bool)> = Vec::new();
+            let preserved_end = if let Some(last_suspending_outer) = last_suspending_outer {
+                for statement in &body[..=last_suspending_outer] {
+                    frame_candidates.push((statement, false));
+                    let mut nested = Vec::new();
+                    collect_nested_async_statements(statement, &mut nested);
+                    frame_candidates.extend(nested.into_iter().map(|statement| (statement, false)));
+                }
+                last_suspending_outer + 1
+            } else {
+                0
+            };
+            for statement in &body[preserved_end..] {
+                frame_candidates.push((statement, true));
+                let mut nested = Vec::new();
+                collect_nested_async_statements(statement, &mut nested);
+                frame_candidates.extend(nested.into_iter().map(|statement| (statement, true)));
             }
-            for stmt in frame_candidates {
+            for (stmt, after_last_suspension) in frame_candidates {
                 if let StmtKind::VarDecl {
                     mutable,
                     name,
@@ -13215,6 +13329,9 @@ impl<'ctx> Codegen<'ctx> {
                 } = stmt.kind()
                 {
                     let resolved = self.resolve_binding_type(ty, value.as_ref())?;
+                    if after_last_suspension && resolved.is_copy() {
+                        continue;
+                    }
                     let static_string = !*mutable
                         && matches!(resolved, Type::Str)
                         && value
@@ -14270,16 +14387,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value()
             };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
-            if parameter.rest && string_elements {
-                let array = value.into_struct_value();
-                let data = self
-                    .builder
-                    .build_extract_value(array, 0, "async.param.rest.array.data")
-                    .unwrap()
-                    .into_pointer_value();
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[data.into()], "").unwrap();
-            }
             return Ok(());
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
             || self.async_object_fields(&parameter.ty).is_some()
@@ -15118,7 +15225,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_async_value_ready_with_ownership(result, value, value_type, Some(source));
     }
 
-    fn emit_async_transferred_value_ready(
+    pub(super) fn emit_async_transferred_value_ready(
         &mut self,
         result: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,
@@ -16004,7 +16111,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn async_owned_array_removal(&mut self, expression: &Expr) -> bool {
+    pub(super) fn async_owned_array_removal(&mut self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
         };

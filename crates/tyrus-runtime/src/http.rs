@@ -240,6 +240,13 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
         Err(_) => return internal_server_error_response("handler returned an invalid body"),
     };
     let cookies = text(response.cookies).unwrap_or_default();
+    // Unlike `response.body`, which codegen and native handlers may also
+    // point at static memory, `response.cookies` is only ever produced by
+    // `append_cookie` (`into_raw`) or left null — always safe to reclaim
+    // once its content has been copied out above.
+    if !response.cookies.is_null() {
+        unsafe { drop(CString::from_raw(response.cookies.cast_mut())) };
+    }
     let status = match u16::try_from(response.status)
         .ok()
         .and_then(|status| StatusCode::from_u16(status).ok())
@@ -534,10 +541,19 @@ unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
         current.push('\n');
     }
     current.push_str(&cookie);
+    // `response.cookies` is only ever produced by this function (via
+    // `into_raw`) or left null, so any prior value here is always our own
+    // heap allocation, never borrowed/static — safe to reclaim before the
+    // overwrite below, unlike `response.body`, which codegen and native
+    // handlers can also point at static memory.
+    let previous = response.cookies;
     response.cookies = CString::new(current)
         .map(CString::into_raw)
         .unwrap_or(ptr::null_mut())
         .cast_const();
+    if !previous.is_null() {
+        drop(CString::from_raw(previous.cast_mut()));
+    }
 }
 
 fn valid_cookie_name(name: &str) -> bool {

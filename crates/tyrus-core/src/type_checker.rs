@@ -66,6 +66,16 @@ pub struct CheckResult {
     pub resolved_symbols: HashMap<String, Type>,
 }
 
+#[derive(Clone, Copy)]
+pub struct ImportedProgramSymbols<'a> {
+    pub types: &'a HashMap<String, Type>,
+    pub interfaces: &'a HashMap<String, Vec<Field>>,
+    pub behaviors: &'a HashMap<String, BehaviorInterfaceInfo>,
+    pub type_aliases: &'a HashMap<String, Type>,
+    pub enums: &'a HashMap<String, ResolvedEnum>,
+    pub throws: &'a HashMap<String, Vec<Type>>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct InferredParameter {
     pub name: String,
@@ -109,10 +119,21 @@ struct FunctionBodyMetadata {
 
 #[derive(Debug, Clone)]
 struct ExtensionMethod {
+    owner: String,
     target: Type,
     name: String,
     params: Vec<Param>,
     ret_type: Type,
+}
+
+fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
+    let mut params = params.to_vec();
+    if let Some(receiver) = params.first_mut() {
+        if matches!(receiver.ty, Type::Infer) {
+            receiver.ty = target.clone();
+        }
+    }
+    params
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -275,6 +296,7 @@ pub struct TypeChecker {
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
     extension_methods: Vec<ExtensionMethod>,
+    behavior_targets: HashMap<String, Vec<Type>>,
     fn_throws: HashMap<String, Vec<Type>>,
     current_throws: Vec<Vec<Type>>,
     /// Enclosing loops and branch constructs, innermost last, so `break` and
@@ -339,6 +361,7 @@ impl TypeChecker {
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
             extension_methods: Vec::new(),
+            behavior_targets: HashMap::new(),
             fn_throws: HashMap::new(),
             current_throws: Vec::new(),
             control_stack: Vec::new(),
@@ -479,14 +502,22 @@ impl TypeChecker {
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
+        let types = HashMap::new();
+        let interfaces = HashMap::new();
+        let behaviors = HashMap::new();
+        let type_aliases = HashMap::new();
+        let enums = HashMap::new();
+        let throws = HashMap::new();
         self.analyze_program_with_imports(
             program,
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
+            ImportedProgramSymbols {
+                types: &types,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+            },
         )
         .diagnostics
     }
@@ -496,14 +527,21 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
+        let interfaces = HashMap::new();
+        let behaviors = HashMap::new();
+        let type_aliases = HashMap::new();
+        let enums = HashMap::new();
+        let throws = HashMap::new();
         self.analyze_program_with_imports(
             program,
-            import_types,
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
+            ImportedProgramSymbols {
+                types: import_types,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+            },
         )
         .diagnostics
     }
@@ -511,13 +549,16 @@ impl TypeChecker {
     pub fn analyze_program_with_imports(
         mut self,
         program: &Program,
-        import_types: &HashMap<String, Type>,
-        import_interfaces: &HashMap<String, Vec<Field>>,
-        import_behaviors: &HashMap<String, BehaviorInterfaceInfo>,
-        import_type_aliases: &HashMap<String, Type>,
-        import_enums: &HashMap<String, ResolvedEnum>,
-        import_throws: &HashMap<String, Vec<Type>>,
+        imports: ImportedProgramSymbols<'_>,
     ) -> CheckResult {
+        let ImportedProgramSymbols {
+            types: import_types,
+            interfaces: import_interfaces,
+            behaviors: import_behaviors,
+            type_aliases: import_type_aliases,
+            enums: import_enums,
+            throws: import_throws,
+        } = imports;
         let mut program = program.clone();
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
@@ -612,6 +653,7 @@ impl TypeChecker {
                 break;
             }
         }
+        self.behavior_targets = behavior_targets.clone();
         for (name, behavior) in import_behaviors {
             let targets = behavior_targets
                 .get(name)
@@ -622,10 +664,12 @@ impl TypeChecker {
                     if method.params.is_empty() {
                         continue;
                     }
+                    let params = specialize_extension_receiver(&method.params, &target);
                     self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
                         target: target.clone(),
                         name: method.name.clone(),
-                        params: method.params.clone(),
+                        params,
                         ret_type: method.ret_type.clone(),
                     });
                 }
@@ -650,7 +694,8 @@ impl TypeChecker {
                         );
                         continue;
                     }
-                    let receiver = &method.params[0].ty;
+                    let params = specialize_extension_receiver(&method.params, &target);
+                    let receiver = &params[0].ty;
                     if !self.is_assignable(receiver, &ValueType::Known(target.clone())) {
                         self.error_at(
                             "E0308",
@@ -662,9 +707,10 @@ impl TypeChecker {
                         );
                     }
                     self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
                         target: target.clone(),
                         name: method.name.clone(),
-                        params: method.params.clone(),
+                        params,
                         ret_type: method.ret_type.clone(),
                     });
                 }
@@ -915,6 +961,7 @@ impl TypeChecker {
                         );
                     }
                     self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
                         target: target.clone(),
                         name: binding.clone(),
                         params: params
@@ -1060,18 +1107,25 @@ impl TypeChecker {
                 for supertype in extends {
                     self.check_type_name(supertype, *span);
                 }
-                for method in methods {
-                    let synthetic = Item::FnDecl {
-                        name: format!("__tyrus_at_{name}_{}", method.name),
-                        is_async: false,
-                        type_params: method.type_params.clone(),
-                        params: method.params.clone(),
-                        ret_type: method.ret_type.clone(),
-                        throws: method.throws.clone(),
-                        body: method.body.clone(),
-                        span: method.span,
-                    };
-                    self.check_item(&synthetic);
+                let effective_targets = self
+                    .behavior_targets
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| targets.clone());
+                for (target_index, target) in effective_targets.iter().enumerate() {
+                    for method in methods {
+                        let synthetic = Item::FnDecl {
+                            name: format!("__tyrus_at_{name}_{}_{target_index}", method.name),
+                            is_async: false,
+                            type_params: method.type_params.clone(),
+                            params: specialize_extension_receiver(&method.params, target),
+                            ret_type: method.ret_type.clone(),
+                            throws: method.throws.clone(),
+                            body: method.body.clone(),
+                            span: method.span,
+                        };
+                        self.check_item(&synthetic);
+                    }
                 }
                 self.pop_type_param_constraints();
             }
@@ -6183,11 +6237,10 @@ impl TypeChecker {
             _ => object_ty,
         };
         if let ValueType::Known(receiver_ty) = &object_ty {
-            if let Some(extension) = self
+            let matching_extensions = self
                 .extension_methods
                 .iter()
-                .rev()
-                .find(|candidate| {
+                .filter(|candidate| {
                     candidate.name == method
                         && self.is_assignable(
                             &candidate.target,
@@ -6195,7 +6248,35 @@ impl TypeChecker {
                         )
                 })
                 .cloned()
-            {
+                .collect::<Vec<_>>();
+            let mut owners = matching_extensions
+                .iter()
+                .map(|extension| extension.owner.clone())
+                .collect::<Vec<_>>();
+            owners.sort();
+            owners.dedup();
+            if owners.len() > 1 {
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                self.error_at_with_help(
+                    "E0034",
+                    format!(
+                        "multiple extension methods named `{method}` apply to `{receiver_ty}` through {}",
+                        owners
+                            .iter()
+                            .map(|owner| format!("`{owner}`"))
+                            .collect::<Vec<_>>()
+                            .join(" and ")
+                    ),
+                    method_span.unwrap_or(object.span),
+                    vec![format!(
+                        "remove one behavior interface, narrow its target, or rename `{method}` so dispatch is unambiguous"
+                    )],
+                );
+                return ValueType::Error;
+            }
+            if let Some(extension) = matching_extensions.last().cloned() {
                 let expected_args = extension.params.len().saturating_sub(1);
                 if args.len() != expected_args {
                     self.error(

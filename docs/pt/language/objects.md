@@ -13,13 +13,15 @@ Tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e alia
 
 `readonly` impede reatribuição do campo. Campos opcionais leem como `T?` e devem ser tratados com narrowing ou `??`. Literais de objeto são checados para campos ausentes, extras e com tipo incorreto. Object spread cria updates imutáveis com o mesmo layout de interface do objeto de origem. Quando o valor de um campo é uma variável local com o mesmo nome, escreva o nome uma única vez — `{ active }` é açúcar sintático para `{ active: active }`, e combina livremente com campos explícitos `key: value` e com um spread update.
 
-## Interfaces de comportamento
+## Interfaces de comportamento com `at`
 
-Interfaces de comportamento anexam métodos executáveis a um ou mais tipos receptores com `at`. O receptor é o primeiro parâmetro explícito, então o método continua sendo comum e a chamada usa a sintaxe `value.method()`. Uma interface de comportamento contém métodos ou shorthand bindings, não campos de dados.
+Interfaces de comportamento anexam métodos executáveis a um ou mais tipos receptores com `at`. O receptor é o primeiro parâmetro explícito, então o método continua sendo comum e a chamada usa a sintaxe `value.method()`. Quando sua anotação é omitida para múltiplos alvos, o compilador especializa e verifica a implementação separadamente para cada alvo. Uma interface de comportamento contém métodos ou shorthand bindings, não campos de dados.
 
 <!-- @include: ../../.fragments/language/objects/behavior-interfaces.md -->
 
 Shorthand bindings nomeiam funções declaradas no mesmo módulo ou importadas de outro módulo. As assinaturas são checadas quando o comportamento é declarado, e a assinatura importada é preservada entre módulos para a checagem de tipos e a geração de código nativo. Interfaces de comportamento também podem usar `extend` para herdar métodos de outras interfaces de comportamento.
+
+O receptor de `at` pode ser uma interface nomeada ou um tipo primitivo. A mesma sintaxe de chamada por membro funciona para valores numéricos, strings, booleanos e chars.
 
 ## Atribuição de campo
 

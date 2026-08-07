@@ -1120,6 +1120,35 @@ mod tests {
         CString::new(value).unwrap()
     }
 
+    /// Frees a `TyrusArray` produced by `tyrus_regex_exec_all`: the outer
+    /// array of per-match `TyrusArray`s and the string arrays it contains
+    /// are both `alloc_raw` buffers (not `malloc`), and each string slot is
+    /// an owned `CString` from `into_raw`.
+    unsafe fn free_regex_exec_all_result(out: &TyrusArray) {
+        let inner_arrays = out.data as *mut TyrusArray;
+        for match_index in 0..out.length {
+            let inner = &*inner_arrays.add(match_index);
+            let slots = inner.data as *mut *mut c_char;
+            for slot_index in 0..inner.length {
+                drop(CString::from_raw(*slots.add(slot_index)));
+            }
+            if !inner.data.is_null() {
+                let size = inner.length * std::mem::size_of::<*const c_char>();
+                std::alloc::dealloc(
+                    inner.data,
+                    std::alloc::Layout::from_size_align(size, 1).unwrap(),
+                );
+            }
+        }
+        if !out.data.is_null() {
+            let size = out.length * std::mem::size_of::<TyrusArray>();
+            std::alloc::dealloc(
+                out.data,
+                std::alloc::Layout::from_size_align(size, 1).unwrap(),
+            );
+        }
+    }
+
     #[test]
     fn regex_exec_all_returns_all_matches() {
         let pattern = cstr(r"\w+");
@@ -1145,6 +1174,7 @@ mod tests {
                 .to_str()
                 .unwrap();
             assert_eq!(s2, "world");
+            free_regex_exec_all_result(&out);
         }
     }
 
@@ -1201,6 +1231,7 @@ mod tests {
             assert_eq!(s1, "a");
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "1");
+            free_regex_exec_all_result(&out);
         }
     }
 
@@ -1281,6 +1312,14 @@ mod tests {
             assert_eq!(s1, "world");
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "foo");
+            // `tyrus_regex_split` forgets a `Vec<*const c_char>` (not an
+            // `alloc_raw` buffer) whose slots are owned `CString`s from
+            // `alloc_string`'s `into_raw`.
+            let reclaimed: Vec<*const c_char> =
+                Vec::from_raw_parts(out.data as *mut *const c_char, out.length, out.capacity);
+            for slot in reclaimed {
+                drop(CString::from_raw(slot as *mut c_char));
+            }
         }
     }
 

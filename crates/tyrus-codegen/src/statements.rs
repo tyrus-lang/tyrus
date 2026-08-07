@@ -31,14 +31,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::VarDecl {
-                value: Some(value), ..
-            }
-            | StmtKind::Assign { value, .. }
-            | StmtKind::Return(Some(value)) => self.transfer_validation_issues_in_expr(value),
-            _ => {}
-        }
-        match stmt.kind() {
-            StmtKind::VarDecl {
                 mutable,
                 name,
                 ty,
@@ -828,10 +820,31 @@ impl<'ctx> Codegen<'ctx> {
                     if self.current_block_terminated() {
                         return Ok(());
                     }
-                    self.emit_pending_validation_cleanups(None);
-                    self.transfer_owned_native_return(emitted);
-                    self.emit_owned_closure_cleanups(transferred_local)?;
-                    self.emit_async_value_ready(result, emitted, &expected, value);
+                    if self.async_owned_value_supported(&expected)
+                        && !self.validation_cleanup_scopes.is_empty()
+                    {
+                        // `error.issues` is borrowed from the catch binding.
+                        // Clone it before catch cleanup releases the original,
+                        // then transfer that clone directly into the Promise.
+                        let slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&expected), "owned.async.return")
+                            .unwrap();
+                        self.emit_async_clone_value_into(slot, emitted, &expected)?;
+                        let owned = self
+                            .builder
+                            .build_load(self.llvm_type(&expected), slot, "owned.async.return.value")
+                            .unwrap();
+                        self.emit_pending_validation_cleanups(None);
+                        self.emit_async_cleanup_source_expression(emitted, &expected, value)?;
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        self.emit_async_transferred_value_ready(result, owned, &expected);
+                    } else {
+                        self.emit_pending_validation_cleanups(None);
+                        self.transfer_owned_native_return(emitted);
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        self.emit_async_value_ready(result, emitted, &expected, value);
+                    }
                     return Ok(());
                 }
                 if expr.is_none() {
@@ -884,7 +897,6 @@ impl<'ctx> Codegen<'ctx> {
                         if self.current_block_terminated() {
                             return Ok(());
                         }
-                        self.emit_pending_validation_cleanups(None);
                         if let Some(expected) = expected
                             .as_ref()
                             .filter(|expected| self.async_owned_value_supported(expected))
@@ -898,10 +910,14 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_load(self.llvm_type(expected), slot, "owned.return.value")
                                 .unwrap();
+                            // The return value must be cloned before cleanup of
+                            // a `ValidationError` catch releases `error.issues`.
+                            self.emit_pending_validation_cleanups(None);
                             self.emit_async_cleanup_source_expression(val, expected, e)?;
                             self.emit_owned_closure_cleanups(None)?;
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
+                            self.emit_pending_validation_cleanups(None);
                             // A closure returned by borrow (a parameter) or by
                             // copy (a field, a ternary) hands the caller a new
                             // owner, so a reference is added for it. A fresh
@@ -4006,37 +4022,6 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn transfer_validation_issues_in_expr(&mut self, expr: &Expr) {
-        let Expr {
-            kind: ExprKind::FieldAccess { object, field },
-            ..
-        } = expr
-        else {
-            return;
-        };
-        if field != "issues" {
-            return;
-        }
-        let Expr {
-            kind: ExprKind::Ident(name),
-            ..
-        } = object.as_ref()
-        else {
-            return;
-        };
-        let Some((slot, _)) = self.load_var(name) else {
-            return;
-        };
-        if let Some(scope) = self
-            .validation_cleanup_scopes
-            .iter_mut()
-            .rev()
-            .find(|scope| scope.error_slot == slot)
-        {
-            scope.transferred = true;
-        }
-    }
-
     /// Emit `try { … } catch (binding: T) { … } [finally { … }]`.
     ///
     /// Uses setjmp/longjmp so that `throw` propagates across function call
@@ -4153,8 +4138,12 @@ impl<'ctx> Codegen<'ctx> {
             loop_depth: self.loop_stack.len(),
         });
         self.push_scope();
-        self.catch_context_restores
-            .push((catch_top_ptr, prev.into_pointer_value()));
+        let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.catch_context_restores.push((
+            catch_top_ptr,
+            prev.into_pointer_value(),
+            catch_scope_depth,
+        ));
         for stmt in try_body {
             if self.current_block_terminated() {
                 break;
@@ -4220,6 +4209,24 @@ impl<'ctx> Codegen<'ctx> {
         for stmt in catch_body {
             if self.current_block_terminated() {
                 break;
+            }
+            let transfers_binding = match stmt.kind() {
+                StmtKind::Return(Some(expression)) | StmtKind::Throw(expression) => {
+                    matches!(expression.kind(), ExprKind::Ident(name) if name == catch_binding)
+                }
+                _ => false,
+            };
+            if !transfers_binding
+                && matches!(
+                    stmt.kind(),
+                    StmtKind::Return(_) | StmtKind::Throw(_) | StmtKind::Break | StmtKind::Continue
+                )
+            {
+                if matches!(catch_type, Type::Str) {
+                    self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
+                } else if matches!(catch_type, Type::Named(name) if name == "Error") {
+                    self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
+                }
             }
             self.emit_stmt(stmt, fn_val)?;
         }

@@ -17,6 +17,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     types: 'Types',
     ownership: 'Ownership and Borrowing',
     objects: 'Objects and Interfaces',
+    temporal: 'Temporal',
     functionsGenerics: 'Functions and Generics',
     collections: 'Collections',
     comments: 'Comments',
@@ -135,6 +136,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     types: 'Tipos',
     ownership: 'Ownership e borrowing',
     objects: 'Objetos e interfaces',
+    temporal: 'Temporal',
     functionsGenerics: 'Funções e generics',
     collections: 'Coleções',
     comments: 'Comentários',
@@ -253,6 +255,7 @@ const labels: Record<DocsLocale, Record<string, string>> = {
     types: 'Tipos',
     ownership: 'Ownership y borrowing',
     objects: 'Objetos e interfaces',
+    temporal: 'Temporal',
     functionsGenerics: 'Funciones y generics',
     collections: 'Colecciones',
     comments: 'Comentarios',
@@ -572,6 +575,22 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: t.guideOverview, link: withLocale('/modules/tasks/') },
             { text: t.cancel, link: withLocale('/modules/tasks/cancel') },
             { text: t.sleep, link: withLocale('/modules/tasks/sleep') }
+          ]
+        },
+        {
+          text: 'tyrus:temporal',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/temporal/') },
+            { text: 'Instant', link: withLocale('/modules/temporal/instant') },
+            { text: 'PlainDate', link: withLocale('/modules/temporal/plain-date') },
+            { text: 'PlainTime', link: withLocale('/modules/temporal/plain-time') },
+            { text: 'PlainDateTime', link: withLocale('/modules/temporal/plain-date-time') },
+            { text: 'ZonedDateTime', link: withLocale('/modules/temporal/zoned-date-time') },
+            { text: 'Duration', link: withLocale('/modules/temporal/duration') },
+            { text: 'TimeZone', link: withLocale('/modules/temporal/time-zone') },
+            { text: 'PlainYearMonth', link: withLocale('/modules/temporal/plain-year-month') },
+            { text: 'PlainMonthDay', link: withLocale('/modules/temporal/plain-month-day') }
           ]
         }
       ]

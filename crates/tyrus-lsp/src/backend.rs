@@ -446,28 +446,22 @@ impl Backend {
                         .ok()
                         .and_then(|mut parser| parser.parse_program().ok())
                     {
-                        if let Some(Item::BehaviorInterfaceDecl {
-                            targets,
-                            extends,
-                            methods,
-                            bindings,
-                            ..
-                        }) = program.items.iter().find(|item| {
+                        if let Some(item) = program.items.iter().find(|item| {
                             matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == imported)
                         })
                         {
-                            import_types
-                                .insert(import.name.clone(), Type::Named(imported.to_string()));
-                            import_behaviors.insert(
-                                import.name.clone(),
-                                tyrus_core::ast::BehaviorInterfaceInfo {
-                                    targets: targets.clone(),
-                                    extends: extends.clone(),
-                                    methods: methods.clone(),
-                                    bindings: bindings.clone(),
-                                    binding_methods: Vec::new(),
-                                },
-                            );
+                            if let Some(behavior) =
+                                tyrus_core::module_loader::behavior_interface_info(
+                                    item,
+                                    &program.items,
+                                )
+                            {
+                                import_types.insert(
+                                    import.name.clone(),
+                                    Type::Named(imported.to_string()),
+                                );
+                                import_behaviors.insert(import.name.clone(), behavior);
+                            }
                         }
                     }
                 }
@@ -742,19 +736,20 @@ impl Backend {
             .ok()
             .and_then(|mut parser| parser.parse_program().ok())
             .and_then(|program| {
-                program.items.into_iter().find_map(|item| match item {
+                program.items.iter().find_map(|item| match item {
                     tyrus_core::ast::Item::BehaviorInterfaceDecl {
-                        name: item_name,
-                        methods,
-                        ..
-                    } if item_name == name => Some(methods),
+                        name: item_name, ..
+                    } if item_name == name => {
+                        tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+                    }
                     _ => None,
                 })
             })
         {
             return Some(Self::behavior_interface_hover_markdown(
                 name,
-                &behavior,
+                &behavior.methods,
+                &behavior.binding_methods,
                 documentation.as_ref(),
                 (!link.is_empty()).then_some(link.as_str()),
             ));
@@ -771,6 +766,7 @@ impl Backend {
     fn behavior_interface_hover_markdown(
         name: &str,
         methods: &[tyrus_core::ast::BehaviorMethod],
+        binding_methods: &[tyrus_core::ast::BehaviorMethod],
         documentation: Option<&DocComment>,
         definition_link: Option<&str>,
     ) -> String {
@@ -782,7 +778,7 @@ impl Backend {
             }
         }
         let mut body = format!("interface {name} {{");
-        for method in methods {
+        for method in methods.iter().chain(binding_methods) {
             let params = method
                 .params
                 .iter()

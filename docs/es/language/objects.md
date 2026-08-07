@@ -13,13 +13,15 @@ Tyrus usa sintaxis de objeto estilo TypeScript, pero interfaces nombradas y alia
 
 `readonly` impide reasignar el campo. Los campos opcionales se leen como `T?` y deben tratarse con narrowing o `??`. Los literales de objeto se comprueban para campos ausentes, extra y con tipo incorrecto. Object spread crea updates inmutables con el mismo layout de interface del objeto fuente. Cuando el valor de un campo es una variable local con el mismo nombre, escribe el nombre una sola vez — `{ active }` es azúcar sintáctico para `{ active: active }`, y se combina libremente con campos explícitos `key: value` y con un spread update.
 
-## Interfaces de comportamiento
+## Interfaces de comportamiento con `at`
 
-Las interfaces de comportamiento adjuntan métodos ejecutables a uno o más tipos receptores mediante `at`. El receptor es el primer parámetro explícito, así que el método sigue siendo ordinario y la llamada usa la sintaxis `value.method()`. Una interface de comportamiento contiene métodos o shorthand bindings, no campos de datos.
+Las interfaces de comportamiento adjuntan métodos ejecutables a uno o más tipos receptores mediante `at`. El receptor es el primer parámetro explícito, así que el método sigue siendo ordinario y la llamada usa la sintaxis `value.method()`. Cuando se omite su anotación para múltiples objetivos, el compilador especializa y comprueba la implementación por separado para cada objetivo. Una interface de comportamiento contiene métodos o shorthand bindings, no campos de datos.
 
 <!-- @include: ../../.fragments/language/objects/behavior-interfaces.md -->
 
 Los shorthand bindings nombran funciones declaradas en el mismo módulo o importadas desde otro módulo. Sus firmas se comprueban cuando se declara el comportamiento, y la firma importada se conserva entre módulos para la comprobación de tipos y la generación de código nativo. Las interfaces de comportamiento también pueden usar `extend` para heredar métodos de otras interfaces de comportamiento.
+
+El receptor de `at` puede ser una interface nombrada o un tipo primitivo. La misma sintaxis de llamada por miembro funciona para valores numéricos, strings, booleanos y chars.
 
 ## Asignación de campo
 
