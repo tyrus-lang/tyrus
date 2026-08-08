@@ -1197,6 +1197,13 @@ pub(super) fn inferred_type_hints(
         }) else {
             continue;
         };
+        // An arrow function initializer already spells out its own parameter
+        // and return types, so a variable-level type hint would just repeat
+        // them right next to the declaration: `const main: () => Promise<void>
+        // = async (): Promise<void> => {}`.
+        if initializer_is_arrow_function(&tokens, index + 3) {
+            continue;
+        }
         let ty = if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "unknown" {
             initializer_type_hint(&tokens, index + 2, analysis)
         } else {
@@ -1212,6 +1219,67 @@ pub(super) fn inferred_type_hints(
         hints.push((name_range.end, ty));
     }
     hints
+}
+
+/// Whether the tokens starting at `start` (the first token of a `const`/`let`
+/// initializer) form an arrow function: `(params) => ...`, optionally
+/// preceded by `async` and/or `<TypeParams>`.
+fn initializer_is_arrow_function(tokens: &[(Token, std::ops::Range<usize>)], start: usize) -> bool {
+    let mut i = start;
+    if matches!(tokens.get(i).map(|(token, _)| token), Some(Token::Async)) {
+        i += 1;
+    }
+    if matches!(tokens.get(i).map(|(token, _)| token), Some(Token::Lt)) {
+        let mut depth = 0i32;
+        loop {
+            match tokens.get(i).map(|(token, _)| token) {
+                Some(Token::Lt) => depth += 1,
+                Some(Token::Gt) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                Some(_) => {}
+                None => return false,
+            }
+            i += 1;
+        }
+    }
+    if !matches!(tokens.get(i).map(|(token, _)| token), Some(Token::LParen)) {
+        return false;
+    }
+    let mut parens = 0i32;
+    loop {
+        match tokens.get(i).map(|(token, _)| token) {
+            Some(Token::LParen) => parens += 1,
+            Some(Token::RParen) => {
+                parens -= 1;
+                if parens == 0 {
+                    i += 1;
+                    break;
+                }
+            }
+            Some(_) => {}
+            None => return false,
+        }
+        i += 1;
+    }
+    // Between the closing `)` and the `=>` there is only an optional return
+    // type/`throws` clause, which never contains a top-level `;`.
+    let mut depth = 0i32;
+    while let Some((token, _)) = tokens.get(i) {
+        match token {
+            Token::Arrow if depth == 0 => return true,
+            Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+            Token::Semicolon if depth == 0 => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 fn initializer_type_hint(

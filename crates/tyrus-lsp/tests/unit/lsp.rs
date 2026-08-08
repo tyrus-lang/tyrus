@@ -591,14 +591,24 @@ fn inferred_type_hints_use_pipeline_initializer_types() {
 }
 
 #[test]
-fn inferred_type_hints_render_async_arrow_promise_return() {
+fn inferred_type_hints_skip_arrow_function_initializers() {
+    // An arrow function initializer already spells out its own parameter and
+    // return types, so a variable-level hint here would just repeat them:
+    // `const load: (value: i32) => Promise<i32> = async (value: i32) => value + 1;`.
     let source = "const load = async (value: i32) => value + 1;\n";
     let analysis = analyze(source);
     let hints = inferred_type_hints(source, &analysis);
     let offset = source.find("load").unwrap() + "load".len();
-    assert!(hints
-        .iter()
-        .any(|(hint_offset, ty)| *hint_offset == offset && ty == "(value: i32) => Promise<i32>"));
+    assert!(!hints.iter().any(|(hint_offset, _)| *hint_offset == offset));
+}
+
+#[test]
+fn inferred_type_hints_skip_arrow_function_with_explicit_return_type() {
+    let source = "const main = async (): Promise<void> => {};\n";
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("main").unwrap() + "main".len();
+    assert!(!hints.iter().any(|(hint_offset, _)| *hint_offset == offset));
 }
 
 #[test]
