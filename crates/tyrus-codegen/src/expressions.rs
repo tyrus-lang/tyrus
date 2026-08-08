@@ -10244,6 +10244,14 @@ impl<'ctx> Codegen<'ctx> {
                     _ => {}
                 }
             }
+            // An extension method (`interface R at T { ... }`) lowers to a
+            // plain function call, so the call's type is that function's
+            // return type. Without this the call had no type at all: printing
+            // one directly rendered a `boolean` result as `1`, while assigning
+            // it to an annotated binding first printed `true`.
+            if let Some(ty) = self.extension_method_return_type(object, method) {
+                return Some(ty);
+            }
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,

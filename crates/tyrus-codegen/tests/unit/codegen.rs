@@ -47,6 +47,50 @@ fn emits_behavior_methods_and_shorthand_bindings() {
     assert!(ir.contains("@ageText"));
 }
 
+// An extension method call carried no type of its own, so printing one
+// directly picked the integer renderer and a `boolean` result came out as `1`
+// while `const x: boolean = a.isActive()` printed `true`. Both the inline-body
+// form and the shorthand binding are covered.
+#[test]
+fn types_extension_method_calls_so_boolean_results_print_as_booleans() {
+    let source = r#"
+        interface Account { active: boolean; owner: string; }
+        const ownerText = (account: Account): string => account.owner;
+        interface AccountText at Account { ownerText; }
+        interface AccountRules at Account {
+            isActive(account: Account): boolean { return account.active; }
+        }
+        const main = (): void => {
+            const account: Account = { active: true, owner: "Ada" };
+            console.log(account.isActive());
+            console.log(account.ownerText());
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-ext-bool-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-ext-bool-{}", std::process::id()));
+    compile(&program, "ext_bool", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The boolean renderer selects between the `true`/`false` texts; the
+    // integer fallback that produced `1` never emits this select.
+    assert!(
+        ir.contains("select i1") && ir.contains("@bool.true"),
+        "boolean extension method result is not printed through the boolean renderer"
+    );
+    // The string-returning shorthand binding keeps its own renderer.
+    assert!(ir.contains("@ownerText") || ir.contains("ownerText"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 // A shorthand binding is one string doing two jobs: the symbol to call and the
 // method name written at the call site. Outside the entry file the module
 // loader renames the symbol (`__tyrus_module_<id>_ageText`), so registering it

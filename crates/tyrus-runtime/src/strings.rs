@@ -54,6 +54,55 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> *mut c_char {
     alloc_string(&formatted)
 }
 
+/// Assemble the decimal text of an `f128` from the digits the generated code
+/// extracted one at a time, so the trimming rules live here in testable Rust
+/// instead of in hand-written IR that streams characters straight to `putchar`.
+///
+/// `digits` points at `len` ASCII digits, most significant first — the count
+/// travels with the buffer rather than being a constant both sides must keep
+/// in sync, since the generated code owns the (unrolled) digit loop.
+/// `decimal_index` is the index the decimal point follows, so the integer part
+/// is `digits[..=decimal_index]` and the fraction is the rest.
+///
+/// Trailing fraction zeros are dropped, keeping one so an integral value still
+/// reads as a float: `2.000000000000000000` becomes `2.0` and
+/// `10000000000.00000000` becomes `10000000000.0`, matching what `f32`/`f64`
+/// print through [`tyrus_format_f64`]. Returns a heap C string owned by the
+/// caller.
+///
+/// # Safety
+///
+/// `digits` must point at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_format_f128_digits(
+    digits: *const u8,
+    len: usize,
+    decimal_index: i32,
+) -> *mut c_char {
+    if digits.is_null() || len == 0 {
+        return alloc_string("0.0");
+    }
+    // SAFETY: the caller guarantees `len` readable bytes; the generated code
+    // always passes a stack buffer of exactly the length it fills.
+    let digits = unsafe { std::slice::from_raw_parts(digits, len) };
+    // A decimal index outside the buffer would split it out of bounds. The
+    // generated code only reaches this helper on the fixed-notation path,
+    // which already bounded the exponent, so clamping is a guard rather than
+    // an expected case.
+    let split = (decimal_index.max(0) as usize).min(len - 1) + 1;
+    let (integer, fraction) = digits.split_at(split);
+    let trimmed = fraction
+        .iter()
+        .rposition(|byte| *byte != b'0')
+        .map(|last| &fraction[..=last])
+        .unwrap_or(b"0");
+    let mut text = String::with_capacity(len + 1);
+    text.push_str(&String::from_utf8_lossy(integer));
+    text.push('.');
+    text.push_str(&String::from_utf8_lossy(trimmed));
+    alloc_string(&text)
+}
+
 /// Format a signed 128-bit integer as decimal. Every narrower signed integer is
 /// sign-extended to `i128` before calling this, so one helper covers them all.
 /// Returns a heap C string owned by the caller.
@@ -1182,6 +1231,41 @@ mod tests {
         let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
         unsafe { drop(CString::from_raw(ptr)) };
         text
+    }
+
+    fn f128_digits(digits: &str, decimal_index: i32) -> String {
+        owned(unsafe { tyrus_format_f128_digits(digits.as_ptr(), digits.len(), decimal_index) })
+    }
+
+    #[test]
+    fn format_f128_digits_trims_trailing_fraction_zeros() {
+        // `2.000000000000000000` must read as `2.0`, the way `f32`/`f64` print
+        // an integral value — never as `2` and never zero-padded.
+        assert_eq!(f128_digits("2000000000000000000", 0), "2.0");
+        assert_eq!(f128_digits("1500000000000000000", 0), "1.5");
+        assert_eq!(f128_digits("1000000000000000000", 10), "10000000000.0");
+        // Significant digits after the last non-zero are kept.
+        assert_eq!(
+            f128_digits("3141592653589793115", 0),
+            "3.141592653589793115"
+        );
+        // Interior zeros are not trailing zeros.
+        assert_eq!(f128_digits("1004000000000000000", 0), "1.004");
+    }
+
+    #[test]
+    fn format_f128_digits_guards_degenerate_input() {
+        // A decimal index past the buffer would split out of bounds.
+        assert_eq!(f128_digits("1230", 99), "1230.0");
+        assert_eq!(f128_digits("1230", -5), "1.23");
+        assert_eq!(
+            owned(unsafe { tyrus_format_f128_digits(b"1".as_ptr(), 0, 0) }),
+            "0.0"
+        );
+        assert_eq!(
+            owned(unsafe { tyrus_format_f128_digits(std::ptr::null(), 4, 0) }),
+            "0.0"
+        );
     }
 
     #[test]

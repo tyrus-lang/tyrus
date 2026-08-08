@@ -3,6 +3,12 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 
+/// Significant decimal digits the `f128` printer extracts. Its digit loop is
+/// unrolled to exactly this count, and the count travels to
+/// `tyrus_format_f128_digits` with the buffer, so the runtime never has to
+/// hardcode a matching value.
+const F128_DIGITS: u32 = 19;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ConsoleOutput {
     Stdout,
@@ -643,20 +649,19 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        if let Some(object_type) = self.expr_type_hint(object).map(|ty| self.resolve_type(&ty)) {
-            if let Some(extension) = self.extension_methods.iter().rev().find(|extension| {
-                extension.name == method && self.resolve_type(&extension.target) == object_type
-            }) {
-                let mut call_args = Vec::with_capacity(args.len() + 1);
-                call_args.push(object.clone());
-                call_args.extend(args.iter().cloned());
-                let call = Expr::synthetic(ExprKind::FnCall {
-                    callee: extension.symbol.clone(),
-                    type_args: type_args.to_vec(),
-                    args: call_args,
-                });
-                return self.emit_expr(&call);
-            }
+        if let Some(symbol) = self
+            .extension_method_for(object, method)
+            .map(|extension| extension.symbol.clone())
+        {
+            let mut call_args = Vec::with_capacity(args.len() + 1);
+            call_args.push(object.clone());
+            call_args.extend(args.iter().cloned());
+            let call = Expr::synthetic(ExprKind::FnCall {
+                callee: symbol,
+                type_args: type_args.to_vec(),
+                args: call_args,
+            });
+            return self.emit_expr(&call);
         }
 
         // The `char` methods: case mapping and the Unicode predicates.
@@ -945,6 +950,42 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    /// The extension method `object.method(...)` dispatches to, resolved
+    /// read-only from static types — the same lookup `emit_method_call`
+    /// performs before synthesizing its `FnCall`.
+    pub(super) fn extension_method_for(
+        &self,
+        object: &Expr,
+        method: &str,
+    ) -> Option<&ExtensionMethod> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        self.extension_methods.iter().rev().find(|extension| {
+            extension.name == method && self.resolve_type(&extension.target) == object_type
+        })
+    }
+
+    /// The result type of an extension method call. Dispatch lowers the call to
+    /// a plain function, so the type is that function's return type — looked up
+    /// exactly like `expr_type_hint`'s `FnCall` arm does, covering both a
+    /// method with an inline body (a `fn_signatures` entry) and a shorthand
+    /// binding to a `const` arrow (a closure-typed variable).
+    pub(super) fn extension_method_return_type(&self, object: &Expr, method: &str) -> Option<Type> {
+        let symbol = self.extension_method_for(object, method)?.symbol.clone();
+        self.fn_signatures
+            .get(&symbol)
+            .map(|(_, ret)| ret.clone())
+            .or_else(|| {
+                self.load_var(&symbol).map(|(_, ty)| ty).and_then(|ty| {
+                    match transparent_codegen_type(&ty) {
+                        Type::Function { ret, .. } => Some((**ret).clone()),
+                        _ => None,
+                    }
+                })
+            })
     }
 
     /// The signature of an interface/object field named `method` whose type is a
@@ -2710,8 +2751,19 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(use_fixed, print_fixed_block, print_scientific_block)
             .unwrap();
 
+        // Fixed notation collects its digits into a buffer instead of streaming
+        // them through `putchar`, so the runtime can drop trailing fraction
+        // zeros before anything reaches the output. Streaming made that
+        // impossible — a zero was already written by the time we learned a
+        // later digit was non-zero — which is why an `f128` printed
+        // `2.000000000000000000` where `f32`/`f64` print `2.0`.
         self.builder.position_at_end(print_fixed_block);
-        for digit_index in 0..19 {
+        let i8_type = self.context.i8_type();
+        let digits_buffer = self
+            .builder
+            .build_alloca(i8_type.array_type(F128_DIGITS), "f128_fixed_digits")
+            .unwrap();
+        for digit_index in 0..F128_DIGITS {
             let current_value = self
                 .builder
                 .build_load(f128_type, current, "f128_fixed_digit_current")
@@ -2729,33 +2781,21 @@ impl<'ctx> Codegen<'ctx> {
                     "f128_fixed_digit_ascii",
                 )
                 .unwrap();
-            self.emit_putchar_to(ascii, output);
-            let is_decimal_position = self
+            let ascii_byte = self
                 .builder
-                .build_int_compare(
-                    inkwell::IntPredicate::EQ,
-                    exponent_value,
-                    i32_type.const_int(digit_index, false),
-                    "f128_fixed_decimal_position",
-                )
+                .build_int_truncate(ascii, i8_type, "f128_fixed_digit_byte")
                 .unwrap();
-            let decimal_block = self
-                .context
-                .append_basic_block(function, "print.fixed.decimal");
-            let after_decimal = self
-                .context
-                .append_basic_block(function, "print.fixed.after.decimal");
-            self.builder
-                .build_conditional_branch(is_decimal_position, decimal_block, after_decimal)
-                .unwrap();
-
-            self.builder.position_at_end(decimal_block);
-            self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
-            self.builder
-                .build_unconditional_branch(after_decimal)
-                .unwrap();
-
-            self.builder.position_at_end(after_decimal);
+            let slot = unsafe {
+                self.builder
+                    .build_in_bounds_gep(
+                        i8_type,
+                        digits_buffer,
+                        &[i32_type.const_int(digit_index as u64, false)],
+                        "f128_fixed_digit_slot",
+                    )
+                    .unwrap()
+            };
+            self.builder.build_store(slot, ascii_byte).unwrap();
             let digit_float = self
                 .builder
                 .build_unsigned_int_to_float(digit, f128_type, "f128_fixed_digit_float")
@@ -2774,6 +2814,39 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.builder.build_store(current, next).unwrap();
         }
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let format_digits = self.declare_libc_fn(
+            "tyrus_format_f128_digits",
+            &[
+                pointer_type.into(),
+                self.usize_type().into(),
+                i32_type.into(),
+            ],
+            Some(pointer_type.into()),
+        );
+        let text = self
+            .builder
+            .build_call(
+                format_digits,
+                &[
+                    digits_buffer.into(),
+                    self.usize_type()
+                        .const_int(u64::from(F128_DIGITS), false)
+                        .into(),
+                    exponent_value.into(),
+                ],
+                "f128_fixed_text",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_printf_to("%s", &[text.into()], "print.f128.fixed", output);
+        // The helper hands back a fresh allocation each call, and nothing else
+        // ever takes ownership of it.
+        let free = self.declare_libc_fn("free", &[pointer_type.into()], None);
+        self.builder.build_call(free, &[text.into()], "").unwrap();
         self.builder.build_return(None).unwrap();
 
         self.builder.position_at_end(print_scientific_block);
