@@ -89,6 +89,22 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ret: Box::new(Type::SuffixTree),
         }),
         ("tyrus:algorithm", "SuffixTree") => Some(Type::Named("SuffixTree".to_string())),
+        ("tyrus:algorithm", "lcaBinaryLifting") => Some(Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Lca),
+        }),
+        ("tyrus:algorithm", "Lca") => Some(Type::Named("Lca".to_string())),
+        ("tyrus:algorithm", "heavyLightDecomposition") => Some(Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Hld),
+        }),
+        ("tyrus:algorithm", "Hld") => Some(Type::Named("Hld".to_string())),
         ("tyrus:algorithm", "suffixArray") => Some(Type::Function {
             params: vec![Type::Str],
             ret: Box::new(Type::Array(Box::new(Type::Usize))),
@@ -146,6 +162,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "Trie") => Some("() => Trie — prefix tree for string word storage (insert, search, startsWith, len, isEmpty, clear)"),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"),
         ("tyrus:algorithm", "SuffixTree") => Some("type SuffixTree — suffix tree over a string; built by suffixTreeUkkonen(text) (getSuffixArray)"),
+        ("tyrus:algorithm", "lcaBinaryLifting") => Some("(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)"),
+        ("tyrus:algorithm", "Lca") => Some("type Lca — lowest common ancestor tables over a tree; built by lcaBinaryLifting(adj, root) (query)"),
+        ("tyrus:algorithm", "heavyLightDecomposition") => Some("(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)"),
+        ("tyrus:algorithm", "Hld") => Some("type Hld — heavy-light decomposition over a tree; built by heavyLightDecomposition(adj, root) (queryPath, position, head)"),
         ("tyrus:algorithm", "suffixArray") => Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"),
         _ => None,
     }
@@ -179,8 +199,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SegmentTree") => &["data"][..],
         ("tyrus:algorithm", "SparseTable") => &["data"][..],
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
-        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie" | "SuffixTree") => &[][..],
+        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld") => &[][..],
         ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
+        ("tyrus:algorithm", "lcaBinaryLifting") => &["adj", "root"][..],
+        ("tyrus:algorithm", "heavyLightDecomposition") => &["adj", "root"][..],
         ("tyrus:algorithm", "suffixArray") => &["text"][..],
         _ => return None,
     };
@@ -274,6 +296,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "Trie") => Some(format!("const trie: {local} = {local}();")),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some(format!(
             "const tree: SuffixTree = {local}(\"banana\");"
+        )),
+        ("tyrus:algorithm", "lcaBinaryLifting") => Some(format!(
+            "const lca: Lca = {local}([[1], [0, 2], [1]], 0);"
+        )),
+        ("tyrus:algorithm", "heavyLightDecomposition") => Some(format!(
+            "const hld: Hld = {local}([[1], [0, 2], [1]], 0);"
         )),
         ("tyrus:algorithm", "suffixArray") => Some(format!(
             "const indices: usize[] = {local}(\"banana\");"
@@ -504,6 +532,8 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::BitSet
                 | Type::Trie
                 | Type::SuffixTree
+                | Type::Lca
+                | Type::Hld
                 | Type::LinkedList(_)
                 | Type::DoubleLinkedList(_)
                 | Type::AvlTree(_)
@@ -620,6 +650,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "suffixTreeUkkonen"),
         ("tyrus:algorithm", "SuffixTree"),
         ("tyrus:algorithm", "suffixArray"),
+        ("tyrus:algorithm", "lcaBinaryLifting"),
+        ("tyrus:algorithm", "Lca"),
+        ("tyrus:algorithm", "heavyLightDecomposition"),
+        ("tyrus:algorithm", "Hld"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -627,6 +661,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }

@@ -2457,6 +2457,16 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::SuffixTree);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::LCA_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Lca);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::HLD_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Hld);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                         if args.len() != 1 {
                             return Err("error: `suffixArray` expects 1 argument".into());
@@ -7000,6 +7010,18 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::SuffixTree, "getSuffixArray") => {
                         return Some(Type::Array(Box::new(Type::Usize)));
                     }
+                    (Type::Lca, "query") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::Hld, "queryPath") => {
+                        return Some(Type::Array(Box::new(Type::Tuple(vec![
+                            Type::Usize,
+                            Type::Usize,
+                        ]))));
+                    }
+                    (Type::Hld, "position") | (Type::Hld, "head") => {
+                        return Some(Type::Usize);
+                    }
                     (
                         Type::LinkedList(_) | Type::DoubleLinkedList(_),
                         "pushFront" | "pushBack" | "clear",
@@ -7208,6 +7230,8 @@ impl<'ctx> Codegen<'ctx> {
                         tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
                         tyrus_core::algorithm::TRIE_NEW_TARGET => Some(Type::Trie),
                         tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => Some(Type::SuffixTree),
+                        tyrus_core::algorithm::LCA_NEW_TARGET => Some(Type::Lca),
+                        tyrus_core::algorithm::HLD_NEW_TARGET => Some(Type::Hld),
                         tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                             Some(Type::Array(Box::new(Type::Usize)))
                         }

@@ -932,6 +932,20 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::Lca => {
+                let free = self.declare_libc_fn("tyrus_lca_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "lca.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Hld => {
+                let free = self.declare_libc_fn("tyrus_hld_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "hld.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -2396,6 +2410,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::BitSet
             | Type::Trie
             | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -2507,6 +2523,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::BitSet
             | Type::Trie
             | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -15623,6 +15641,8 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::BitSet
         | Type::Trie
         | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld
         | Type::Infer
         | Type::Char
         | Type::I8

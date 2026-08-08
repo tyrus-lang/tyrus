@@ -1691,6 +1691,45 @@ fn completes_suffix_tree_methods() {
 }
 
 #[test]
+fn completes_lca_methods() {
+    let items = member_completion_items_for_type(&Type::Lca).unwrap();
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(u: usize, v: usize) => usize")
+    );
+    assert_eq!(query.insert_text.as_deref(), Some("query(${1:u}, ${2:v})"));
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn completes_hld_methods() {
+    let items = member_completion_items_for_type(&Type::Hld).unwrap();
+    let query_path = items
+        .iter()
+        .find(|item| item.label == "queryPath")
+        .unwrap();
+    assert_eq!(
+        query_path.detail.as_deref(),
+        Some("(u: usize, v: usize) => [usize, usize][]")
+    );
+    assert_eq!(
+        query_path.insert_text.as_deref(),
+        Some("queryPath(${1:u}, ${2:v})")
+    );
+    let position = items.iter().find(|item| item.label == "position").unwrap();
+    assert_eq!(position.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(
+        position.insert_text.as_deref(),
+        Some("position(${1:v})")
+    );
+    let head = items.iter().find(|item| item.label == "head").unwrap();
+    assert_eq!(head.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(head.insert_text.as_deref(), Some("head(${1:v})"));
+    assert_eq!(items.len(), 3);
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);
@@ -2184,6 +2223,51 @@ fn exposes_native_module_signatures() {
             .as_deref(),
         Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");")
     );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "lcaBinaryLifting")
+            .unwrap()
+            .to_string(),
+        "(usize[][], usize) => Lca"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "lcaBinaryLifting"),
+        Some("(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Lca")
+            .unwrap()
+            .to_string(),
+        "Lca"
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "lcaBinaryLifting", "lcaBinaryLifting").as_deref(),
+        Some("const lca: Lca = lcaBinaryLifting([[1], [0, 2], [1]], 0);")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "heavyLightDecomposition")
+            .unwrap()
+            .to_string(),
+        "(usize[][], usize) => Hld"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "heavyLightDecomposition"),
+        Some("(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Hld")
+            .unwrap()
+            .to_string(),
+        "Hld"
+    );
+    assert_eq!(
+        native_import_example(
+            "tyrus:algorithm",
+            "heavyLightDecomposition",
+            "heavyLightDecomposition"
+        )
+        .as_deref(),
+        Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);")
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
@@ -2196,7 +2280,16 @@ fn exposes_native_module_signatures() {
         .any(|export| export.name == "suffixTreeUkkonen" && export.kind == SymbolKind::Function));
     assert!(native_exports()
         .iter()
-        .any(|export| export.name == "SuffixTree" && export.kind == SymbolKind::TypeAlias));
+        .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "heavyLightDecomposition" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));

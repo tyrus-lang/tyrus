@@ -2560,7 +2560,115 @@ fn suffix_array_type_checks_and_reports_arity_and_argument_mismatch() {
         .iter()
         .filter(|diagnostic| {
             diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308")
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn heavy_light_decomposition_type_checks_and_reports_arity_argument_and_method_errors() {
+    let source = "import { heavyLightDecomposition } from \"tyrus:algorithm\";\n\
+                  const adj: usize[][] = [[1], [0, 2], [1]];\n\
+                  const hld = heavyLightDecomposition(adj, 0);\n\
+                  const ok: [usize, usize][] = hld.queryPath(1, 2);\n\
+                  const pos: usize = hld.position(1);\n\
+                  const head: usize = hld.head(1);\n\
+                  const bad: usize = heavyLightDecomposition();\n\
+                  const wrong: usize = heavyLightDecomposition(42, 0);\n\
+                  const badMethod: [usize, usize][] = hld.queryPathSum(1, 2);\n\
+                  const tooFew: [usize, usize][] = hld.queryPath(1);\n\
+                  console.log(ok.length + pos + head);\n";
+    let import_types = HashMap::from([(
+        "heavyLightDecomposition".to_string(),
+        Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Hld),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let arity = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("expects at least 2 argument(s), but 0 were provided")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("heavyLightDecomposition()").unwrap();
+    assert_eq!(
+        &source[arity.range.clone()],
+        "heavyLightDecomposition()"
+    );
+    assert_eq!(
+        arity.range,
+        call_span..call_span + "heavyLightDecomposition()".len()
+    );
+    assert!(arity.message.contains("function `heavyLightDecomposition`"));
+
+    let mismatch = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        mismatch
+            .message
+            .contains("argument 1 of `heavyLightDecomposition`"),
+        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
+        mismatch.message,
+        analysis.diagnostics
+    );
+    assert!(mismatch.message.contains("expected `usize[][]`"));
+
+    let unknown_method = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let method_span = source.find("hld.queryPathSum(1, 2)").unwrap();
+    assert_eq!(
+        &source[unknown_method.range.clone()],
+        "hld.queryPathSum(1, 2)"
+    );
+    assert_eq!(
+        unknown_method.range,
+        method_span..method_span + "hld.queryPathSum(1, 2)".len()
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("no method named `queryPathSum` for `Hld`"),
+        "E0599 message: {:?}\ndiagnostics: {:#?}",
+        unknown_method.message,
+        analysis.diagnostics
+    );
+    assert!(unknown_method.message.contains("`queryPath`"));
+
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("`queryPath` expects 2 argument(s), but 1 were provided")),
+        "missing E0061 for `hld.queryPath(1)`\ndiagnostics: {:#?}",
+        analysis.diagnostics
+    );
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
         })
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
@@ -2637,6 +2745,106 @@ fn suffix_tree_ukkonen_type_checks_and_reports_arity_argument_and_method_errors(
         analysis.diagnostics
     );
     assert!(unknown_method.message.contains("`getSuffixArray`"));
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn lca_binary_lifting_type_checks_and_reports_arity_argument_and_method_errors() {
+    let source = "import { lcaBinaryLifting } from \"tyrus:algorithm\";\n\
+                  const adj: usize[][] = [[1], [0, 2], [1]];\n\
+                  const lca = lcaBinaryLifting(adj, 0);\n\
+                  const ok: usize = lca.query(1, 2);\n\
+                  const bad: usize = lcaBinaryLifting();\n\
+                  const wrong: usize = lcaBinaryLifting(42, 0);\n\
+                  const badMethod: usize = lca.querySum(1, 2);\n\
+                  const tooFew: usize = lca.query(1);\n\
+                  console.log(ok);\n";
+    let import_types = HashMap::from([(
+        "lcaBinaryLifting".to_string(),
+        Type::Function {
+            params: vec![
+                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                Type::Usize,
+            ],
+            ret: Box::new(Type::Lca),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let arity = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("expects at least 2 argument(s), but 0 were provided")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("lcaBinaryLifting()").unwrap();
+    assert_eq!(&source[arity.range.clone()], "lcaBinaryLifting()");
+    assert_eq!(
+        arity.range,
+        call_span..call_span + "lcaBinaryLifting()".len()
+    );
+    assert!(arity.message.contains("function `lcaBinaryLifting`"));
+
+    let mismatch = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        mismatch
+            .message
+            .contains("argument 1 of `lcaBinaryLifting`"),
+        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
+        mismatch.message,
+        analysis.diagnostics
+    );
+    assert!(mismatch.message.contains("expected `usize[][]`"));
+
+    let unknown_method = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let method_span = source.find("lca.querySum(1, 2)").unwrap();
+    assert_eq!(&source[unknown_method.range.clone()], "lca.querySum(1, 2)");
+    assert_eq!(
+        unknown_method.range,
+        method_span..method_span + "lca.querySum(1, 2)".len()
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("no method named `querySum` for `Lca`"),
+        "E0599 message: {:?}\ndiagnostics: {:#?}",
+        unknown_method.message,
+        analysis.diagnostics
+    );
+    assert!(unknown_method.message.contains("`query`"));
+
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("`query` expects 2 argument(s), but 1 were provided")),
+        "missing E0061 for `lca.query(1)`\ndiagnostics: {:#?}",
+        analysis.diagnostics
+    );
 
     let errors = analysis
         .diagnostics

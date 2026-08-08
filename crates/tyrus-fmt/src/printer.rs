@@ -832,6 +832,12 @@ impl Printer {
             Type::SuffixTree => {
                 self.push("SuffixTree");
             }
+            Type::Lca => {
+                self.push("Lca");
+            }
+            Type::Hld => {
+                self.push("Hld");
+            }
             Type::LinkedList(value) => {
                 self.push("LinkedList<");
                 self.print_type(value);
@@ -2720,6 +2726,8 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::BitSet => 6,
         Type::Trie => 4,
         Type::SuffixTree => 11,
+        Type::Lca => 3,
+        Type::Hld => 3,
         Type::LinkedList(value) => 13 + type_inline_len(value),
         Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
         Type::AvlTree(value) => 10 + type_inline_len(value),

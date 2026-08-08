@@ -597,7 +597,9 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::SegmentTreeLazy
         | Type::BitSet
         | Type::Trie
-        | Type::SuffixTree => {}
+        | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld => {}
     }
 }
 

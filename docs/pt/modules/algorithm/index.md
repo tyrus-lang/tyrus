@@ -21,6 +21,8 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |
+| `Lca` | Tabelas de menor ancestral comum sobre uma árvore com consultas em O(log n) | [lcaBinaryLifting](./lca) |
+| `Hld` | Decomposição heavy-light com consultas de caminho em cadeias O(log n) | [heavyLightDecomposition](./hld) |
 | `LinkedList<T>` | Lista simplesmente encadeada | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Lista duplamente encadeada | [DoubleLinkedList](./double-linked-list) |
 | `AvlTree<T>` | Árvore AVL autobalanceada (conjunto ordenado) | [AvlTree](./avl-tree) |

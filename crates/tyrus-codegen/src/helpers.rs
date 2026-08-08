@@ -293,6 +293,8 @@ pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
             | Type::BitSet
             | Type::Trie
             | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -466,6 +468,8 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::BitSet => "bit_set".to_string(),
         Type::Trie => "trie".to_string(),
         Type::SuffixTree => "suffix_tree".to_string(),
+        Type::Lca => "lca".to_string(),
+        Type::Hld => "hld".to_string(),
         Type::LinkedList(value) => format!("linked_list_{}", mangle_type(value)),
         Type::DoubleLinkedList(value) => format!("double_linked_list_{}", mangle_type(value)),
         Type::AvlTree(value) => format!("avl_tree_{}", mangle_type(value)),

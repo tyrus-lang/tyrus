@@ -122,6 +122,10 @@ pub enum Type {
     Trie,
     /// `SuffixTree` — a runtime suffix tree over a string (Ukkonen's linear-time construction).
     SuffixTree,
+    /// `Lca` — a runtime lowest common ancestor table (binary lifting) over a tree.
+    Lca,
+    /// `Hld` — a runtime heavy-light decomposition over a tree.
+    Hld,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -271,6 +275,8 @@ impl std::fmt::Display for Type {
             Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
             Type::Trie => write!(f, "Trie"),
             Type::SuffixTree => write!(f, "SuffixTree"),
+            Type::Lca => write!(f, "Lca"),
+            Type::Hld => write!(f, "Hld"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

@@ -192,6 +192,22 @@ pub const SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET: &str =
 
 pub const SUFFIX_TREE_FREE_TARGET: &str = "__tyrus_algorithm_suffix_tree_free";
 
+pub const LCA_NEW_TARGET: &str = "__tyrus_algorithm_lca_new";
+
+pub const LCA_QUERY_TARGET: &str = "__tyrus_algorithm_lca_query";
+
+pub const LCA_FREE_TARGET: &str = "__tyrus_algorithm_lca_free";
+
+pub const HLD_NEW_TARGET: &str = "__tyrus_algorithm_hld_new";
+
+pub const HLD_QUERY_PATH_TARGET: &str = "__tyrus_algorithm_hld_query_path";
+
+pub const HLD_POSITION_TARGET: &str = "__tyrus_algorithm_hld_position";
+
+pub const HLD_HEAD_TARGET: &str = "__tyrus_algorithm_hld_head";
+
+pub const HLD_FREE_TARGET: &str = "__tyrus_algorithm_hld_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -1095,6 +1111,59 @@ pub fn suffix_tree_interface_fields() -> Vec<Field> {
     )]
 }
 
+// ─── LCA interface fields ───
+//
+// `Lca` is built by `lcaBinaryLifting(adj, root)` over an undirected tree given
+// as an adjacency list (`adj[v]` holds the neighbors of vertex `v`) and answers
+// lowest common ancestor queries with binary lifting tables.
+
+pub fn lca_interface_fields() -> Vec<Field> {
+    vec![algorithm_field(
+        "query",
+        Type::Function {
+            params: vec![Type::Usize, Type::Usize],
+            ret: Box::new(Type::Usize),
+        },
+    )]
+}
+
+// ─── HLD interface fields ───
+//
+// `Hld` is built by `heavyLightDecomposition(adj, root)` over an undirected
+// tree given as an adjacency list (`adj[v]` holds the neighbors of vertex `v`)
+// and decomposes it into heavy chains. `queryPath(u, v)` returns the chain
+// ranges (`[l, r]` in `position` order) whose union covers the tree path
+// `u -> v`; `position(v)` and `head(v)` expose the decomposition itself.
+
+pub fn hld_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "queryPath",
+            Type::Function {
+                params: vec![Type::Usize, Type::Usize],
+                ret: Box::new(Type::Array(Box::new(Type::Tuple(vec![
+                    Type::Usize,
+                    Type::Usize,
+                ])))),
+            },
+        ),
+        algorithm_field(
+            "position",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "head",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+    ]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -1133,6 +1202,62 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             target: "SuffixTree".to_string(),
             ty: Type::Named("SuffixTree".to_string()),
             interface_fields: Some(suffix_tree_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "lcaBinaryLifting".to_string(),
+        ExportInfo {
+            target: LCA_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![
+                    Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                    Type::Usize,
+                ],
+                ret: Box::new(Type::Lca),
+            },
+            interface_fields: Some(lca_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "Lca".to_string(),
+        ExportInfo {
+            target: "Lca".to_string(),
+            ty: Type::Named("Lca".to_string()),
+            interface_fields: Some(lca_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "heavyLightDecomposition".to_string(),
+        ExportInfo {
+            target: HLD_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![
+                    Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+                    Type::Usize,
+                ],
+                ret: Box::new(Type::Hld),
+            },
+            interface_fields: Some(hld_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "Hld".to_string(),
+        ExportInfo {
+            target: "Hld".to_string(),
+            ty: Type::Named("Hld".to_string()),
+            interface_fields: Some(hld_interface_fields()),
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
@@ -1366,6 +1491,8 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("SortedMap".to_string(), sorted_map_interface_fields()),
         ("Trie".to_string(), trie_interface_fields()),
         ("SuffixTree".to_string(), suffix_tree_interface_fields()),
+        ("Lca".to_string(), lca_interface_fields()),
+        ("Hld".to_string(), hld_interface_fields()),
     ]
 }
 
@@ -1484,6 +1611,10 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("Trie", "isEmpty") => Some(TRIE_IS_EMPTY_TARGET),
         ("Trie", "clear") => Some(TRIE_CLEAR_TARGET),
         ("SuffixTree", "getSuffixArray") => Some(SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET),
+        ("Lca", "query") => Some(LCA_QUERY_TARGET),
+        ("Hld", "queryPath") => Some(HLD_QUERY_PATH_TARGET),
+        ("Hld", "position") => Some(HLD_POSITION_TARGET),
+        ("Hld", "head") => Some(HLD_HEAD_TARGET),
         _ => None,
     }
 }
@@ -1611,6 +1742,10 @@ pub fn algorithm_method_parameter_names(
         ("Trie", "isEmpty") => Some(&[]),
         ("Trie", "clear") => Some(&[]),
         ("SuffixTree", "getSuffixArray") => Some(&[]),
+        ("Lca", "query") => Some(&["u", "v"]),
+        ("Hld", "queryPath") => Some(&["u", "v"]),
+        ("Hld", "position") => Some(&["v"]),
+        ("Hld", "head") => Some(&["v"]),
         _ => None,
     }
 }
@@ -1643,5 +1778,7 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "SortedMap"
             | "Trie"
             | "SuffixTree"
+            | "Lca"
+            | "Hld"
     )
 }

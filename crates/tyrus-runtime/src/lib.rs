@@ -43,6 +43,8 @@ mod fenwick_tree;
 mod figlet;
 mod http;
 mod json;
+mod hld;
+mod lca;
 mod linked_list;
 mod map;
 mod panic;

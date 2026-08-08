@@ -4445,3 +4445,339 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn lca_binary_lifting_answers_queries() {
+    let project = AlgorithmProject::new(
+        r#"import { lcaBinaryLifting, Lca } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
+    const lca: Lca = lcaBinaryLifting(adj, 0);
+
+    console.log(lca.query(3, 4));  // 1
+    console.log("assert:", 1);
+    console.log(lca.query(5, 6));  // 2
+    console.log("assert:", 2);
+    console.log(lca.query(3, 6));  // 0
+    console.log("assert:", 0);
+    console.log(lca.query(0, 2));  // 0
+    console.log("assert:", 0);
+    console.log(lca.query(4, 5));  // 0
+    console.log("assert:", 0);
+    console.log(lca.query(1, 1));  // 1
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1\nassert: 1\n2\nassert: 2\n0\nassert: 0\n\
+         0\nassert: 0\n0\nassert: 0\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn lca_edge_cases_and_deep_paths() {
+    let project = AlgorithmProject::new(
+        r#"import { lcaBinaryLifting, Lca } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const single: usize[][] = [[]];
+    const l1: Lca = lcaBinaryLifting(single, 0);
+    console.log(l1.query(0, 0));  // 0
+    console.log("assert:", 0);
+
+    const path: usize[][] = [[1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7], [6, 8], [7, 9], [8]];
+    const lp: Lca = lcaBinaryLifting(path, 0);
+    console.log(lp.query(9, 1));  // 1
+    console.log("assert:", 1);
+    console.log(lp.query(9, 8));  // 8
+    console.log("assert:", 8);
+    console.log(lp.query(5, 9));  // 5
+    console.log("assert:", 5);
+    console.log(lp.query(0, 9));  // 0
+    console.log("assert:", 0);
+    console.log(lp.query(9, 9));  // 9
+    console.log("assert:", 9);
+
+    const root: usize[][] = [[1, 2], [0], [0]];
+    const lr: Lca = lcaBinaryLifting(root, 1);
+    console.log(lr.query(2, 1));  // 1
+    console.log("assert:", 1);
+    console.log(lr.query(2, 0));  // 0
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0\nassert: 0\n\
+         1\nassert: 1\n8\nassert: 8\n5\nassert: 5\n\
+         0\nassert: 0\n9\nassert: 9\n\
+         1\nassert: 1\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn lca_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const first = alg.lcaBinaryLifting([[1], [0, 2], [1]], 0);
+    const rebind = alg.lcaBinaryLifting([[1, 2, 3], [0, 4], [0, 5], [0], [1], [2]], 0);
+    console.log(rebind.query(4, 5));  // 0
+    console.log("assert:", 0);
+    console.log(first.query(1, 2));  // 1
+    console.log("assert:", 1);
+    console.log(rebind.query(4, 2));  // 0
+    console.log("assert:", 0);
+    console.log(first.query(0, 2));  // 0
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0\nassert: 0\n1\nassert: 1\n0\nassert: 0\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn heavy_light_decomposition_answers_path_queries() {
+    let project = AlgorithmProject::new(
+        r#"import { heavyLightDecomposition, Hld } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
+    const hld: Hld = heavyLightDecomposition(adj, 0);
+
+    const r1 = hld.queryPath(3, 4);
+    console.log(r1);  // path 3-1-4
+    const r2 = hld.queryPath(3, 6);
+    console.log(r2);  // path 3-1-0-2-6
+    const r3 = hld.queryPath(5, 4);
+    console.log(r3);  // path 5-2-0-1-4
+    console.log(hld.position(3));
+    console.log("assert:", 2);
+    console.log(hld.position(2));
+    console.log("assert:", 4);
+    console.log(hld.head(3));
+    console.log("assert:", 0);
+    console.log(hld.head(5));
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[[3, 3], [1, 2]]\n\
+         [[6, 6], [4, 4], [0, 2]]\n\
+         [[4, 5], [3, 3], [0, 1]]\n\
+         2\nassert: 2\n4\nassert: 4\n0\nassert: 0\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn heavy_light_decomposition_edge_cases_and_deep_paths() {
+    let project = AlgorithmProject::new(
+        r#"import { heavyLightDecomposition, Hld } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const single: usize[][] = [[]];
+    const h1: Hld = heavyLightDecomposition(single, 0);
+    const r1: [usize, usize][] = h1.queryPath(0, 0);
+    console.log(r1);  // [[0, 0]]
+    const exp1: [usize, usize][] = [[0, 0]];
+    console.log("assert:", exp1);
+    console.log(h1.position(0));  // 0
+    console.log("assert:", 0);
+    console.log(h1.head(0));  // 0
+    console.log("assert:", 0);
+
+    const path: usize[][] = [[1], [0, 2], [1, 3], [2, 4], [3, 5], [4, 6], [5, 7], [6, 8], [7, 9], [8]];
+    const hp: Hld = heavyLightDecomposition(path, 0);
+    const rp1: [usize, usize][] = hp.queryPath(9, 1);
+    console.log(rp1);  // single chain range
+    const expp1: [usize, usize][] = [[1, 9]];
+    console.log("assert:", expp1);
+    const rp2: [usize, usize][] = hp.queryPath(0, 9);
+    console.log(rp2);  // whole tree
+    const expp2: [usize, usize][] = [[0, 9]];
+    console.log("assert:", expp2);
+    const rp3: [usize, usize][] = hp.queryPath(9, 9);
+    console.log(rp3);  // single vertex
+    const expp3: [usize, usize][] = [[9, 9]];
+    console.log("assert:", expp3);
+
+    const root: usize[][] = [[1, 2], [0], [0]];
+    const hr: Hld = heavyLightDecomposition(root, 1);
+    const rr1: [usize, usize][] = hr.queryPath(2, 1);
+    console.log(rr1);  // root != 0
+    const expr1: [usize, usize][] = [[0, 2]];
+    console.log("assert:", expr1);
+    const rr2: [usize, usize][] = hr.queryPath(2, 0);
+    console.log(rr2);  // leaf to root
+    const expr2: [usize, usize][] = [[1, 2]];
+    console.log("assert:", expr2);
+    console.log(hr.position(1));  // root vertex is position 0
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[[0, 0]]\nassert: [[0, 0]]\n0\nassert: 0\n0\nassert: 0\n\
+         [[1, 9]]\nassert: [[1, 9]]\n\
+         [[0, 9]]\nassert: [[0, 9]]\n\
+         [[9, 9]]\nassert: [[9, 9]]\n\
+         [[0, 2]]\nassert: [[0, 2]]\n\
+         [[1, 2]]\nassert: [[1, 2]]\n\
+         0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn heavy_light_decomposition_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const first = alg.heavyLightDecomposition([[1], [0, 2], [1]], 0);
+    const rebind = alg.heavyLightDecomposition([[1, 2, 3], [0, 4], [0, 5], [0], [1], [2]], 0);
+    console.log(rebind.queryPath(4, 5));  // path 4-1-0-2-5
+    console.log(first.queryPath(1, 2));  // path 1-0-2
+    console.log(rebind.queryPath(4, 2));  // path 4-1-0-2
+    console.log(first.queryPath(0, 2));  // path 0-2
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[[4, 5], [0, 2]]\n\
+         [[1, 2]]\n\
+         [[4, 4], [0, 2]]\n\
+         [[0, 2]]\n"
+    );
+    assert!(output.stderr.is_empty());
+}

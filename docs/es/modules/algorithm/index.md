@@ -21,6 +21,8 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |
+| `Lca` | Tablas de menor ancestro común sobre un árbol con consultas en O(log n) | [lcaBinaryLifting](./lca) |
+| `Hld` | Descomposición heavy-light con consultas de ruta en cadenas O(log n) | [heavyLightDecomposition](./hld) |
 | `LinkedList<T>` | Lista simplemente enlazada | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Lista doblemente enlazada | [DoubleLinkedList](./double-linked-list) |
 | `AvlTree<T>` | Árbol AVL autoequilibrado (conjunto ordenado) | [AvlTree](./avl-tree) |

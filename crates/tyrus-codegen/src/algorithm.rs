@@ -35,6 +35,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::BitSet => ("BitSet".to_string(), None),
             Type::Trie => ("Trie".to_string(), None),
             Type::SuffixTree => ("SuffixTree".to_string(), None),
+            Type::Lca => ("Lca".to_string(), None),
+            Type::Hld => ("Hld".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
                     || name == "UnionFind"
@@ -54,7 +56,9 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "SegmentTreeLazy"
                     || name == "BitSet"
                     || name == "Trie"
-                    || name == "SuffixTree" =>
+                    || name == "SuffixTree"
+                    || name == "Lca"
+                    || name == "Hld" =>
             {
                 (name.clone(), None)
             }
@@ -1762,6 +1766,192 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.record_owned_native_result(result, array_ty);
                 result
+            }
+            // Lca.new(adj, root) -> *mut TyrusLca
+            tyrus_core::algorithm::LCA_NEW_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `lcaBinaryLifting` expects 2 arguments".into());
+                }
+                let adj_ty = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let adj = self.emit_expr_as(&args[0], &adj_ty)?.into_struct_value();
+                let adj_data = self
+                    .builder
+                    .build_extract_value(adj, 0, "lca.adj.data")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let adj_length = self
+                    .builder
+                    .build_extract_value(adj, 1, "lca.adj.length")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let root = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_lca_new",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[adj_data.into(), adj_length.into(), root.into()],
+                        "lca.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: lca_new did not return a value")?
+            }
+            // Lca.query(u, v) -> usize
+            tyrus_core::algorithm::LCA_QUERY_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `query` expects 2 arguments".into());
+                }
+                let lca = self.emit_expr(&args[0])?;
+                let u = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let v = self.emit_expr_as(&args[2], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_lca_query",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[lca.into(), u.into(), v.into()], "lca.query")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: lca_query did not return a value")?
+            }
+            // Hld.new(adj, root) -> *mut TyrusHld
+            tyrus_core::algorithm::HLD_NEW_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `heavyLightDecomposition` expects 2 arguments".into());
+                }
+                let adj_ty = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let adj = self.emit_expr_as(&args[0], &adj_ty)?.into_struct_value();
+                let adj_data = self
+                    .builder
+                    .build_extract_value(adj, 0, "hld.adj.data")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let adj_length = self
+                    .builder
+                    .build_extract_value(adj, 1, "hld.adj.length")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let root = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_hld_new",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[adj_data.into(), adj_length.into(), root.into()],
+                        "hld.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: hld_new did not return a value")?
+            }
+            // Hld.queryPath(u, v) -> Array<[usize, usize]>
+            tyrus_core::algorithm::HLD_QUERY_PATH_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `queryPath` expects 2 arguments".into());
+                }
+                let hld = self.emit_expr(&args[0])?;
+                let u = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let v = self.emit_expr_as(&args[2], &Type::Usize)?;
+                let elem_ty = Type::Tuple(vec![Type::Usize, Type::Usize]);
+                let pair_stride = std::mem::size_of::<usize>() * 2;
+                let array_type = self.llvm_type(&Type::Array(Box::new(elem_ty)));
+                let output = self
+                    .builder
+                    .build_alloca(array_type, "hld.query_path.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_hld_query_path",
+                    &[
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    None,
+                );
+                let pair_stride = self.usize_type().const_int(pair_stride as u64, false);
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            hld.into(),
+                            u.into(),
+                            v.into(),
+                            pair_stride.into(),
+                            output.into(),
+                        ],
+                        "hld.query_path",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let result = self
+                    .builder
+                    .build_load(array_type, output, "hld.query_path.result")
+                    .map_err(|e| e.to_string())?;
+                let array_ty = Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])));
+                self.record_owned_native_result(result, array_ty);
+                result
+            }
+            // Hld.position(v) -> usize
+            tyrus_core::algorithm::HLD_POSITION_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `position` expects 1 argument".into());
+                }
+                let hld = self.emit_expr(&args[0])?;
+                let v = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_hld_position",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[hld.into(), v.into()], "hld.position")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: hld_position did not return a value")?
+            }
+            // Hld.head(v) -> usize
+            tyrus_core::algorithm::HLD_HEAD_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `head` expects 1 argument".into());
+                }
+                let hld = self.emit_expr(&args[0])?;
+                let v = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_hld_head",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[hld.into(), v.into()], "hld.head")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: hld_head did not return a value")?
             }
             // BitSet.set(index, value = true) -> void
             tyrus_core::algorithm::BIT_SET_SET_TARGET => {

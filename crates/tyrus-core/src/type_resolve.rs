@@ -145,6 +145,8 @@ impl GenericDefs {
                 "BitSet" => Type::BitSet,
                 "Trie" => Type::Trie,
                 "SuffixTree" => Type::SuffixTree,
+                "Lca" => Type::Lca,
+                "Hld" => Type::Hld,
                 // `UnionFind` is generic in the type system but its constructor
                 // defaults to `usize`, so the bare annotation is the default.
                 "UnionFind" => Type::UnionFind(Box::new(Type::Usize)),

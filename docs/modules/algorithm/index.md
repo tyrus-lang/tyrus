@@ -21,6 +21,8 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |
+| `Lca` | Lowest common ancestor tables over a tree with O(log n) queries | [lcaBinaryLifting](./lca) |
+| `Hld` | Heavy-light decomposition with O(log n) chain path queries | [heavyLightDecomposition](./hld) |
 | `LinkedList<T>` | Singly linked list | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Doubly linked list | [DoubleLinkedList](./double-linked-list) |
 | `AvlTree<T>` | Self-balancing AVL tree (ordered set) | [AvlTree](./avl-tree) |

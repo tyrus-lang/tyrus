@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string and the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n)
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2138,6 +2138,8 @@ import {
     Trie,
     suffixArray,
     suffixTreeUkkonen,
+    lcaBinaryLifting,
+    heavyLightDecomposition,
     LinkedList,
     DoubleLinkedList,
 } from "tyrus:algorithm";
@@ -2768,6 +2770,59 @@ console.log(indices);  // [5, 3, 1, 0, 4, 2]
 |-----------|-----------------|
 | construction | O(n) — Ukkonen's algorithm |
 | `getSuffixArray` | O(n) — single traversal of the tree |
+| memory | O(n) |
+
+#### lcaBinaryLifting
+
+`lcaBinaryLifting(adj: usize[][], root: usize): Lca` builds binary lifting tables over the undirected tree described by the adjacency list `adj` (where `adj[v]` holds the neighbors of vertex `v`) anchored at `root`. The returned `Lca` is an owned handle; its `query(u: usize, v: usize): usize` answers lowest common ancestor queries in O(log n).
+
+```typescript
+const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
+const lca = lcaBinaryLifting(adj, 0);
+console.log(lca.query(3, 4));  // 1
+console.log(lca.query(5, 6));  // 2
+console.log(lca.query(3, 6));  // 0
+```
+
+| Signature | Returns | Description |
+|-----------|---------|-------------|
+| `lcaBinaryLifting(adj: usize[][], root: usize)` | `Lca` | LCA tables over the tree `adj`, rooted at `root` |
+| `Lca.query(u: usize, v: usize)` | `usize` | Lowest common ancestor of vertices `u` and `v` |
+
+##### Complexity — lcaBinaryLifting
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| construction | O(n log n) — binary lifting tables |
+| `query` | O(log n) |
+| memory | O(n log n) |
+
+#### heavyLightDecomposition
+
+`heavyLightDecomposition(adj: usize[][], root: usize): Hld` builds a heavy-light decomposition over the undirected tree described by the adjacency list `adj` (where `adj[v]` holds the neighbors of vertex `v`) anchored at `root`. The returned `Hld` is an owned handle; its `queryPath(u: usize, v: usize): [usize, usize][]` returns the contiguous chain ranges whose union covers the tree path `u → v` in O(log n), and its `position(v: usize): usize` and `head(v: usize): usize` expose the chain-linear position and chain head of any vertex.
+
+```typescript
+const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
+const hld = heavyLightDecomposition(adj, 0);
+console.log(hld.queryPath(3, 4));  // [[3, 3], [1, 2]]
+console.log(hld.position(3));  // 2
+console.log(hld.head(3));  // 0
+```
+
+| Signature | Returns | Description |
+|-----------|---------|-------------|
+| `heavyLightDecomposition(adj: usize[][], root: usize)` | `Hld` | Heavy-light decomposition over the tree `adj`, rooted at `root` |
+| `Hld.queryPath(u: usize, v: usize)` | `[usize, usize][]` | Chain ranges whose union covers the tree path `u → v` |
+| `Hld.position(v: usize)` | `usize` | Chain-linear position of vertex `v` |
+| `Hld.head(v: usize)` | `usize` | Topmost vertex of the heavy chain containing `v` |
+
+##### Complexity — heavyLightDecomposition
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| construction | O(n) — one DFS plus chain assignment |
+| `queryPath` | O(log n) — at most O(log n) chain ranges |
+| `position`, `head` | O(1) |
 | memory | O(n) |
 
 #### LinkedList

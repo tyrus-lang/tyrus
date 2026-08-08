@@ -1482,7 +1482,9 @@ impl Renamer {
             | Type::SparseTable
             | Type::BitSet
             | Type::Trie
-            | Type::SuffixTree => {}
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld => {}
         }
     }
 

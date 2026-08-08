@@ -762,6 +762,8 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::BitSet
                     | Type::Trie
                     | Type::SuffixTree
+                    | Type::Lca
+                    | Type::Hld
                     | Type::LinkedList(_)
                     | Type::DoubleLinkedList(_)
                     | Type::AvlTree(_)
@@ -2482,7 +2484,8 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
 }
 
 /// Whether an `tyrus:algorithm` method hands back a freshly allocated value
-/// that the caller owns — the `getSuffixArray` result buffer, for now.
+/// that the caller owns — the `getSuffixArray` and `queryPath` result
+/// buffers, for now.
 pub(super) fn algorithm_method_allocates(method: &str) -> bool {
-    matches!(method, "getSuffixArray")
+    matches!(method, "getSuffixArray" | "queryPath")
 }
