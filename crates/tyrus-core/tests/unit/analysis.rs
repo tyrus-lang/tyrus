@@ -2654,3 +2654,37 @@ fn destructured_array_param_bindings_resolve_to_the_element_type() {
         assert_eq!(symbol.ty, "i32", "symbol: {symbol:#?}");
     }
 }
+
+// An object literal the checker rejects under E0310 (ambiguous or missing
+// interface match) left `symbol.ty` as `<inferred>`, which used to make the
+// inlay-hint fallback in `tyrus-lsp` pick up the initializer's raw pre-error
+// expression type (`object`) instead of showing no hint at all.
+#[test]
+fn rejected_object_literal_binding_has_no_resolved_type() {
+    let source = r#"
+interface User {
+    name: string;
+}
+
+export function main() {
+    const user = { name: "Eu" };
+    console.log(user);
+}
+"#;
+    let analysis = analyze(source);
+    let symbol = analysis
+        .symbols
+        .iter()
+        .find(|s| s.kind == SymbolKind::Variable && s.name == "user")
+        .unwrap_or_else(|| {
+            panic!(
+                "no Variable symbol named `user`; symbols: {:#?}",
+                analysis.symbols
+            )
+        });
+    assert_eq!(symbol.ty, "<inferred>", "symbol: {symbol:#?}");
+    assert!(analysis
+        .diagnostics
+        .iter()
+        .any(|d| d.code == "E0310" && d.range == symbol.declaration));
+}

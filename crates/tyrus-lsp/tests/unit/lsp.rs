@@ -612,6 +612,31 @@ fn inferred_type_hints_skip_arrow_function_with_explicit_return_type() {
 }
 
 #[test]
+fn inferred_type_hints_skip_bindings_rejected_by_e0310() {
+    // An object literal the checker rejects (ambiguous or missing interface
+    // match) leaves the binding's type unresolved. The fallback that recovers
+    // a type from the initializer's raw expression used to surface the
+    // pre-error type (`object`) here instead of showing no hint at all.
+    let source = concat!(
+        "interface User {\n",
+        "    name: string;\n",
+        "}\n",
+        "\n",
+        "export function main() {\n",
+        "    const user = { name: \"Eu\" };\n",
+        "    console.log(user);\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("user").unwrap() + "user".len();
+    assert!(
+        !hints.iter().any(|(hint_offset, _)| *hint_offset == offset),
+        "unexpected inlay hint for a binding the checker rejected: {hints:?}"
+    );
+}
+
+#[test]
 fn inferred_type_hints_use_imported_pipeline_function_types() {
     let source = concat!(
         "import { double, range, clamp } from \"./pipe/examples\";\n",

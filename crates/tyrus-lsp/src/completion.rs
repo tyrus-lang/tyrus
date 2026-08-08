@@ -1204,6 +1204,18 @@ pub(super) fn inferred_type_hints(
         if initializer_is_arrow_function(&tokens, index + 3) {
             continue;
         }
+        // A binding the checker rejected (e.g. E0310's object literal that
+        // needs an explicit interface annotation) leaves `symbol.ty` as
+        // `<inferred>` with no resolved type to show. Falling back to the raw
+        // pre-error type of the initializer expression would surface a value
+        // the checker itself refused to use, so skip the hint instead.
+        let has_error_diagnostic = analysis.diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error
+                && diagnostic.range == *name_range
+        });
+        if has_error_diagnostic {
+            continue;
+        }
         let ty = if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "unknown" {
             initializer_type_hint(&tokens, index + 2, analysis)
         } else {
