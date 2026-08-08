@@ -12,7 +12,8 @@ use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{CodeModel, RelocMode, Target, TargetMachine};
 use inkwell::types::{
-    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
+    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FloatType, FunctionType, IntType, PointerType,
+    StructType,
 };
 use inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
@@ -44,8 +45,8 @@ mod strings;
 mod validators;
 
 use helpers::{
-    closure_captures, field_storage_type, infer_codegen_generics, is_float_type,
-    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
+    closure_captures, const_float_literal, field_storage_type, infer_codegen_generics,
+    is_float_type, is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
     numeric_constant_type, substitute_type, transparent_codegen_type,
 };
 

@@ -191,13 +191,23 @@ fn tokenizes_scientific_notation() {
     let tokens = Token::lexer("1.5e10 2.5E-3 1e5 3E+2")
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
+    // The literal keeps the text the author wrote alongside its `f64` value:
+    // an `f128` binding is materialized from that text, because rounding into
+    // `f64` first would leave the wider type's extra mantissa bits as zeros.
+    let literals = tokens
+        .iter()
+        .map(|token| match token {
+            Token::FloatLit(literal) => (literal.value(), literal.text()),
+            other => panic!("expected a float literal, found {other:?}"),
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        tokens,
+        literals,
         vec![
-            Token::FloatLit(1.5e10),
-            Token::FloatLit(2.5e-3),
-            Token::FloatLit(1e5),
-            Token::FloatLit(300.0),
+            (1.5e10, "1.5e10"),
+            (2.5e-3, "2.5E-3"),
+            (1e5, "1e5"),
+            (300.0, "3E+2"),
         ]
     );
 }

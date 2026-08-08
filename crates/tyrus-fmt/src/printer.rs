@@ -2701,13 +2701,11 @@ fn type_inline_len(ty: &Type) -> usize {
     }
 }
 
-fn format(n: &f64) -> String {
-    let s = format!("{n}");
-    if !s.contains('.') {
-        format!("{s}.0")
-    } else {
-        s
-    }
+/// A float literal is reprinted from the author's own text rather than from its
+/// `f64` value: reformatting must never change what a literal means, and an
+/// `f128` literal carries more precision than the `f64` could hold.
+fn format(n: &tyrus_core::ast::FloatLiteral) -> String {
+    tyrus_core::ast::float_literal_source(n)
 }
 
 fn encode_string(s: &str, quote: char) -> String {

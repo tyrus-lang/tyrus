@@ -1584,7 +1584,7 @@ impl<'ctx> Codegen<'ctx> {
             Expr {
                 kind: ExprKind::FloatLit(f),
                 ..
-            } => Ok(self.context.f64_type().const_float(*f).into()),
+            } => Ok(const_float_literal(self.context.f64_type(), f).into()),
             Expr {
                 kind: ExprKind::BoolLit(b),
                 ..
@@ -7059,21 +7059,21 @@ impl<'ctx> Codegen<'ctx> {
                     ..
                 },
                 Type::F32,
-            ) => Ok(self.context.f32_type().const_float(*value).into()),
+            ) => Ok(const_float_literal(self.context.f32_type(), value).into()),
             (
                 Expr {
                     kind: ExprKind::FloatLit(value),
                     ..
                 },
                 Type::F64,
-            ) => Ok(self.context.f64_type().const_float(*value).into()),
+            ) => Ok(const_float_literal(self.context.f64_type(), value).into()),
             (
                 Expr {
                     kind: ExprKind::FloatLit(value),
                     ..
                 },
                 Type::F128,
-            ) => Ok(self.context.f128_type().const_float(*value).into()),
+            ) => Ok(const_float_literal(self.context.f128_type(), value).into()),
             (_, Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner)) => {
                 self.emit_expr_as(expr, inner)
             }

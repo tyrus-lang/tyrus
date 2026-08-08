@@ -2,8 +2,8 @@ use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
     contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
-    Expr, Field, FormatSpec, Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt,
-    TemplatePart, Type, ValidatorDecorator,
+    Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern, Program,
+    ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -13798,7 +13798,9 @@ fn primitive_fact_literal(expr: Option<&Expr>) -> Option<Expr> {
             Expr {
                 kind: ExprKind::FloatLit(value),
                 ..
-            } => Some(Expr::synthetic(ExprKind::FloatLit(-value))),
+            } => Some(Expr::synthetic(ExprKind::FloatLit(
+                FloatLiteral::from_value(-value.value()),
+            ))),
             _ => None,
         },
         _ => None,
@@ -13817,7 +13819,7 @@ fn numeric_literal_value(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value as f64),
         ExprKind::UIntLit(value) => Some(*value as f64),
-        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::FloatLit(value) => Some(value.value()),
         ExprKind::Neg(inner) => numeric_literal_value(inner).map(|value| -value),
         _ => None,
     }
@@ -14581,7 +14583,7 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
         MatchPattern::Lit(Expr {
             kind: ExprKind::FloatLit(value),
             ..
-        }) => Some(value.to_string()),
+        }) => Some(value.text().to_string()),
         MatchPattern::Lit(Expr {
             kind: ExprKind::BoolLit(value),
             ..

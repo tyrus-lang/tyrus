@@ -1866,6 +1866,26 @@ impl<'ctx> Codegen<'ctx> {
     /// (shortest round-trip, keeping a trailing `.0` for integral values).
     pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
         let f64_type = self.context.f64_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        // An `f32` is formatted at its own width. Widening it to `f64` first
+        // would print the widening artifact instead of the value the program
+        // holds: `0.1f32` came out as `0.10000000149011612`, the shortest text
+        // that round-trips the widened `f64` rather than the `f32`.
+        if float.get_type() == self.context.f32_type() {
+            let format_f32 = self.declare_libc_fn(
+                "tyrus_format_f32",
+                &[self.context.f32_type().into()],
+                Some(ptr_type.into()),
+            );
+            return self
+                .builder
+                .build_call(format_f32, &[float.into()], "float_fmt")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+        }
         let f64_val = if float.get_type() == f64_type {
             float
         } else if float.get_type().get_bit_width() < f64_type.get_bit_width() {
@@ -1877,7 +1897,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_float_trunc(float, f64_type, "float_fmt_trunc")
                 .unwrap()
         };
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let format_fn = self.declare_libc_fn(
             "tyrus_format_f64",
             &[f64_type.into()],
@@ -2850,7 +2869,11 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.build_return(None).unwrap();
 
         self.builder.position_at_end(print_scientific_block);
-        for digit_index in 0..19 {
+        let scientific_digits = self
+            .builder
+            .build_alloca(i8_type.array_type(F128_DIGITS), "f128_scientific_digits")
+            .unwrap();
+        for digit_index in 0..F128_DIGITS {
             let current_value = self
                 .builder
                 .build_load(f128_type, current, "f128_digit_current")
@@ -2868,10 +2891,21 @@ impl<'ctx> Codegen<'ctx> {
                     "f128_digit_ascii",
                 )
                 .unwrap();
-            self.emit_putchar_to(ascii, output);
-            if digit_index == 0 {
-                self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
-            }
+            let ascii_byte = self
+                .builder
+                .build_int_truncate(ascii, i8_type, "f128_digit_byte")
+                .unwrap();
+            let slot = unsafe {
+                self.builder
+                    .build_in_bounds_gep(
+                        i8_type,
+                        scientific_digits,
+                        &[i32_type.const_int(digit_index as u64, false)],
+                        "f128_digit_slot",
+                    )
+                    .unwrap()
+            };
+            self.builder.build_store(slot, ascii_byte).unwrap();
             let digit_float = self
                 .builder
                 .build_unsigned_int_to_float(digit, f128_type, "f128_digit_float")
@@ -2886,6 +2920,36 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             self.builder.build_store(current, next).unwrap();
         }
+        // Scientific notation puts the point after the first digit, so the
+        // same helper assembles it — and trims the same trailing zeros, which
+        // is why `1.000000000000000000e-1` now reads as `1.0e-1`.
+        let scientific_text = self
+            .builder
+            .build_call(
+                format_digits,
+                &[
+                    scientific_digits.into(),
+                    self.usize_type()
+                        .const_int(u64::from(F128_DIGITS), false)
+                        .into(),
+                    i32_type.const_zero().into(),
+                ],
+                "f128_scientific_text",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_printf_to(
+            "%s",
+            &[scientific_text.into()],
+            "print.f128.scientific",
+            output,
+        );
+        self.builder
+            .build_call(free, &[scientific_text.into()], "")
+            .unwrap();
         self.emit_putchar_to(i32_type.const_int('e' as u64, false), output);
         self.emit_printf_to(
             "%+d",

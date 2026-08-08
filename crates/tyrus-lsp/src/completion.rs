@@ -1422,7 +1422,7 @@ fn parse_validator_hover_arg(
     let span: tyrus_core::span::Span = range.clone().into();
     let expr = match token {
         Token::IntLit(value) => ExprKind::IntLit(*value),
-        Token::FloatLit(value) => ExprKind::FloatLit(*value),
+        Token::FloatLit(value) => ExprKind::FloatLit(value.clone()),
         Token::StringLit(value) => ExprKind::StrLit(value.clone()),
         Token::True => ExprKind::BoolLit(true),
         Token::False => ExprKind::BoolLit(false),

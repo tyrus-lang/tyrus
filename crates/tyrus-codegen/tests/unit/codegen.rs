@@ -10360,3 +10360,33 @@ fn module_global_string_survives_other_functions() {
         );
     }
 }
+
+// An `f128` literal must be rounded from its decimal text straight to the
+// target format. Parsing into `f64` first and widening filled the extra ~60
+// mantissa bits with zeros, so `f128` silently delivered `f64` precision.
+#[test]
+fn materializes_f128_literals_from_their_source_text() {
+    let source = r#"
+        const main = (): void => {
+            const tenth: f128 = 0.1;
+            console.log(tenth);
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-f128-literal-{}", std::process::id()));
+    compile(&program, "f128_literal", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The f64-widened constant ends in zeros (`0xLA000000000000000...`); the
+    // correctly rounded f128 carries the repeating mantissa through.
+    assert!(
+        ir.contains("0xL999999999999999A3FFB999999999999"),
+        "f128 literal was not rounded from its text; IR: {}",
+        ir.lines()
+            .filter(|line| line.contains("fp128"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}

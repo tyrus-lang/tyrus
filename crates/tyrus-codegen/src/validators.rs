@@ -1761,7 +1761,7 @@ impl<'ctx> Codegen<'ctx> {
         match expr.kind() {
             ExprKind::IntLit(value) => Some(*value as f64),
             ExprKind::UIntLit(value) => Some(*value as f64),
-            ExprKind::FloatLit(value) => Some(*value),
+            ExprKind::FloatLit(value) => Some(value.value()),
             ExprKind::Neg(inner) => self.float_expr(inner).map(|value| -value),
             _ => None,
         }

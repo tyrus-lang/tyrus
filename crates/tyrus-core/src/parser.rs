@@ -949,7 +949,7 @@ impl Parser {
                 ExprKind::IntLit(*n).spanned(self.finish_span(__start)),
             ))),
             Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(
-                ExprKind::FloatLit(*n).spanned(self.finish_span(__start)),
+                ExprKind::FloatLit(n.clone()).spanned(self.finish_span(__start)),
             ))),
             Some(Token::True) => Ok(Type::Lit(Box::new(
                 ExprKind::BoolLit(true).spanned(self.finish_span(__start)),
@@ -3987,7 +3987,7 @@ impl Parser {
                 .map(|value| ExprKind::UIntLit(value).spanned(self.finish_span(__start)))
                 .map_err(|_| "integer literal does not fit in u128".to_string()),
             Some(Token::FloatLit(f)) => {
-                Ok(ExprKind::FloatLit(*f).spanned(self.finish_span(__start)))
+                Ok(ExprKind::FloatLit(f.clone()).spanned(self.finish_span(__start)))
             }
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),

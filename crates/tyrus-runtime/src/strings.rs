@@ -54,6 +54,20 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> *mut c_char {
     alloc_string(&formatted)
 }
 
+/// The `f32` sibling of [`tyrus_format_f64`]. Formatting an `f32` by widening
+/// it to `f64` first would print the widening artifact rather than the value:
+/// `0.1f32` reads back as `0.10000000149011612`, because that is the shortest
+/// text round-tripping the *`f64`*. Rounded against `f32` it is just `0.1`.
+#[no_mangle]
+pub extern "C" fn tyrus_format_f32(value: f32) -> *mut c_char {
+    let formatted = if value.is_finite() && value == value.trunc() {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
+    };
+    alloc_string(&formatted)
+}
+
 /// Assemble the decimal text of an `f128` from the digits the generated code
 /// extracted one at a time, so the trimming rules live here in testable Rust
 /// instead of in hand-written IR that streams characters straight to `putchar`.
