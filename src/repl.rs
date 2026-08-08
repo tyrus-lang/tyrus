@@ -1103,6 +1103,27 @@ fn display_sessions(dir: &Path) -> String {
     out
 }
 
+/// Names of top-level variables, functions, and types declared in `source`,
+/// used by `:restore --merge` to detect conflicts with the current session
+/// before executing anything.
+fn declared_names(source: &str) -> std::collections::HashSet<String> {
+    analysis::analyze(source)
+        .symbols
+        .into_iter()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                analysis::SymbolKind::Variable
+                    | analysis::SymbolKind::Function
+                    | analysis::SymbolKind::Interface
+                    | analysis::SymbolKind::TypeAlias
+                    | analysis::SymbolKind::Enum
+            )
+        })
+        .map(|symbol| symbol.name)
+        .collect()
+}
+
 /// Wraps the session buffer in a `const main = (): void => { ... };` module.
 fn wrap_buffer(buffer: &str) -> String {
     let mut code = String::new();
@@ -1397,7 +1418,13 @@ impl Session {
         }
     }
 
-    fn restore(&mut self, arg: &str) {
+    /// Restores a saved session or file. By default this resets the
+    /// environment first, so the restored code always runs the way it did at
+    /// `:save` time. With `merge`, the current environment is kept and the
+    /// restored code is merged into it; a name already defined in either side
+    /// aborts the whole operation before anything is executed, leaving the
+    /// session unchanged.
+    fn restore(&mut self, arg: &str, merge: bool) {
         // An existing literal path wins (loading a project `.tyr` file);
         // otherwise the argument names a saved session in the sessions
         // directory, and `.tyr` is appended when the name has no extension.
@@ -1419,6 +1446,23 @@ impl Session {
                 return;
             }
         };
+
+        if merge {
+            let mut conflicts: Vec<String> = declared_names(&self.buffer)
+                .intersection(&declared_names(&content))
+                .cloned()
+                .collect();
+            if !conflicts.is_empty() {
+                conflicts.sort();
+                eprintln!(
+                    "error: cannot merge `{path}`: already defined in the current session: {}\nUse :reset to clear the current session, or drop --merge to reset before restoring.",
+                    conflicts.join(", ")
+                );
+                return;
+            }
+        } else {
+            self.reset();
+        }
 
         let saved = self.snapshot();
         let line_count = content.lines().count();
@@ -1572,7 +1616,8 @@ impl Session {
 }
 
 /// The `:help` command list. Descriptions are aligned to the longest command
-/// (`:restore <name|file>`), so every description starts at the same column.
+/// (`:restore <name|file> [--merge|-m]`), so every description starts at the
+/// same column.
 fn help_lines() -> Vec<String> {
     let commands = [
         (":help", "Show this help"),
@@ -1586,8 +1631,8 @@ fn help_lines() -> Vec<String> {
             "Save session buffer to ~/.tyrus/repl/<name>.tyr",
         ),
         (
-            ":restore <name|file>",
-            "Restore buffer from a saved session or a file",
+            ":restore <name|file> [--merge|-m]",
+            "Restore a saved session (resets first; --merge keeps the current buffer)",
         ),
         (
             ":delete <name>",
@@ -1963,6 +2008,56 @@ mod tests {
         fs::write(dir.path().join("other.tyr"), "let b = 2;").unwrap();
         session.delete("other");
         assert!(!dir.path().join("other.tyr").exists());
+    }
+
+    #[test]
+    fn restore_without_merge_resets_before_loading() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        session.eval("let x: i32 = 10;").unwrap();
+        session.save("state1.tyr");
+        session.eval("let y: i32 = 20;").unwrap();
+
+        session.restore("state1", false);
+
+        // `y` was declared after the save, so the implicit reset dropped it;
+        // only the restored `x` survives.
+        assert!(session.buffer.contains("let x: i32 = 10;"));
+        assert!(!session.buffer.contains("let y: i32 = 20;"));
+    }
+
+    #[test]
+    fn restore_merge_rejects_conflicting_names_without_changing_the_session() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        session.eval("let x: i32 = 10;").unwrap();
+        session.save("state1.tyr");
+        session.eval("let y: i32 = 20;").unwrap();
+        let buffer_before = session.buffer.clone();
+
+        session.restore("state1", true);
+
+        // `x` is defined both in the saved session and the current buffer:
+        // the merge is rejected and the session is left untouched.
+        assert_eq!(session.buffer, buffer_before);
+    }
+
+    #[test]
+    fn restore_merge_loads_without_conflict() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        session.eval("let a: i32 = 1;").unwrap();
+        session.save("session_a.tyr");
+        session.reset();
+        session.eval("let b: i32 = 2;").unwrap();
+
+        session.restore("session_a", true);
+
+        assert!(session.buffer.contains("let a: i32 = 1;"));
+        assert!(session.buffer.contains("let b: i32 = 2;"));
     }
 
     fn highlight_line(line: &str) -> StyledText {
@@ -2591,7 +2686,7 @@ mod tests {
 
             // save + restore: persist and reload session buffer
             session.save("session.tyr");
-            session.restore("session.tyr");
+            session.restore("session.tyr", false);
 
             // reset: clears buffer, creates new TempDir
             session.reset();
@@ -3040,10 +3135,25 @@ pub fn run() {
                                 }
                             }
                             "restore" => {
-                                if let Some(arg) = parts.get(1) {
-                                    session.restore(arg);
+                                if let Some(raw) = parts.get(1) {
+                                    let mut merge = false;
+                                    let mut name_tokens: Vec<&str> = Vec::new();
+                                    for token in raw.split_whitespace() {
+                                        if token == "--merge" || token == "-m" {
+                                            merge = true;
+                                        } else {
+                                            name_tokens.push(token);
+                                        }
+                                    }
+                                    if name_tokens.is_empty() {
+                                        eprintln!(
+                                            "error: usage: :restore <name|file> [--merge|-m]"
+                                        );
+                                    } else {
+                                        session.restore(&name_tokens.join(" "), merge);
+                                    }
                                 } else {
-                                    eprintln!("error: usage: :restore <name|file>");
+                                    eprintln!("error: usage: :restore <name|file> [--merge|-m]");
                                 }
                             }
                             "delete" => {

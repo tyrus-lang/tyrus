@@ -12,7 +12,21 @@ runtime_destination="${runtime_dir}/libtyrus_runtime.a"
 cd "${project_dir}"
 
 echo "==> Running tests"
-cargo test --workspace
+test_log="$(mktemp)"
+set +e
+cargo test --workspace 2>&1 | tee "${test_log}"
+test_status=$?
+set -e
+
+read -r tests_passed tests_failed < <(
+    awk '/^test result:/ {p += $4; f += $6} END {print p, f}' "${test_log}"
+)
+rm -f "${test_log}"
+echo "==> Test summary: ${tests_passed} passed, ${tests_failed} failed"
+
+if [ "${test_status}" -ne 0 ]; then
+    exit "${test_status}"
+fi
 
 echo "==> Building in release mode"
 cargo build --release --package tyrus --package tyrus-runtime

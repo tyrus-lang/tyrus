@@ -49,7 +49,7 @@ Todo meta-comando começa com `:`.
 | `:doc <symbol>` | Mostra documentação de um símbolo |
 | `:edit` | Edita o buffer da sessão no editor externo (`$EDITOR`) |
 | `:save <name.tyr>` | Salva o buffer da sessão em `~/.tyrus/repl/<name>.tyr` |
-| `:restore <name\|file>` | Restaura o buffer da sessão de uma sessão salva ou de um arquivo (valida o código) |
+| `:restore <name\|file> [--merge\|-m]` | Restaura uma sessão salva ou um arquivo, reiniciando a sessão antes (valida o código) |
 | `:delete <name>` | Exclui uma sessão salva de `~/.tyrus/repl` |
 | `:reset` | Reinicia a sessão inteira |
 | `:exit` | Sai do REPL |
@@ -60,7 +60,7 @@ Todo meta-comando começa com `:`.
 
 O REPL preserva o estado da sessão entre comandos. Variáveis, funções e aliases de tipo definidos durante a sessão permanecem disponíveis conforme você insere novo código.
 
-Sessões são arquivos `.tyr` armazenados em `~/.tyrus/repl/`, um por sessão salva, de modo que sobrevivem entre invocações do REPL e independem do diretório atual. `:save <name.tyr>` grava o buffer da sessão em `~/.tyrus/repl/<name>.tyr` e exige a extensão `.tyr`; `:restore <name>` recarrega uma sessão salva (a extensão é opcional, e um caminho de arquivo existente também funciona) e a reproduz como foi digitada: cada declaração é ecoada como uma transcrição `tyrus> ` com syntax highlighting e depois executada, de modo que cada saída do programa aparece logo abaixo da linha que a produziu. `:delete <name>` remove uma sessão salva (a extensão também é opcional). `:list` mostra as sessões salvas com quantidade de linhas, tamanho e quando foram salvas, da mais recente para a mais antiga. Se uma unidade restaurada contiver código inválido, o restore é rejeitado e a sessão não é alterada.
+Sessões são arquivos `.tyr` armazenados em `~/.tyrus/repl/`, um por sessão salva, de modo que sobrevivem entre invocações do REPL e independem do diretório atual. `:save <name.tyr>` grava o buffer da sessão em `~/.tyrus/repl/<name>.tyr` e exige a extensão `.tyr`; `:restore <name>` recarrega uma sessão salva (a extensão é opcional, e um caminho de arquivo existente também funciona) e a reproduz como foi digitada: cada declaração é ecoada como uma transcrição `tyrus> ` com syntax highlighting e depois executada, de modo que cada saída do programa aparece logo abaixo da linha que a produziu. Por padrão `:restore` reinicia a sessão antes, de modo que o código restaurado sempre roda como estava no momento do `:save`; passe `--merge` (ou `-m`) para manter o buffer atual e mesclar o código restaurado nele. Com `--merge`, um nome já definido em qualquer um dos lados aborta o restore com um erro antes que qualquer coisa seja executada, deixando a sessão inalterada — resolva o conflito com `:reset` e tente novamente. `:delete <name>` remove uma sessão salva (a extensão também é opcional). `:list` mostra as sessões salvas com quantidade de linhas, tamanho e quando foram salvas, da mais recente para a mais antiga. Se uma unidade restaurada contiver código inválido, o restore é rejeitado e a sessão não é alterada.
 
 `:reset` limpa o buffer e retorna ao estado inicial. `:clear` limpa a tela sem descartar o buffer.
 
