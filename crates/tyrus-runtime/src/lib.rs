@@ -64,6 +64,7 @@ mod splay_tree;
 mod strings;
 mod style;
 mod suffix_array;
+mod suffix_tree;
 mod treap;
 mod trie;
 mod types;

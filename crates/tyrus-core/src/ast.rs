@@ -120,6 +120,8 @@ pub enum Type {
     SortedMap(Box<Type>, Box<Type>),
     /// `Trie` — a runtime prefix tree storing strings.
     Trie,
+    /// `SuffixTree` — a runtime suffix tree over a string (Ukkonen's linear-time construction).
+    SuffixTree,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +270,7 @@ impl std::fmt::Display for Type {
             Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
             Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
             Type::Trie => write!(f, "Trie"),
+            Type::SuffixTree => write!(f, "SuffixTree"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

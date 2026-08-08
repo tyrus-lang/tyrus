@@ -2452,6 +2452,11 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::Trie);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::SuffixTree);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                         if args.len() != 1 {
                             return Err("error: `suffixArray` expects 1 argument".into());
@@ -6992,6 +6997,9 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::Trie, "len") => {
                         return Some(Type::Usize);
                     }
+                    (Type::SuffixTree, "getSuffixArray") => {
+                        return Some(Type::Array(Box::new(Type::Usize)));
+                    }
                     (
                         Type::LinkedList(_) | Type::DoubleLinkedList(_),
                         "pushFront" | "pushBack" | "clear",
@@ -7199,6 +7207,7 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
                         tyrus_core::algorithm::TRIE_NEW_TARGET => Some(Type::Trie),
+                        tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => Some(Type::SuffixTree),
                         tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                             Some(Type::Array(Box::new(Type::Usize)))
                         }

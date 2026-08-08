@@ -3688,7 +3688,8 @@ impl TypeChecker {
             | Type::SegmentTreeLazy
             | Type::SparseTable
             | Type::BitSet
-            | Type::Trie => {}
+            | Type::Trie
+            | Type::SuffixTree => {}
         }
     }
 
@@ -5837,6 +5838,24 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Trie);
         }
+        // suffixTreeUkkonen is non-generic: it builds a SuffixTree from a string.
+        if callee == "suffixTreeUkkonen" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`suffixTreeUkkonen` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(text_arg) = args.first() {
+                let actual = self.check_expr_as(text_arg, &Type::Str);
+                self.require_assignable(&Type::Str, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::SuffixTree);
+        }
         // LinkedList<T> is generic: thread the type argument.
         if callee == "LinkedList" {
             let element = if type_args.is_empty() {
@@ -6787,6 +6806,39 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_suffix_tree_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "getSuffixArray" => (0, 0, Type::Array(Box::new(Type::Usize))),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `SuffixTree`; use `getSuffixArray`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_linked_list_method(
         &mut self,
         _object: &Expr,
@@ -7623,6 +7675,10 @@ impl TypeChecker {
         }
         if let ValueType::Known(Type::Trie) = &object_ty {
             let result = self.check_trie_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::SuffixTree) = &object_ty {
+            let result = self.check_suffix_tree_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::LinkedList(element)) = &object_ty {
@@ -13087,6 +13143,10 @@ fn native_function_type(name: &str) -> Option<Type> {
         "__tyrus_algorithm_suffix_array" => Some(Type::Function {
             params: vec![Type::Str],
             ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        }),
+        "__tyrus_algorithm_suffix_tree_new" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::SuffixTree),
         }),
         _ => None,
     }

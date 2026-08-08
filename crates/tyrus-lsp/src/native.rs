@@ -84,6 +84,11 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![],
             ret: Box::new(Type::Named("Trie".to_string())),
         }),
+        ("tyrus:algorithm", "suffixTreeUkkonen") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::SuffixTree),
+        }),
+        ("tyrus:algorithm", "SuffixTree") => Some(Type::Named("SuffixTree".to_string())),
         ("tyrus:algorithm", "suffixArray") => Some(Type::Function {
             params: vec![Type::Str],
             ret: Box::new(Type::Array(Box::new(Type::Usize))),
@@ -139,6 +144,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SortedSet") => Some("<T: ordered>() => SortedSet<T> — balanced ordered set (insert, remove, contains, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "SortedMap") => Some("<K: ordered, V>() => SortedMap<K, V> — balanced ordered key → value map (set, get, has, delete, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "Trie") => Some("() => Trie — prefix tree for string word storage (insert, search, startsWith, len, isEmpty, clear)"),
+        ("tyrus:algorithm", "suffixTreeUkkonen") => Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"),
+        ("tyrus:algorithm", "SuffixTree") => Some("type SuffixTree — suffix tree over a string; built by suffixTreeUkkonen(text) (getSuffixArray)"),
         ("tyrus:algorithm", "suffixArray") => Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"),
         _ => None,
     }
@@ -172,7 +179,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SegmentTree") => &["data"][..],
         ("tyrus:algorithm", "SparseTable") => &["data"][..],
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
-        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie") => &[][..],
+        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie" | "SuffixTree") => &[][..],
+        ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
         ("tyrus:algorithm", "suffixArray") => &["text"][..],
         _ => return None,
     };
@@ -264,6 +272,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const smap: {local}<i32, string> = {local}<i32, string>();"
         )),
         ("tyrus:algorithm", "Trie") => Some(format!("const trie: {local} = {local}();")),
+        ("tyrus:algorithm", "suffixTreeUkkonen") => Some(format!(
+            "const tree: SuffixTree = {local}(\"banana\");"
+        )),
         ("tyrus:algorithm", "suffixArray") => Some(format!(
             "const indices: usize[] = {local}(\"banana\");"
         )),
@@ -492,6 +503,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::SegmentTreeLazy
                 | Type::BitSet
                 | Type::Trie
+                | Type::SuffixTree
                 | Type::LinkedList(_)
                 | Type::DoubleLinkedList(_)
                 | Type::AvlTree(_)
@@ -605,6 +617,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "SparseTable"),
         ("tyrus:algorithm", "SegmentTreeLazy"),
         ("tyrus:algorithm", "Trie"),
+        ("tyrus:algorithm", "suffixTreeUkkonen"),
+        ("tyrus:algorithm", "SuffixTree"),
         ("tyrus:algorithm", "suffixArray"),
     ]
     .into_iter()
@@ -612,6 +626,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         let kind = match (module, name) {
             ("tyrus:http", "HttpStatus") => SymbolKind::Enum,
             ("tyrus:http", "HttpReply") | ("tyrus:http", "HttpError") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }

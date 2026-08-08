@@ -185,6 +185,13 @@ pub const TRIE_FREE_TARGET: &str = "__tyrus_algorithm_trie_free";
 
 pub const SUFFIX_ARRAY_TARGET: &str = "__tyrus_algorithm_suffix_array";
 
+pub const SUFFIX_TREE_NEW_TARGET: &str = "__tyrus_algorithm_suffix_tree_new";
+
+pub const SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET: &str =
+    "__tyrus_algorithm_suffix_tree_get_suffix_array";
+
+pub const SUFFIX_TREE_FREE_TARGET: &str = "__tyrus_algorithm_suffix_tree_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -1071,6 +1078,23 @@ pub fn trie_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── Suffix tree interface fields ───
+//
+// `SuffixTree` is built by `suffixTreeUkkonen(text)` with Ukkonen's
+// linear-time algorithm and answers suffix queries over the stored string;
+// `getSuffixArray` returns the starting indices of every suffix sorted
+// lexicographically.
+
+pub fn suffix_tree_interface_fields() -> Vec<Field> {
+    vec![algorithm_field(
+        "getSuffixArray",
+        Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        },
+    )]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -1084,6 +1108,31 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 ret: Box::new(Type::Array(Box::new(Type::Usize))),
             },
             interface_fields: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "suffixTreeUkkonen".to_string(),
+        ExportInfo {
+            target: SUFFIX_TREE_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::SuffixTree),
+            },
+            interface_fields: Some(suffix_tree_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "SuffixTree".to_string(),
+        ExportInfo {
+            target: "SuffixTree".to_string(),
+            ty: Type::Named("SuffixTree".to_string()),
+            interface_fields: Some(suffix_tree_interface_fields()),
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
@@ -1316,6 +1365,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("SortedSet".to_string(), sorted_set_interface_fields()),
         ("SortedMap".to_string(), sorted_map_interface_fields()),
         ("Trie".to_string(), trie_interface_fields()),
+        ("SuffixTree".to_string(), suffix_tree_interface_fields()),
     ]
 }
 
@@ -1433,6 +1483,7 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("Trie", "len") => Some(TRIE_LEN_TARGET),
         ("Trie", "isEmpty") => Some(TRIE_IS_EMPTY_TARGET),
         ("Trie", "clear") => Some(TRIE_CLEAR_TARGET),
+        ("SuffixTree", "getSuffixArray") => Some(SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET),
         _ => None,
     }
 }
@@ -1559,6 +1610,7 @@ pub fn algorithm_method_parameter_names(
         ("Trie", "len") => Some(&[]),
         ("Trie", "isEmpty") => Some(&[]),
         ("Trie", "clear") => Some(&[]),
+        ("SuffixTree", "getSuffixArray") => Some(&[]),
         _ => None,
     }
 }
@@ -1590,5 +1642,6 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "SortedSet"
             | "SortedMap"
             | "Trie"
+            | "SuffixTree"
     )
 }

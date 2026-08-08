@@ -829,6 +829,9 @@ impl Printer {
             Type::Trie => {
                 self.push("Trie");
             }
+            Type::SuffixTree => {
+                self.push("SuffixTree");
+            }
             Type::LinkedList(value) => {
                 self.push("LinkedList<");
                 self.print_type(value);
@@ -2716,6 +2719,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::SegmentTreeLazy => 16,
         Type::BitSet => 6,
         Type::Trie => 4,
+        Type::SuffixTree => 11,
         Type::LinkedList(value) => 13 + type_inline_len(value),
         Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
         Type::AvlTree(value) => 10 + type_inline_len(value),

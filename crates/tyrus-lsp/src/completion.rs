@@ -517,6 +517,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::SortedSet(_) => Some(sorted_set_completion_items()),
         Type::SortedMap(_, _) => Some(sorted_map_completion_items()),
         Type::Trie => Some(trie_completion_items()),
+        Type::SuffixTree => Some(suffix_tree_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -700,6 +701,9 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     }
     if source.trim() == "Trie" {
         return Some(Type::Trie);
+    }
+    if source.trim() == "SuffixTree" {
+        return Some(Type::SuffixTree);
     }
     if let Some(inner) = source
         .strip_prefix("LinkedList<")
@@ -1843,6 +1847,10 @@ pub(super) fn trie_completion_items() -> Vec<CompletionItem> {
         ("isEmpty", "() => boolean", &[]),
         ("clear", "() => void", &[]),
     ])
+}
+
+pub(super) fn suffix_tree_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[("getSuffixArray", "() => usize[]", &[])])
 }
 
 pub(super) fn linked_list_completion_items() -> Vec<CompletionItem> {

@@ -2565,3 +2565,86 @@ fn suffix_array_type_checks_and_reports_arity_and_argument_mismatch() {
         .collect::<Vec<_>>();
     assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
 }
+
+#[test]
+fn suffix_tree_ukkonen_type_checks_and_reports_arity_argument_and_method_errors() {
+    let source = "import { suffixTreeUkkonen } from \"tyrus:algorithm\";\n\
+                  const tree = suffixTreeUkkonen(\"banana\");\n\
+                  const indices: usize[] = tree.getSuffixArray();\n\
+                  const bad: usize[] = suffixTreeUkkonen();\n\
+                  const wrong: usize[] = suffixTreeUkkonen(42);\n\
+                  const unknownCount: usize[] = tree.getSuffixArrayCount();\n\
+                  console.log(indices.length);\n";
+    let import_types = HashMap::from([(
+        "suffixTreeUkkonen".to_string(),
+        Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::SuffixTree),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let arity = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0061")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("suffixTreeUkkonen()").unwrap();
+    assert_eq!(&source[arity.range.clone()], "suffixTreeUkkonen()");
+    assert_eq!(
+        arity.range,
+        call_span..call_span + "suffixTreeUkkonen()".len()
+    );
+    assert!(arity.message.contains(
+        "function `suffixTreeUkkonen` expects at least 1 argument(s), but 0 were provided"
+    ));
+
+    let mismatch = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        mismatch
+            .message
+            .contains("argument 1 of `suffixTreeUkkonen`"),
+        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
+        mismatch.message,
+        analysis.diagnostics
+    );
+    assert!(mismatch.message.contains("expected `string`"));
+
+    let unknown_method = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let method_span = source.find("tree.getSuffixArrayCount()").unwrap();
+    assert_eq!(
+        &source[unknown_method.range.clone()],
+        "tree.getSuffixArrayCount()"
+    );
+    assert_eq!(
+        unknown_method.range,
+        method_span..method_span + "tree.getSuffixArrayCount()".len()
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("no method named `getSuffixArrayCount` for `SuffixTree`"),
+        "E0599 message: {:?}\ndiagnostics: {:#?}",
+        unknown_method.message,
+        analysis.diagnostics
+    );
+    assert!(unknown_method.message.contains("`getSuffixArray`"));
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}

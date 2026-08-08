@@ -4282,3 +4282,166 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+// ─── suffixTreeUkkonen ───
+
+#[test]
+fn suffix_tree_ukkonen_sorts_suffixes() {
+    let project = AlgorithmProject::new(
+        r#"import { suffixTreeUkkonen, SuffixTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const tree: SuffixTree = suffixTreeUkkonen("banana");
+    const indices: usize[] = tree.getSuffixArray();
+    console.log(indices);
+    console.log(indices.length);
+    console.log("assert:", 6);
+    console.log(indices[0]);
+    console.log("assert:", 5);
+    console.log(indices[1]);
+    console.log("assert:", 3);
+    console.log(indices[2]);
+    console.log("assert:", 1);
+    console.log(indices[3]);
+    console.log("assert:", 0);
+    console.log(indices[4]);
+    console.log("assert:", 4);
+    console.log(indices[5]);
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[5, 3, 1, 0, 4, 2]\n6\nassert: 6\n\
+         5\nassert: 5\n3\nassert: 3\n1\nassert: 1\n\
+         0\nassert: 0\n4\nassert: 4\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suffix_tree_edge_cases() {
+    let project = AlgorithmProject::new(
+        r#"import { suffixTreeUkkonen } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const empty = suffixTreeUkkonen("");
+    console.log(empty.getSuffixArray().length);
+    console.log("assert:", 0);
+
+    const single = suffixTreeUkkonen("a");
+    console.log(single.getSuffixArray());
+    console.log(single.getSuffixArray()[0]);
+    console.log("assert:", 0);
+
+    const repeated = suffixTreeUkkonen("aaaa");
+    console.log(repeated.getSuffixArray());
+    console.log(repeated.getSuffixArray()[0]);
+    console.log("assert:", 3);
+    console.log(repeated.getSuffixArray()[3]);
+    console.log("assert:", 0);
+
+    const mississippi = suffixTreeUkkonen("mississippi");
+    console.log(mississippi.getSuffixArray());
+    console.log(mississippi.getSuffixArray()[0]);
+    console.log("assert:", 10);
+    console.log(mississippi.getSuffixArray()[10]);
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0\nassert: 0\n\
+         [0]\n0\nassert: 0\n\
+         [3, 2, 1, 0]\n3\nassert: 3\n0\nassert: 0\n\
+         [10, 7, 4, 1, 0, 9, 8, 6, 3, 5, 2]\n10\nassert: 10\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suffix_tree_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const first = alg.suffixTreeUkkonen("banana");
+    const rebind = alg.suffixTreeUkkonen("cocoa");
+    console.log(rebind.getSuffixArray());
+    console.log(first.getSuffixArray()[0]);
+    console.log("assert:", 5);
+    console.log(first.getSuffixArray()[5]);
+    console.log("assert:", 2);
+    console.log(rebind.getSuffixArray()[0]);
+    console.log("assert:", 4);
+    console.log(rebind.getSuffixArray()[4]);
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[4, 2, 0, 3, 1]\n5\nassert: 5\n2\nassert: 2\n\
+         4\nassert: 4\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}

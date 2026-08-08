@@ -925,6 +925,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::SuffixTree => {
+                let free = self.declare_libc_fn("tyrus_suffix_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "suffix_tree.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -1832,6 +1839,24 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    /// Whether `expression` is an algorithm method that hands back a freshly
+    /// allocated value (currently `getSuffixArray`), on an algorithm-typed
+    /// receiver. The async-cleanup path needs this to know the source is
+    /// owned when a chained receiver — a constructor call registering its own
+    /// pending result — pushes a `SuffixTree`-bound binding onto the nested
+    /// clone path: `emit_async_cleanup_source_expression` otherwise drops the
+    /// source's pending entry without freeing its buffer.
+    pub(super) fn owned_algorithm_method_call(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::MethodCall { object, method, .. }
+                if crate::methods::algorithm_method_allocates(method)
+                    && self.expr_type_hint(object).is_some_and(|ty| {
+                        crate::helpers::is_algorithm_value_type(&ty)
+                    })
+        )
+    }
+
     pub(super) fn async_owned_copy_array_expression(&self, expression: &Expr) -> bool {
         self.owned_user_function_call(expression)
             || matches!(expression.kind(), ExprKind::ArrayLit(_))
@@ -2370,6 +2395,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SegmentTreeLazy
             | Type::BitSet
             | Type::Trie
+            | Type::SuffixTree
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -2480,6 +2506,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SegmentTreeLazy
             | Type::BitSet
             | Type::Trie
+            | Type::SuffixTree
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -14307,7 +14334,8 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
             }
             _ if (self.owned_user_function_call(expression)
-                || self.owned_array_method_call(expression))
+                || self.owned_array_method_call(expression)
+                || self.owned_algorithm_method_call(expression))
                 && self.async_owned_value_supported(&ty) =>
             {
                 self.emit_owned_native_value_free(value, &ty);
@@ -15594,6 +15622,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::SegmentTreeLazy
         | Type::BitSet
         | Type::Trie
+        | Type::SuffixTree
         | Type::Infer
         | Type::Char
         | Type::I8

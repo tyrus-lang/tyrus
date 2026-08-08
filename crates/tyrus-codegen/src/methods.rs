@@ -761,6 +761,7 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::SegmentTreeLazy
                     | Type::BitSet
                     | Type::Trie
+                    | Type::SuffixTree
                     | Type::LinkedList(_)
                     | Type::DoubleLinkedList(_)
                     | Type::AvlTree(_)
@@ -2478,4 +2479,10 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "values"
             | "splitAt"
     )
+}
+
+/// Whether an `tyrus:algorithm` method hands back a freshly allocated value
+/// that the caller owns — the `getSuffixArray` result buffer, for now.
+pub(super) fn algorithm_method_allocates(method: &str) -> bool {
+    matches!(method, "getSuffixArray")
 }

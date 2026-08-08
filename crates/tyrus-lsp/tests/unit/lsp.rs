@@ -1676,6 +1676,21 @@ fn completes_trie_methods() {
 }
 
 #[test]
+fn completes_suffix_tree_methods() {
+    let items = member_completion_items_for_type(&Type::SuffixTree).unwrap();
+    let get_suffix_array = items
+        .iter()
+        .find(|item| item.label == "getSuffixArray")
+        .unwrap();
+    assert_eq!(get_suffix_array.detail.as_deref(), Some("() => usize[]"));
+    assert_eq!(
+        get_suffix_array.insert_text.as_deref(),
+        Some("getSuffixArray()")
+    );
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);
@@ -2148,6 +2163,27 @@ fn exposes_native_module_signatures() {
         native_import_example("tyrus:algorithm", "suffixArray", "suffixArray").as_deref(),
         Some("const indices: usize[] = suffixArray(\"banana\");")
     );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "suffixTreeUkkonen")
+            .unwrap()
+            .to_string(),
+        "(string) => SuffixTree"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixTreeUkkonen"),
+        Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "SuffixTree")
+            .unwrap()
+            .to_string(),
+        "SuffixTree"
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "suffixTreeUkkonen", "suffixTreeUkkonen")
+            .as_deref(),
+        Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");")
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
@@ -2155,6 +2191,12 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "suffixTreeUkkonen" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "SuffixTree" && export.kind == SymbolKind::TypeAlias));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));

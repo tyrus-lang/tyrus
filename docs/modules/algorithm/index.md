@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, Fenwick trees, segment trees, sparse tables, bit sets, prefix trees, suffix arrays, and linked lists."
+description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, Fenwick trees, segment trees, sparse tables, bit sets, prefix trees, suffix arrays, suffix trees, and linked lists."
 ---
 
 # Algorithm
@@ -20,6 +20,7 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
+| `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |
 | `LinkedList<T>` | Singly linked list | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Doubly linked list | [DoubleLinkedList](./double-linked-list) |
 | `AvlTree<T>` | Self-balancing AVL tree (ordered set) | [AvlTree](./avl-tree) |

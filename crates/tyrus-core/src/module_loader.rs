@@ -1481,7 +1481,8 @@ impl Renamer {
             | Type::SegmentTreeLazy
             | Type::SparseTable
             | Type::BitSet
-            | Type::Trie => {}
+            | Type::Trie
+            | Type::SuffixTree => {}
         }
     }
 

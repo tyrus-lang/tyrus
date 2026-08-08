@@ -278,6 +278,32 @@ pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
     }
 }
 
+/// Whether a type is one of the `tyrus:algorithm` native handle types.
+pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::BinaryHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::SuffixTree
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SortedMap(_, _)
+    )
+}
+
 /// Public compile function called by main.rs
 pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
     match ty {
@@ -439,6 +465,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::SegmentTreeLazy => "segment_tree_lazy".to_string(),
         Type::BitSet => "bit_set".to_string(),
         Type::Trie => "trie".to_string(),
+        Type::SuffixTree => "suffix_tree".to_string(),
         Type::LinkedList(value) => format!("linked_list_{}", mangle_type(value)),
         Type::DoubleLinkedList(value) => format!("double_linked_list_{}", mangle_type(value)),
         Type::AvlTree(value) => format!("avl_tree_{}", mangle_type(value)),

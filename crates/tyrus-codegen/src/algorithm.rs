@@ -34,6 +34,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::SegmentTreeLazy => ("SegmentTreeLazy".to_string(), None),
             Type::BitSet => ("BitSet".to_string(), None),
             Type::Trie => ("Trie".to_string(), None),
+            Type::SuffixTree => ("SuffixTree".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
                     || name == "UnionFind"
@@ -52,7 +53,8 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "SparseTable"
                     || name == "SegmentTreeLazy"
                     || name == "BitSet"
-                    || name == "Trie" =>
+                    || name == "Trie"
+                    || name == "SuffixTree" =>
             {
                 (name.clone(), None)
             }
@@ -1687,6 +1689,79 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: trie_new did not return a value")?
+            }
+            // SuffixTree.new(text) -> *mut TyrusSuffixTree
+            tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `suffixTreeUkkonen` expects 1 argument".into());
+                }
+                let text = self
+                    .emit_expr_as(&args[0], &Type::Str)?
+                    .into_pointer_value();
+                let strlen = self.declare_libc_fn(
+                    "strlen",
+                    &[self
+                        .context
+                        .ptr_type(inkwell::AddressSpace::default())
+                        .into()],
+                    Some(self.usize_type().into()),
+                );
+                let length = self
+                    .builder
+                    .build_call(strlen, &[text.into()], "suffix_tree.length")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: strlen did not return a value")?
+                    .into_int_value();
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_suffix_tree_new",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[text.into(), length.into()], "suffix_tree.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: suffix_tree_new did not return a value")?
+            }
+            // SuffixTree.getSuffixArray() -> usize[]
+            tyrus_core::algorithm::SUFFIX_TREE_GET_SUFFIX_ARRAY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `getSuffixArray` expects 0 arguments".into());
+                }
+                let tree = self.emit_expr(&args[0])?;
+                let array_ty = Type::Array(Box::new(Type::Usize));
+                let output = self
+                    .builder
+                    .build_alloca(self.llvm_type(&array_ty), "suffix_tree.suffix_array.output")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_store(output, self.llvm_type(&array_ty).const_zero())
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_suffix_tree_get_suffix_array",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[tree.into(), output.into()],
+                        "suffix_tree.get_suffix_array",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let result = self
+                    .builder
+                    .build_load(
+                        self.llvm_type(&array_ty),
+                        output,
+                        "suffix_tree.suffix_array.result",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.record_owned_native_result(result, array_ty);
+                result
             }
             // BitSet.set(index, value = true) -> void
             tyrus_core::algorithm::BIT_SET_SET_TARGET => {
