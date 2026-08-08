@@ -183,6 +183,8 @@ pub const TRIE_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_trie_is_empty";
 pub const TRIE_CLEAR_TARGET: &str = "__tyrus_algorithm_trie_clear";
 pub const TRIE_FREE_TARGET: &str = "__tyrus_algorithm_trie_free";
 
+pub const SUFFIX_ARRAY_TARGET: &str = "__tyrus_algorithm_suffix_array";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -1073,6 +1075,20 @@ pub fn trie_interface_fields() -> Vec<Field> {
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
     let mut builtins = HashMap::new();
+    builtins.insert(
+        "suffixArray".to_string(),
+        ExportInfo {
+            target: SUFFIX_ARRAY_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Array(Box::new(Type::Usize))),
+            },
+            interface_fields: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
     builtins.insert(
         "UnionFind".to_string(),
         ExportInfo {

@@ -4128,3 +4128,157 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+// ─── suffixArray ───
+
+#[test]
+fn suffix_array_sorts_suffixes() {
+    let project = AlgorithmProject::new(
+        r#"import { suffixArray } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const indices: usize[] = suffixArray("banana");
+    console.log(indices);
+    console.log(indices.length);
+    console.log("assert:", 6);
+    console.log(indices[0]);
+    console.log("assert:", 5);
+    console.log(indices[1]);
+    console.log("assert:", 3);
+    console.log(indices[2]);
+    console.log("assert:", 1);
+    console.log(indices[3]);
+    console.log("assert:", 0);
+    console.log(indices[4]);
+    console.log("assert:", 4);
+    console.log(indices[5]);
+    console.log("assert:", 2);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[5, 3, 1, 0, 4, 2]\n6\nassert: 6\n\
+         5\nassert: 5\n3\nassert: 3\n1\nassert: 1\n\
+         0\nassert: 0\n4\nassert: 4\n2\nassert: 2\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suffix_array_edge_cases() {
+    let project = AlgorithmProject::new(
+        r#"import { suffixArray } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const empty: usize[] = suffixArray("");
+    console.log(empty.length);
+    console.log("assert:", 0);
+
+    const single: usize[] = suffixArray("a");
+    console.log(single);
+    console.log(single[0]);
+    console.log("assert:", 0);
+
+    const repeated: usize[] = suffixArray("aaaa");
+    console.log(repeated);
+    console.log(repeated[0]);
+    console.log("assert:", 3);
+    console.log(repeated[3]);
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0\nassert: 0\n\
+         [0]\n0\nassert: 0\n\
+         [3, 2, 1, 0]\n3\nassert: 3\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suffix_array_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const first: usize[] = alg.suffixArray("mississippi");
+    const rebind: usize[] = alg.suffixArray("cocoa");
+    console.log(rebind);
+    console.log(first[0]);
+    console.log("assert:", 10);
+    console.log(first[10]);
+    console.log("assert:", 2);
+    console.log(rebind[0]);
+    console.log("assert:", 4);
+    console.log(rebind[4]);
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[4, 2, 0, 3, 1]\n10\nassert: 10\n2\nassert: 2\n\
+         4\nassert: 4\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}

@@ -2134,10 +2134,27 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:utils", "figlet"),
         Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
     );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "suffixArray")
+            .unwrap()
+            .to_string(),
+        "(string) => usize[]"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixArray"),
+        Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)")
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "suffixArray", "suffixArray").as_deref(),
+        Some("const indices: usize[] = suffixArray(\"banana\");")
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "select"));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));

@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, árvores de prefixo e listas encadeadas."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, árvores de prefixo, suffix arrays e listas encadeadas."
 ---
 
 # Algorithm
@@ -19,6 +19,7 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `SegmentTreeLazy` | Árvore de segmentos para consultas e adições por intervalo | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Conjunto de bits compacto com operações de conjunto | [BitSet](./bit-set) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
+| `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `LinkedList<T>` | Lista simplesmente encadeada | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Lista duplamente encadeada | [DoubleLinkedList](./double-linked-list) |
 | `AvlTree<T>` | Árvore AVL autobalanceada (conjunto ordenado) | [AvlTree](./avl-tree) |

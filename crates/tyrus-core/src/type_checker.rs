@@ -13084,6 +13084,10 @@ fn native_function_type(name: &str) -> Option<Type> {
             params: Vec::new(),
             ret: Box::new(Type::Named("HttpRouter".to_string())),
         }),
+        "__tyrus_algorithm_suffix_array" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        }),
         _ => None,
     }
 }

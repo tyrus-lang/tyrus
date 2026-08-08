@@ -2517,3 +2517,51 @@ fn char_literal_of_the_wrong_length_points_at_the_literal() {
         .iter()
         .any(|help| help.contains("annotate the value with `string`")));
 }
+
+#[test]
+fn suffix_array_type_checks_and_reports_arity_and_argument_mismatch() {
+    let source = "import { suffixArray } from \"tyrus:algorithm\";\n\
+                  const indices: usize[] = suffixArray(\"banana\");\n\
+                  const length: usize = indices.length;\n\
+                  const bad: usize[] = suffixArray();\n\
+                  const wrong: usize[] = suffixArray(42);\n\
+                  console.log(length);\n";
+    let import_types = HashMap::from([(
+        "suffixArray".to_string(),
+        Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let arity = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0061")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("suffixArray()").unwrap();
+    assert_eq!(&source[arity.range.clone()], "suffixArray()");
+    assert_eq!(arity.range, call_span..call_span + "suffixArray()".len());
+    assert!(arity
+        .message
+        .contains("function `suffixArray` expects at least 1 argument(s), but 0 were provided"));
+
+    let mismatch = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(mismatch.message.contains("argument 1 of `suffixArray`"));
+    assert!(mismatch.message.contains("expected `string`"));
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308")
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}

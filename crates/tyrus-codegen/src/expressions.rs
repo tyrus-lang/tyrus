@@ -2452,6 +2452,57 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::Trie);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `suffixArray` expects 1 argument".into());
+                        }
+                        let s = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let strlen = self.declare_libc_fn(
+                            "strlen",
+                            &[self
+                                .context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .into()],
+                            Some(self.usize_type().into()),
+                        );
+                        let length = self
+                            .builder
+                            .build_call(strlen, &[s.into()], "suffix_array.length")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_int_value();
+                        let array_ty = Type::Array(Box::new(Type::Usize));
+                        let output = self
+                            .builder
+                            .build_alloca(self.llvm_type(&array_ty), "suffix_array.output")
+                            .unwrap();
+                        self.builder
+                            .build_store(output, self.llvm_type(&array_ty).const_zero())
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_suffix_array",
+                            &[pointer.into(), self.usize_type().into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[s.into(), length.into(), output.into()],
+                                "suffix_array",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        let result = self
+                            .builder
+                            .build_load(self.llvm_type(&array_ty), output, "suffix_array.result")
+                            .map_err(|e| e.to_string())?;
+                        self.record_owned_native_result(result, array_ty);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
                         let elem_ty = type_args.first().cloned();
                         let result =
@@ -7148,6 +7199,9 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
                         tyrus_core::algorithm::TRIE_NEW_TARGET => Some(Type::Trie),
+                        tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
+                            Some(Type::Array(Box::new(Type::Usize)))
+                        }
                         tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => type_args
                             .first()
                             .cloned()

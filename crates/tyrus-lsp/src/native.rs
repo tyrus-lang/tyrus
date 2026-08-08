@@ -84,6 +84,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![],
             ret: Box::new(Type::Named("Trie".to_string())),
         }),
+        ("tyrus:algorithm", "suffixArray") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Usize))),
+        }),
         _ => None,
     }
 }
@@ -135,6 +139,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SortedSet") => Some("<T: ordered>() => SortedSet<T> — balanced ordered set (insert, remove, contains, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "SortedMap") => Some("<K: ordered, V>() => SortedMap<K, V> — balanced ordered key → value map (set, get, has, delete, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "Trie") => Some("() => Trie — prefix tree for string word storage (insert, search, startsWith, len, isEmpty, clear)"),
+        ("tyrus:algorithm", "suffixArray") => Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"),
         _ => None,
     }
 }
@@ -168,6 +173,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SparseTable") => &["data"][..],
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
         ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie") => &[][..],
+        ("tyrus:algorithm", "suffixArray") => &["text"][..],
         _ => return None,
     };
     Some(
@@ -258,6 +264,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
             "const smap: {local}<i32, string> = {local}<i32, string>();"
         )),
         ("tyrus:algorithm", "Trie") => Some(format!("const trie: {local} = {local}();")),
+        ("tyrus:algorithm", "suffixArray") => Some(format!(
+            "const indices: usize[] = {local}(\"banana\");"
+        )),
         _ => None,
     }
 }
@@ -596,6 +605,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "SparseTable"),
         ("tyrus:algorithm", "SegmentTreeLazy"),
         ("tyrus:algorithm", "Trie"),
+        ("tyrus:algorithm", "suffixArray"),
     ]
     .into_iter()
     .map(|(module, name)| {
