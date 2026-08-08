@@ -1467,11 +1467,17 @@ impl Session {
         let saved = self.snapshot();
         let line_count = content.lines().count();
         eprintln!("Restored {line_count} lines from `{path}`:");
+        self.replay_source(path.as_ref(), &content, saved);
+    }
 
-        // Replay the file the way it was typed: split it into units with the
-        // same completeness detection the run loop uses, echo each unit as a
-        // `tyrus> ` transcript with syntax highlighting, and run it — so every
-        // program output appears right below the line that produced it.
+    /// Replays `content` (read from `path`) the way it was typed: splits it
+    /// into units with the same completeness detection the run loop uses,
+    /// echoes each unit as a `tyrus> ` transcript with syntax highlighting,
+    /// and runs it — so every program output appears right below the line
+    /// that produced it. Used by `:restore` and `:load` alike. On any
+    /// failure, rolls back to `saved` and reports the error, leaving the
+    /// session unchanged.
+    fn replay_source(&mut self, path: &str, content: &str, saved: Snapshot) {
         let mut pending = String::new();
         let mut pending_lines: Vec<&str> = Vec::new();
         let mut failed = None;
@@ -1481,7 +1487,7 @@ impl Session {
             pending_lines.push(line);
             match input_status(&pending) {
                 InputStatus::Ready => {
-                    if !self.replay_unit(&pending.trim_end(), &pending_lines) {
+                    if !self.replay_unit(pending.trim_end(), &pending_lines) {
                         failed = Some(format!("`{path}` contains invalid tyrus code"));
                         break;
                     }
@@ -1587,31 +1593,9 @@ impl Session {
         };
 
         let saved = self.snapshot();
-        self.buffer.push_str(&content);
-        if !content.ends_with('\n') {
-            self.buffer.push('\n');
-        }
-        self.units.push(content.clone());
-        self.sync_buffer();
-
-        match self.compile_incremental() {
-            Ok(stdout) => {
-                let line_count = content.lines().count();
-                println!("Loaded {line_count} lines from `{path}`.");
-                if !stdout.is_empty() {
-                    print!("{}", stdout);
-                }
-            }
-            Err(stderr) => {
-                self.restore_snapshot(saved);
-                // Matches `restore`/`edit`: a failed compile may have run
-                // through the persistent JIT session before failing, so the
-                // next evaluation must re-register every unit from scratch
-                // rather than reuse a session that saw a rejected module.
-                self.reset_jit();
-                eprint!("{}", stderr);
-            }
-        }
+        let line_count = content.lines().count();
+        eprintln!("Loaded {line_count} lines from `{path}`:");
+        self.replay_source(path, &content, saved);
     }
 }
 
@@ -2058,6 +2042,43 @@ mod tests {
 
         assert!(session.buffer.contains("let a: i32 = 1;"));
         assert!(session.buffer.contains("let b: i32 = 2;"));
+    }
+
+    #[test]
+    fn load_file_replays_each_statement_as_a_separate_unit() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("file.tyr");
+        fs::write(
+            &path,
+            "const message: string = \"Hello World\";\nconsole.log(message);\n",
+        )
+        .unwrap();
+
+        session.load_file(path.to_str().unwrap());
+
+        assert!(session
+            .buffer
+            .contains("const message: string = \"Hello World\";"));
+        assert!(session.buffer.contains("console.log(message);"));
+        // Each statement replays as its own unit, matching `:restore`, rather
+        // than the whole file being pushed as a single incremental step.
+        assert_eq!(session.units.len(), 2);
+    }
+
+    #[test]
+    fn load_file_rolls_back_on_invalid_code() {
+        let mut session = Session::new();
+        session.eval("let x: i32 = 1;").unwrap();
+        let buffer_before = session.buffer.clone();
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("broken.tyr");
+        fs::write(&path, "let z: i32 = \n").unwrap();
+
+        session.load_file(path.to_str().unwrap());
+
+        assert_eq!(session.buffer, buffer_before);
     }
 
     fn highlight_line(line: &str) -> StyledText {
