@@ -2634,18 +2634,26 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if let Item::BehaviorInterfaceDecl { bindings, .. } = item {
                     for binding in bindings {
+                        // A binding is one string doing two jobs: the symbol to
+                        // call, and the method name written at the call site
+                        // (`value.ownerText()`). The module loader renames the
+                        // symbol, so outside the entry file the two diverge —
+                        // registering the renamed symbol as the method name
+                        // made every call through a module-declared binding
+                        // fail to resolve.
+                        let method_name = tyrus_core::module_loader::original_global_name(binding);
                         if let Some(existing) = self.extension_methods.iter().find(|existing| {
-                            existing.target == *target && existing.name == *binding
+                            existing.target == *target && existing.name == method_name
                         }) {
                             return Err(format!(
-                                "error[E0034]: multiple extension methods named `{binding}` apply to `{target}` through `{}` and `{name}`",
+                                "error[E0034]: multiple extension methods named `{method_name}` apply to `{target}` through `{}` and `{name}`",
                                 existing.owner
                             ));
                         }
                         self.extension_methods.push(ExtensionMethod {
                             owner: name.clone(),
                             target: target.clone(),
-                            name: binding.clone(),
+                            name: method_name.to_string(),
                             symbol: binding.clone(),
                         });
                     }
@@ -15899,8 +15907,18 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
+            // A native crypto call returning a claims aggregate
+            // (`jwt.verify(...)`) is neither a user function nor an array
+            // method, so neither predicate above recognizes it. It also never
+            // leaves a pending registration to identity-match: inside an async
+            // function `record_owned_native_result` is a no-op by design,
+            // because a value *moved* into the frame must not be freed at its
+            // source. This aggregate is not moved — `emit_async_clone_value_
+            // into` `strdup`s each string field — so the original buffers from
+            // `tyrus_json_document_get_string` leak unless freed right here.
             _ if (self.owned_user_function_call(expression)
-                || self.owned_array_method_call(expression))
+                || self.owned_array_method_call(expression)
+                || self.owned_crypto_claims_call(expression))
                 && self.async_owned_value_supported(&ty) =>
             {
                 self.emit_owned_native_value_free(value, &ty);

@@ -47,6 +47,58 @@ fn emits_behavior_methods_and_shorthand_bindings() {
     assert!(ir.contains("@ageText"));
 }
 
+// A shorthand binding is one string doing two jobs: the symbol to call and the
+// method name written at the call site. Outside the entry file the module
+// loader renames the symbol (`__tyrus_module_<id>_ageText`), so registering it
+// as the method name too made `user.ageText()` resolve against nothing and
+// fail with "unknown method call". The entry-file test above cannot catch this
+// because entry symbols are never renamed.
+#[test]
+fn emits_shorthand_bindings_declared_in_an_imported_module() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-module-binding-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("users.tyr"),
+        r#"
+        export interface User { age: u32; }
+        const ageText = (user: User): string => user.age.toString();
+        interface UserText at User { ageText; }
+        export const describe = (): void => {
+            const user: User = { age: 21 };
+            console.log(user.ageText());
+        };
+        "#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+        import { describe } from "./users";
+        const main = (): void => { describe(); };
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-module-binding-{}",
+        std::process::id()
+    ));
+    compile(&program, "module_binding", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The call must dispatch to the renamed symbol, not to a bare `ageText`.
+    assert!(
+        ir.contains("__tyrus_module_") && ir.contains("ageText"),
+        "module-declared shorthand binding did not reach codegen"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn rejects_ambiguous_behavior_dispatch_even_without_a_checker_pass() {
     let error = compile_error(
@@ -3304,6 +3356,69 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
     assert!(ir.contains("tyrus_crypto_jwt_sign"));
     assert!(ir.contains("async.frame.local.token"));
     assert!(ir.contains("release.local.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+// An aggregate is *cloned* into the async frame (`strdup` per string field),
+// not moved like a plain string local, so the source must be released right
+// after the clone. `jwt.verify` left no pending ownership registration to
+// identity-match — inside an async function `record_owned_native_result` is a
+// deliberate no-op — and no shape predicate recognized it, so both claim
+// strings from `tyrus_json_document_get_string` leaked (confirmed under
+// Valgrind: 22 bytes in 2 blocks, gone after the fix).
+#[test]
+fn releases_cloned_claims_source_from_native_crypto_call_in_async_fn() {
+    let source = r#"
+        import { jwt } from "tyrus:crypto";
+
+        interface SessionClaims {
+            role: string;
+            sub: string;
+        }
+
+        async function load(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            await load();
+            try {
+                const secret: string = "0123456789abcdef0123456789abcdef";
+                const payload: SessionClaims = { role: "administrator", sub: "user-42" };
+                const token: string = jwt.sign(payload, secret, {});
+                const claims: SessionClaims = jwt.verify<SessionClaims>(token, secret, {});
+                console.log(claims.sub);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-jwt-claims-clone-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-jwt-claims-clone-{}", std::process::id()));
+    compile(
+        &program,
+        "jwt_claims_clone",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_crypto_jwt_verify"));
+    // The frame copy is a clone, so the aggregate the call returned is still
+    // owned by this scope and gets its own release slot.
+    assert!(ir.contains("async.payload.string.clone"));
+    assert!(
+        ir.contains("native.cleanup.owned"),
+        "cloned claims source is never released; its string fields leak"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);

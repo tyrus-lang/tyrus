@@ -2607,6 +2607,26 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     }
 }
 
+/// The user-visible name behind a global symbol, undoing the module-unique
+/// prefix (`__tyrus_module_<id>_`) [`rename_global`] applies to every
+/// non-entry top-level declaration.
+///
+/// Needed wherever a renamed symbol is also the name a user writes in source.
+/// A behavior binding is the case that motivates it: `interface A at T { f; }`
+/// stores one string that plays both roles — the symbol to call and the method
+/// name in `value.f()` — and renaming makes them diverge. Entry-file symbols
+/// are never prefixed, so this is a no-op for them.
+pub fn original_global_name(symbol: &str) -> &str {
+    symbol
+        .strip_prefix("__tyrus_module_")
+        .and_then(|rest| rest.split_once('_'))
+        .filter(|(module_id, _)| {
+            !module_id.is_empty() && module_id.chars().all(|c| c.is_ascii_digit())
+        })
+        .map(|(_, name)| name)
+        .unwrap_or(symbol)
+}
+
 pub fn behavior_interface_info(item: &Item, items: &[Item]) -> Option<BehaviorInterfaceInfo> {
     let Item::BehaviorInterfaceDecl {
         targets,

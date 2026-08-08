@@ -733,6 +733,22 @@ pub fn method_returns_owned_string(target: &str) -> bool {
     )
 }
 
+/// Whether a runtime target builds its result as a claims aggregate whose
+/// `string` fields are freshly allocated buffers handed to generated code
+/// (`tyrus_json_document_get_string`). Async frame storage *clones* such an
+/// aggregate field by field, so the original must be released at the source —
+/// unlike a plain `string` local, which is moved into the frame intact.
+///
+/// `DIGEST_CREATE_TARGET` is deliberately absent: a `DigestStream` handle is
+/// released through `dispose`, never through the field-wise string free this
+/// predicate authorizes.
+pub fn method_returns_owned_claims(target: &str) -> bool {
+    matches!(
+        target,
+        JWT_VERIFY_TARGET | JWT_VERIFY_WITH_JWKS_TARGET | JWT_DECODE_TARGET
+    )
+}
+
 /// Returns whether a synchronous native crypto method can raise a catchable `Error`.
 pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
     match namespace_type {

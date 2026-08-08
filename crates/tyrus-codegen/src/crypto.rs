@@ -1367,6 +1367,18 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
+    /// Whether an expression is a native crypto call whose result is a claims
+    /// aggregate owning its `string` fields — the aggregate counterpart of
+    /// `async_owned_string_expression`, used by async frame cleanup to release
+    /// the source it just cloned into the frame.
+    pub(super) fn owned_crypto_claims_call(&self, expression: &Expr) -> bool {
+        let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
+            return false;
+        };
+        self.crypto_call_target(object, method)
+            .is_some_and(tyrus_core::crypto::method_returns_owned_claims)
+    }
+
     /// Emit a string argument, converting from the actual expression type.
     fn emit_string_arg(
         &mut self,

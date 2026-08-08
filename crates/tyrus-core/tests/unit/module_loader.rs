@@ -1553,3 +1553,23 @@ fn resolves_math_namespace_imports() {
     assert!(program.exports.is_empty());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn original_global_name_undoes_only_a_real_module_prefix() {
+    use crate::module_loader::original_global_name;
+
+    // A renamed module global loses its `__tyrus_module_<id>_` prefix.
+    assert_eq!(
+        original_global_name("__tyrus_module_1_ownerText"),
+        "ownerText"
+    );
+    assert_eq!(original_global_name("__tyrus_module_42_a_b"), "a_b");
+    // Entry-file symbols are never prefixed, so they pass through untouched.
+    assert_eq!(original_global_name("ownerText"), "ownerText");
+    // A lookalike whose "id" is not numeric is a user name, not a prefix.
+    assert_eq!(
+        original_global_name("__tyrus_module_x_ownerText"),
+        "__tyrus_module_x_ownerText"
+    );
+    assert_eq!(original_global_name("__tyrus_module_"), "__tyrus_module_");
+}
