@@ -47,25 +47,41 @@ fn is_control_keyword(word: &str) -> bool {
     CONTROL_KEYWORDS.contains(&word)
 }
 
-// The palette mirrors the editor default dark theme (VS Code Dark+): control
-// keywords purple, strings orange, numbers green, storage keywords/types blue,
-// identifiers light cyan, operators light gray, comments olive and function
-// calls yellow. Named ANSI colors keep the highlight readable on any terminal.
-const CONTROL_KEYWORD_COLOR: Color = Color::LightPurple;
-const KEYWORD_COLOR: Color = Color::LightBlue;
-const STRING_COLOR: Color = Color::LightYellow;
-const REGEX_COLOR: Color = Color::LightYellow;
-const NUMBER_COLOR: Color = Color::LightGreen;
-const FUNCTION_COLOR: Color = Color::Yellow;
-const IDENTIFIER_COLOR: Color = Color::White;
-const OPERATOR_COLOR: Color = Color::Red;
-const COMMENT_COLOR: Color = Color::DarkGray;
-/// Outermost bracket color (pink).
-const BRACKET_COLOR: Color = Color::Magenta;
-/// Color for brackets nested inside another bracket (dark blue).
-const BRACKET_NESTED_COLOR: Color = Color::Blue;
-/// Template interpolation marker (`${`).
-const INTERPOLATION_COLOR: Color = Color::Red;
+// The palette is the exact 24-bit RGB of the classic Monokai color scheme
+// (as shipped by VS Code's "Monokai" theme), not an approximation from the
+// 16-color ANSI palette: truecolor is effectively universal in terminals
+// today (iTerm2, Windows Terminal, GNOME Terminal, Alacritty, kitty, VS
+// Code's own integrated terminal, ...), so matching the editor exactly costs
+// nothing in practice.
+const CONTROL_KEYWORD_COLOR: Color = Color::Rgb(0xF9, 0x26, 0x72); // keyword.control (pink/red)
+const KEYWORD_COLOR: Color = Color::Rgb(0x66, 0xD9, 0xEF); // storage.type / storage.modifier / constant.language (cyan)
+const STRING_COLOR: Color = Color::Rgb(0xE6, 0xDB, 0x74); // string (yellow)
+const REGEX_COLOR: Color = STRING_COLOR; // string.regexp (Monokai does not special-case regex)
+const NUMBER_COLOR: Color = Color::Rgb(0xAE, 0x81, 0xFF); // constant.numeric (purple)
+const FUNCTION_COLOR: Color = Color::Rgb(0xA6, 0xE2, 0x2E); // entity.name.function (green)
+const IDENTIFIER_COLOR: Color = Color::Rgb(0xF8, 0xF8, 0xF2); // variable (off-white)
+const OPERATOR_COLOR: Color = CONTROL_KEYWORD_COLOR; // keyword.operator (same pink/red as control keywords)
+const COMMENT_COLOR: Color = Color::Rgb(0x75, 0x71, 0x5E); // comment (olive-gray)
+/// VS Code's default bracket-pair-colorization cycle
+/// (`editorBracketHighlight.foreground1/2/3`). This is a core editor
+/// feature independent of the color theme, so it stays the same under
+/// Monokai as under any other theme. Indexed by nesting depth modulo 3,
+/// matching the editor's own cycling behavior for deeply nested brackets.
+const BRACKET_COLORS: [Color; 3] = [
+    Color::Rgb(0xFF, 0xD7, 0x00), // gold
+    Color::Rgb(0xDA, 0x70, 0xD6), // orchid
+    Color::Rgb(0x17, 0x9F, 0xFF), // blue
+];
+/// Template interpolation marker (`${` / `}`), styled like plain punctuation
+/// (off-white), same as `IDENTIFIER_COLOR`.
+const INTERPOLATION_COLOR: Color = IDENTIFIER_COLOR;
+
+/// The bracket color for a given nesting depth (1 = outermost), cycling
+/// through [`BRACKET_COLORS`] the way VS Code's bracket-pair-colorization
+/// does for deeply nested brackets.
+fn bracket_color(depth: usize) -> Color {
+    BRACKET_COLORS[depth.saturating_sub(1) % BRACKET_COLORS.len()]
+}
 
 struct TyrusHighlighter;
 
@@ -135,8 +151,8 @@ fn lexed_highlight(line: &str, tokens: &[(Token, Range<usize>)]) -> StyledText {
     styled
 }
 
-/// Nesting depth (1-based) of each bracket token, so the outermost bracket can
-/// be painted pink and nested ones dark blue. Non-bracket tokens get depth 0.
+/// Nesting depth (1-based) of each bracket token, so brackets can cycle
+/// through [`BRACKET_COLORS`] by depth. Non-bracket tokens get depth 0.
 fn bracket_depths(tokens: &[(Token, Range<usize>)]) -> Vec<usize> {
     let mut depths = vec![0; tokens.len()];
     let mut depth = 0usize;
@@ -370,20 +386,13 @@ fn token_style(
         | Token::Ellipsis
         | Token::DotDotEq
         | Token::DotDot => Style::new().fg(OPERATOR_COLOR),
-        // Brackets: outermost is pink, nested ones are dark blue.
+        // Brackets cycle through VS Code's bracket-pair-colorization palette.
         Token::LParen
         | Token::RParen
         | Token::LBrace
         | Token::RBrace
         | Token::LBracket
-        | Token::RBracket => {
-            let color = if depth <= 1 {
-                BRACKET_COLOR
-            } else {
-                BRACKET_NESTED_COLOR
-            };
-            Style::new().fg(color)
-        }
+        | Token::RBracket => Style::new().fg(bracket_color(depth)),
         // Plain punctuation
         Token::Dot | Token::Colon | Token::Comma | Token::Semicolon | Token::AtSign => Style::new(),
         Token::Ident(name) => ident_style(name, index, tokens),
@@ -499,18 +508,10 @@ fn fallback_highlight(line: &str) -> StyledText {
         let style = match chars[i] {
             '(' | '[' | '{' => {
                 depth += 1;
-                Style::new().fg(if depth <= 1 {
-                    BRACKET_COLOR
-                } else {
-                    BRACKET_NESTED_COLOR
-                })
+                Style::new().fg(bracket_color(depth))
             }
             ')' | ']' | '}' => {
-                let color = if depth <= 1 {
-                    BRACKET_COLOR
-                } else {
-                    BRACKET_NESTED_COLOR
-                };
+                let color = bracket_color(depth);
                 depth = depth.saturating_sub(1);
                 Style::new().fg(color)
             }
@@ -2100,65 +2101,66 @@ mod tests {
 
     #[test]
     fn highlighter_colors_keywords() {
-        // Control keywords render purple, matching the editor's `keyword.control`.
+        // Control keywords render pink/red, matching the editor's `keyword.control`.
         let styled = highlight_line("catch (error: unknown) {");
-        assert_eq!(fg_color(&styled, "catch"), Some(Color::LightPurple));
-        // Storage/declaration keywords and primitives render light blue,
-        // matching the editor's `storage.type`.
-        assert_eq!(fg_color(&styled, "unknown"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "catch"), Some(CONTROL_KEYWORD_COLOR));
+        // Storage/declaration keywords and primitives render cyan, matching
+        // the editor's `storage.type`.
+        assert_eq!(fg_color(&styled, "unknown"), Some(KEYWORD_COLOR));
         assert_eq!(
             fg_color(&highlight_line("try { } finally { }"), "finally"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("for (const x of xs)"), "of"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const x = 1;"), "const"),
-            Some(Color::LightBlue)
+            Some(KEYWORD_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("import { x } from \"mod\";"), "from"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
         // `when` lexes as an identifier but is a match-arm control keyword.
         assert_eq!(
             fg_color(&highlight_line("match (v) { when 1 => ok, }"), "when"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
     }
 
     #[test]
     fn highlighter_colors_primitive_types() {
         let styled = highlight_line("const x: i32 = 1;");
-        assert_eq!(fg_color(&styled, "i32"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "i32"), Some(KEYWORD_COLOR));
     }
 
     #[test]
     fn highlighter_colors_strings_templates_and_regex() {
         assert_eq!(
             fg_color(&highlight_line(r#"const s = "hi";"#), r#""hi""#),
-            Some(Color::LightYellow)
+            Some(STRING_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const c = 'x';"), "'x'"),
-            Some(Color::LightYellow)
+            Some(STRING_COLOR)
         );
-        // Template interpolation markers render red; the rest stays a string.
+        // Template interpolation markers render in the interpolation color;
+        // the rest stays a string.
         let styled = highlight_line("const t = `hi ${name}`;");
-        assert_eq!(fg_color(&styled, "`hi "), Some(Color::LightYellow));
-        assert_eq!(fg_color(&styled, "${"), Some(Color::Red));
-        assert_eq!(fg_color(&styled, "name}`"), Some(Color::LightYellow));
+        assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "name}`"), Some(STRING_COLOR));
         assert_eq!(
             fg_color(&highlight_line("const r = /ab+c/;"), "/ab+c/"),
-            Some(Color::LightYellow)
+            Some(REGEX_COLOR)
         );
         // A comment marker inside a string is not a comment.
         let styled = highlight_line(r#"console.log("// not a comment");"#);
         assert_eq!(
             fg_color(&styled, r#""// not a comment""#),
-            Some(Color::LightYellow)
+            Some(STRING_COLOR)
         );
         assert!(styled
             .buffer
@@ -2170,64 +2172,65 @@ mod tests {
     fn highlighter_colors_numbers_and_literals() {
         assert_eq!(
             fg_color(&highlight_line("const n = 42;"), "42"),
-            Some(Color::LightGreen)
+            Some(NUMBER_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const f = 3.14;"), "3.14"),
-            Some(Color::LightGreen)
+            Some(NUMBER_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const h = 0xFF;"), "0xFF"),
-            Some(Color::LightGreen)
+            Some(NUMBER_COLOR)
         );
         let styled = highlight_line("const ok = true;");
-        assert_eq!(fg_color(&styled, "true"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "true"), Some(KEYWORD_COLOR));
         assert_eq!(
             fg_color(&highlight_line("const missing = null;"), "null"),
-            Some(Color::LightBlue)
+            Some(KEYWORD_COLOR)
         );
     }
 
     #[test]
     fn highlighter_colors_comments() {
         let styled = highlight_line("const x = 1; // note");
-        assert_eq!(fg_color(&styled, "// note"), Some(Color::DarkGray));
+        assert_eq!(fg_color(&styled, "// note"), Some(COMMENT_COLOR));
         let styled = highlight_line("/* doc */ const x = 1;");
-        assert_eq!(fg_color(&styled, "/* doc */"), Some(Color::DarkGray));
+        assert_eq!(fg_color(&styled, "/* doc */"), Some(COMMENT_COLOR));
         let styled = highlight_line("const x = 1; /* a */ // b");
-        assert_eq!(fg_color(&styled, "/* a */"), Some(Color::DarkGray));
-        assert_eq!(fg_color(&styled, "// b"), Some(Color::DarkGray));
+        assert_eq!(fg_color(&styled, "/* a */"), Some(COMMENT_COLOR));
+        assert_eq!(fg_color(&styled, "// b"), Some(COMMENT_COLOR));
     }
 
     #[test]
     fn highlighter_colors_functions_and_operators() {
         let styled = highlight_line("const y = add(1, 2) + 3;");
-        assert_eq!(fg_color(&styled, "add"), Some(Color::Yellow));
-        assert_eq!(fg_color(&styled, "+"), Some(Color::Red));
+        assert_eq!(fg_color(&styled, "add"), Some(FUNCTION_COLOR));
+        assert_eq!(fg_color(&styled, "+"), Some(OPERATOR_COLOR));
         let styled = highlight_line("console.log(x);");
-        assert_eq!(fg_color(&styled, "log"), Some(Color::Yellow));
-        assert_eq!(fg_color(&styled, "console"), Some(Color::White));
+        assert_eq!(fg_color(&styled, "log"), Some(FUNCTION_COLOR));
+        assert_eq!(fg_color(&styled, "console"), Some(IDENTIFIER_COLOR));
     }
 
     #[test]
     fn highlighter_colors_identifiers() {
         let styled = highlight_line("let name = 1;");
-        assert_eq!(fg_color(&styled, "let"), Some(Color::LightBlue));
-        assert_eq!(fg_color(&styled, "name"), Some(Color::White));
-        assert_eq!(fg_color(&styled, "="), Some(Color::Red));
+        assert_eq!(fg_color(&styled, "let"), Some(KEYWORD_COLOR));
+        assert_eq!(fg_color(&styled, "name"), Some(IDENTIFIER_COLOR));
+        assert_eq!(fg_color(&styled, "="), Some(OPERATOR_COLOR));
     }
 
     #[test]
     fn highlighter_colors_brackets_and_interpolation() {
-        // Outermost brackets are pink; nested ones are dark blue.
+        // Brackets cycle through VS Code's bracket-pair-colorization palette
+        // by nesting depth.
         let styled = highlight_line("f(x[y]) { }");
-        assert_eq!(fg_color(&styled, "("), Some(Color::Magenta));
-        assert_eq!(fg_color(&styled, "[") == Some(Color::Blue), true);
-        assert_eq!(fg_color(&styled, "]"), Some(Color::Blue));
-        assert_eq!(fg_color(&styled, ")"), Some(Color::Magenta));
-        assert_eq!(fg_color(&styled, "{"), Some(Color::Magenta));
-        assert_eq!(fg_color(&styled, "}"), Some(Color::Magenta));
-        // Multiple nested brackets alternate from pink to dark blue.
+        assert_eq!(fg_color(&styled, "("), Some(BRACKET_COLORS[0]));
+        assert_eq!(fg_color(&styled, "["), Some(BRACKET_COLORS[1]));
+        assert_eq!(fg_color(&styled, "]"), Some(BRACKET_COLORS[1]));
+        assert_eq!(fg_color(&styled, ")"), Some(BRACKET_COLORS[0]));
+        assert_eq!(fg_color(&styled, "{"), Some(BRACKET_COLORS[0]));
+        assert_eq!(fg_color(&styled, "}"), Some(BRACKET_COLORS[0]));
+        // Nested brackets cycle to the next color in the palette.
         let styled = highlight_line("a((b))");
         let lparen_colors: Vec<Color> = styled
             .buffer
@@ -2235,7 +2238,7 @@ mod tests {
             .filter(|(_, segment)| segment == "(")
             .filter_map(|(style, _)| style.foreground)
             .collect();
-        assert_eq!(lparen_colors, vec![Color::Magenta, Color::Blue]);
+        assert_eq!(lparen_colors, vec![BRACKET_COLORS[0], BRACKET_COLORS[1]]);
     }
 
     #[test]
@@ -2248,30 +2251,31 @@ mod tests {
     #[test]
     fn highlighter_colors_reserved_future_keywords() {
         let styled = highlight_line("const class = 1;");
-        assert_eq!(fg_color(&styled, "class"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "class"), Some(KEYWORD_COLOR));
         // Reserved words used as members render as plain identifiers
         // (mirroring the TextMate grammar's `(?<!\.)` skip), even when the
         // member is a function call.
         let styled = highlight_line("settings.delete");
-        assert_eq!(fg_color(&styled, "delete"), Some(Color::White));
+        assert_eq!(fg_color(&styled, "delete"), Some(IDENTIFIER_COLOR));
     }
 
     #[test]
     fn highlighter_fallback_colors_unterminated_string() {
         let styled = highlight_line(r#"const s = "abc"#);
-        assert_eq!(fg_color(&styled, r#""abc"#), Some(Color::LightYellow));
-        assert_eq!(fg_color(&styled, "const"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, r#""abc"#), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "const"), Some(KEYWORD_COLOR));
     }
 
     #[test]
     fn highlighter_fallback_colors_brackets_and_interpolation() {
-        // Unterminated templates still split `${` markers in red.
+        // Unterminated templates still split `${` markers in the
+        // interpolation color.
         let styled = highlight_line(r#"const t = `hi ${na"#);
-        assert_eq!(fg_color(&styled, "`hi "), Some(Color::LightYellow));
-        assert_eq!(fg_color(&styled, "${"), Some(Color::Red));
-        assert_eq!(fg_color(&styled, "na"), Some(Color::LightYellow));
-        // Brackets still alternate pink/dark blue while typing an unterminated
-        // string (which forces the fallback scanner).
+        assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "na"), Some(STRING_COLOR));
+        // Brackets still cycle colors while typing an unterminated string
+        // (which forces the fallback scanner).
         let styled = highlight_line(r#"f((x); "oops"#);
         let lparen_colors: Vec<Color> = styled
             .buffer
@@ -2279,8 +2283,8 @@ mod tests {
             .filter(|(_, segment)| segment == "(")
             .filter_map(|(style, _)| style.foreground)
             .collect();
-        assert_eq!(lparen_colors, vec![Color::Magenta, Color::Blue]);
-        assert_eq!(fg_color(&styled, r#""oops"#), Some(Color::LightYellow));
+        assert_eq!(lparen_colors, vec![BRACKET_COLORS[0], BRACKET_COLORS[1]]);
+        assert_eq!(fg_color(&styled, r#""oops"#), Some(STRING_COLOR));
     }
 
     #[test]

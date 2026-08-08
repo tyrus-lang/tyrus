@@ -21,7 +21,7 @@ O REPL exige um terminal interativo. Ele se recusa a executar em ambiente não T
 
 ### Realce de sintaxe
 
-O código é realçado em tempo real enquanto você digita, espelhando o tema escuro padrão do editor: keywords de controle em roxo, strings e template literals em laranja, números em verde, tipos e keywords de declaração em azul, identificadores em ciano-claro, operadores em cinza-claro, comentários em verde-oliva escuro e chamadas de função em amarelo.
+O código é realçado em tempo real enquanto você digita, espelhando o esquema de cores clássico do Monokai: keywords de controle e operadores em rosa/vermelho, tipos e keywords de declaração em ciano, strings e template literals em amarelo, números em roxo, chamadas de função em verde, identificadores em branco-acinzentado e comentários em verde-oliva acinzentado.
 
 ### Auto-completion
 
