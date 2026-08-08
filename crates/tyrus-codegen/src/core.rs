@@ -13271,7 +13271,6 @@ impl<'ctx> Codegen<'ctx> {
                 storage_name,
                 ty: param_type,
                 pattern: param.pattern.clone(),
-                rest: param.rest,
             });
         }
 
@@ -14336,10 +14335,15 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
-            if parameter.rest && element.is_copy() {
-                self.builder.build_store(slot, value).unwrap();
-                return Ok(());
-            }
+            // A rest parameter of Copy elements used to be adopted by pointer
+            // here — stored without cloning — while every other array
+            // parameter below clones. That made two owners of one buffer: the
+            // caller synthesizes the rest array as a temporary and releases it
+            // right after the call (`async_argument_cleanups`), and the frame's
+            // drop glue released it again. Worse than the double free, an async
+            // callee's frame outlives the call, so reading `values[i]` after
+            // the caller's release was a use-after-free. Cloning like every
+            // sibling case gives the frame a buffer of its own.
             if !element.is_copy() && !string_elements {
                 self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
                 return Ok(());
@@ -18602,7 +18606,6 @@ struct AsyncFrameParam {
     storage_name: String,
     ty: Type,
     pattern: ParamPattern,
-    rest: bool,
 }
 
 struct AsyncErrorCleanup<'ctx> {

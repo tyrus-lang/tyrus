@@ -1817,6 +1817,20 @@ fn persists_copy_array_rest_and_destructured_async_parameters() {
     assert!(ir.contains("async.drop.__tyrus_async_param_0.data"));
     assert!(ir.contains("__tyrus_async_poll_fromObject"));
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
+    // A rest parameter of Copy elements must clone into the frame like every
+    // other array parameter. Adopting the caller's buffer by pointer gave it
+    // two owners — the caller releases the synthesized rest array right after
+    // the call, and the frame's drop glue released it again — and, because an
+    // async frame outlives the call, reading `values[i]` afterwards was a
+    // use-after-free.
+    let rest_poll = ir
+        .split("define")
+        .find(|function| function.contains("__tyrus_async_poll_fromRest"))
+        .expect("missing `fromRest` poll function in generated IR");
+    assert!(
+        rest_poll.contains("tyrus_array_slice"),
+        "rest parameter adopts the caller's buffer instead of cloning it"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
