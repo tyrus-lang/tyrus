@@ -1331,6 +1331,42 @@ impl<'ctx> Codegen<'ctx> {
         result
     }
 
+    /// The runtime target a crypto namespace method call (`jwt.sign(...)`,
+    /// `cipher.aes.decryptText(...)`) would dispatch to, resolved read-only
+    /// from static types — the same flat/nested lookup
+    /// `emit_crypto_namespace_method` performs, without emitting any code.
+    /// Used by the async-frame ownership proof, which must decide a local's
+    /// storage before code generation begins.
+    pub(super) fn crypto_call_target(&self, object: &Expr, method: &str) -> Option<&'static str> {
+        let obj_ty = self.expr_type_hint(object)?;
+        let Type::Named(ty_name) = &obj_ty else {
+            return None;
+        };
+        if tyrus_core::crypto::is_crypto_namespace(ty_name) {
+            let import_name =
+                tyrus_core::crypto::crypto_type_to_import_name(ty_name).unwrap_or(ty_name);
+            if let Some(target) = tyrus_core::crypto::crypto_method_target(import_name, method) {
+                return Some(target);
+            }
+        }
+        if let ExprKind::FieldAccess {
+            object: inner_obj,
+            field: inner_field,
+        } = object.kind()
+        {
+            let inner_ty_name = match self.expr_type_hint(inner_obj) {
+                Some(Type::Named(name)) => name,
+                _ => return None,
+            };
+            if tyrus_core::crypto::is_crypto_namespace(&inner_ty_name) {
+                let inner_ns_name =
+                    tyrus_core::crypto::nested_crypto_inner_type_name(&inner_ty_name, inner_field)?;
+                return tyrus_core::crypto::nested_crypto_method_target(inner_ns_name, method);
+            }
+        }
+        None
+    }
+
     /// Emit a string argument, converting from the actual expression type.
     fn emit_string_arg(
         &mut self,

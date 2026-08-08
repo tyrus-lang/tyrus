@@ -1593,10 +1593,22 @@ impl<'ctx> Codegen<'ctx> {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
         };
-        owned_string_frame_method(method)
+        if owned_string_frame_method(method)
             && self
                 .expr_type_hint(object)
                 .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Str))
+        {
+            return true;
+        }
+        // A native crypto namespace call (`jwt.sign(...)`,
+        // `cipher.aes.decryptText(...)`) is not a string-instance method, so
+        // the check above never applies to it — `object` is a namespace, not
+        // a `Str`. Its runtime binding is a separate, syntactic ownership
+        // proof: `method_returns_owned_string` only admits targets whose
+        // codegen returns the call result directly with no borrowed-argument
+        // or output-param path.
+        self.crypto_call_target(object, method)
+            .is_some_and(tyrus_core::crypto::method_returns_owned_string)
     }
 
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {

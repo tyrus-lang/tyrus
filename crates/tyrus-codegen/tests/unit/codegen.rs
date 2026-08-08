@@ -3260,6 +3260,55 @@ fn accepts_const_string_local_from_owned_function_return() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
+// `jwt.sign` is a native crypto namespace call, not a `Str`-receiver
+// instance method, so it fell through `async_owned_string_expression`'s
+// method check (which only recognizes calls like `"x".trim()`) and hit the
+// "async frame storage ... is not implemented yet" codegen error for any
+// const holding its result inside an `async function` — even unawaited,
+// since it is declared after the function's last suspension point but a
+// non-Copy type still runs the frame-storage classification.
+#[test]
+fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() {
+    let source = r#"
+        import { jwt } from "tyrus:crypto";
+
+        interface SessionClaims {
+            sub: string;
+        }
+
+        async function load(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            await load();
+            try {
+                const secret: string = "0123456789abcdef0123456789abcdef";
+                const payload: SessionClaims = { sub: "user-42" };
+                const token: string = jwt.sign(payload, secret, {});
+                console.log(token);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-jwt-async-frame-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-jwt-async-frame-{}", std::process::id()));
+    compile(&program, "jwt_async_frame", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_crypto_jwt_sign"));
+    assert!(ir.contains("async.frame.local.token"));
+    assert!(ir.contains("release.local.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn stores_and_releases_const_array_literals_across_awaits() {
     let source = r#"

@@ -713,6 +713,26 @@ pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'st
     }
 }
 
+/// Whether a runtime target's native binding is proven, by construction, to
+/// always return a freshly allocated `*mut c_char` directly from its `libc`
+/// call — never a static or borrowed pointer. Async frame storage may only
+/// claim ownership of a syntactically provable source, and these one-shot
+/// crypto calls qualify the same way builtin string methods
+/// (`owned_string_frame_method`) do. Only targets whose codegen binding
+/// (`crates/tyrus-codegen/src/crypto.rs`) returns the call result directly,
+/// with no output-param/borrowed-argument path, belong here.
+pub fn method_returns_owned_string(target: &str) -> bool {
+    matches!(
+        target,
+        JWT_SIGN_TARGET
+            | DECODE_UTF8_TARGET
+            | RAND_UUIDV7_TARGET
+            | RAND_UUIDV4_TARGET
+            | RAND_ULID_TARGET
+            | CIPHER_AES_DECRYPT_STR_TARGET
+    )
+}
+
 /// Returns whether a synchronous native crypto method can raise a catchable `Error`.
 pub fn crypto_method_throws(namespace_type: &str, method: &str) -> bool {
     match namespace_type {
