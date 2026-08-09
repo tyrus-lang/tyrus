@@ -883,7 +883,20 @@ pub unsafe extern "C" fn tyrus_string_last_index_of(
     // Exclusive end of the window to search, in code points: a match has to
     // *start* at or before `from_index`, so the window extends past it by the
     // length of the search text.
-    let window_end = if from_index < 0 || from_index as usize >= len {
+    //
+    // A negative `from_index` means position zero, not "search everything".
+    // Those two used to share a branch, which made `"abcabc".lastIndexOf("a",
+    // -1)` answer `3` where JavaScript answers `0`. They are distinguishable
+    // only because an omitted argument now arrives as `INDEX_UNSET` rather than
+    // as `-1`.
+    // The negative case is tested before any `as usize`, since casting a
+    // negative to `usize` produces a huge number that would pass an `>= len`
+    // test and land back on the wrong branch.
+    let window_end = if from_index == INDEX_UNSET {
+        len
+    } else if from_index < 0 {
+        search_len.min(len)
+    } else if from_index as usize >= len {
         len
     } else {
         (from_index as usize)
@@ -1273,6 +1286,56 @@ mod tests {
             assert_eq!(
                 take_string(tyrus_string_substring(text.as_ptr(), 1, INDEX_UNSET)),
                 "ello"
+            );
+        }
+    }
+
+    /// A negative `from_index` means position zero, matching JavaScript, and is
+    /// a different thing from the argument being omitted. The two shared a
+    /// branch until the omitted case got its own sentinel, and `lastIndexOf`
+    /// answered as if the caller had asked to search the whole string.
+    #[test]
+    fn a_negative_last_index_of_start_means_position_zero() {
+        let text = cstr("abcabc");
+        let needle = cstr("a");
+        unsafe {
+            // Omitted: the whole string, so the last match.
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), INDEX_UNSET),
+                3
+            );
+            // Negative: only a match starting at zero qualifies.
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), -1),
+                0
+            );
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), -99),
+                0
+            );
+            // A needle that cannot start at zero is not found at all.
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), cstr("b").as_ptr(), -1),
+                -1
+            );
+            // An explicit zero agrees with the negative case.
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), 0),
+                0
+            );
+            // Positions in between still work.
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), 2),
+                0
+            );
+            // An empty needle clamps rather than searching.
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), cstr("").as_ptr(), -1),
+                0
+            );
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), cstr("").as_ptr(), INDEX_UNSET),
+                6
             );
         }
     }
