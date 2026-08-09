@@ -525,8 +525,8 @@ tyrus new <name> [--target script|cli|api]
 tyrus info          # show name, version, description, and authors
 tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
-tyrus run [--rotate-seal-key]
-                   # compile and immediately run the binary
+tyrus run [<path>] [--rotate-seal-key]
+                   # compile and run src/main.tyr, or a standalone source file
 tyrus fmt [--check] # format source files (use --check to verify without writing)
 tyrus lsp           # start the Language Server over stdio (used by editors)
 tyrus --version     # print compiler version
@@ -2720,6 +2720,8 @@ const main = (): void => {
 ### Checking and testing
 
 `tyrus check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
+
+`tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
 Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
 
