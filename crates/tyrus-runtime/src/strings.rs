@@ -5,14 +5,28 @@
 
 use super::*;
 
-fn text(value: *const c_char) -> Result<String, ()> {
+/// Borrows a C string from the generated code as `&str`, validating UTF-8.
+///
+/// This borrows rather than copies. It used to end in `.map(str::to_owned)`,
+/// which allocated and memcpy'd the entire receiver on *every* call into this
+/// module — so `s.length`, `s.includes(...)` and the other functions that
+/// logically allocate nothing still paid a malloc, a copy of the whole string
+/// and a free just to look at it. Nothing here needs ownership: every one of
+/// these functions reads the input and either returns a number or builds a
+/// fresh string from it.
+///
+/// # Safety
+///
+/// The returned lifetime is chosen by the caller and is not tied to anything
+/// real, so it must not outlive `value`. Every caller is an `extern "C"`
+/// entry point that uses the borrow within the call and never stores it, which
+/// the module contract already requires: the pointer stays valid for the
+/// complete call.
+fn text<'a>(value: *const c_char) -> Result<&'a str, ()> {
     if value.is_null() {
         return Err(());
     }
-    unsafe { CStr::from_ptr(value) }
-        .to_str()
-        .map(str::to_owned)
-        .map_err(|_| ())
+    unsafe { CStr::from_ptr(value) }.to_str().map_err(|_| ())
 }
 
 pub(crate) fn alloc_string(value: &str) -> *mut c_char {
@@ -367,7 +381,7 @@ pub unsafe extern "C" fn tyrus_string_count_occurrences(
     if sub.is_empty() {
         return 0;
     }
-    text.matches(sub.as_str()).count() as i64
+    text.matches(sub).count() as i64
 }
 
 #[no_mangle]
@@ -553,7 +567,7 @@ pub unsafe extern "C" fn tyrus_regex_replace(
     let Ok(regex) = regex::Regex::new(&pattern) else {
         return std::ptr::null_mut();
     };
-    alloc_string(&regex.replace(&input, &replacement))
+    alloc_string(&regex.replace(input, replacement))
 }
 
 #[no_mangle]
@@ -622,7 +636,7 @@ pub unsafe extern "C" fn tyrus_regex_new(
         }
     }
     let compiled = if normalized_flags.is_empty() {
-        pattern
+        pattern.to_owned()
     } else {
         format!("(?{normalized_flags}){pattern}")
     };
@@ -1038,8 +1052,9 @@ pub unsafe extern "C" fn tyrus_string_concat(
     let (Ok(text), Ok(other)) = (text(s), text(other)) else {
         return std::ptr::null_mut();
     };
-    let mut result = text;
-    result.push_str(&other);
+    let mut result = String::with_capacity(text.len() + other.len());
+    result.push_str(text);
+    result.push_str(other);
     alloc_string(&result)
 }
 

@@ -58,6 +58,9 @@ if [[ ${run_rust} -eq 1 ]]; then
     step "editor artifacts"  cargo run -q -p xtask -- --check
     # Skips itself when valgrind is absent, so this stays runnable anywhere.
     step "leaks"             ./scripts/leak-check
+    # `leak-check` leaves the filesystem cases to this one, so the full gate
+    # still covers the whole corpus even though a day-to-day run does not.
+    step "leaks (fs)"        ./scripts/leak-check-fs
     step "leaks (repl)"      ./scripts/leak-check-repl
     step "leaks (jit)"       ./scripts/leak-check-jit
 fi

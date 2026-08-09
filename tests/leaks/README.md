@@ -1,12 +1,15 @@
 # Leak corpus
 
-Every program here is compiled and run under valgrind by `scripts/leak-check`,
-which `scripts/validate` calls. The REPL's own leak regression
-(`repl_leak_loop`) and the JIT engine's (`jit_leak_loop`) are separate Rust
-unit tests, not `.tyr` files here — run them with `scripts/leak-check-repl`/
-`scripts/leak-check-jit` (also part of `scripts/validate`) when
-`src/repl.rs`/`src/compile.rs` change; they take ~9 minutes each regardless
-of what changed, so they are not bundled into this script.
+Every program here is compiled and run by `scripts/leak-check`, which `scripts/validate` calls.
+
+Two backends measure the same corpus. `--fast` links each case with AddressSanitizer and LeakSanitizer; the default uses valgrind. They agree case by case — LSan's `Direct leak` is the counterpart of valgrind's `definitely lost`, both excluding blocks reachable only from another leaked block — but they are not supersets of each other: memcheck is stricter about reads of uninitialized memory, ASan about buffer overflows and use-after-free. Use `--fast` while iterating and the default before milestones, releases and any broad refactor of ownership, runtime or FFI. `scripts/validate` runs the slow one.
+
+Cases whose cost has nothing to do with what a given change touches are split into their own scripts, all four of which `scripts/validate` runs, so the full gate still covers everything:
+
+- `scripts/leak-check-fs` — the `fs-*` cases. They spend their time in syscalls, where valgrind's overhead is far worse than on ordinary compute: in one measured run `fs-glob-search-diff` alone ran over 18 minutes, more than every non-fs case put together. Run it when `tyrus:fs` changes, or when the ownership of native string and array results changes.
+- `scripts/leak-check-repl` and `scripts/leak-check-jit` — the REPL's own leak regression (`repl_leak_loop`) and the JIT engine's (`jit_leak_loop`) are Rust unit tests, not `.tyr` files here. Run them when `src/repl.rs`/`src/compile.rs` change; they take ~9 minutes each regardless of what changed.
+
+`scripts/leak-check` measures cases in parallel (`TYRUS_LEAK_JOBS`, defaulting to `nproc`) and builds into a target directory of its own, so it neither evicts nor is evicted by an ordinary `cargo build`. That isolation is not just for speed: an ordinary build running while the corpus was in flight once replaced the compiler underneath it with a mimalloc-linked one, and every case then reported `Invalid free()` — a whole run silently invalidated, because neither tool can see through mimalloc's arena.
 
 - **`clean/`** — must report `definitely lost: 0 bytes`. A category that has
   been fixed lives here, and any regression fails the run.
