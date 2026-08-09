@@ -23,7 +23,7 @@ impl<'ctx> Codegen<'ctx> {
                 let index = self.emit_expr(&args[0])?.into_int_value();
                 let index = if index.get_type() == i32_type {
                     self.builder
-                        .build_int_z_extend(index, i64_type, "char_at_index")
+                        .build_int_s_extend(index, i64_type, "char_at_index")
                         .unwrap()
                 } else {
                     index
@@ -48,7 +48,7 @@ impl<'ctx> Codegen<'ctx> {
                 let index = self.emit_expr(&args[0])?.into_int_value();
                 let index = if index.get_type() == i32_type {
                     self.builder
-                        .build_int_z_extend(index, i64_type, "char_code_at_index")
+                        .build_int_s_extend(index, i64_type, "char_code_at_index")
                         .unwrap()
                 } else {
                     index
@@ -86,11 +86,16 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     Ok(result)
                 } else {
-                    let strlen =
-                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+                    // Argument-less `count()` is the string's length, so it
+                    // counts code points like `length` does, not UTF-8 bytes.
+                    let string_len = self.declare_libc_fn(
+                        "tyrus_string_len",
+                        &[ptr_type.into()],
+                        Some(i64_type.into()),
+                    );
                     let result = self
                         .builder
-                        .build_call(strlen, &[s.into()], "string_count_length")
+                        .build_call(string_len, &[s.into()], "string_count_length")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
@@ -138,7 +143,7 @@ impl<'ctx> Codegen<'ctx> {
                     let idx = self.emit_expr(&args[1])?.into_int_value();
                     if idx.get_type() == i32_type {
                         self.builder
-                            .build_int_z_extend(idx, i64_type, "from_index")
+                            .build_int_s_extend(idx, i64_type, "from_index")
                             .unwrap()
                     } else {
                         idx
@@ -172,13 +177,13 @@ impl<'ctx> Codegen<'ctx> {
                     let idx = self.emit_expr(&args[1])?.into_int_value();
                     if idx.get_type() == i32_type {
                         self.builder
-                            .build_int_z_extend(idx, i64_type, "from_index")
+                            .build_int_s_extend(idx, i64_type, "from_index")
                             .unwrap()
                     } else {
                         idx
                     }
                 } else {
-                    i64_type.const_int(u64::MAX, false)
+                    i64_type.const_int(i64::MAX as u64, false)
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_last_index_of",
@@ -204,7 +209,7 @@ impl<'ctx> Codegen<'ctx> {
                 let start = self.emit_expr(&args[0])?.into_int_value();
                 let start = if start.get_type() == i32_type {
                     self.builder
-                        .build_int_z_extend(start, i64_type, "slice_start")
+                        .build_int_s_extend(start, i64_type, "slice_start")
                         .unwrap()
                 } else {
                     start
@@ -213,13 +218,13 @@ impl<'ctx> Codegen<'ctx> {
                     let e = self.emit_expr(&args[1])?.into_int_value();
                     if e.get_type() == i32_type {
                         self.builder
-                            .build_int_z_extend(e, i64_type, "slice_end")
+                            .build_int_s_extend(e, i64_type, "slice_end")
                             .unwrap()
                     } else {
                         e
                     }
                 } else {
-                    i64_type.const_int(u64::MAX, false)
+                    i64_type.const_int(i64::MAX as u64, false)
                 };
                 let runtime_name = if method == "slice" {
                     "tyrus_string_slice"
@@ -446,7 +451,7 @@ impl<'ctx> Codegen<'ctx> {
                 let count = self.emit_expr(&args[0])?.into_int_value();
                 let count = if count.get_type() == i32_type {
                     self.builder
-                        .build_int_z_extend(count, i64_type, "repeat_count")
+                        .build_int_s_extend(count, i64_type, "repeat_count")
                         .unwrap()
                 } else {
                     count
@@ -471,7 +476,7 @@ impl<'ctx> Codegen<'ctx> {
                 let target_length = self.emit_expr(&args[0])?.into_int_value();
                 let target_length = if target_length.get_type() == i32_type {
                     self.builder
-                        .build_int_z_extend(target_length, i64_type, "pad_target_length")
+                        .build_int_s_extend(target_length, i64_type, "pad_target_length")
                         .unwrap()
                 } else {
                     target_length

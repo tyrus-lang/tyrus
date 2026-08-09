@@ -6,4 +6,7 @@ license.workspace = true
 repository.workspace = true
 description = "Shared pure validators for Tyrus compile-time and runtime checks."
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
 [dependencies]

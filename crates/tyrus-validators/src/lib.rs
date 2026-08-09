@@ -2,6 +2,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+#[cfg(kani)]
+mod kani_proofs;
+
 pub fn is_email(value: &str) -> bool {
     if value.is_empty()
         || value
@@ -398,6 +401,30 @@ fn env_resolve_one(
 /// the other.
 pub fn char_count(value: &str) -> usize {
     value.chars().count()
+}
+
+/// Byte offset where the character at `index` starts, or the string's byte
+/// length when `index` is at or past the end.
+///
+/// This is the bridge between the unit tyrus counts in (characters, see
+/// [`char_count`]) and the unit the bytes are actually stored in. The result is
+/// always a character boundary, which is what makes slicing with it total: a
+/// byte offset taken from the middle of a multi-byte character panics.
+pub fn byte_offset_of_char(value: &str, index: usize) -> usize {
+    value
+        .char_indices()
+        .nth(index)
+        .map_or(value.len(), |(offset, _)| offset)
+}
+
+/// The inverse of [`byte_offset_of_char`]: how many characters precede
+/// `offset`, so a position found by a byte-oriented search comes back in the
+/// unit callers work in.
+///
+/// `offset` must be a character boundary; every offset this crate produces and
+/// every offset a `str` search returns is one.
+pub fn char_index_of_byte(value: &str, offset: usize) -> usize {
+    value[..offset].chars().count()
 }
 
 pub fn is_not_empty(value: &str) -> bool {

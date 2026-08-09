@@ -1739,11 +1739,17 @@ impl<'ctx> Codegen<'ctx> {
                     let s = self.emit_expr(object)?.into_pointer_value();
                     let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
                     let usize_type = self.usize_type();
-                    let strlen =
-                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(usize_type.into()));
+                    // Code points, not `strlen`'s UTF-8 bytes: `length` has to
+                    // agree with the unit every string index uses, so that
+                    // `s.charAt(s.length - 1)` is the last character.
+                    let string_len = self.declare_libc_fn(
+                        "tyrus_string_len",
+                        &[ptr_type.into()],
+                        Some(usize_type.into()),
+                    );
                     let length = self
                         .builder
-                        .build_call(strlen, &[s.into()], "string_length")
+                        .build_call(string_len, &[s.into()], "string_length")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()

@@ -47,6 +47,7 @@ harmless; the operating system reclaims it.
 | `string-inside-object` | 2 B/iter | Same rule through interface fields. |
 | `combined-operations` | 12 B/iter | An array literal used as a method receiver (`[1, 2, 3].map(...)`) leaked its buffer: only a literal bound to a name was claimed, and every isolated array case happened to bind first. |
 | `early-return-and-copy-values` | — | Guards the shape rather than a past bug: an early return must release what the scope owns without releasing what it hands back, and `Copy` values must never be released. |
+| `string-code-point-indexing` | — | Guards the shape rather than a past byte count: every string position counts code points, so `charAt`, `slice`, `substring` and `padStart` each build a fresh allocation whose ownership has to be recorded, and non-ASCII text is what forces the byte-offset conversion path to run at all. |
 | `array-inside-object` | 12 B/iter | An object's array field was consumed as owned and then released by nobody, because the release only ever looked at *string* fields. Closed by `ReleasePlan::Fields`. |
 | `object-with-mixed-strings` | 2 B/iter | An object mixing an allocated and a static string could not be claimed while the release freed its strings as a group. Closed by `ReleasePlan::Fields`, which names the fields to free. |
 | `break-and-continue` | 3 B/iter | A `break` or a `continue` terminates the block, so the scope cleanup on the fall-through path never ran. It now unwinds *partially* — to the loop body's scope and no further, since the loop's own bindings outlive the jump. |

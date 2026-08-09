@@ -6628,7 +6628,7 @@ fn emits_native_string_methods() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
-        "@strlen",
+        "tyrus_string_len",
         "tyrus_string_char_at",
         "tyrus_string_char_code_at",
         "tyrus_string_includes",
@@ -9779,7 +9779,7 @@ fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exits_early() 
 }
 
 #[test]
-fn string_count_emits_strlen_or_tyrus_string_count_occurrences() {
+fn string_count_emits_tyrus_string_len_or_tyrus_string_count_occurrences() {
     let source = r#"
         function main() {
             const text: string = "banana";
@@ -9793,7 +9793,12 @@ fn string_count_emits_strlen_or_tyrus_string_count_occurrences() {
     compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("@strlen("), "expected a strlen call:\n{ir}");
+    // Argument-less `count()` counts code points, like `length`, so it goes
+    // through the runtime rather than libc's byte-counting `strlen`.
+    assert!(
+        ir.contains("@tyrus_string_len("),
+        "expected a tyrus_string_len call:\n{ir}"
+    );
     assert!(
         ir.contains("call i64 @tyrus_string_count_occurrences("),
         "expected a call to tyrus_string_count_occurrences:\n{ir}"

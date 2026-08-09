@@ -37,6 +37,8 @@ Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` c
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
+`length` cuenta caracteres — valores escalares Unicode —, nunca los bytes UTF-8 subyacentes, por lo que coincide con `@chars()` en cualquier texto. Toda posición de la API de cadenas usa esa misma unidad: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` y `@padEnd()` cuentan caracteres, que es lo que hace que `text.charAt(text.length - 1)` sea el último carácter de cualquier cadena, acentuada o no.
+
 ## Métodos de cadena
 
 | Categoría | Métodos |

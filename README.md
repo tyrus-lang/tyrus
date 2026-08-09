@@ -865,6 +865,8 @@ The editor renders the inferred type as an inlay hint (`: i32`) after the bindin
 
 tyrus strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, Unicode code point escapes (`\u{1F600}`), and JavaScript-style Unicode escapes (`\u00E9`, including surrogate pairs such as `\uD83D\uDE00`).
 
+UTF-8 is the storage format, not the addressing unit: `length` and every string position — `charAt`, `charCodeAt`, `slice`, `substring`, `indexOf`, `lastIndexOf`, `padStart`, `padEnd` — count characters (Unicode scalar values), never bytes. So `"héllo".length` is `5`, `"a🚀b".charAt(1)` is `🚀`, and `text.charAt(text.length - 1)` is the last character of any string.
+
 ```typescript
 const acute: string = "\u00E9";
 const smile: string = "\uD83D\uDE00";

@@ -41,6 +41,26 @@ fn clamp_byte_index(index: i64, len: usize) -> usize {
     }
 }
 
+/// Sentinel the codegen passes for an omitted trailing index argument
+/// (`slice(start)`, `lastIndexOf(search)`). It has to be a value no real index
+/// can take: a string cannot hold `i64::MAX` code points. `-1` was used here
+/// before and collided with the legitimate "one from the end" index, which is
+/// what made `"hello".slice(1)` return `"ell"`.
+const INDEX_UNSET: i64 = i64::MAX;
+
+// Every index in the string API is measured in characters, never in UTF-8
+// bytes, so that positions agree with `length` and `chars()`. Byte offsets leak
+// the encoding into the language: they disagree with `length` on any non-ASCII
+// text, and slicing one that lands inside a multi-byte character panics instead
+// of producing a value.
+//
+// The conversion lives in `tyrus-validators` — a crate with no dependencies,
+// which is what lets Kani verify the boundary invariant these three share (see
+// `crates/tyrus-validators/src/kani_proofs.rs`).
+use tyrus_validators::{
+    byte_offset_of_char as byte_offset, char_count as char_len, char_index_of_byte as char_index,
+};
+
 /// Format a float for display: shortest round-tripping representation, but
 /// keeping a trailing `.0` for integral values (so `1.0` prints as `1.0`,
 /// not `1` or `1.000000`). Returns a heap C string owned by the caller.
@@ -289,15 +309,11 @@ pub unsafe extern "C" fn tyrus_string_char_at(s: *const c_char, index: i64) -> *
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    if text.is_empty() {
-        return alloc_string("");
+    let index = normalize_index(index, char_len(&text) as i64) as usize;
+    match text.chars().nth(index) {
+        Some(character) => alloc_string(&character.to_string()),
+        None => alloc_string(""),
     }
-    let index = normalize_index(index, text.len() as i64) as usize;
-    if index >= text.len() {
-        return alloc_string("");
-    }
-    let ch = text[index..].chars().next().unwrap_or('\0');
-    alloc_string(&ch.to_string())
 }
 
 #[no_mangle]
@@ -305,14 +321,10 @@ pub unsafe extern "C" fn tyrus_string_char_code_at(s: *const c_char, index: i64)
     let Ok(text) = text(s) else {
         return -1;
     };
-    if text.is_empty() {
-        return -1;
-    }
-    let index = normalize_index(index, text.len() as i64) as usize;
-    if index >= text.len() {
-        return -1;
-    }
-    text[index..].chars().next().map(|c| c as i32).unwrap_or(-1)
+    let index = normalize_index(index, char_len(&text) as i64) as usize;
+    text.chars()
+        .nth(index)
+        .map_or(-1, |character| character as i32)
 }
 
 #[no_mangle]
@@ -818,16 +830,18 @@ pub unsafe extern "C" fn tyrus_string_index_of(
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return -1;
     };
+    let len = char_len(&text);
     if search.is_empty() {
-        return clamp_byte_index(from_index, text.len()) as i64;
+        return clamp_byte_index(from_index, len) as i64;
     }
     let from = from_index.max(0) as usize;
-    if from >= text.len() {
+    if from >= len {
         return -1;
     }
-    text[from..]
+    let start = byte_offset(&text, from);
+    text[start..]
         .find(&search)
-        .map(|i| (i + from) as i64)
+        .map(|offset| char_index(&text, start + offset) as i64)
         .unwrap_or(-1)
 }
 
@@ -840,21 +854,29 @@ pub unsafe extern "C" fn tyrus_string_last_index_of(
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return -1;
     };
+    let len = char_len(&text);
     if search.is_empty() {
-        return clamp_byte_index(from_index, text.len()) as i64;
+        return clamp_byte_index(from_index, len) as i64;
     }
-    let len = text.len();
-    let from = if from_index < 0 || from_index as usize >= len {
+    let search_len = char_len(&search);
+    // Exclusive end of the window to search, in code points: a match has to
+    // *start* at or before `from_index`, so the window extends past it by the
+    // length of the search text.
+    let window_end = if from_index < 0 || from_index as usize >= len {
         len
     } else {
         (from_index as usize)
-            .min(len - search.len())
-            .saturating_add(search.len())
+            .min(len.saturating_sub(search_len))
+            .saturating_add(search_len)
     };
-    if from < search.len() {
+    if window_end < search_len {
         return -1;
     }
-    text[..from].rfind(&search).map(|i| i as i64).unwrap_or(-1)
+    let end = byte_offset(&text, window_end);
+    text[..end]
+        .rfind(&search)
+        .map(|offset| char_index(&text, offset) as i64)
+        .unwrap_or(-1)
 }
 
 #[no_mangle]
@@ -862,16 +884,18 @@ pub unsafe extern "C" fn tyrus_string_slice(s: *const c_char, start: i64, end: i
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let len = text.len() as i64;
-    let start = normalize_index(start, len) as usize;
-    let end = if end < 0 {
-        (len + end).max(0) as usize
+    let len = char_len(&text) as i64;
+    let start = normalize_index(start, len);
+    let end = if end == INDEX_UNSET {
+        len
     } else {
-        (end as usize).min(text.len())
+        normalize_index(end, len)
     };
-    if start >= end || start >= text.len() {
+    if start >= end {
         return alloc_string("");
     }
+    let start = byte_offset(&text, start as usize);
+    let end = byte_offset(&text, end as usize);
     alloc_string(&text[start..end])
 }
 
@@ -884,21 +908,25 @@ pub unsafe extern "C" fn tyrus_string_substring(
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let len = text.len() as i64;
-    let start = start.max(0).min(len) as usize;
-    let end = if end < 0 {
-        0
+    let len = char_len(&text) as i64;
+    let start = start.clamp(0, len);
+    // `substring` clamps a negative bound to zero rather than counting from the
+    // end, and swaps the pair when they arrive reversed.
+    let end = if end == INDEX_UNSET {
+        len
     } else {
-        (end as usize).min(text.len())
+        end.clamp(0, len)
     };
     let (start, end) = if start > end {
         (end, start)
     } else {
         (start, end)
     };
-    if start >= text.len() || start >= end {
+    if start >= end {
         return alloc_string("");
     }
+    let start = byte_offset(&text, start as usize);
+    let end = byte_offset(&text, end as usize);
     alloc_string(&text[start..end])
 }
 
@@ -976,12 +1004,12 @@ pub unsafe extern "C" fn tyrus_string_pad_start(
         return std::ptr::null_mut();
     };
     let target = target_length.max(0) as usize;
-    if text.len() >= target || pad.is_empty() {
+    let len = char_len(&text);
+    if len >= target || pad.is_empty() {
         return alloc_string(&text);
     }
-    let needed = target - text.len();
-    let padding = pad.repeat(needed / pad.len() + 1);
-    alloc_string(&format!("{}{text}", &padding[..needed]))
+    let padding: String = pad.chars().cycle().take(target - len).collect();
+    alloc_string(&format!("{padding}{text}"))
 }
 
 #[no_mangle]
@@ -994,12 +1022,12 @@ pub unsafe extern "C" fn tyrus_string_pad_end(
         return std::ptr::null_mut();
     };
     let target = target_length.max(0) as usize;
-    if text.len() >= target || pad.is_empty() {
+    let len = char_len(&text);
+    if len >= target || pad.is_empty() {
         return alloc_string(&text);
     }
-    let needed = target - text.len();
-    let padding = pad.repeat(needed / pad.len() + 1);
-    alloc_string(&format!("{text}{}", &padding[..needed]))
+    let padding: String = pad.chars().cycle().take(target - len).collect();
+    alloc_string(&format!("{text}{padding}"))
 }
 
 #[no_mangle]
@@ -1142,6 +1170,121 @@ mod tests {
 
     fn cstr(value: &str) -> CString {
         CString::new(value).unwrap()
+    }
+
+    /// Reads back a string the runtime allocated, freeing it.
+    unsafe fn take_string(pointer: *mut c_char) -> String {
+        assert!(!pointer.is_null(), "runtime returned a null string");
+        let owned = CStr::from_ptr(pointer).to_string_lossy().into_owned();
+        drop(CString::from_raw(pointer));
+        owned
+    }
+
+    /// Every index in the string API counts code points, so a multi-byte
+    /// character occupies exactly one position — the same one `length` and
+    /// `chars()` see. Indexing by UTF-8 byte used to disagree with `length`
+    /// here and, worse, panicked whenever an index landed inside a character.
+    #[test]
+    fn indexes_by_code_point_rather_than_utf8_byte() {
+        let text = cstr("héllo");
+        unsafe {
+            assert_eq!(tyrus_string_len(text.as_ptr()), 5);
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 1)), "é");
+            // The byte index of `l` is 3; its code point index is 2.
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 2)), "l");
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 4)), "o");
+            assert_eq!(tyrus_string_char_code_at(text.as_ptr(), 1), 233);
+            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), 1, 3)), "él");
+            assert_eq!(
+                take_string(tyrus_string_substring(text.as_ptr(), 1, 3)),
+                "él"
+            );
+            assert_eq!(
+                tyrus_string_index_of(text.as_ptr(), cstr("llo").as_ptr(), 0),
+                2
+            );
+            assert_eq!(
+                tyrus_string_last_index_of(text.as_ptr(), cstr("l").as_ptr(), INDEX_UNSET),
+                3
+            );
+        }
+    }
+
+    /// An astral character (`🚀` is four UTF-8 bytes) is still one position.
+    #[test]
+    fn treats_an_astral_character_as_one_position() {
+        let text = cstr("a🚀b");
+        unsafe {
+            assert_eq!(tyrus_string_len(text.as_ptr()), 3);
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 1)), "🚀");
+            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), 1, 2)), "🚀");
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 2)), "b");
+        }
+    }
+
+    /// An index at or past the end is empty rather than a panic, and a
+    /// negative one counts from the end.
+    #[test]
+    fn clamps_out_of_range_indexes_instead_of_panicking() {
+        let text = cstr("héllo");
+        unsafe {
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 5)), "");
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 99)), "");
+            assert_eq!(tyrus_string_char_code_at(text.as_ptr(), 99), -1);
+            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), -1)), "o");
+            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), -2, 99)), "lo");
+            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), 3, 1)), "");
+        }
+    }
+
+    /// `INDEX_UNSET` marks an omitted trailing argument. It has to reach the
+    /// end of the string: the previous sentinel was `-1`, which the negative
+    /// index path read as "stop one short" and silently truncated the result.
+    #[test]
+    fn an_omitted_end_argument_reaches_the_end_of_the_string() {
+        let text = cstr("hello");
+        unsafe {
+            assert_eq!(
+                take_string(tyrus_string_slice(text.as_ptr(), 1, INDEX_UNSET)),
+                "ello"
+            );
+            assert_eq!(
+                take_string(tyrus_string_substring(text.as_ptr(), 1, INDEX_UNSET)),
+                "ello"
+            );
+        }
+    }
+
+    /// Padding counts code points too, and never slices a character in half.
+    #[test]
+    fn pads_by_code_point() {
+        unsafe {
+            assert_eq!(
+                take_string(tyrus_string_pad_start(
+                    cstr("é").as_ptr(),
+                    3,
+                    cstr("→").as_ptr()
+                )),
+                "→→é"
+            );
+            assert_eq!(
+                take_string(tyrus_string_pad_end(
+                    cstr("é").as_ptr(),
+                    3,
+                    cstr("→").as_ptr()
+                )),
+                "é→→"
+            );
+            // Already at or past the target length: returned unchanged.
+            assert_eq!(
+                take_string(tyrus_string_pad_start(
+                    cstr("héllo").as_ptr(),
+                    3,
+                    cstr("0").as_ptr()
+                )),
+                "héllo"
+            );
+        }
     }
 
     /// Frees a `TyrusArray` produced by `tyrus_regex_exec_all`: the outer
