@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `BloomFilter` (probabilistic set membership with a configurable false-positive rate), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n), and the `centroidDecomposition` constructor building a `Centroid` handle over an adjacency-list tree with centroid-tree parent and depth per vertex
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `BloomFilter` (probabilistic set membership with a configurable false-positive rate), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), `SkipList<T>` (randomized skip list keeping elements sorted with expected O(log n) insert, remove and contains), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n), and the `centroidDecomposition` constructor building a `Centroid` handle over an adjacency-list tree with centroid-tree parent and depth per vertex
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2136,6 +2136,7 @@ import {
     SegmentTreeLazy,
     BitSet,
     BloomFilter,
+    SkipList,
     Trie,
     suffixArray,
     suffixTreeUkkonen,
@@ -2771,6 +2772,61 @@ The hashing is deterministic, so the misses above are guaranteed, not probabilis
 | `insert` | O(k) |
 | `contains` | O(k) |
 | `BloomFilter(k, m)` | O(m / 64 + k) |
+
+#### SkipList
+
+`SkipList<T>` implements an ordered set as a randomized skip list: a linked list of nodes threaded with express lanes whose levels are drawn at random up to 16. It keeps every element in sorted order, ignores duplicate inserts, and needs no rebalancing, so search, insertion and removal are O(log n) expected. The type parameter `T` can be any integer type, any float type, `boolean`, or `string`.
+
+```typescript
+const s = SkipList<i32>();
+s.insert(3);
+s.insert(1);
+s.insert(2);
+s.insert(2);
+console.log(s.len());        // 3 (duplicates are ignored)
+console.log(s.contains(2));  // true
+console.log(s.min() ?? 0);   // 1
+console.log(s.max() ?? 0);   // 3
+
+s.remove(2);
+console.log(s.contains(2));  // false
+console.log(s.isEmpty());    // false
+
+s.clear();
+console.log(s.isEmpty());    // true
+console.log(s.len());        // 0
+```
+
+##### Construction — SkipList
+
+| Syntax | Description |
+|--------|-------------|
+| `SkipList<T>()` | Create a new empty skip list |
+
+##### Methods — SkipList
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `insert` | `(T) => boolean` | `boolean` | Add an element; returns `true` when it was not present |
+| `remove` | `(T) => boolean` | `boolean` | Remove an element; returns `true` when it was present |
+| `contains` | `(T) => boolean` | `boolean` | Whether the element is in the list |
+| `min` | `() => T?` | `T?` | Smallest element, or no value when empty |
+| `max` | `() => T?` | `T?` | Largest element, or no value when empty |
+| `len` | `() => usize` | `usize` | Number of elements |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the list is empty |
+| `clear` | `() => void` | — | Remove all elements |
+
+##### Complexity — SkipList
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `insert` | O(log n) expected |
+| `remove` | O(log n) expected |
+| `contains` | O(log n) expected |
+| `min` | O(1) |
+| `max` | O(n) |
+| `len` / `isEmpty` | O(1) |
+| `clear` | O(n) |
 
 #### suffixArray
 

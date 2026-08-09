@@ -304,6 +304,7 @@ pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
             | Type::SplayTree(_)
             | Type::Treap(_)
             | Type::SortedSet(_)
+            | Type::SkipList(_)
             | Type::SortedMap(_, _)
     )
 }
@@ -340,6 +341,7 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         Type::SplayTree(value) => Type::SplayTree(Box::new(substitute_type(value, substitutions))),
         Type::Treap(value) => Type::Treap(Box::new(substitute_type(value, substitutions))),
         Type::SortedSet(value) => Type::SortedSet(Box::new(substitute_type(value, substitutions))),
+        Type::SkipList(value) => Type::SkipList(Box::new(substitute_type(value, substitutions))),
         Type::SortedMap(key, value) => Type::SortedMap(
             Box::new(substitute_type(key, substitutions)),
             Box::new(substitute_type(value, substitutions)),
@@ -481,6 +483,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::SplayTree(value) => format!("splay_tree_{}", mangle_type(value)),
         Type::Treap(value) => format!("treap_{}", mangle_type(value)),
         Type::SortedSet(value) => format!("sorted_set_{}", mangle_type(value)),
+        Type::SkipList(value) => format!("skip_list_{}", mangle_type(value)),
         Type::SortedMap(key, value) => {
             format!("sorted_map_{}_{}", mangle_type(key), mangle_type(value))
         }

@@ -27,6 +27,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::SplayTree(element) => ("SplayTree".to_string(), Some(element.as_ref().clone())),
             Type::Treap(element) => ("Treap".to_string(), Some(element.as_ref().clone())),
             Type::SortedSet(element) => ("SortedSet".to_string(), Some(element.as_ref().clone())),
+            Type::SkipList(element) => ("SkipList".to_string(), Some(element.as_ref().clone())),
             Type::SortedMap(key, _) => ("SortedMap".to_string(), Some(key.as_ref().clone())),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
             Type::SegmentTree => ("SegmentTree".to_string(), None),
@@ -51,6 +52,7 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "SplayTree"
                     || name == "Treap"
                     || name == "SortedSet"
+                    || name == "SkipList"
                     || name == "SortedMap"
                     || name == "FenwickTree"
                     || name == "SegmentTree"
@@ -108,6 +110,15 @@ impl<'ctx> Codegen<'ctx> {
             ) {
                 match &obj_ty {
                     Type::SortedSet(element) => Some(Type::Optional(Box::new((**element).clone()))),
+                    _ => None,
+                }
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::SKIP_LIST_MIN_TARGET
+                    | tyrus_core::algorithm::SKIP_LIST_MAX_TARGET
+            ) {
+                match &obj_ty {
+                    Type::SkipList(element) => Some(Type::Optional(Box::new((**element).clone()))),
                     _ => None,
                 }
             } else if matches!(
@@ -1149,6 +1160,34 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
             }
+            // SkipList.new(element_size, compare) -> *mut TyrusSkipList
+            tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: `SkipList` requires a type argument like `SkipList<i32>()`"
+                        .to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let saved_block = self.builder.get_insert_block();
+                let compare_fn = self.emit_ordered_comparator(elem_ty)?;
+                if let Some(block) = saved_block {
+                    self.builder.position_at_end(block);
+                }
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_skip_list_new",
+                    &[self.context.i64_type().into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[element_size.into(), compare_fn.into()],
+                        "skip_list.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
             // SortedMap.new(key_size, value_size, compare) -> *mut TyrusSortedMap
             tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => {
                 let key_ty = element_type.ok_or_else(|| {
@@ -1419,6 +1458,110 @@ impl<'ctx> Codegen<'ctx> {
                     self.declare_libc_fn("tyrus_sorted_set_clear", &[pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[set.into()], "sset.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // SkipList insert(item) -> bool
+            tyrus_core::algorithm::SKIP_LIST_INSERT_TARGET
+            | tyrus_core::algorithm::SKIP_LIST_REMOVE_TARGET
+            | tyrus_core::algorithm::SKIP_LIST_CONTAINS_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `insert`/`remove`/`contains` expect 1 argument".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: cannot infer element type for `SkipList` method".to_string()
+                })?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::SKIP_LIST_INSERT_TARGET => {
+                        ("tyrus_skip_list_insert", "skip_list.insert")
+                    }
+                    tyrus_core::algorithm::SKIP_LIST_REMOVE_TARGET => {
+                        ("tyrus_skip_list_remove", "skip_list.remove")
+                    }
+                    _ => ("tyrus_skip_list_contains", "skip_list.contains"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into(), slot.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SkipList min()/max() -> T?
+            tyrus_core::algorithm::SKIP_LIST_MIN_TARGET
+            | tyrus_core::algorithm::SKIP_LIST_MAX_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `min`/`max` expect 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::SKIP_LIST_MIN_TARGET => {
+                        ("tyrus_skip_list_min", "skip_list.min")
+                    }
+                    _ => ("tyrus_skip_list_max", "skip_list.max"),
+                };
+                let fn_val =
+                    self.declare_libc_fn(runtime_name, &[pointer.into()], Some(pointer.into()));
+                self.builder
+                    .build_call(fn_val, &[list.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SkipList len() -> usize
+            tyrus_core::algorithm::SKIP_LIST_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_skip_list_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "skip_list.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SkipList isEmpty() -> bool
+            tyrus_core::algorithm::SKIP_LIST_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_skip_list_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[list.into()], "skip_list.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // SkipList clear() -> void
+            tyrus_core::algorithm::SKIP_LIST_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let list = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn("tyrus_skip_list_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[list.into()], "skip_list.clear")
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }

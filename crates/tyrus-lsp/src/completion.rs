@@ -515,6 +515,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::SplayTree(_) => Some(splay_tree_completion_items()),
         Type::Treap(_) => Some(treap_completion_items()),
         Type::SortedSet(_) => Some(sorted_set_completion_items()),
+        Type::SkipList(_) => Some(skip_list_completion_items()),
         Type::SortedMap(_, _) => Some(sorted_map_completion_items()),
         Type::Trie => Some(trie_completion_items()),
         Type::BloomFilter => Some(bloom_filter_completion_items()),
@@ -769,6 +770,13 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::SortedSet(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("SkipList<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::SkipList(Box::new(element)));
     }
     if let Some(inner) = source
         .strip_prefix("SortedMap<")
@@ -1953,6 +1961,19 @@ pub(super) fn treap_completion_items() -> Vec<CompletionItem> {
 }
 
 pub(super) fn sorted_set_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(item: T) => boolean", &["item"]),
+        ("remove", "(item: T) => boolean", &["item"]),
+        ("contains", "(item: T) => boolean", &["item"]),
+        ("min", "() => T?", &[]),
+        ("max", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn skip_list_completion_items() -> Vec<CompletionItem> {
     algorithm_completion_items(&[
         ("insert", "(item: T) => boolean", &["item"]),
         ("remove", "(item: T) => boolean", &["item"]),

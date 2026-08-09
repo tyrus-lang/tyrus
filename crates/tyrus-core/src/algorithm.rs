@@ -224,6 +224,26 @@ pub const BLOOM_FILTER_CONTAINS_TARGET: &str = "__tyrus_algorithm_bloom_filter_c
 
 pub const BLOOM_FILTER_FREE_TARGET: &str = "__tyrus_algorithm_bloom_filter_free";
 
+pub const SKIP_LIST_NEW_TARGET: &str = "__tyrus_algorithm_skip_list_new";
+
+pub const SKIP_LIST_INSERT_TARGET: &str = "__tyrus_algorithm_skip_list_insert";
+
+pub const SKIP_LIST_REMOVE_TARGET: &str = "__tyrus_algorithm_skip_list_remove";
+
+pub const SKIP_LIST_CONTAINS_TARGET: &str = "__tyrus_algorithm_skip_list_contains";
+
+pub const SKIP_LIST_MIN_TARGET: &str = "__tyrus_algorithm_skip_list_min";
+
+pub const SKIP_LIST_MAX_TARGET: &str = "__tyrus_algorithm_skip_list_max";
+
+pub const SKIP_LIST_LEN_TARGET: &str = "__tyrus_algorithm_skip_list_len";
+
+pub const SKIP_LIST_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_skip_list_is_empty";
+
+pub const SKIP_LIST_CLEAR_TARGET: &str = "__tyrus_algorithm_skip_list_clear";
+
+pub const SKIP_LIST_FREE_TARGET: &str = "__tyrus_algorithm_skip_list_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -984,6 +1004,74 @@ pub fn sorted_set_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── SkipList interface fields ───
+//
+// SkipList<T> is an ordered set backed by a probabilistic skip list: `insert`
+// reports whether a fresh element was added and `remove`/`min`/`max` complete
+// the ordered surface. The element type is erased at the C ABI boundary; the
+// type parameter T is tracked only at the type-checker level.
+
+pub fn skip_list_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "insert",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "remove",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "contains",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "min",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "max",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
 // ─── SortedMap interface fields ───
 //
 // SortedMap<K, V> is an ordered key → value map backed by a balanced BST. The
@@ -1544,6 +1632,11 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             sorted_set_interface_fields(),
         ),
         (
+            "SkipList",
+            SKIP_LIST_NEW_TARGET,
+            skip_list_interface_fields(),
+        ),
+        (
             "SortedMap",
             SORTED_MAP_NEW_TARGET,
             sorted_map_interface_fields(),
@@ -1596,6 +1689,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("SplayTree".to_string(), splay_tree_interface_fields()),
         ("Treap".to_string(), treap_interface_fields()),
         ("SortedSet".to_string(), sorted_set_interface_fields()),
+        ("SkipList".to_string(), skip_list_interface_fields()),
         ("SortedMap".to_string(), sorted_map_interface_fields()),
         ("Trie".to_string(), trie_interface_fields()),
         ("SuffixTree".to_string(), suffix_tree_interface_fields()),
@@ -1705,6 +1799,14 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("SortedSet", "len") => Some(SORTED_SET_LEN_TARGET),
         ("SortedSet", "isEmpty") => Some(SORTED_SET_IS_EMPTY_TARGET),
         ("SortedSet", "clear") => Some(SORTED_SET_CLEAR_TARGET),
+        ("SkipList", "insert") => Some(SKIP_LIST_INSERT_TARGET),
+        ("SkipList", "remove") => Some(SKIP_LIST_REMOVE_TARGET),
+        ("SkipList", "contains") => Some(SKIP_LIST_CONTAINS_TARGET),
+        ("SkipList", "min") => Some(SKIP_LIST_MIN_TARGET),
+        ("SkipList", "max") => Some(SKIP_LIST_MAX_TARGET),
+        ("SkipList", "len") => Some(SKIP_LIST_LEN_TARGET),
+        ("SkipList", "isEmpty") => Some(SKIP_LIST_IS_EMPTY_TARGET),
+        ("SkipList", "clear") => Some(SKIP_LIST_CLEAR_TARGET),
         ("SortedMap", "set") => Some(SORTED_MAP_SET_TARGET),
         ("SortedMap", "get") => Some(SORTED_MAP_GET_TARGET),
         ("SortedMap", "has") => Some(SORTED_MAP_HAS_TARGET),
@@ -1840,6 +1942,14 @@ pub fn algorithm_method_parameter_names(
         ("SortedSet", "len") => Some(&[]),
         ("SortedSet", "isEmpty") => Some(&[]),
         ("SortedSet", "clear") => Some(&[]),
+        ("SkipList", "insert") => Some(&["item"]),
+        ("SkipList", "remove") => Some(&["item"]),
+        ("SkipList", "contains") => Some(&["item"]),
+        ("SkipList", "min") => Some(&[]),
+        ("SkipList", "max") => Some(&[]),
+        ("SkipList", "len") => Some(&[]),
+        ("SkipList", "isEmpty") => Some(&[]),
+        ("SkipList", "clear") => Some(&[]),
         ("SortedMap", "set") => Some(&["key", "value"]),
         ("SortedMap", "get") => Some(&["key"]),
         ("SortedMap", "has") => Some(&["key"]),
@@ -1893,6 +2003,7 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "SplayTree"
             | "Treap"
             | "SortedSet"
+            | "SkipList"
             | "SortedMap"
             | "Trie"
             | "BloomFilter"

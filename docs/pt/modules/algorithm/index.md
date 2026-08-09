@@ -32,4 +32,5 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `SplayTree<T>` | Árvore de splay autoadjustável (conjunto ordenado) | [SplayTree](./splay-tree) |
 | `Treap<T>` | Treap aleatório (conjunto ordenado) | [Treap](./treap) |
 | `SortedSet<T>` | Conjunto ordenado sobre uma árvore binária de busca balanceada | [SortedSet](./sorted-set) |
+| `SkipList<T>` | Skip list aleatória (conjunto ordenado) | [SkipList](./skip-list) |
 | `SortedMap<K, V>` | Mapa ordenado de chave → valor sobre uma árvore binária de busca balanceada | [SortedMap](./sorted-map) |

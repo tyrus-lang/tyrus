@@ -881,6 +881,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::SkipList(_) => {
+                let free = self.declare_libc_fn("tyrus_skip_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "skip_list.drop")
+                    .unwrap();
+                return;
+            }
             Type::SortedMap(_, _) => {
                 let free = self.declare_libc_fn("tyrus_sorted_map_free", &[pointer.into()], None);
                 self.builder
@@ -2435,6 +2442,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SplayTree(_)
             | Type::Treap(_)
             | Type::SortedSet(_)
+            | Type::SkipList(_)
             | Type::SortedMap(_, _) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
@@ -2550,6 +2558,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SplayTree(_)
             | Type::Treap(_)
             | Type::SortedSet(_)
+            | Type::SkipList(_)
             | Type::SortedMap(_, _) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
@@ -15648,6 +15657,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::SplayTree(value) => validate_codegen_type(value),
         Type::Treap(value) => validate_codegen_type(value),
         Type::SortedSet(value) => validate_codegen_type(value),
+        Type::SkipList(value) => validate_codegen_type(value),
         Type::SortedMap(key, value) => {
             validate_codegen_type(key)?;
             validate_codegen_type(value)

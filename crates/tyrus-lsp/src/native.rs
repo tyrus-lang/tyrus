@@ -76,6 +76,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![],
             ret: Box::new(Type::Named("SortedSet".to_string())),
         }),
+        ("tyrus:algorithm", "SkipList") => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("SkipList".to_string())),
+        }),
         ("tyrus:algorithm", "SortedMap") => Some(Type::Function {
             params: vec![],
             ret: Box::new(Type::Named("SortedMap".to_string())),
@@ -167,6 +171,7 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SparseTable") => Some("(data: i32[]) => SparseTable — immutable RMQ table for range minimum queries (query, len, isEmpty)"),
         ("tyrus:algorithm", "SegmentTreeLazy") => Some("(data: i32[]) => SegmentTreeLazy — segment tree with lazy range updates (updateRange, query, len, isEmpty)"),
         ("tyrus:algorithm", "SortedSet") => Some("<T: ordered>() => SortedSet<T> — balanced ordered set (insert, remove, contains, min, max, len, isEmpty, clear)"),
+        ("tyrus:algorithm", "SkipList") => Some("<T: ordered>() => SkipList<T> — probabilistic ordered set with skip pointers (insert, remove, contains, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "SortedMap") => Some("<K: ordered, V>() => SortedMap<K, V> — balanced ordered key → value map (set, get, has, delete, min, max, len, isEmpty, clear)"),
         ("tyrus:algorithm", "Trie") => Some("() => Trie — prefix tree for string word storage (insert, search, startsWith, len, isEmpty, clear)"),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)"),
@@ -213,7 +218,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
         (
             "tyrus:algorithm",
-            "SortedSet" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld" | "Centroid",
+            "SortedSet" | "SkipList" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld"
+            | "Centroid",
         ) => &[][..],
         ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
         ("tyrus:algorithm", "lcaBinaryLifting") => &["adj", "root"][..],
@@ -566,6 +572,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::SplayTree(_)
                 | Type::Treap(_)
                 | Type::SortedSet(_)
+                | Type::SkipList(_)
                 | Type::SortedMap(_, _)
                 | Type::Range(_) => param_name,
             }

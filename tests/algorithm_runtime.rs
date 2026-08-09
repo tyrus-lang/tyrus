@@ -5139,3 +5139,204 @@ const main = (): void => {
         "missing method arity error:\n{stderr}"
     );
 }
+
+#[test]
+fn skip_list_insert_contains_remove_min_max() {
+    let project = AlgorithmProject::new(
+        r#"import { SkipList } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const s = SkipList<i32>();
+    console.log(s.isEmpty());
+    console.log("assert:", true);
+
+    console.log(s.insert(3));
+    console.log("assert:", true);
+    s.insert(1);
+    s.insert(2);
+    console.log(s.insert(2));
+    console.log("assert:", false);
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains(2));
+    console.log("assert:", true);
+    console.log(s.contains(9));
+    console.log("assert:", false);
+
+    console.log(s.min() ?? 0);
+    console.log("assert:", 1);
+    console.log(s.max() ?? 0);
+    console.log("assert:", 3);
+
+    console.log(s.remove(2));
+    console.log("assert:", true);
+    console.log(s.remove(9));
+    console.log("assert:", false);
+    console.log(s.contains(2));
+    console.log("assert:", false);
+    console.log(s.len());
+    console.log("assert:", 2);
+
+    s.clear();
+    console.log(s.isEmpty());
+    console.log("assert:", true);
+    console.log(s.min() ?? 0);
+    console.log("assert:", 0);
+    console.log(s.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n\
+         true\nassert: true\nfalse\nassert: false\n\
+         3\nassert: 3\ntrue\nassert: true\nfalse\nassert: false\n\
+         1\nassert: 1\n3\nassert: 3\n\
+         true\nassert: true\nfalse\nassert: false\nfalse\nassert: false\n2\nassert: 2\n\
+         true\nassert: true\n0\nassert: 0\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn skip_list_string_elements_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const s = alg.SkipList<string>();
+    s.insert("banana");
+    s.insert("apple");
+    s.insert("cherry");
+    s.insert("apple");
+    console.log(s.len());
+    console.log("assert:", 3);
+    console.log(s.contains("apple"));
+    console.log("assert:", true);
+    console.log(s.min() ?? "none");
+    console.log("assert:", "apple");
+    console.log(s.max() ?? "none");
+    console.log("assert:", "cherry");
+
+    s.remove("apple");
+    console.log(s.contains("apple"));
+    console.log("assert:", false);
+    console.log(s.min() ?? "none");
+    console.log("assert:", "banana");
+
+    const empty = alg.SkipList<string>();
+    console.log(empty.isEmpty());
+    console.log("assert:", true);
+    console.log(empty.min() ?? "none");
+    console.log("assert:", "none");
+
+    const rebind = alg.SkipList<i32>();
+    rebind.insert(42);
+    console.log(rebind.contains(42));
+    console.log("assert:", true);
+    console.log(rebind.contains(1));
+    console.log("assert:", false);
+    console.log(s.isEmpty());
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\ntrue\nassert: true\n\
+         apple\nassert: apple\ncherry\nassert: cherry\n\
+         false\nassert: false\nbanana\nassert: banana\n\
+         true\nassert: true\nnone\nassert: none\n\
+         true\nassert: true\nfalse\nassert: false\nfalse\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn skip_list_reports_type_arity_and_unknown_method_errors() {
+    let project = AlgorithmProject::new(
+        r#"import { SkipList } from "tyrus:algorithm";
+
+const main = (): void => {
+    const missingType = SkipList();
+    const withArgs = SkipList<i32>(3);
+    const badElement = SkipList<boolean[]>();
+    const s = SkipList<i32>();
+    const badMethod: boolean = s.insertX(1);
+    const tooFew: boolean = s.contains();
+    const wrongKind: boolean = s.insert("apple");
+    console.log(s.contains(1));
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "build should fail: stdout:\n{}",
+        String::from_utf8_lossy(&build.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("`SkipList` requires exactly one explicit element type"),
+        "missing missing-type-argument error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`SkipList` expects 0 arguments, but 1 were provided"),
+        "missing constructor arity error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`SkipList` element type must be an ordered type (numeric, boolean, or string), found `boolean[]`"),
+        "missing unorderable element type error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("no method named `insertX` for `SkipList<i32>`; use `insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`"),
+        "missing unknown-method error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`contains` expects 1 argument(s), but 0 were provided"),
+        "missing method arity error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("type mismatch for `insert`: expected `i32`, found `string`"),
+        "missing method argument type error:\n{stderr}"
+    );
+}

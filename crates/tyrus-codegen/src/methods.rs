@@ -773,6 +773,7 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::SplayTree(_)
                     | Type::Treap(_)
                     | Type::SortedSet(_)
+                    | Type::SkipList(_)
                     | Type::SortedMap(_, _)
             );
             if is_algorithm {

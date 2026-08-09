@@ -290,6 +290,9 @@ impl GenericDefs {
             "SortedSet" if args.len() == 1 => {
                 return Type::SortedSet(Box::new(args.into_iter().next().unwrap()))
             }
+            "SkipList" if args.len() == 1 => {
+                return Type::SkipList(Box::new(args.into_iter().next().unwrap()))
+            }
             "SortedMap" if args.len() == 2 => {
                 let mut args = args.into_iter();
                 return Type::SortedMap(

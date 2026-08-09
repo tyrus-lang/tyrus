@@ -2577,6 +2577,16 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::SkipList(Box::new(elem_ty.unwrap_or(Type::Unknown))),
+                        );
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => {
                         let key_ty = type_args.first().cloned();
                         let value_ty = type_args.get(1).cloned();
@@ -6924,6 +6934,25 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::SortedSet(_), "clear") => {
                         return Some(Type::Void);
                     }
+                    (Type::SkipList(_), "insert" | "remove" | "contains") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SkipList(_), "min" | "max") => {
+                        let inner = match &obj_ty {
+                            Type::SkipList(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::SkipList(_), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::SkipList(_), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::SkipList(_), "clear") => {
+                        return Some(Type::Void);
+                    }
                     (Type::SortedMap(_, value), "get") => {
                         return Some(Type::Optional(Box::new((**value).clone())));
                     }
@@ -7294,6 +7323,11 @@ impl<'ctx> Codegen<'ctx> {
                             .cloned()
                             .map(|t| Type::SortedSet(Box::new(t)))
                             .or_else(|| Some(Type::SortedSet(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::SkipList(Box::new(t)))
+                            .or_else(|| Some(Type::SkipList(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => Some(Type::SortedMap(
                             Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
                             Box::new(type_args.get(1).cloned().unwrap_or(Type::Unknown)),
@@ -7518,6 +7552,16 @@ impl<'ctx> Codegen<'ctx> {
                     };
                 }
                 if let Type::SortedSet(element) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" | "remove" | "contains" => Some(Type::Bool),
+                        "min" | "max" => Some(Type::Optional(Box::new((**element).clone()))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::SkipList(element) = transparent_codegen_type(&object_type) {
                     return match method.as_str() {
                         "insert" | "remove" | "contains" => Some(Type::Bool),
                         "min" | "max" => Some(Type::Optional(Box::new((**element).clone()))),

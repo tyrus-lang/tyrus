@@ -879,6 +879,11 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::SkipList(value) => {
+                self.push("SkipList<");
+                self.print_type(value);
+                self.push(">");
+            }
             Type::SortedMap(key, value) => {
                 self.push("SortedMap<");
                 self.print_type(key);
@@ -2743,6 +2748,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::SplayTree(value) => 11 + type_inline_len(value),
         Type::Treap(value) => 7 + type_inline_len(value),
         Type::SortedSet(value) => 12 + type_inline_len(value),
+        Type::SkipList(value) => 11 + type_inline_len(value),
         Type::SortedMap(key, value) => 12 + type_inline_len(key) + 2 + type_inline_len(value),
         Type::Range(element) => 8 + type_inline_len(element),
     }

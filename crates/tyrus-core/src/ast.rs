@@ -116,6 +116,8 @@ pub enum Type {
     Treap(Box<Type>),
     /// `SortedSet<T>` — a runtime ordered set backed by a balanced BST.
     SortedSet(Box<Type>),
+    /// `SkipList<T>` — a runtime probabilistic skip list (ordered set).
+    SkipList(Box<Type>),
     /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
     SortedMap(Box<Type>, Box<Type>),
     /// `Trie` — a runtime prefix tree storing strings.
@@ -276,6 +278,7 @@ impl std::fmt::Display for Type {
             Type::SplayTree(value) => write!(f, "SplayTree<{value}>"),
             Type::Treap(value) => write!(f, "Treap<{value}>"),
             Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
+            Type::SkipList(value) => write!(f, "SkipList<{value}>"),
             Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
             Type::Trie => write!(f, "Trie"),
             Type::BloomFilter => write!(f, "BloomFilter"),

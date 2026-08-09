@@ -32,4 +32,5 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `SplayTree<T>` | Self-adjusting splay tree (ordered set) | [SplayTree](./splay-tree) |
 | `Treap<T>` | Randomized treap (ordered set) | [Treap](./treap) |
 | `SortedSet<T>` | Ordered set backed by a balanced binary search tree | [SortedSet](./sorted-set) |
+| `SkipList<T>` | Randomized skip list (ordered set) | [SkipList](./skip-list) |
 | `SortedMap<K, V>` | Ordered key → value map backed by a balanced binary search tree | [SortedMap](./sorted-map) |

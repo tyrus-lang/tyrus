@@ -1406,6 +1406,7 @@ impl Renamer {
             | Type::SplayTree(inner)
             | Type::Treap(inner)
             | Type::SortedSet(inner)
+            | Type::SkipList(inner)
             | Type::Range(inner) => self.rename_type(inner),
             Type::SortedMap(key, value) => {
                 self.rename_type(key);

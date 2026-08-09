@@ -550,6 +550,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         Type::SplayTree(value) => collect_type_names(value, used),
         Type::Treap(value) => collect_type_names(value, used),
         Type::SortedSet(value) => collect_type_names(value, used),
+        Type::SkipList(value) => collect_type_names(value, used),
         Type::SortedMap(key, value) => {
             collect_type_names(key, used);
             collect_type_names(value, used);

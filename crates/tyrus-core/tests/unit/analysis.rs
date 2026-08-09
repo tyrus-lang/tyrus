@@ -2863,6 +2863,134 @@ fn bloom_filter_type_checks_and_reports_arity_argument_and_method_errors() {
 }
 
 #[test]
+fn skip_list_type_checks_and_reports_type_arity_argument_and_method_errors() {
+    let source = "import { SkipList } from \"tyrus:algorithm\";\n\
+                  const s: SkipList<i32> = SkipList<i32>();\n\
+                  const hit: boolean = s.contains(1);\n\
+                  const missing: SkipList<i32> = SkipList();\n\
+                  const unorderable: SkipList<boolean[]> = SkipList<boolean[]>();\n\
+                  const withArgs: SkipList<i32> = SkipList<i32>(3);\n\
+                  const badMethod: boolean = s.insertX(1);\n\
+                  const wrongArg: boolean = s.insert(\"apple\");\n\
+                  console.log(hit);\n";
+    let import_types = HashMap::from([(
+        "SkipList".to_string(),
+        Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("SkipList".to_string())),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let missing_type = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0107")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        missing_type
+            .message
+            .contains("`SkipList` requires exactly one explicit element type"),
+        "E0107 message: {:?}\ndiagnostics: {:#?}",
+        missing_type.message,
+        analysis.diagnostics
+    );
+    let missing_span = source.find("SkipList()").unwrap();
+    assert_eq!(&source[missing_type.range.clone()], "SkipList()");
+    assert_eq!(
+        missing_type.range,
+        missing_span..missing_span + "SkipList()".len()
+    );
+
+    let unorderable = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0277")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        unorderable.message.contains(
+            "`SkipList` element type must be an ordered type (numeric, boolean, or string), found `boolean[]`"
+        ),
+        "E0277 message: {:?}\ndiagnostics: {:#?}",
+        unorderable.message,
+        analysis.diagnostics
+    );
+    let unorderable_span = source.find("SkipList<boolean[]>()").unwrap();
+    assert_eq!(
+        &source[unorderable.range.clone()],
+        "SkipList<boolean[]>()"
+    );
+    assert_eq!(
+        unorderable.range,
+        unorderable_span..unorderable_span + "SkipList<boolean[]>()".len()
+    );
+
+    let with_args = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0061"
+                && diagnostic.message.contains("`SkipList` expects 0 arguments")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("SkipList<i32>(3)").unwrap();
+    assert_eq!(&source[with_args.range.clone()], "SkipList");
+    assert_eq!(with_args.range, call_span..call_span + "SkipList".len());
+
+    let unknown_method = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let method_span = source.find("s.insertX(1)").unwrap();
+    assert_eq!(&source[unknown_method.range.clone()], "s.insertX(1)");
+    assert_eq!(
+        unknown_method.range,
+        method_span..method_span + "s.insertX(1)".len()
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("no method named `insertX` for `SkipList<i32>`"),
+        "E0599 message: {:?}\ndiagnostics: {:#?}",
+        unknown_method.message,
+        analysis.diagnostics
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("`insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`")
+    );
+
+    let wrong_arg = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0308" && diagnostic.message.contains("expected `i32`, found `string`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        wrong_arg.message.contains("type mismatch for `insert`"),
+        "E0308 message: {:?}\ndiagnostics: {:#?}",
+        wrong_arg.message,
+        analysis.diagnostics
+    );
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(
+                    diagnostic.code.as_str(),
+                    "E0107" | "E0277" | "E0061" | "E0308" | "E0599"
+                )
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
 fn suffix_tree_ukkonen_type_checks_and_reports_arity_argument_and_method_errors() {
     let source = "import { suffixTreeUkkonen } from \"tyrus:algorithm\";\n\
                   const tree = suffixTreeUkkonen(\"banana\");\n\

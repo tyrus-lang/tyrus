@@ -32,4 +32,5 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `SplayTree<T>` | Árbol de splay autoadaptativo (conjunto ordenado) | [SplayTree](./splay-tree) |
 | `Treap<T>` | Treap aleatorio (conjunto ordenado) | [Treap](./treap) |
 | `SortedSet<T>` | Conjunto ordenado sobre un árbol binario de búsqueda balanceado | [SortedSet](./sorted-set) |
+| `SkipList<T>` | Skip list aleatoria (conjunto ordenado) | [SkipList](./skip-list) |
 | `SortedMap<K, V>` | Mapa ordenado de clave → valor sobre un árbol binario de búsqueda balanceado | [SortedMap](./sorted-map) |
