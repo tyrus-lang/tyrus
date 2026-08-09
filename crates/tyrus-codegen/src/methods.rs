@@ -3,12 +3,6 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 
-/// Significant decimal digits the `f128` printer extracts. Its digit loop is
-/// unrolled to exactly this count, and the count travels to
-/// `tyrus_format_f128_digits` with the buffer, so the runtime never has to
-/// hardcode a matching value.
-const F128_DIGITS: u32 = 19;
-
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ConsoleOutput {
     Stdout,
