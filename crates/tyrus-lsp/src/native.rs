@@ -199,7 +199,9 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SegmentTree") => &["data"][..],
         ("tyrus:algorithm", "SparseTable") => &["data"][..],
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
-        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld") => &[][..],
+        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld") => {
+            &[][..]
+        }
         ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
         ("tyrus:algorithm", "lcaBinaryLifting") => &["adj", "root"][..],
         ("tyrus:algorithm", "heavyLightDecomposition") => &["adj", "root"][..],

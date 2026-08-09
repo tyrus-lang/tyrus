@@ -2602,10 +2602,7 @@ fn heavy_light_decomposition_type_checks_and_reports_arity_argument_and_method_e
         })
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let call_span = source.find("heavyLightDecomposition()").unwrap();
-    assert_eq!(
-        &source[arity.range.clone()],
-        "heavyLightDecomposition()"
-    );
+    assert_eq!(&source[arity.range.clone()], "heavyLightDecomposition()");
     assert_eq!(
         arity.range,
         call_span..call_span + "heavyLightDecomposition()".len()

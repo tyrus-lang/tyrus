@@ -1705,10 +1705,7 @@ fn completes_lca_methods() {
 #[test]
 fn completes_hld_methods() {
     let items = member_completion_items_for_type(&Type::Hld).unwrap();
-    let query_path = items
-        .iter()
-        .find(|item| item.label == "queryPath")
-        .unwrap();
+    let query_path = items.iter().find(|item| item.label == "queryPath").unwrap();
     assert_eq!(
         query_path.detail.as_deref(),
         Some("(u: usize, v: usize) => [usize, usize][]")
@@ -1719,10 +1716,7 @@ fn completes_hld_methods() {
     );
     let position = items.iter().find(|item| item.label == "position").unwrap();
     assert_eq!(position.detail.as_deref(), Some("(v: usize) => usize"));
-    assert_eq!(
-        position.insert_text.as_deref(),
-        Some("position(${1:v})")
-    );
+    assert_eq!(position.insert_text.as_deref(), Some("position(${1:v})"));
     let head = items.iter().find(|item| item.label == "head").unwrap();
     assert_eq!(head.detail.as_deref(), Some("(v: usize) => usize"));
     assert_eq!(head.insert_text.as_deref(), Some("head(${1:v})"));
@@ -2286,7 +2280,8 @@ fn exposes_native_module_signatures() {
         .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias));
     assert!(native_exports()
         .iter()
-        .any(|export| export.name == "heavyLightDecomposition" && export.kind == SymbolKind::Function));
+        .any(|export| export.name == "heavyLightDecomposition"
+            && export.kind == SymbolKind::Function));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));

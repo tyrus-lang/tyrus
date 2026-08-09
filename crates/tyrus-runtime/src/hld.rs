@@ -14,8 +14,8 @@
 //! handle is heap-allocated and owned by the caller, which releases it through
 //! `tyrus_hld_free`.
 
-use std::ffi::CString;
 use std::ffi::c_void;
+use std::ffi::CString;
 use std::ptr;
 
 use crate::tyrus_panic;
@@ -241,7 +241,17 @@ mod tests {
     use super::*;
 
     fn build_path(n: usize) -> Vec<Vec<usize>> {
-        (0..n).map(|i| if i == 0 { vec![1] } else if i == n - 1 { vec![n - 2] } else { vec![i - 1, i + 1] }).collect()
+        (0..n)
+            .map(|i| {
+                if i == 0 {
+                    vec![1]
+                } else if i == n - 1 {
+                    vec![n - 2]
+                } else {
+                    vec![i - 1, i + 1]
+                }
+            })
+            .collect()
     }
 
     fn path_positions(hld: &TyrusHld, mut u: usize, mut v: usize) -> Vec<usize> {
@@ -261,10 +271,7 @@ mod tests {
     }
 
     fn ranges_cover(ranges: &[(usize, usize)], expected: &[usize]) -> bool {
-        let mut covered: Vec<usize> = ranges
-            .iter()
-            .flat_map(|&(l, r)| l..=r)
-            .collect();
+        let mut covered: Vec<usize> = ranges.iter().flat_map(|&(l, r)| l..=r).collect();
         covered.sort_unstable();
         covered == expected
     }
