@@ -33,10 +33,6 @@ struct Big {
 }
 
 impl Big {
-    fn zero() -> Self {
-        Self { limbs: Vec::new() }
-    }
-
     fn from_u128(mut value: u128) -> Self {
         let mut limbs = Vec::new();
         while value > 0 {
@@ -100,6 +96,10 @@ impl Big {
     }
 
     /// Multiply by `5^power`, in chunks that stay inside one limb.
+    ///
+    /// Only the tests need this: the conversion path multiplies the
+    /// denominator by a power of ten, never by a bare power of five.
+    #[cfg(test)]
     fn mul_pow5(&mut self, mut power: u32) {
         // 5^13 is the largest power of five below 2^32.
         const CHUNK: u32 = 13;
@@ -114,6 +114,9 @@ impl Big {
     }
 
     /// Multiply by `10^power`, i.e. by `2^power` and `5^power`.
+    ///
+    /// Only the tests need this; the printer scales its operands another way.
+    #[cfg(test)]
     fn mul_pow10(&mut self, power: u32) {
         self.mul_pow5(power);
         self.shl_bits(power);
