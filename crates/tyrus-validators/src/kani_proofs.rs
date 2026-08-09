@@ -7,12 +7,21 @@
 //! panicked. A unit test only rules that out for the strings someone thought
 //! to write down; these harnesses rule it out for every string in the domain.
 
-use crate::{byte_offset_of_char, char_count, char_index_of_byte};
+use crate::{byte_offset_of_char, char_count, char_count_bytes, char_index_of_byte};
 
-/// Longest string modeled. Four bytes is the shortest width that still admits
-/// every UTF-8 encoding length (1 through 4), so a single astral character and
-/// a mixed multi-character string are both inside the domain.
+/// Longest string modeled by the position proofs. Four bytes is the shortest
+/// width that still admits every UTF-8 encoding length (1 through 4), so a
+/// single astral character and a mixed multi-character string are both inside
+/// the domain.
 const MAX_BYTES: usize = 4;
+
+/// Longest string modeled by the counter proofs, which need a wider domain than
+/// the position proofs: `char_count_bytes` reads eight bytes at a time, so a
+/// four-byte domain would never enter its word loop at all and would prove only
+/// the leftover path — the bit arithmetic, the whole reason the proof exists,
+/// would go unverified. Twelve bytes runs the word loop once and leaves four
+/// bytes over, so both paths and the boundary between them are covered.
+const MAX_COUNTED_BYTES: usize = 12;
 
 /// A nondeterministic string of up to `MAX_BYTES` bytes.
 ///
@@ -87,6 +96,45 @@ fn a_position_survives_the_round_trip_through_bytes() {
     let offset = byte_offset_of_char(value, index);
 
     assert_eq!(char_index_of_byte(value, offset), index);
+}
+
+/// The word-at-a-time counter agrees with the obvious one, for every string in
+/// the domain.
+///
+/// This is the proof that earns its keep. `char_count_bytes` replaced
+/// `chars().count()` with bit arithmetic over eight bytes at a time, and bit
+/// tricks are exactly the code where a reviewer's eye and a handful of examples
+/// are worth least: the failure would be a wrong count on some byte pattern
+/// nobody thought to write down, silently disagreeing with `length` for that
+/// one input. Here the reference implementation *is* the specification.
+#[kani::proof]
+#[kani::unwind(14)]
+fn the_word_at_a_time_counter_matches_the_reference() {
+    let storage: [u8; MAX_COUNTED_BYTES] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_COUNTED_BYTES);
+    let Some(value) = any_utf8(&storage[..len]) else {
+        return;
+    };
+
+    assert_eq!(char_count_bytes(value.as_bytes()), value.chars().count());
+}
+
+/// The counter is also total on bytes that are not valid UTF-8 at all: it
+/// returns some number and never panics. Nothing decodes here, so an ill-formed
+/// sequence is just bytes — worth pinning down, because this counter runs
+/// *before* any validation and so is the one function in the pair that meets
+/// unvalidated input.
+#[kani::proof]
+#[kani::unwind(14)]
+fn the_counter_is_total_on_arbitrary_bytes() {
+    let storage: [u8; MAX_COUNTED_BYTES] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_COUNTED_BYTES);
+
+    let counted = char_count_bytes(&storage[..len]);
+
+    assert!(counted <= len);
 }
 
 /// Characters are counted, never bytes: the count never exceeds the byte length

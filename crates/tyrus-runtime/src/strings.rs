@@ -716,10 +716,17 @@ fn alloc_raw(size: usize) -> *mut u8 {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_len(s: *const c_char) -> i64 {
-    let Ok(text) = text(s) else {
+    if s.is_null() {
         return -1;
-    };
-    tyrus_validators::char_count(&text) as i64
+    }
+    // Counts over the raw bytes rather than through `text()`. Validating UTF-8
+    // is a whole pass of its own, and counting characters does not need it: a
+    // character is any byte that is not a continuation byte, which is a
+    // property of the byte, not of the sequence being well formed. The pointer
+    // still has to be walked once to find its NUL, so this is one pass instead
+    // of three.
+    let bytes = unsafe { CStr::from_ptr(s) }.to_bytes();
+    tyrus_validators::char_count_bytes(bytes) as i64
 }
 
 #[no_mangle]
