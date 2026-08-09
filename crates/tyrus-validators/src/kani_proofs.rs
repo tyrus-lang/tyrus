@@ -19,9 +19,14 @@ const MAX_BYTES: usize = 4;
 /// the position proofs: `char_count_bytes` reads eight bytes at a time, so a
 /// four-byte domain would never enter its word loop at all and would prove only
 /// the leftover path — the bit arithmetic, the whole reason the proof exists,
-/// would go unverified. Twelve bytes runs the word loop once and leaves four
-/// bytes over, so both paths and the boundary between them are covered.
-const MAX_COUNTED_BYTES: usize = 12;
+/// would go unverified. Nine bytes is the smallest domain that runs the word
+/// loop once and still leaves a remainder byte, so both paths and the boundary
+/// between them are covered at the lowest cost.
+///
+/// Twelve was tried first and did not converge: constraining twelve symbolic
+/// bytes to valid UTF-8 through `from_utf8` blew past 45 minutes with no
+/// result. See `../tyrus-roadmaps/kani.md` for the record.
+const MAX_COUNTED_BYTES: usize = 9;
 
 /// A nondeterministic string of up to `MAX_BYTES` bytes.
 ///
@@ -108,7 +113,7 @@ fn a_position_survives_the_round_trip_through_bytes() {
 /// nobody thought to write down, silently disagreeing with `length` for that
 /// one input. Here the reference implementation *is* the specification.
 #[kani::proof]
-#[kani::unwind(14)]
+#[kani::unwind(11)]
 fn the_word_at_a_time_counter_matches_the_reference() {
     let storage: [u8; MAX_COUNTED_BYTES] = kani::any();
     let len: usize = kani::any();
@@ -126,7 +131,7 @@ fn the_word_at_a_time_counter_matches_the_reference() {
 /// *before* any validation and so is the one function in the pair that meets
 /// unvalidated input.
 #[kani::proof]
-#[kani::unwind(14)]
+#[kani::unwind(11)]
 fn the_counter_is_total_on_arbitrary_bytes() {
     let storage: [u8; MAX_COUNTED_BYTES] = kani::any();
     let len: usize = kani::any();
