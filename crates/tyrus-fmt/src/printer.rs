@@ -80,6 +80,24 @@ impl Printer {
         }
     }
 
+    fn typed_numeric_source(&self, expr: &Expr) -> Option<String> {
+        let source = self.source.get(expr.span.start..expr.span.end)?.trim();
+        if source.contains(" as ") {
+            return None;
+        }
+        [
+            "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+            "f32", "f64", "f128",
+        ]
+        .iter()
+        .any(|suffix| {
+            source
+                .strip_suffix(suffix)
+                .is_some_and(|value| value.as_bytes().last().is_some_and(u8::is_ascii_digit))
+        })
+        .then_some(source.to_string())
+    }
+
     /// Emit the opening brace of a code block (function body or control-flow
     /// statement) honoring `brace_style`. Same-line keeps `) {`; next-line
     /// drops the brace to its own line at the current indent.
@@ -1749,6 +1767,10 @@ impl Printer {
                 self.print_expr(inner);
             }
             ExprKind::TypeAssert { value, ty } => {
+                if let Some(source) = self.typed_numeric_source(expr) {
+                    self.push(&source);
+                    return;
+                }
                 // `as` parses at postfix precedence (`parser.rs`'s postfix
                 // loop, alongside `.`/`[]`/`()`/`!`) — tighter than every
                 // binary operator. `value` printed bare would silently

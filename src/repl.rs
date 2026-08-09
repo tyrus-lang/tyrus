@@ -272,6 +272,9 @@ fn token_style(
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)
+        | Token::TypedUIntLit(_)
+        | Token::TypedIntLit(_)
+        | Token::TypedFloatLit(_)
         | Token::FloatOverflowLit => Style::new().fg(NUMBER_COLOR),
         Token::StringLit(_) | Token::TemplateLit(_) => Style::new().fg(STRING_COLOR),
         Token::RegexLit(_) => Style::new().fg(REGEX_COLOR),

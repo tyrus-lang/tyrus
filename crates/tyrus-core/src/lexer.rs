@@ -1,4 +1,4 @@
-use crate::ast::FloatLiteral;
+use crate::ast::{FloatLiteral, Type};
 use logos::Logos;
 use std::ops::Range;
 
@@ -144,6 +144,75 @@ fn decode_float(s: &str) -> Result<FloatLiteral, ()> {
     // The source text travels with the value so an `f128` literal keeps the
     // precision `f64` cannot hold; see `FloatLiteral`.
     Ok(FloatLiteral::new(value, s))
+}
+
+fn numeric_suffix(s: &str) -> Option<(&str, Type)> {
+    const SUFFIXES: &[(&str, Type)] = &[
+        ("u8", Type::U8),
+        ("u16", Type::U16),
+        ("u32", Type::U32),
+        ("u64", Type::U64),
+        ("u128", Type::U128),
+        ("usize", Type::Usize),
+        ("i8", Type::I8),
+        ("i16", Type::I16),
+        ("i32", Type::I32),
+        ("i64", Type::I64),
+        ("i128", Type::I128),
+        ("isize", Type::Isize),
+        ("f32", Type::F32),
+        ("f64", Type::F64),
+        ("f128", Type::F128),
+    ];
+    SUFFIXES
+        .iter()
+        .find_map(|(suffix, ty)| s.strip_suffix(suffix).map(|value| (value, ty.clone())))
+}
+
+fn decode_typed_int(s: &str) -> Result<(i128, Type), ()> {
+    let (value, ty) = numeric_suffix(s).ok_or(())?;
+    if matches!(ty, Type::F32 | Type::F64 | Type::F128) {
+        return Err(());
+    }
+    let value = if value.starts_with("0x") || value.starts_with("0X") {
+        decode_hex(value)
+    } else if value.starts_with("0b") || value.starts_with("0B") {
+        decode_binary(value)
+    } else if value.starts_with("0o") || value.starts_with("0O") {
+        decode_octal(value)
+    } else {
+        decode_grouped_decimal(value)?
+    };
+    Ok((value, ty))
+}
+
+fn decode_typed_uint(s: &str) -> Result<(u128, Type), ()> {
+    let (value, ty) = numeric_suffix(s).ok_or(())?;
+    if !matches!(
+        ty,
+        Type::U8 | Type::U16 | Type::U32 | Type::U64 | Type::U128 | Type::Usize
+    ) {
+        return Err(());
+    }
+    let value = value.replace('_', "");
+    let value = if value.starts_with("0x") || value.starts_with("0X") {
+        u128::from_str_radix(&value[2..], 16).map_err(|_| ())?
+    } else if value.starts_with("0b") || value.starts_with("0B") {
+        u128::from_str_radix(&value[2..], 2).map_err(|_| ())?
+    } else if value.starts_with("0o") || value.starts_with("0O") {
+        u128::from_str_radix(&value[2..], 8).map_err(|_| ())?
+    } else {
+        value.parse::<u128>().map_err(|_| ())?
+    };
+    Ok((value, ty))
+}
+
+fn decode_typed_float(s: &str) -> Result<(FloatLiteral, Type), ()> {
+    let (value, ty) = numeric_suffix(s).ok_or(())?;
+    if !matches!(ty, Type::F32 | Type::F64 | Type::F128) {
+        return Err(());
+    }
+    Ok((decode_float(value)?, ty))
 }
 
 fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
@@ -435,6 +504,15 @@ pub enum Token {
     New,
 
     // ── Literals ─────────────────────────────────────────────────────────────
+    #[regex(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)u(?:8|16|32|64|128|size)", |lex| decode_typed_uint(lex.slice()))]
+    TypedUIntLit((u128, Type)),
+
+    #[regex(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)i(?:8|16|32|64|128|size)", |lex| decode_typed_int(lex.slice()))]
+    TypedIntLit((i128, Type)),
+
+    #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?f(?:32|64|128)|[0-9]+[eE][+-]?[0-9]+f(?:32|64|128)", |lex| decode_typed_float(lex.slice()))]
+    TypedFloatLit((FloatLiteral, Type)),
+
     #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
     #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
     FloatLit(FloatLiteral),
@@ -707,6 +785,16 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
                         cursor = end;
                         continue;
                     }
+                }
+                if matches!(token, Token::IntLit(_) | Token::FloatLit(_))
+                    && source
+                        .get(range.end..)
+                        .and_then(|rest| rest.chars().next())
+                        .is_some_and(|character| character.is_ascii_alphabetic())
+                {
+                    return Err(LexError {
+                        range: range.start..range.end + 1,
+                    });
                 }
                 cursor = range.end;
                 tokens.push((token, range));

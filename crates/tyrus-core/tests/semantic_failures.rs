@@ -79,6 +79,12 @@ fn rejects_cli_prompt_wrong_return_binding() {
 }
 
 #[test]
+fn rejects_mixed_typed_numeric_array_elements() {
+    let codes = error_codes("const values = [0u8, 1u16]; console.log(values);");
+    assert!(codes.contains(&"E0310"), "got {codes:?}");
+}
+
+#[test]
 fn rejects_cli_prompt_wrong_option_field_type() {
     // `pageSize` must be an integer, not a string.
     let codes = cli_error_codes(

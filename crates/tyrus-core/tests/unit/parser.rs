@@ -29,6 +29,43 @@ fn omitted_annotation_parses_as_infer() {
 }
 
 #[test]
+fn parses_typed_numeric_literals_without_losing_their_type() {
+    let program = parse("const a = 10u8; const b = 3.14f64; const c = -5i32;");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value: Some(a), .. },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected first declaration");
+    };
+    assert!(matches!(
+        a.kind(),
+        ExprKind::TypeAssert { ty: Type::U8, .. }
+    ));
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value: Some(b), .. },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected second declaration");
+    };
+    assert!(matches!(
+        b.kind(),
+        ExprKind::TypeAssert { ty: Type::F64, .. }
+    ));
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl { value: Some(c), .. },
+        ..
+    }) = &program.items[2]
+    else {
+        panic!("expected third declaration");
+    };
+    assert!(
+        matches!(c.kind(), ExprKind::Neg(inner) if matches!(inner.kind(), ExprKind::TypeAssert { ty: Type::I32, .. }))
+    );
+}
+
+#[test]
 fn parses_behavior_interfaces_and_extension_methods() {
     let program = parse(
         "interface User { age: u32; }\n\

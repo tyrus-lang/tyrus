@@ -67,6 +67,9 @@ Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a poin
 ::: warning An integer literal must fit its type
 `const byte: u8 = 300;` is a compile error (`E0706`) anchored on the literal, never a value that wraps silently. The editor offers a quick fix that widens the type to the narrowest one holding the value.
 :::
+Numeric literals may carry an explicit integer or floating-point type suffix. The suffix fixes the literal type, participates in inference, and is distinct from an explicit `as` conversion.
+
+<!-- @include: ../.fragments/language/types/typed-numeric-literals.md -->
 ## Characters
 
 A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.

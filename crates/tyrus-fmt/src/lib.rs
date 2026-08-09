@@ -1269,4 +1269,12 @@ mod utility_type_fmt_tests {
         assert!(first_case < default && default < second_case);
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
+
+    #[test]
+    fn preserves_typed_numeric_literal_suffixes() {
+        let out = fmt("const byte = 10u8; const ratio = 3.14f32;\n");
+        assert!(out.contains("10u8"));
+        assert!(out.contains("3.14f32"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
 }

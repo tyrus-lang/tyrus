@@ -2976,6 +2976,28 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::TypedIntLit(_)) => {
+                if let Some(Token::TypedIntLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::IntLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::TypedUIntLit(_)) => {
+                if let Some(Token::TypedUIntLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::UIntLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::IntOverflowLit(_)) => {
                 let Some(Token::IntOverflowLit(raw)) = self.peek().cloned() else {
                     unreachable!();
@@ -2991,6 +3013,17 @@ impl Parser {
             Some(Token::FloatLit(_)) => {
                 if let Some(Token::FloatLit(f)) = self.advance().cloned() {
                     Ok(ExprKind::FloatLit(f).spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::TypedFloatLit(_)) => {
+                if let Some(Token::TypedFloatLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::FloatLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
                 } else {
                     unreachable!()
                 }

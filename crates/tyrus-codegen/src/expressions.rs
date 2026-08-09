@@ -6261,6 +6261,11 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let source = self.expr_type_hint(value);
                 let resolved = self.resolve_type(ty);
+                if matches!(transparent_codegen_type(&resolved), Type::F128) {
+                    if let ExprKind::FloatLit(literal) = value.kind() {
+                        return Ok(const_float_literal(self.context.f128_type(), literal).into());
+                    }
+                }
                 if let Type::Optional(inner) = transparent_codegen_type(&resolved) {
                     let inner = inner.as_ref().clone();
                     if let Some(cast) =

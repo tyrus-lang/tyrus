@@ -67,6 +67,9 @@ Tipos numéricos expõem constantes `MIN` e `MAX` por sintaxe de propriedade no 
 ::: warning Um literal inteiro precisa caber no seu tipo
 `const byte: u8 = 300;` é erro de compilação (`E0706`) ancorado no literal, nunca um valor que dá a volta silenciosamente. O editor oferece um quick fix que alarga o tipo para o menor que comporta o valor.
 :::
+Literais numéricos podem carregar um sufixo explícito de tipo inteiro ou de ponto flutuante. O sufixo fixa o tipo do literal, participa da inferência e é diferente de uma conversão explícita com `as`.
+
+<!-- @include: ../../.fragments/language/types/typed-numeric-literals.md -->
 ## Caracteres
 
 Um `char` guarda exatamente um caractere Unicode e nunca é inferido: ele chega por anotação, e o valor é escrito como um literal de um caractere. Texto de qualquer outro tamanho é `string`.

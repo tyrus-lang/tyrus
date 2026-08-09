@@ -56,6 +56,20 @@ fn accepts_well_typed_language_constructs() {
 }
 
 #[test]
+fn accepts_typed_numeric_literals_and_infers_their_exact_types() {
+    assert_well_typed(
+        r#"
+            const byte = 10u8;
+            const wide = 1000u64;
+            const ratio = 3.14f32;
+            const values = [0u64, 1u64, 2u64];
+            const converted: i32 = 10u8 as i32;
+            console.log(byte, wide, ratio, values, converted);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_nominal_enum_and_member_access() {
     assert_well_typed(
         r#"
