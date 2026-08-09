@@ -37,6 +37,8 @@ Use strings literais para pequenos domínios textuais fechados. Use `enum` quand
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
+Uma `string` não pode conter U+0000: ela é armazenada terminada em NUL, então um NUL interno encerraria o texto antes da hora. Escrever um é erro de compilação (`E0718`) que informa a posição do caractere, em vez de descartar em silêncio tudo que vem depois. Use um `u8[]` para guardar bytes arbitrários.
+
 `length` conta caracteres — valores escalares Unicode —, nunca os bytes UTF-8 subjacentes, então concorda com `@chars()` em qualquer texto. Toda posição na API de string usa essa mesma unidade: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` e `@padEnd()` contam caracteres, o que é o que faz `text.charAt(text.length - 1)` ser o último caractere de qualquer string, acentuada ou não.
 
 ## Métodos
