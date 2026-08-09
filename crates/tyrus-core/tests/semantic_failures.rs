@@ -806,6 +806,14 @@ fn rejects_wrong_map_value_type() {
 }
 
 #[test]
+fn rejects_wrong_map_get_or_insert_value_type() {
+    let codes = error_codes(
+        "const run = (): void => { let m: Map<string, i32> = new Map<string, i32>(); const v = m.getOrInsert(\"key\", \"oops\"); console.log(v); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
 fn rejects_unindexed_map_read_as_non_optional() {
     // Reading `m["k"]` yields `T?`, so binding it to a non-optional `i32` fails.
     let codes = error_codes(

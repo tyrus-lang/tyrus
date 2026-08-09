@@ -1851,6 +1851,7 @@ for (const value of seen) {
 | `new Map<K, V>()` / `new Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
 | `m.get(k)` | Read a value. | `V?` (`null` when absent) |
+| `m.getOrInsert(k, v)` | Return a mutable reference to the value, inserting `v` only when the key is absent. The fallback is lazy. | `&mut V` |
 | `m.has(k)` / `m.delete(k)` | Test or remove a key. | `boolean` |
 | `m.size` | Number of entries. | `usize` |
 | `m.keys()` / `m.values()` / `m.entries()` | Keys, values, or `[key, value]` pairs, in insertion order. | `K[]` / `V[]` / `[K, V][]` |
@@ -1872,6 +1873,9 @@ for (const entry of scores) {
 let byId: Map<i32, string> = new Map<i32, string>();
 byId.set(7, "seven");
 console.log(byId.get(7) ?? "missing");
+
+const visits = byId.getOrInsert(8, "new");
+// The fallback expression is evaluated only when key 8 is absent.
 ```
 
 ### Validator Decorations

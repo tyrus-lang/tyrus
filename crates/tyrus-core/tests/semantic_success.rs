@@ -1554,6 +1554,21 @@ fn accepts_dynamic_map_operations() {
 }
 
 #[test]
+fn accepts_map_get_or_insert_with_a_mutable_value_reference() {
+    assert_well_typed(
+        r#"
+            type Counters = Map<string, i32>;
+            const run = (): void => {
+                let counters: Counters = new Map<string, i32>();
+                let counter = counters.getOrInsert("visits", 0);
+                counter += 1;
+                console.log(counter);
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_primitive_string_conversions_and_parsing() {
     assert_well_typed(
         r#"

@@ -420,6 +420,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
                 Ok(handle.into())
             }
+            "getOrInsert" => self.emit_map_get_or_insert(handle, key_ty, value_ty, args),
             "has" | "delete" => {
                 let key_value = self.emit_expr_as(&args[0], key_ty)?;
                 let key_ptr = self.emit_value_slot(key_value, key_ty);
@@ -440,6 +441,86 @@ impl<'ctx> Codegen<'ctx> {
             "entries" => self.emit_map_entries(handle, key_ty, value_ty),
             other => Err(format!("error: unknown map method `{other}`")),
         }
+    }
+
+    /// Implements `getOrInsert` without evaluating its fallback on a hit.
+    /// The key is materialized before branching so it is evaluated exactly once;
+    /// only the missing branch evaluates, stores, and returns the fallback.
+    fn emit_map_get_or_insert(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        key_ty: &Type,
+        value_ty: &Type,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr = self.collection_ptr_type();
+        let key_value = self.emit_expr_as(&args[0], key_ty)?;
+        let key_ptr = self.emit_value_slot(key_value, key_ty);
+        let has_fn = self.declare_libc_fn(
+            "tyrus_map_has",
+            &[ptr.into(), ptr.into()],
+            Some(self.context.bool_type().into()),
+        );
+        let present = self.build_call_ptr(
+            has_fn,
+            &[handle.into(), key_ptr.into()],
+            "map_get_or_insert_has",
+        );
+        let current = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| "error: map getOrInsert has no insertion block".to_string())?;
+        let function = current
+            .get_parent()
+            .ok_or_else(|| "error: map getOrInsert has no parent function".to_string())?;
+        let hit = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.hit");
+        let miss = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.miss");
+        let merge = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.merge");
+        self.builder
+            .build_conditional_branch(present.into_int_value(), hit, miss)
+            .unwrap();
+
+        self.builder.position_at_end(hit);
+        let get_fn =
+            self.declare_libc_fn("tyrus_map_get", &[ptr.into(), ptr.into()], Some(ptr.into()));
+        let stored = self
+            .build_call_ptr(
+                get_fn,
+                &[handle.into(), key_ptr.into()],
+                "map_get_or_insert_get",
+            )
+            .into_pointer_value();
+        let value = self
+            .builder
+            .build_load(self.llvm_type(value_ty), stored, "map_get_or_insert_value")
+            .unwrap();
+        let free = self.declare_libc_fn("free", &[ptr.into()], None);
+        self.builder
+            .build_call(free, &[stored.into()], "map_get_or_insert_free")
+            .unwrap();
+        let hit_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+
+        self.builder.position_at_end(miss);
+        let fallback = self.emit_expr_as(&args[1], value_ty)?;
+        let fallback_ptr = self.emit_value_slot(fallback, value_ty);
+        self.emit_map_insert_ptrs(handle, key_ptr, fallback_ptr);
+        let miss_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(self.llvm_type(value_ty), "map_get_or_insert_value")
+            .unwrap();
+        phi.add_incoming(&[(&value, hit_end), (&fallback, miss_end)]);
+        Ok(phi.as_basic_value())
     }
 
     // ── Set ────────────────────────────────────────────────────────────────────

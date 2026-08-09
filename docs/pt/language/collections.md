@@ -350,3 +350,5 @@ Um wildcard `_` numa posição de desestruturação descarta aquele elemento: el
 ### Map
 
 <!-- @include: ../../.fragments/language/collections/map.md -->
+
+`getOrInsert(key, value)` retorna uma referência mutável ao valor de `key`. A expressão alternativa é lazy e só é executada quando a chave está ausente.

@@ -10737,6 +10737,7 @@ impl<'ctx> Codegen<'ctx> {
                     return match method.as_str() {
                         "get" => Some(Type::Optional(Box::new(value))),
                         "set" => Some(Type::Map(Box::new(key), Box::new(value))),
+                        "getOrInsert" => Some(Type::MutRef(Box::new(value))),
                         "has" | "delete" => Some(Type::Bool),
                         "keys" => Some(Type::Array(Box::new(key))),
                         "values" => Some(Type::Array(Box::new(value))),

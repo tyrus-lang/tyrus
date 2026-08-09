@@ -4646,6 +4646,42 @@ fn emits_runtime_calls_for_dynamic_map() {
 }
 
 #[test]
+fn emits_lazy_map_get_or_insert_control_flow() {
+    let source = r#"
+        const fallback = (): i32 => {
+            console.log("fallback");
+            return 42;
+        };
+        const main = (): void => {
+            let values: Map<string, i32> = new Map<string, i32>();
+            const first = values.getOrInsert("answer", fallback());
+            const second = values.getOrInsert("answer", fallback());
+            console.log(first, second);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output =
+        std::env::temp_dir().join(format!("tyrus-map-get-or-insert-{}", std::process::id()));
+    compile(
+        &program,
+        "map_get_or_insert",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("tyrus_map_has"));
+    assert!(ir.contains("map.get_or_insert.hit"));
+    assert!(ir.contains("map.get_or_insert.miss"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_conditional_throw_for_assertions() {
     // `assert`/`assertEqual` compile to a conditional `throw`, reusing the
     // try/catch machinery so a failure is catchable by the test harness.

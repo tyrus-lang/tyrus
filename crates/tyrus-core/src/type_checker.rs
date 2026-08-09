@@ -5726,6 +5726,7 @@ impl TypeChecker {
                 Type::Map(Box::new(key.clone()), Box::new(value.clone())),
             ),
             "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
+            "getOrInsert" => (2, 2, Type::MutRef(Box::new(value.clone()))),
             "has" | "delete" => (1, 1, Type::Bool),
             "keys" => (0, 0, Type::Array(Box::new(key.clone()))),
             "values" => (0, 0, Type::Array(Box::new(value.clone()))),
@@ -5738,7 +5739,7 @@ impl TypeChecker {
                 self.error(
                     "E0599",
                     format!(
-                        "no method named `{method}` for a map; use `set`, `get`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
+                        "no method named `{method}` for a map; use `set`, `get`, `getOrInsert`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
                     ),
                     Some(method),
                 );
@@ -5758,7 +5759,8 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        // The first argument is a key; `set` takes a value as the second.
+        // The first argument is a key; `set` and `getOrInsert` take a value as
+        // the second. `getOrInsert` is checked eagerly but generated lazily.
         for (index, arg) in args.iter().enumerate() {
             let expected = if index == 0 { key } else { value };
             let actual = self.check_expr_as(arg, expected);
@@ -8767,7 +8769,7 @@ impl TypeChecker {
             self.error(
                     "E0609",
                     format!(
-                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`has`/`delete`/`keys`/`values`/`entries` methods"
+                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`getOrInsert`/`has`/`delete`/`keys`/`values`/`entries` methods"
                     ),
                     Some(field),
                 );
