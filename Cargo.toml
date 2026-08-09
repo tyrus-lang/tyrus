@@ -25,6 +25,7 @@ members = [
     "crates/tyrus-lsp",
     "crates/tyrus-runtime",
     "crates/tyrus-temporal-data",
+    "crates/tyrus-string",
     "crates/tyrus-validators",
     "crates/tyrus-fmt",
     "crates/tyrus-lint",

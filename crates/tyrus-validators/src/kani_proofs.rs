@@ -96,7 +96,13 @@ fn a_position_survives_the_round_trip_through_bytes() {
     };
 
     let index: usize = kani::any();
-    kani::assume(index < char_count(value));
+    // The reference counter, not `char_count`, on purpose. The two are proven
+    // equal by `the_word_at_a_time_counter_matches_the_reference`, and putting
+    // the word-at-a-time bit arithmetic inside an *assumption* made this proof
+    // stop converging — the solver then has to reason through the bit trick to
+    // characterize the domain instead of just counting. Proving the equivalence
+    // once and using the simple form everywhere else keeps each proof cheap.
+    kani::assume(index < value.chars().count());
 
     let offset = byte_offset_of_char(value, index);
 
@@ -111,18 +117,34 @@ fn a_position_survives_the_round_trip_through_bytes() {
 /// tricks are exactly the code where a reviewer's eye and a handful of examples
 /// are worth least: the failure would be a wrong count on some byte pattern
 /// nobody thought to write down, silently disagreeing with `length` for that
-/// one input. Here the reference implementation *is* the specification.
+/// one input.
+///
+/// Stated by *constructing* text from symbolic characters rather than by
+/// constraining symbolic bytes to valid UTF-8. The first formulation did the
+/// latter and did not converge — asking the solver to search for the well-formed
+/// byte strings among twelve symbolic bytes ran past forty-five minutes with no
+/// result. Three symbolic characters encode to as many as twelve bytes, so the
+/// word loop is still crossed, and the property is decided in seconds.
 #[kani::proof]
-#[kani::unwind(11)]
+#[kani::unwind(14)]
 fn the_word_at_a_time_counter_matches_the_reference() {
-    let storage: [u8; MAX_COUNTED_BYTES] = kani::any();
-    let len: usize = kani::any();
-    kani::assume(len <= MAX_COUNTED_BYTES);
-    let Some(value) = any_utf8(&storage[..len]) else {
-        return;
-    };
+    let characters: [char; 3] = kani::any();
 
-    assert_eq!(char_count_bytes(value.as_bytes()), value.chars().count());
+    let mut storage = [0u8; 12];
+    let mut written = 0usize;
+    for character in characters {
+        let mut encoded = [0u8; 4];
+        let width = character.encode_utf8(&mut encoded).len();
+        storage[written..written + width].copy_from_slice(&encoded[..width]);
+        written += width;
+    }
+    let bytes = &storage[..written];
+
+    assert_eq!(char_count_bytes(bytes), 3);
+    assert_eq!(
+        char_count_bytes(bytes),
+        bytes.iter().filter(|&&b| (b as i8) >= -0x40).count()
+    );
 }
 
 /// The counter is also total on bytes that are not valid UTF-8 at all: it

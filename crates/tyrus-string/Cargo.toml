@@ -1,0 +1,13 @@
+[package]
+name = "tyrus-string"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The native representation of a Tyrus string: a NUL-terminated UTF-8 buffer that carries its own lengths."
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[dependencies]
+tyrus-validators = { path = "../tyrus-validators" }

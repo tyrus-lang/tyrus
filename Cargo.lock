@@ -4891,6 +4891,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tyrus-string"
+version = "0.1.0"
+dependencies = [
+ "tyrus-validators",
+]
+
+[[package]]
 name = "tyrus-temporal-data"
 version = "0.1.0"
 

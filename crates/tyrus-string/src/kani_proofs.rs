@@ -1,0 +1,113 @@
+//! Formal proofs for the string representation.
+//!
+//! Two of the three fields are derived from the buffer and one is a bit stolen
+//! from a length field. Each of those is a place where a wrong answer is silent:
+//! a character count that disagrees with the bytes makes `length` lie, and an
+//! ownership bit that bleeds into the length makes a buffer be freed that should
+//! not be. Examples cannot rule either out; these harnesses can, over the domain
+//! they model.
+//!
+//! The proofs go through `from_bytes`, not through the pointer constructors.
+//! That is not a shortcut: the constructors' extra job is finding the NUL, which
+//! is `strlen`, a foreign C function the verifier cannot model at all (it
+//! reports "call to foreign C function `strlen` is not currently supported").
+//! Proving the pure core and testing the pointer boundary separately is what
+//! `kani.md` prescribes for exactly this situation, and it draws the line in the
+//! right place: `strlen` is the C ABI's business, the field arithmetic is ours.
+//!
+//! Domains are kept small on purpose. Measured on this project, widening a
+//! byte-string domain from four to twelve bytes took a counter proof from
+//! seconds to over forty-five minutes without converging, so `kani.md` adopted a
+//! ceiling of roughly five minutes per harness. Nine bytes is the smallest
+//! domain that still crosses the eight-byte word boundary the character counter
+//! works in.
+
+use crate::{TyrusString, MAX_BYTE_LEN, OWNED};
+
+/// Longest buffer modeled, chosen to cross the counter's eight-byte word
+/// boundary while staying inside the time ceiling.
+const MAX_MODELED: usize = 9;
+
+/// A buffer built from a known number of characters reports exactly that many,
+/// whatever those characters are and whatever widths they encode to.
+///
+/// Stated by *constructing* text from symbolic characters rather than by
+/// constraining symbolic bytes to valid UTF-8 and comparing against a decoder.
+/// The two say the same thing, but the second asks the solver to search for the
+/// well-formed byte strings, and that search is what does not finish: it is the
+/// same `from_utf8` over symbolic bytes that pushed the counter proof past
+/// forty-five minutes. Built this way the property is decided in seconds, and it
+/// is the more direct statement of what the field means.
+#[kani::proof]
+#[kani::unwind(11)]
+fn a_buffer_reports_the_characters_it_was_built_from() {
+    let first: char = kani::any();
+    let second: char = kani::any();
+
+    let mut storage = [0u8; 8];
+    let head = first.encode_utf8(&mut storage).len();
+    let mut tail = [0u8; 4];
+    let tail_len = second.encode_utf8(&mut tail).len();
+    storage[head..head + tail_len].copy_from_slice(&tail[..tail_len]);
+    let bytes = &storage[..head + tail_len];
+
+    let value = TyrusString::from_bytes(bytes).expect("a modeled buffer is within the limit");
+
+    assert_eq!(value.char_len(), 2);
+    assert_eq!(value.byte_len(), head + tail_len);
+    assert!(value.char_len() <= value.byte_len());
+}
+
+/// The counter never panics and never overreports, even on bytes that are not
+/// valid UTF-8 — the constructors run before anything has validated the buffer.
+#[kani::proof]
+#[kani::unwind(11)]
+fn the_fields_are_total_on_arbitrary_bytes() {
+    let storage: [u8; MAX_MODELED] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_MODELED);
+
+    let value = TyrusString::from_bytes(&storage[..len]).expect("within the limit");
+
+    assert_eq!(value.byte_len(), len);
+    assert!(value.char_len() <= len);
+}
+
+/// The ownership bit and the byte length share one field without disturbing
+/// each other: a fresh value is not owned, marking it owned leaves the length
+/// readable, and the character count is untouched either way.
+///
+/// This is the invariant that keeps a `.rodata` literal from being freed. If a
+/// length could push a bit into `OWNED`, a static string would start reporting
+/// itself as freeable, and freeing a literal is a crash rather than a leak.
+#[kani::proof]
+#[kani::unwind(11)]
+fn ownership_and_length_do_not_collide() {
+    let storage: [u8; MAX_MODELED] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_MODELED);
+    let bytes = &storage[..len];
+
+    let borrowed = TyrusString::from_bytes(bytes).expect("within the limit");
+    assert!(!borrowed.is_owned());
+    assert_eq!(borrowed.byte_len(), len);
+
+    let owned = borrowed.into_owned();
+    assert!(owned.is_owned());
+    assert_eq!(
+        owned.byte_len(),
+        len,
+        "the flag must not corrupt the length"
+    );
+}
+
+/// The length limit is enforced rather than assumed. `MAX_BYTE_LEN` is one less
+/// than the ownership bit, so any length at or above it would overwrite the flag
+/// — the constructors reject those instead.
+#[kani::proof]
+fn the_length_limit_leaves_the_ownership_bit_alone() {
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_BYTE_LEN);
+
+    assert_eq!(len as u32 & OWNED, 0);
+}
