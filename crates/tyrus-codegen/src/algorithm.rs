@@ -34,9 +34,11 @@ impl<'ctx> Codegen<'ctx> {
             Type::SegmentTreeLazy => ("SegmentTreeLazy".to_string(), None),
             Type::BitSet => ("BitSet".to_string(), None),
             Type::Trie => ("Trie".to_string(), None),
+            Type::BloomFilter => ("BloomFilter".to_string(), None),
             Type::SuffixTree => ("SuffixTree".to_string(), None),
             Type::Lca => ("Lca".to_string(), None),
             Type::Hld => ("Hld".to_string(), None),
+            Type::Centroid => ("Centroid".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
                     || name == "UnionFind"
@@ -56,9 +58,11 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "SegmentTreeLazy"
                     || name == "BitSet"
                     || name == "Trie"
+                    || name == "BloomFilter"
                     || name == "SuffixTree"
                     || name == "Lca"
-                    || name == "Hld" =>
+                    || name == "Hld"
+                    || name == "Centroid" =>
             {
                 (name.clone(), None)
             }
@@ -1952,6 +1956,144 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: hld_head did not return a value")?
+            }
+            // Centroid.new(adj) -> *mut TyrusCentroidTree
+            tyrus_core::algorithm::CENTROID_NEW_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `centroidDecomposition` expects 1 argument".into());
+                }
+                let adj_ty = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let adj = self.emit_expr_as(&args[0], &adj_ty)?.into_struct_value();
+                let adj_data = self
+                    .builder
+                    .build_extract_value(adj, 0, "centroid.adj.data")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let adj_length = self
+                    .builder
+                    .build_extract_value(adj, 1, "centroid.adj.length")
+                    .map_err(|e| e.to_string())?
+                    .into_int_value();
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_centroid_new",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[adj_data.into(), adj_length.into()],
+                        "centroid.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: centroid_new did not return a value")?
+            }
+            // Centroid.parentOf(v) -> usize?
+            tyrus_core::algorithm::CENTROID_PARENT_OF_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `parentOf` expects 1 argument".into());
+                }
+                let centroid = self.emit_expr(&args[0])?;
+                let v = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let llvm_elem_ty = self.llvm_type(&Type::Usize);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "centroid.parent.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_centroid_parent_of",
+                    &[pointer.into(), self.usize_type().into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(
+                        fn_val,
+                        &[centroid.into(), v.into(), output.into()],
+                        "centroid.parent_of",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, &Type::Usize, "centroid.parent_of")?
+            }
+            // Centroid.depth(v) -> usize
+            tyrus_core::algorithm::CENTROID_DEPTH_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `depth` expects 1 argument".into());
+                }
+                let centroid = self.emit_expr(&args[0])?;
+                let v = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_centroid_depth",
+                    &[pointer.into(), self.usize_type().into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[centroid.into(), v.into()], "centroid.depth")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: centroid_depth did not return a value")?
+            }
+            // BloomFilter.new(k, m) -> *mut TyrusBloomFilter
+            tyrus_core::algorithm::BLOOM_FILTER_NEW_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `BloomFilter` expects 2 arguments".into());
+                }
+                let k = self.emit_expr_as(&args[0], &Type::Usize)?;
+                let m = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bloom_filter_new",
+                    &[self.usize_type().into(), self.usize_type().into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[k.into(), m.into()], "bloom_filter.new")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bloom_filter_new did not return a value")?
+            }
+            // BloomFilter.insert(key) -> void
+            tyrus_core::algorithm::BLOOM_FILTER_INSERT_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `insert` expects 1 argument".into());
+                }
+                let bf = self.emit_expr(&args[0])?;
+                let key = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bloom_filter_insert",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[bf.into(), key.into()], "bloom_filter.insert")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // BloomFilter.contains(key) -> bool
+            tyrus_core::algorithm::BLOOM_FILTER_CONTAINS_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `contains` expects 1 argument".into());
+                }
+                let bf = self.emit_expr(&args[0])?;
+                let key = self.emit_expr(&args[1])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_bloom_filter_contains",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[bf.into(), key.into()], "bloom_filter.contains")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: bloom_filter_contains did not return a value")?
             }
             // BitSet.set(index, value = true) -> void
             tyrus_core::algorithm::BIT_SET_SET_TARGET => {

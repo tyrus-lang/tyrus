@@ -1158,6 +1158,15 @@ impl<'ctx> Codegen<'ctx> {
                 }
 
                 let subject = self.emit_expr(expr)?;
+                // Any owned native result the subject expression produced — an
+                // unbound constructor or allocating call inside it — is a
+                // temporary: the subject's own value (an integer, enum or
+                // boolean) is compared by value, so nothing here needs the
+                // allocation after this point. `forget` guards the owned string
+                // subject of `emit_string_switch`, which is compared through a
+                // pointer across the case chain and must outlive this block.
+                self.forget_owned_native_result(subject);
+                self.discard_owned_native_result();
                 let subject_int = subject.into_int_value();
 
                 let end_block = self.context.append_basic_block(fn_val, "switch.end");
@@ -1288,6 +1297,12 @@ impl<'ctx> Codegen<'ctx> {
                 let is_string_match = subject_type == Type::Str;
 
                 let subject = self.emit_expr(expr)?;
+                // The `match` subject has the same contract as a `switch`
+                // subject: owned temporaries inside it are released here, while
+                // a possibly-owned string subject (compared through a pointer
+                // across the arms) is forgotten so it outlives the comparisons.
+                self.forget_owned_native_result(subject);
+                self.discard_owned_native_result();
 
                 let end_block = self.context.append_basic_block(fn_val, "match.end");
                 let parent = self.builder.get_insert_block().unwrap();
@@ -2325,6 +2340,17 @@ impl<'ctx> Codegen<'ctx> {
     /// Shared by `if`/`while`/`for`, the ternary condition, `!`, and `&&`/`||`.
     pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
         let value = self.emit_expr(cond)?;
+        // A condition is a boolean test: any owned native result it produced —
+        // an unbound constructor or method call inside the test — is a
+        // temporary by construction, because expression position has no
+        // bindings to hand it to. `if`/`while`/`for`/ternary/`&&`/`||`/`!` all
+        // funnel through here and none of them released such a temporary, so a
+        // `while (BloomFilter(...).contains(...))` leaked its filter handle on
+        // every iteration. Freeing here is dominated: by the time the builder
+        // is at this point the whole condition (including any short-circuit
+        // merge) has been evaluated, and `discard_owned_native_result` is a
+        // no-op when nothing is pending (the ordinary `if (x)` case).
+        self.discard_owned_native_result();
         if matches!(self.expr_type_hint(cond), Some(Type::Optional(_))) {
             return Ok(self
                 .builder
@@ -2739,6 +2765,13 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
+        // See the numeric `switch` sibling for the rationale: temporaries the
+        // subject produced are released here, while the subject itself — a
+        // possibly-owned string compared through a pointer across the whole
+        // case chain — is forgotten, not freed, so it survives every
+        // comparison and never lingers as a pending entry.
+        self.forget_owned_native_result(subject);
+        self.discard_owned_native_result();
         let subject_ptr = subject.into_pointer_value();
 
         let end_block = self.context.append_basic_block(fn_val, "switch.end");

@@ -208,6 +208,22 @@ pub const HLD_HEAD_TARGET: &str = "__tyrus_algorithm_hld_head";
 
 pub const HLD_FREE_TARGET: &str = "__tyrus_algorithm_hld_free";
 
+pub const CENTROID_NEW_TARGET: &str = "__tyrus_algorithm_centroid_new";
+
+pub const CENTROID_PARENT_OF_TARGET: &str = "__tyrus_algorithm_centroid_parent_of";
+
+pub const CENTROID_DEPTH_TARGET: &str = "__tyrus_algorithm_centroid_depth";
+
+pub const CENTROID_FREE_TARGET: &str = "__tyrus_algorithm_centroid_free";
+
+pub const BLOOM_FILTER_NEW_TARGET: &str = "__tyrus_algorithm_bloom_filter_new";
+
+pub const BLOOM_FILTER_INSERT_TARGET: &str = "__tyrus_algorithm_bloom_filter_insert";
+
+pub const BLOOM_FILTER_CONTAINS_TARGET: &str = "__tyrus_algorithm_bloom_filter_contains";
+
+pub const BLOOM_FILTER_FREE_TARGET: &str = "__tyrus_algorithm_bloom_filter_free";
+
 // ─── Helpers ───
 
 fn algorithm_field(name: &str, ty: Type) -> Field {
@@ -1164,6 +1180,59 @@ pub fn hld_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── Centroid interface fields ───
+//
+// `Centroid` is built by `centroidDecomposition(adj)` over an undirected tree
+// given as an adjacency list (`adj[v]` holds the neighbors of vertex `v`) and
+// turns it into a centroid tree. `parentOf(v)` returns the centroid-tree parent
+// of `v` (`T?` — the global centroid root has none); `depth(v)` returns its
+// depth in the centroid tree (root depth 0).
+
+pub fn centroid_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "parentOf",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Optional(Box::new(Type::Usize))),
+            },
+        ),
+        algorithm_field(
+            "depth",
+            Type::Function {
+                params: vec![Type::Usize],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+    ]
+}
+
+// ─── BloomFilter interface fields ───
+//
+// `BloomFilter` is built by `BloomFilter(k, m)` with `k` hash functions over
+// `m` bits. `insert(key)` adds a string to the filter; `contains(key)` reports
+// whether the string may have been inserted (never a false negative, possibly
+// a false positive).
+
+pub fn bloom_filter_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "insert",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "contains",
+            Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -1258,6 +1327,45 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             target: "Hld".to_string(),
             ty: Type::Named("Hld".to_string()),
             interface_fields: Some(hld_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "centroidDecomposition".to_string(),
+        ExportInfo {
+            target: CENTROID_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
+                ret: Box::new(Type::Centroid),
+            },
+            interface_fields: Some(centroid_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "Centroid".to_string(),
+        ExportInfo {
+            target: "Centroid".to_string(),
+            ty: Type::Named("Centroid".to_string()),
+            interface_fields: Some(centroid_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "BloomFilter".to_string(),
+        ExportInfo {
+            target: BLOOM_FILTER_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Usize, Type::Usize],
+                ret: Box::new(Type::Named("BloomFilter".to_string())),
+            },
+            interface_fields: Some(bloom_filter_interface_fields()),
             type_alias_ty: None,
             enum_info: None,
             throws: vec![],
@@ -1493,6 +1601,8 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("SuffixTree".to_string(), suffix_tree_interface_fields()),
         ("Lca".to_string(), lca_interface_fields()),
         ("Hld".to_string(), hld_interface_fields()),
+        ("Centroid".to_string(), centroid_interface_fields()),
+        ("BloomFilter".to_string(), bloom_filter_interface_fields()),
     ]
 }
 
@@ -1615,6 +1725,10 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("Hld", "queryPath") => Some(HLD_QUERY_PATH_TARGET),
         ("Hld", "position") => Some(HLD_POSITION_TARGET),
         ("Hld", "head") => Some(HLD_HEAD_TARGET),
+        ("Centroid", "parentOf") => Some(CENTROID_PARENT_OF_TARGET),
+        ("Centroid", "depth") => Some(CENTROID_DEPTH_TARGET),
+        ("BloomFilter", "insert") => Some(BLOOM_FILTER_INSERT_TARGET),
+        ("BloomFilter", "contains") => Some(BLOOM_FILTER_CONTAINS_TARGET),
         _ => None,
     }
 }
@@ -1746,6 +1860,10 @@ pub fn algorithm_method_parameter_names(
         ("Hld", "queryPath") => Some(&["u", "v"]),
         ("Hld", "position") => Some(&["v"]),
         ("Hld", "head") => Some(&["v"]),
+        ("Centroid", "parentOf") => Some(&["v"]),
+        ("Centroid", "depth") => Some(&["v"]),
+        ("BloomFilter", "insert") => Some(&["key"]),
+        ("BloomFilter", "contains") => Some(&["key"]),
         _ => None,
     }
 }
@@ -1777,8 +1895,10 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "SortedSet"
             | "SortedMap"
             | "Trie"
+            | "BloomFilter"
             | "SuffixTree"
             | "Lca"
             | "Hld"
+            | "Centroid"
     )
 }

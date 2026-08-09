@@ -838,6 +838,12 @@ impl Printer {
             Type::Hld => {
                 self.push("Hld");
             }
+            Type::Centroid => {
+                self.push("Centroid");
+            }
+            Type::BloomFilter => {
+                self.push("BloomFilter");
+            }
             Type::LinkedList(value) => {
                 self.push("LinkedList<");
                 self.print_type(value);
@@ -2725,9 +2731,11 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::SegmentTreeLazy => 16,
         Type::BitSet => 6,
         Type::Trie => 4,
+        Type::BloomFilter => 12,
         Type::SuffixTree => 11,
         Type::Lca => 3,
         Type::Hld => 3,
+        Type::Centroid => 8,
         Type::LinkedList(value) => 13 + type_inline_len(value),
         Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
         Type::AvlTree(value) => 10 + type_inline_len(value),

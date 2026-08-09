@@ -2672,6 +2672,197 @@ fn heavy_light_decomposition_type_checks_and_reports_arity_argument_and_method_e
 }
 
 #[test]
+fn centroid_decomposition_type_checks_and_reports_arity_argument_and_method_errors() {
+    let source = "import { centroidDecomposition } from \"tyrus:algorithm\";\n\
+                  const adj: usize[][] = [[1], [0, 2], [1]];\n\
+                  const ct = centroidDecomposition(adj);\n\
+                  const parent: usize? = ct.parentOf(1);\n\
+                  const dep: usize = ct.depth(1);\n\
+                  const bad: usize = centroidDecomposition();\n\
+                  const wrong: usize = centroidDecomposition(42);\n\
+                  const badMethod: usize? = ct.parentOff(1);\n\
+                  const tooFew: usize? = ct.parentOf();\n\
+                  console.log(parent ?? 0 + dep);\n";
+    let import_types = HashMap::from([(
+        "centroidDecomposition".to_string(),
+        Type::Function {
+            params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
+            ret: Box::new(Type::Centroid),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let arity = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("expects at least 1 argument(s), but 0 were provided")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("centroidDecomposition()").unwrap();
+    assert_eq!(&source[arity.range.clone()], "centroidDecomposition()");
+    assert_eq!(
+        arity.range,
+        call_span..call_span + "centroidDecomposition()".len()
+    );
+    assert!(arity.message.contains("function `centroidDecomposition`"));
+
+    let mismatch = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        mismatch
+            .message
+            .contains("argument 1 of `centroidDecomposition`"),
+        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
+        mismatch.message,
+        analysis.diagnostics
+    );
+    assert!(mismatch.message.contains("expected `usize[][]`"));
+
+    let unknown_method = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let method_span = source.find("ct.parentOff(1)").unwrap();
+    assert_eq!(&source[unknown_method.range.clone()], "ct.parentOff(1)");
+    assert_eq!(
+        unknown_method.range,
+        method_span..method_span + "ct.parentOff(1)".len()
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("no method named `parentOff` for `Centroid`"),
+        "E0599 message: {:?}\ndiagnostics: {:#?}",
+        unknown_method.message,
+        analysis.diagnostics
+    );
+    assert!(unknown_method.message.contains("`parentOf`"));
+
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("`parentOf` expects 1 argument(s), but 0 were provided")),
+        "missing E0061 for `ct.parentOf()`\ndiagnostics: {:#?}",
+        analysis.diagnostics
+    );
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
+fn bloom_filter_type_checks_and_reports_arity_argument_and_method_errors() {
+    let source = "import { BloomFilter } from \"tyrus:algorithm\";\n\
+                  const bf = BloomFilter(3, 256);\n\
+                  const hit: boolean = bf.contains(\"apple\");\n\
+                  const bad: BloomFilter = BloomFilter(3);\n\
+                  const wrong: BloomFilter = BloomFilter(\"apple\", 256);\n\
+                  const badMethod: boolean = bf.insertX(\"apple\");\n\
+                  const tooFew: boolean = bf.contains();\n\
+                  console.log(hit);\n";
+    let import_types = HashMap::from([(
+        "BloomFilter".to_string(),
+        Type::Function {
+            params: vec![Type::Usize, Type::Usize],
+            ret: Box::new(Type::BloomFilter),
+        },
+    )]);
+    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+
+    let arity = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == "E0061" && diagnostic.message.contains("function `BloomFilter`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_span = source.find("BloomFilter(3)").unwrap();
+    assert_eq!(&source[arity.range.clone()], "BloomFilter(3)");
+    assert_eq!(arity.range, call_span..call_span + "BloomFilter(3)".len());
+    assert!(arity
+        .message
+        .contains("expects at least 2 argument(s), but 1 were provided"));
+
+    let mismatch = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert!(
+        mismatch.message.contains("argument 1 of `BloomFilter`"),
+        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
+        mismatch.message,
+        analysis.diagnostics
+    );
+    assert!(mismatch.message.contains("expected `usize`"));
+
+    let unknown_method = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0599")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let method_span = source.find("bf.insertX(\"apple\")").unwrap();
+    assert_eq!(
+        &source[unknown_method.range.clone()],
+        "bf.insertX(\"apple\")"
+    );
+    assert_eq!(
+        unknown_method.range,
+        method_span..method_span + "bf.insertX(\"apple\")".len()
+    );
+    assert!(
+        unknown_method
+            .message
+            .contains("no method named `insertX` for `BloomFilter`"),
+        "E0599 message: {:?}\ndiagnostics: {:#?}",
+        unknown_method.message,
+        analysis.diagnostics
+    );
+    assert!(unknown_method.message.contains("`insert` or `contains`"));
+
+    assert!(
+        analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "E0061"
+                && diagnostic
+                    .message
+                    .contains("`contains` expects 1 argument(s), but 0 were provided")),
+        "missing E0061 for `bf.contains()`\ndiagnostics: {:#?}",
+        analysis.diagnostics
+    );
+
+    let errors = analysis
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == DiagnosticSeverity::Error
+                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
+        })
+        .collect::<Vec<_>>();
+    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+}
+
+#[test]
 fn suffix_tree_ukkonen_type_checks_and_reports_arity_argument_and_method_errors() {
     let source = "import { suffixTreeUkkonen } from \"tyrus:algorithm\";\n\
                   const tree = suffixTreeUkkonen(\"banana\");\n\

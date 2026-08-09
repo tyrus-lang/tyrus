@@ -3689,9 +3689,11 @@ impl TypeChecker {
             | Type::SparseTable
             | Type::BitSet
             | Type::Trie
+            | Type::BloomFilter
             | Type::SuffixTree
             | Type::Lca
-            | Type::Hld => {}
+            | Type::Hld
+            | Type::Centroid => {}
         }
     }
 
@@ -5840,6 +5842,29 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::Trie);
         }
+        // BloomFilter is non-generic: `BloomFilter(k, m)` builds a filter with
+        // `k` hash functions over `m` bits, all cleared.
+        if callee == "BloomFilter" {
+            if args.len() != 2 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`BloomFilter` expects 2 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(k_arg) = args.first() {
+                let actual = self.check_expr_as(k_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            if let Some(m_arg) = args.get(1) {
+                let actual = self.check_expr_as(m_arg, &Type::Usize);
+                self.require_assignable(&Type::Usize, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::BloomFilter);
+        }
         // suffixTreeUkkonen is non-generic: it builds a SuffixTree from a string.
         if callee == "suffixTreeUkkonen" {
             if args.len() != 1 {
@@ -5906,6 +5931,26 @@ impl TypeChecker {
                 self.require_assignable(&Type::Usize, &actual, callee, "E0308");
             }
             return ValueType::Known(Type::Hld);
+        }
+        // centroidDecomposition is non-generic: it builds a Centroid from an
+        // adjacency list (`adj[v]` holds the neighbors of vertex `v`).
+        if callee == "centroidDecomposition" {
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`centroidDecomposition` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(adj_arg) = args.first() {
+                let expected = Type::Array(Box::new(Type::Array(Box::new(Type::Usize))));
+                let actual = self.check_expr_as(adj_arg, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::Centroid);
         }
         // LinkedList<T> is generic: thread the type argument.
         if callee == "LinkedList" {
@@ -6957,6 +7002,80 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_centroid_method(&mut self, _object: &Expr, method: &str, args: &[Expr]) -> ValueType {
+        let parent_type = Type::Optional(Box::new(Type::Usize));
+        let (minimum, maximum, return_type, arg_types) = match method {
+            "parentOf" => (1, 1, parent_type, vec![Type::Usize]),
+            "depth" => (1, 1, Type::Usize, vec![Type::Usize]),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `Centroid`; use `parentOf`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for (arg, expected) in args.iter().zip(arg_types.iter()) {
+            let actual = self.check_expr_as(arg, expected);
+            self.require_assignable(expected, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_bloom_filter_method(
+        &mut self,
+        _object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type, arg_types) = match method {
+            "insert" => (1, 1, Type::Void, vec![Type::Str]),
+            "contains" => (1, 1, Type::Bool, vec![Type::Str]),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `BloomFilter`; use `insert` or `contains`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for (arg, expected) in args.iter().zip(arg_types.iter()) {
+            let actual = self.check_expr_as(arg, expected);
+            self.require_assignable(expected, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_linked_list_method(
         &mut self,
         _object: &Expr,
@@ -7805,6 +7924,14 @@ impl TypeChecker {
         }
         if let ValueType::Known(Type::Hld) = &object_ty {
             let result = self.check_hld_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Centroid) = &object_ty {
+            let result = self.check_centroid_method(object, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::BloomFilter) = &object_ty {
+            let result = self.check_bloom_filter_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::LinkedList(element)) = &object_ty {
@@ -13287,6 +13414,14 @@ fn native_function_type(name: &str) -> Option<Type> {
                 Type::Usize,
             ],
             ret: Box::new(Type::Hld),
+        }),
+        "__tyrus_algorithm_centroid_new" => Some(Type::Function {
+            params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
+            ret: Box::new(Type::Centroid),
+        }),
+        "__tyrus_algorithm_bloom_filter_new" => Some(Type::Function {
+            params: vec![Type::Usize, Type::Usize],
+            ret: Box::new(Type::BloomFilter),
         }),
         _ => None,
     }

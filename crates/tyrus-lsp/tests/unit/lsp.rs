@@ -1724,6 +1724,18 @@ fn completes_hld_methods() {
 }
 
 #[test]
+fn completes_centroid_methods() {
+    let items = member_completion_items_for_type(&Type::Centroid).unwrap();
+    let parent_of = items.iter().find(|item| item.label == "parentOf").unwrap();
+    assert_eq!(parent_of.detail.as_deref(), Some("(v: usize) => usize?"));
+    assert_eq!(parent_of.insert_text.as_deref(), Some("parentOf(${1:v})"));
+    let depth = items.iter().find(|item| item.label == "depth").unwrap();
+    assert_eq!(depth.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(depth.insert_text.as_deref(), Some("depth(${1:v})"));
+    assert_eq!(items.len(), 2);
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);
@@ -2262,6 +2274,31 @@ fn exposes_native_module_signatures() {
         .as_deref(),
         Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);")
     );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "centroidDecomposition")
+            .unwrap()
+            .to_string(),
+        "(usize[][]) => Centroid"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "centroidDecomposition"),
+        Some("(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Centroid")
+            .unwrap()
+            .to_string(),
+        "Centroid"
+    );
+    assert_eq!(
+        native_import_example(
+            "tyrus:algorithm",
+            "centroidDecomposition",
+            "centroidDecomposition"
+        )
+        .as_deref(),
+        Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);")
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
@@ -2285,6 +2322,12 @@ fn exposes_native_module_signatures() {
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports().iter().any(
+        |export| export.name == "centroidDecomposition" && export.kind == SymbolKind::Function
+    ));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));

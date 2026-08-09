@@ -144,9 +144,11 @@ impl GenericDefs {
                 "SegmentTreeLazy" => Type::SegmentTreeLazy,
                 "BitSet" => Type::BitSet,
                 "Trie" => Type::Trie,
+                "BloomFilter" => Type::BloomFilter,
                 "SuffixTree" => Type::SuffixTree,
                 "Lca" => Type::Lca,
                 "Hld" => Type::Hld,
+                "Centroid" => Type::Centroid,
                 // `UnionFind` is generic in the type system but its constructor
                 // defaults to `usize`, so the bare annotation is the default.
                 "UnionFind" => Type::UnionFind(Box::new(Type::Usize)),

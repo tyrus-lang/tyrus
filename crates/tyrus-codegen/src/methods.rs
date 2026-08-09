@@ -761,9 +761,11 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::SegmentTreeLazy
                     | Type::BitSet
                     | Type::Trie
+                    | Type::BloomFilter
                     | Type::SuffixTree
                     | Type::Lca
                     | Type::Hld
+                    | Type::Centroid
                     | Type::LinkedList(_)
                     | Type::DoubleLinkedList(_)
                     | Type::AvlTree(_)

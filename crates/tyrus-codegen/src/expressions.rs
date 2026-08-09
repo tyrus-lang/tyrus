@@ -2467,6 +2467,16 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::Hld);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::CENTROID_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Centroid);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BLOOM_FILTER_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::BloomFilter);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                         if args.len() != 1 {
                             return Err("error: `suffixArray` expects 1 argument".into());
@@ -7022,6 +7032,18 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::Hld, "position") | (Type::Hld, "head") => {
                         return Some(Type::Usize);
                     }
+                    (Type::Centroid, "parentOf") => {
+                        return Some(Type::Optional(Box::new(Type::Usize)));
+                    }
+                    (Type::Centroid, "depth") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::BloomFilter, "insert") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::BloomFilter, "contains") => {
+                        return Some(Type::Bool);
+                    }
                     (
                         Type::LinkedList(_) | Type::DoubleLinkedList(_),
                         "pushFront" | "pushBack" | "clear",
@@ -7232,6 +7254,8 @@ impl<'ctx> Codegen<'ctx> {
                         tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => Some(Type::SuffixTree),
                         tyrus_core::algorithm::LCA_NEW_TARGET => Some(Type::Lca),
                         tyrus_core::algorithm::HLD_NEW_TARGET => Some(Type::Hld),
+                        tyrus_core::algorithm::CENTROID_NEW_TARGET => Some(Type::Centroid),
+                        tyrus_core::algorithm::BLOOM_FILTER_NEW_TARGET => Some(Type::BloomFilter),
                         tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                             Some(Type::Array(Box::new(Type::Usize)))
                         }

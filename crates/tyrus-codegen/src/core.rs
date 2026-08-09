@@ -946,6 +946,20 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::Centroid => {
+                let free = self.declare_libc_fn("tyrus_centroid_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "centroid.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BloomFilter => {
+                let free = self.declare_libc_fn("tyrus_bloom_filter_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bloom_filter.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -2412,6 +2426,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SuffixTree
             | Type::Lca
             | Type::Hld
+            | Type::Centroid
+            | Type::BloomFilter
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -2525,6 +2541,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::SuffixTree
             | Type::Lca
             | Type::Hld
+            | Type::Centroid
+            | Type::BloomFilter
             | Type::LinkedList(_)
             | Type::DoubleLinkedList(_)
             | Type::AvlTree(_)
@@ -15640,9 +15658,11 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::SegmentTreeLazy
         | Type::BitSet
         | Type::Trie
+        | Type::BloomFilter
         | Type::SuffixTree
         | Type::Lca
         | Type::Hld
+        | Type::Centroid
         | Type::Infer
         | Type::Char
         | Type::I8

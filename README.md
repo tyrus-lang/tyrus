@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n)
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `BloomFilter` (probabilistic set membership with a configurable false-positive rate), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n), and the `centroidDecomposition` constructor building a `Centroid` handle over an adjacency-list tree with centroid-tree parent and depth per vertex
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2122,7 +2122,7 @@ const name: string = Role.Admin as string; // explicit cast to use as a string
 
 ### Algorithms
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
+The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
 
 ```typescript
 import {
@@ -2135,11 +2135,13 @@ import {
     SparseTable,
     SegmentTreeLazy,
     BitSet,
+    BloomFilter,
     Trie,
     suffixArray,
     suffixTreeUkkonen,
     lcaBinaryLifting,
     heavyLightDecomposition,
+    centroidDecomposition,
     LinkedList,
     DoubleLinkedList,
 } from "tyrus:algorithm";
@@ -2729,6 +2731,47 @@ console.log(t.isEmpty());           // true
 | `isEmpty` | O(1) |
 | `clear` | O(n) — number of stored nodes |
 
+#### BloomFilter
+
+`BloomFilter` implements a probabilistic set-membership structure for `string` keys. A `BloomFilter(k, m)` stores keys across `m` bits using `k` independent hash functions: `contains` never reports a false negative, but may report a false positive with a probability that shrinks as the number of bits per key grows. It is non-generic: both constructor arguments are `usize`.
+
+```typescript
+const bf = BloomFilter(3, 256);
+
+bf.insert("apple");
+bf.insert("banana");
+bf.insert("cherry");
+bf.insert("date");
+
+console.log(bf.contains("apple"));  // true
+console.log(bf.contains("banana")); // true
+console.log(bf.contains("egg"));    // false
+console.log(bf.contains("fig"));    // false
+```
+
+The hashing is deterministic, so the misses above are guaranteed, not probabilistic. `contains` still allows false positives in general: once the filter is dense, an absent key may share all `k` bit positions with inserted keys.
+
+##### Construction — BloomFilter
+
+| Syntax | Description |
+|--------|-------------|
+| `BloomFilter(k, m)` | Create a new empty filter with `k` hash functions over `m` bits |
+
+##### Methods — BloomFilter
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `insert` | `(key: string) => void` | `void` | Add `key` to the filter |
+| `contains` | `(key: string) => boolean` | `boolean` | Whether `key` may have been inserted; never a false negative |
+
+##### Complexity — BloomFilter
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `insert` | O(k) |
+| `contains` | O(k) |
+| `BloomFilter(k, m)` | O(m / 64 + k) |
+
 #### suffixArray
 
 `suffixArray(text: string): usize[]` returns the starting index of every suffix of `text`, sorted lexicographically by comparing the suffix bytes. It is a free function, not a type: import it like any other name from `tyrus:algorithm`. The result is a fresh array owned by the caller, with one entry per input character.
@@ -2823,6 +2866,33 @@ console.log(hld.head(3));  // 0
 | construction | O(n) — one DFS plus chain assignment |
 | `queryPath` | O(log n) — at most O(log n) chain ranges |
 | `position`, `head` | O(1) |
+| memory | O(n) |
+
+#### centroidDecomposition
+
+`centroidDecomposition(adj: usize[][]): Centroid` builds the centroid decomposition over the undirected tree described by the adjacency list `adj` (where `adj[v]` holds the neighbors of vertex `v`). The returned `Centroid` is an owned handle; its `parentOf(v: usize): usize?` returns the centroid-tree parent of `v` as an optional value (the global centroid root has none), and its `depth(v: usize): usize` returns the depth of `v` in the centroid tree (root depth 0), which is O(log n) for any tree.
+
+```typescript
+const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
+const ct = centroidDecomposition(adj);
+console.log(ct.parentOf(0) ?? 0);  // 0 (no parent — global centroid)
+console.log(ct.depth(0));  // 0
+console.log(ct.parentOf(3) ?? 0);  // 1
+console.log(ct.depth(3));  // 2
+```
+
+| Signature | Returns | Description |
+|-----------|---------|-------------|
+| `centroidDecomposition(adj: usize[][])` | `Centroid` | Centroid decomposition over the tree `adj` |
+| `Centroid.parentOf(v: usize)` | `usize?` | Centroid-tree parent of `v`; absent for the global centroid root |
+| `Centroid.depth(v: usize)` | `usize` | Depth of `v` in the centroid tree (root depth 0) |
+
+##### Complexity — centroidDecomposition
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| construction | O(n) — iterative per-component subtree sizing and centroid search |
+| `parentOf`, `depth` | O(1) |
 | memory | O(n) |
 
 #### LinkedList

@@ -1,11 +1,11 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, árvores de prefixo, suffix arrays, suffix trees e listas encadeadas."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, filtros de Bloom, árvores de prefixo, suffix arrays, suffix trees e listas encadeadas."
 ---
 
 # Algorithm
 
-Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornece implementações nativas e de alto desempenho de estruturas de dados clássicas. Todos os tipos são genéricos exceto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet` e `Trie`. Handles nativos são liberados automaticamente quando a variável sai de escopo.
+Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornece implementações nativas e de alto desempenho de estruturas de dados clássicas. Todos os tipos são genéricos exceto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter` e `Trie`. Handles nativos são liberados automaticamente quando a variável sai de escopo.
 
 | Algoritmo | Descrição | Página |
 |-----------|-----------|--------|
@@ -18,11 +18,13 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `SparseTable` | Tabela RMQ imutável para consultas de mínimo por intervalo | [SparseTable](./sparse-table) |
 | `SegmentTreeLazy` | Árvore de segmentos para consultas e adições por intervalo | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Conjunto de bits compacto com operações de conjunto | [BitSet](./bit-set) |
+| `BloomFilter` | Pertinência probabilística em conjuntos com taxa de falso positivo configurável | [BloomFilter](./bloom-filter) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |
 | `Lca` | Tabelas de menor ancestral comum sobre uma árvore com consultas em O(log n) | [lcaBinaryLifting](./lca) |
 | `Hld` | Decomposição heavy-light com consultas de caminho em cadeias O(log n) | [heavyLightDecomposition](./hld) |
+| `Centroid` | Decomposição centroid com profundidade O(log n) na árvore centroid | [centroidDecomposition](./centroid) |
 | `LinkedList<T>` | Lista simplesmente encadeada | [LinkedList](./linked-list) |
 | `DoubleLinkedList<T>` | Lista duplamente encadeada | [DoubleLinkedList](./double-linked-list) |
 | `AvlTree<T>` | Árvore AVL autobalanceada (conjunto ordenado) | [AvlTree](./avl-tree) |

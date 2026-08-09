@@ -105,6 +105,15 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ret: Box::new(Type::Hld),
         }),
         ("tyrus:algorithm", "Hld") => Some(Type::Named("Hld".to_string())),
+        ("tyrus:algorithm", "centroidDecomposition") => Some(Type::Function {
+            params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
+            ret: Box::new(Type::Centroid),
+        }),
+        ("tyrus:algorithm", "Centroid") => Some(Type::Named("Centroid".to_string())),
+        ("tyrus:algorithm", "BloomFilter") => Some(Type::Function {
+            params: vec![Type::Usize, Type::Usize],
+            ret: Box::new(Type::BloomFilter),
+        }),
         ("tyrus:algorithm", "suffixArray") => Some(Type::Function {
             params: vec![Type::Str],
             ret: Box::new(Type::Array(Box::new(Type::Usize))),
@@ -166,6 +175,9 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "Lca") => Some("type Lca — lowest common ancestor tables over a tree; built by lcaBinaryLifting(adj, root) (query)"),
         ("tyrus:algorithm", "heavyLightDecomposition") => Some("(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)"),
         ("tyrus:algorithm", "Hld") => Some("type Hld — heavy-light decomposition over a tree; built by heavyLightDecomposition(adj, root) (queryPath, position, head)"),
+        ("tyrus:algorithm", "centroidDecomposition") => Some("(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)"),
+        ("tyrus:algorithm", "Centroid") => Some("type Centroid — centroid decomposition over a tree; built by centroidDecomposition(adj) (parentOf, depth)"),
+        ("tyrus:algorithm", "BloomFilter") => Some("(k: usize, m: usize) => BloomFilter — probabilistic set membership over strings (insert, contains)"),
         ("tyrus:algorithm", "suffixArray") => Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)"),
         _ => None,
     }
@@ -199,12 +211,15 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "SegmentTree") => &["data"][..],
         ("tyrus:algorithm", "SparseTable") => &["data"][..],
         ("tyrus:algorithm", "SegmentTreeLazy") => &["data"][..],
-        ("tyrus:algorithm", "SortedSet" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld") => {
-            &[][..]
-        }
+        (
+            "tyrus:algorithm",
+            "SortedSet" | "SortedMap" | "Trie" | "SuffixTree" | "Lca" | "Hld" | "Centroid",
+        ) => &[][..],
         ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
         ("tyrus:algorithm", "lcaBinaryLifting") => &["adj", "root"][..],
         ("tyrus:algorithm", "heavyLightDecomposition") => &["adj", "root"][..],
+        ("tyrus:algorithm", "centroidDecomposition") => &["adj"][..],
+        ("tyrus:algorithm", "BloomFilter") => &["k", "m"][..],
         ("tyrus:algorithm", "suffixArray") => &["text"][..],
         _ => return None,
     };
@@ -304,6 +319,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:algorithm", "heavyLightDecomposition") => Some(format!(
             "const hld: Hld = {local}([[1], [0, 2], [1]], 0);"
+        )),
+        ("tyrus:algorithm", "centroidDecomposition") => Some(format!(
+            "const ct: Centroid = {local}([[1], [0, 2], [1]]);"
+        )),
+        ("tyrus:algorithm", "BloomFilter") => Some(format!(
+            "const bf: BloomFilter = {local}(4, 128);"
         )),
         ("tyrus:algorithm", "suffixArray") => Some(format!(
             "const indices: usize[] = {local}(\"banana\");"
@@ -533,9 +554,11 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::SegmentTreeLazy
                 | Type::BitSet
                 | Type::Trie
+                | Type::BloomFilter
                 | Type::SuffixTree
                 | Type::Lca
                 | Type::Hld
+                | Type::Centroid
                 | Type::LinkedList(_)
                 | Type::DoubleLinkedList(_)
                 | Type::AvlTree(_)
@@ -656,6 +679,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "Lca"),
         ("tyrus:algorithm", "heavyLightDecomposition"),
         ("tyrus:algorithm", "Hld"),
+        ("tyrus:algorithm", "centroidDecomposition"),
+        ("tyrus:algorithm", "Centroid"),
+        ("tyrus:algorithm", "BloomFilter"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -665,6 +691,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:algorithm", "SuffixTree") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
+            ("tyrus:algorithm", "Centroid") => SymbolKind::TypeAlias,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }

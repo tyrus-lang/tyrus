@@ -517,9 +517,11 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::SortedSet(_) => Some(sorted_set_completion_items()),
         Type::SortedMap(_, _) => Some(sorted_map_completion_items()),
         Type::Trie => Some(trie_completion_items()),
+        Type::BloomFilter => Some(bloom_filter_completion_items()),
         Type::SuffixTree => Some(suffix_tree_completion_items()),
         Type::Lca => Some(lca_completion_items()),
         Type::Hld => Some(hld_completion_items()),
+        Type::Centroid => Some(centroid_completion_items()),
         Type::Str => Some(string_completion_items()),
         Type::Char => Some(char_completion_items()),
         Type::Regex => Some(regex_completion_items()),
@@ -712,6 +714,12 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     }
     if source.trim() == "Hld" {
         return Some(Type::Hld);
+    }
+    if source.trim() == "Centroid" {
+        return Some(Type::Centroid);
+    }
+    if source.trim() == "BloomFilter" {
+        return Some(Type::BloomFilter);
     }
     if let Some(inner) = source
         .strip_prefix("LinkedList<")
@@ -1874,6 +1882,20 @@ pub(super) fn hld_completion_items() -> Vec<CompletionItem> {
         ),
         ("position", "(v: usize) => usize", &["v"]),
         ("head", "(v: usize) => usize", &["v"]),
+    ])
+}
+
+pub(super) fn centroid_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("parentOf", "(v: usize) => usize?", &["v"]),
+        ("depth", "(v: usize) => usize", &["v"]),
+    ])
+}
+
+pub(super) fn bloom_filter_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("insert", "(key: string) => void", &["key"]),
+        ("contains", "(key: string) => boolean", &["key"]),
     ])
 }
 

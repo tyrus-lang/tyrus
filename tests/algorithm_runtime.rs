@@ -4781,3 +4781,361 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+// ─── Centroid ───
+
+#[test]
+fn centroid_decomposition_parent_and_depth() {
+    let project = AlgorithmProject::new(
+        r#"import { centroidDecomposition, Centroid } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
+    const ct: Centroid = centroidDecomposition(adj);
+
+    // The whole tree (7 vertices) is centered at vertex 0.
+    console.log(ct.parentOf(0) ?? 99);  // global centroid has no parent
+    console.log("assert:", 99);
+    console.log(ct.depth(0));
+    console.log("assert:", 0);
+
+    // Subtree {1, 3, 4} is centered at vertex 1, leaves hang below it.
+    console.log(ct.parentOf(3) ?? 0);
+    console.log("assert:", 1);
+    console.log(ct.depth(1));
+    console.log("assert:", 1);
+    console.log(ct.depth(3));
+    console.log("assert:", 2);
+
+    // Subtree {2, 5, 6} is centered at vertex 2.
+    console.log(ct.parentOf(5) ?? 0);
+    console.log("assert:", 2);
+    console.log(ct.depth(5));
+    console.log("assert:", 2);
+    console.log(ct.depth(2));
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "99\nassert: 99\n0\nassert: 0\n1\nassert: 1\n1\nassert: 1\n2\nassert: 2\n2\nassert: 2\n2\nassert: 2\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn centroid_decomposition_edge_cases_and_deep_paths() {
+    let project = AlgorithmProject::new(
+        r#"import { centroidDecomposition, Centroid } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const single: usize[][] = [[]];
+    const cs: Centroid = centroidDecomposition(single);
+    console.log(cs.parentOf(0) ?? 99);  // single vertex is its own centroid
+    console.log("assert:", 99);
+    console.log(cs.depth(0));
+    console.log("assert:", 0);
+
+    const star: usize[][] = [[1, 2, 3], [0], [0], [0]];
+    const cst: Centroid = centroidDecomposition(star);
+    console.log(cst.parentOf(0) ?? 99);  // center is the unique centroid
+    console.log("assert:", 99);
+    console.log(cst.parentOf(2) ?? 0);
+    console.log("assert:", 0);
+    console.log(cst.depth(2));
+    console.log("assert:", 1);
+
+    const path: usize[][] = [[1], [0, 2], [1, 3], [2, 4], [3, 5], [4]];
+    const cp: Centroid = centroidDecomposition(path);
+    console.log(cp.parentOf(2) ?? 99);  // path of 6 is centered at vertex 2
+    console.log("assert:", 99);
+    console.log(cp.parentOf(0) ?? 0);
+    console.log("assert:", 1);
+    console.log(cp.parentOf(4) ?? 0);
+    console.log("assert:", 2);
+    console.log(cp.depth(0));
+    console.log("assert:", 2);
+    console.log(cp.depth(1));
+    console.log("assert:", 1);
+    console.log(cp.depth(4));
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "99\nassert: 99\n0\nassert: 0\n\
+         99\nassert: 99\n0\nassert: 0\n1\nassert: 1\n\
+         99\nassert: 99\n1\nassert: 1\n2\nassert: 2\n2\nassert: 2\n1\nassert: 1\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn centroid_decomposition_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const first = alg.centroidDecomposition([[1], [0, 2], [1]]);
+    const rebind = alg.centroidDecomposition([[1, 2, 3], [0, 4], [0, 5], [0], [1], [2]]);
+    console.log(rebind.parentOf(4) ?? 0);  // subtree {1, 4} centered at 1
+    console.log(rebind.parentOf(1) ?? 0);  // root centroid 0
+    console.log(first.parentOf(1) ?? 99);  // path of 3 centered at 1
+    console.log(first.depth(0));
+}
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1\n0\n99\n1\n");
+    assert!(output.stderr.is_empty());
+}
+
+// ─── BloomFilter ───
+
+#[test]
+fn bloom_filter_insert_and_contains() {
+    let project = AlgorithmProject::new(
+        r#"import { BloomFilter } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bf: BloomFilter = BloomFilter(3, 256);
+
+    bf.insert("apple");
+    bf.insert("banana");
+    bf.insert("cherry");
+    bf.insert("date");
+
+    // Inserted keys are always reported as members (no false negatives).
+    console.log(bf.contains("apple"));
+    console.log("assert:", true);
+    console.log(bf.contains("banana"));
+    console.log("assert:", true);
+    console.log(bf.contains("cherry"));
+    console.log("assert:", true);
+    console.log(bf.contains("date"));
+    console.log("assert:", true);
+
+    // With k=3 and m=256 these absent keys hit at least one clear bit.
+    console.log(bf.contains("egg"));
+    console.log("assert:", false);
+    console.log(bf.contains("fig"));
+    console.log("assert:", false);
+    console.log(bf.contains("grape"));
+    console.log("assert:", false);
+    console.log(bf.contains("honey"));
+    console.log("assert:", false);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\ntrue\nassert: true\ntrue\nassert: true\ntrue\nassert: true\n\
+         false\nassert: false\nfalse\nassert: false\nfalse\nassert: false\nfalse\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn bloom_filter_separate_filters_rebind_and_namespace_import() {
+    let project = AlgorithmProject::new(
+        r#"import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const first = alg.BloomFilter(4, 1024);
+    first.insert("apple");
+    console.log(first.contains("apple"));
+    console.log("assert:", true);
+
+    const empty = alg.BloomFilter(4, 1024);
+    console.log(empty.contains("apple"));  // a fresh filter has every bit clear
+    console.log("assert:", false);
+
+    const rebind = alg.BloomFilter(4, 1024);
+    rebind.insert("kiwi");
+    console.log(rebind.contains("kiwi"));
+    console.log("assert:", true);
+    console.log(rebind.contains("apple"));  // separate filters stay independent
+    console.log("assert:", false);
+    console.log(first.contains("kiwi"));
+    console.log("assert:", false);
+}
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\nfalse\nassert: false\ntrue\nassert: true\nfalse\nassert: false\nfalse\nassert: false\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn bloom_filter_zero_parameters_abort() {
+    let project = AlgorithmProject::new(
+        r#"import { BloomFilter } from "tyrus:algorithm";
+
+const main = (): void => {
+    BloomFilter(0, 128);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires k > 0 hash functions"));
+}
+
+#[test]
+fn bloom_filter_zero_bits_abort() {
+    let project = AlgorithmProject::new(
+        r#"import { BloomFilter } from "tyrus:algorithm";
+
+const main = (): void => {
+    BloomFilter(3, 0);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires m > 0 bits"));
+}
+
+#[test]
+fn bloom_filter_reports_arity_and_unknown_method_errors() {
+    let project = AlgorithmProject::new(
+        r#"import { BloomFilter } from "tyrus:algorithm";
+
+const main = (): void => {
+    const bf = BloomFilter(3, 256);
+    const bad: BloomFilter = BloomFilter(3);
+    const wrong: BloomFilter = BloomFilter("apple", 256);
+    const badMethod: boolean = bf.insertX("apple");
+    const tooFew: boolean = bf.contains();
+    console.log(bf.contains("apple"));
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        !build.status.success(),
+        "build should fail: stdout:\n{}",
+        String::from_utf8_lossy(&build.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&build.stderr);
+    assert!(
+        stderr.contains("`BloomFilter` expects 2 arguments, but 1 were provided"),
+        "missing constructor arity error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("no method named `insertX` for `BloomFilter`; use `insert` or `contains`"),
+        "missing unknown-method error:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("`contains` expects 1 argument(s), but 0 were provided"),
+        "missing method arity error:\n{stderr}"
+    );
+}

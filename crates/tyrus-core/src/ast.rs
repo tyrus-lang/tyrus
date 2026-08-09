@@ -120,12 +120,16 @@ pub enum Type {
     SortedMap(Box<Type>, Box<Type>),
     /// `Trie` — a runtime prefix tree storing strings.
     Trie,
+    /// `BloomFilter` — a runtime probabilistic set membership filter over strings.
+    BloomFilter,
     /// `SuffixTree` — a runtime suffix tree over a string (Ukkonen's linear-time construction).
     SuffixTree,
     /// `Lca` — a runtime lowest common ancestor table (binary lifting) over a tree.
     Lca,
     /// `Hld` — a runtime heavy-light decomposition over a tree.
     Hld,
+    /// `Centroid` — a runtime centroid decomposition over a tree.
+    Centroid,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -274,9 +278,11 @@ impl std::fmt::Display for Type {
             Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
             Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
             Type::Trie => write!(f, "Trie"),
+            Type::BloomFilter => write!(f, "BloomFilter"),
             Type::SuffixTree => write!(f, "SuffixTree"),
             Type::Lca => write!(f, "Lca"),
             Type::Hld => write!(f, "Hld"),
+            Type::Centroid => write!(f, "Centroid"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }
