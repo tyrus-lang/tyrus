@@ -19,10 +19,12 @@ benchmarking = []
 system-allocator = []
 
 [dependencies]
+tyrus-temporal-data = { path = "../tyrus-temporal-data" }
 age.workspace = true
 arboard.workspace = true
 axum.workspace = true
 crossterm.workspace = true
+jiff.workspace = true
 dark-light.workspace = true
 directories.workspace = true
 figlet-rs.workspace = true
@@ -59,6 +61,8 @@ sysinfo.workspace = true
 trash.workspace = true
 uom.workspace = true
 whoami.workspace = true
+notify = { version = "8", default-features = false, features = ["crossbeam-channel"] }
+
 
 [dev-dependencies]
 criterion = "0.8.2"

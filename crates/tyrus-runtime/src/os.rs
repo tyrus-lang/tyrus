@@ -1737,7 +1737,23 @@ mod tests {
             arboard::Clipboard::new().is_ok()
         );
         assert_eq!(tyrus_os_has_capability(2), has_battery_capability());
-        assert_eq!(tyrus_os_has_capability(3), dark_light::detect().is_ok());
+        assert!(dark_light_capability_matches_within_retries());
         assert_eq!(tyrus_os_has_capability(7), has_fonts_capability());
+    }
+
+    /// `dark_light::detect()` on Linux races a 25ms XDG-portal D-Bus round
+    /// trip (see the `dark-light` crate's `platforms/freedesktop.rs`); under
+    /// sanitizer instrumentation or heavy parallel test load that window can
+    /// be missed on one of the two independent live calls being compared
+    /// here, making them disagree transiently even though both hit the exact
+    /// same detection path. Retry a few times before treating a mismatch as
+    /// a real regression.
+    fn dark_light_capability_matches_within_retries() -> bool {
+        for _ in 0..5 {
+            if tyrus_os_has_capability(3) == dark_light::detect().is_ok() {
+                return true;
+            }
+        }
+        false
     }
 }

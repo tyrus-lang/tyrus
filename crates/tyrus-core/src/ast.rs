@@ -1,4 +1,66 @@
 use crate::span::Span;
+
+/// A float literal: its `f64` value plus the exact decimal text it was written
+/// with.
+///
+/// The text is carried because `f64` cannot represent every literal an `f128`
+/// binding may hold. Parsing `0.1` into `f64` and widening the result to
+/// `f128` fills the extra ~60 mantissa bits with zeros, so the wider type
+/// silently delivered `f64` precision. Codegen builds an `f128` constant from
+/// the text instead, letting LLVM round the decimal straight to the target
+/// format, and `tyrus fmt` reprints the text so reformatting a file can never
+/// rewrite a literal into a different value.
+#[derive(Debug, Clone)]
+pub struct FloatLiteral {
+    value: f64,
+    text: Box<str>,
+}
+
+/// Two float literals are equal when they denote the same number. The text is
+/// provenance — how the author happened to write it — not identity, so `1.5`
+/// and `1.50` are one value, and comparison stays exactly what it was when
+/// this was a bare `f64`.
+///
+/// Deriving this instead would compare the text as well, which quietly broke
+/// IEEE equality: `@unique` stopped seeing `[0.0, -0.0]` as a duplicate pair
+/// because the texts differ, while the check emitted for the same array still
+/// rejected it — a program compiling clean and then aborting at runtime.
+impl PartialEq for FloatLiteral {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl FloatLiteral {
+    /// A literal read from source: `text` is exactly what the author wrote and
+    /// `value` its `f64` parse.
+    pub fn new(value: f64, text: impl Into<Box<str>>) -> Self {
+        Self {
+            value,
+            text: text.into(),
+        }
+    }
+
+    /// A literal the compiler synthesized, with no source text of its own. The
+    /// value is already an `f64`, so rendering it round-trips exactly and
+    /// nothing is lost by deriving the text from it.
+    pub fn from_value(value: f64) -> Self {
+        Self::new(value, format!("{value}"))
+    }
+
+    /// The `f64` approximation — what every consumer except `f128` constant
+    /// materialization works with.
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+
+    /// The decimal text as written, for the two places that must not lose
+    /// precision: `f128` codegen and the formatter.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// All types available in tyrus v1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -240,7 +302,7 @@ pub fn expr_display(expr: &Expr) -> String {
         }
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
-        ExprKind::FloatLit(n) => format!("{n}"),
+        ExprKind::FloatLit(n) => n.text().to_string(),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
@@ -512,14 +574,7 @@ pub fn lit_display(expr: &Expr) -> String {
         ExprKind::StrLit(s) => format!("\"{s}\""),
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
-        ExprKind::FloatLit(n) => {
-            let s = format!("{n}");
-            if !s.contains('.') {
-                format!("{s}.0")
-            } else {
-                s
-            }
-        }
+        ExprKind::FloatLit(n) => float_literal_source(n),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
@@ -556,6 +611,19 @@ impl Type {
             Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
             _ => false,
         }
+    }
+}
+
+/// Render a float literal the way it should appear in source: the author's own
+/// text, so nothing is rounded on the way out, with a `.0` appended when the
+/// text alone would read as an integer. Reprinting the `f64` value instead
+/// would rewrite an `f128` literal into a different number.
+pub fn float_literal_source(literal: &FloatLiteral) -> String {
+    let text = literal.text();
+    if text.contains(['.', 'e', 'E']) {
+        text.to_string()
+    } else {
+        format!("{text}.0")
     }
 }
 
@@ -726,7 +794,7 @@ pub enum ExprKind {
     TemplateLit(Vec<TemplatePart>),
     IntLit(i128),
     UIntLit(u128),
-    FloatLit(f64),
+    FloatLit(FloatLiteral),
     BoolLit(bool),
     Null,
     ObjectLit(Vec<(String, Expr)>),
@@ -1178,6 +1246,30 @@ pub enum AssignOp {
     UShrAssign,
 }
 
+#[derive(Debug, Clone)]
+pub struct BehaviorMethod {
+    pub name: String,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    pub ret_type: Type,
+    pub throws: Vec<Type>,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+/// Signature metadata carried across module boundaries for a behavior
+/// interface. The implementation remains in the defining module; consumers
+/// only need the targets and method signatures to type-check member calls.
+#[derive(Debug, Clone)]
+pub struct BehaviorInterfaceInfo {
+    pub targets: Vec<Type>,
+    pub extends: Vec<Type>,
+    pub methods: Vec<BehaviorMethod>,
+    pub bindings: Vec<String>,
+    /// Signatures of shorthand bindings declared in the defining module.
+    pub binding_methods: Vec<BehaviorMethod>,
+}
+
 /// Top-level items in a .tyr file.
 #[derive(Debug, Clone)]
 #[allow(
@@ -1199,6 +1291,18 @@ pub enum Item {
         /// formatter.
         from_type_alias: bool,
         /// Where the declaration was written.
+        span: Span,
+    },
+    /// An extension-method interface declared with `at`. Unlike a data
+    /// interface, it has no runtime fields: its methods are attached to the
+    /// listed receiver types by the semantic checker and code generator.
+    BehaviorInterfaceDecl {
+        name: String,
+        type_params: Vec<TypeParam>,
+        targets: Vec<Type>,
+        extends: Vec<Type>,
+        methods: Vec<BehaviorMethod>,
+        bindings: Vec<String>,
         span: Span,
     },
     /// type Name = TypeExpr;
@@ -1243,6 +1347,7 @@ impl Item {
     pub fn span(&self) -> Span {
         match self {
             Item::InterfaceDecl { span, .. }
+            | Item::BehaviorInterfaceDecl { span, .. }
             | Item::TypeAlias { span, .. }
             | Item::EnumDecl { span, .. }
             | Item::FnDecl { span, .. } => *span,
@@ -1293,6 +1398,8 @@ pub enum ImportKind {
     Default,
     /// `import * as m from "./m"`.
     Namespace,
+    /// `import { type a } from "./m"` — a type-only import.
+    Type,
 }
 
 #[derive(Debug, Clone)]

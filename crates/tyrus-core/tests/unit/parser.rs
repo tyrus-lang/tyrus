@@ -29,6 +29,43 @@ fn omitted_annotation_parses_as_infer() {
 }
 
 #[test]
+fn parses_behavior_interfaces_and_extension_methods() {
+    let program = parse(
+        "interface User { age: u32; }\n\
+         interface UserMethods at User {\n\
+             isAdult(user: User): boolean { return user.age >= 18; }\n\
+         }",
+    );
+    let Item::BehaviorInterfaceDecl {
+        name,
+        targets,
+        methods,
+        ..
+    } = &program.items[1]
+    else {
+        panic!("expected behavior interface declaration");
+    };
+    assert_eq!(name, "UserMethods");
+    assert_eq!(targets, &[Type::Named("User".to_string())]);
+    assert_eq!(methods.len(), 1);
+    assert_eq!(methods[0].name, "isAdult");
+    assert_eq!(methods[0].params.len(), 1);
+}
+
+#[test]
+fn parses_behavior_interface_shorthand_bindings() {
+    let program = parse("interface NumberMethods at i32 { isEven; }");
+    let Item::BehaviorInterfaceDecl {
+        bindings, methods, ..
+    } = &program.items[0]
+    else {
+        panic!("expected behavior interface declaration");
+    };
+    assert_eq!(bindings, &["isEven"]);
+    assert!(methods.is_empty());
+}
+
+#[test]
 fn explicit_annotation_is_preserved() {
     let program = parse("const count: i64 = 42;");
     let Item::Stmt(Stmt {

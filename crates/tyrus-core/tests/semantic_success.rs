@@ -289,6 +289,22 @@ fn accepts_interface_typed_objects() {
 }
 
 #[test]
+fn accepts_extension_methods_at_their_declared_receiver_type() {
+    assert_well_typed(
+        r#"
+        interface User { age: u32; }
+        interface UserMethods at User {
+            isAdult(user: User): boolean { return user.age >= 18; }
+        }
+        const main = (): void => {
+            const user: User = { age: 30 };
+            console.log(user.isAdult());
+        };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_http_router_configuration() {
     assert_well_typed(
         r#"
@@ -2395,6 +2411,105 @@ fn accepts_string_and_array_count_in_every_form() {
 
                 const words: string[] = ["ada", "grace"];
                 console.log(words.count(w.length > 4));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_math_constant_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { PI, E, TAU, SQRT2 } from "tyrus:math";
+            const circumference: f64 = TAU * 3.0;
+            const area: f64 = PI * SQRT2;
+            const natural: f64 = E;
+            console.log(circumference);
+            console.log(area);
+            console.log(natural);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_math_function_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { abs, sign, sqrt, cbrt, floor, ceil, trunc, round, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, log, log10, log2, pow, max, min, imul, clz32 } from "tyrus:math";
+            const main = (): void => {
+                console.log(abs(-4.5));
+                console.log(sign(-4.5));
+                console.log(sqrt(9.0));
+                console.log(cbrt(27.0));
+                console.log(floor(4.9));
+                console.log(ceil(4.1));
+                console.log(trunc(4.7));
+                console.log(round(4.5));
+                console.log(sin(0.5));
+                console.log(cos(0.5));
+                console.log(tan(0.5));
+                console.log(asin(0.0));
+                console.log(acos(1.0));
+                console.log(atan(1.0));
+                console.log(atan2(1.0, 1.0));
+                console.log(sinh(0.0));
+                console.log(cosh(0.0));
+                console.log(tanh(0.0));
+                console.log(exp(1.0));
+                console.log(log(2.718281828459045));
+                console.log(log10(100.0));
+                console.log(log2(8.0));
+                console.log(pow(2.0, 3.0));
+                console.log(max(3.0, 7.0));
+                console.log(min(3.0, 7.0));
+                console.log(imul(5, 3));
+                console.log(clz32(8));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_math_advanced_function_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { approxEqual, clamp, clampMin, clampMax, lerp, inverseLerp, remap, degToRad, radToDeg, gcd, lcm, randomRange, smoothstep, roundTo, mean, median, mode, variance, stdDev, percentile, factorial, permutation, combination, isPrime, nextPrime, primeFactors, fibonacci, hypot, copysign, fmod, logBase, powi, toPolar, toCartesian, precise } from "tyrus:math";
+            const main = (): void => {
+                console.log(approxEqual(0.1 + 0.2, 0.3));
+                console.log(clamp(15.0, 0.0, 10.0));
+                console.log(clampMin(-5.0, 0.0));
+                console.log(clampMax(150.0, 100.0));
+                console.log(lerp(0.0, 100.0, 0.5));
+                console.log(inverseLerp(0.0, 100.0, 50.0));
+                console.log(remap(5.0, 0.0, 10.0, 0.0, 100.0));
+                console.log(degToRad(180.0));
+                console.log(radToDeg(3.141592653589793));
+                console.log(gcd(12, 8));
+                console.log(lcm(4, 6));
+                console.log(randomRange(0.0, 1.0));
+                console.log(smoothstep(0.0, 1.0, 0.5));
+                console.log(roundTo(3.14159, 2));
+                console.log(mean([1.0, 2.0, 3.0]));
+                console.log(median([1.0, 2.0, 3.0, 4.0, 5.0]));
+                console.log(mode([1.0, 2.0, 2.0, 3.0]));
+                console.log(variance([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]));
+                console.log(stdDev([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]));
+                console.log(percentile(50.0, [1.0, 2.0, 3.0, 4.0, 5.0]));
+                console.log(factorial(5));
+                console.log(permutation(5, 3));
+                console.log(combination(5, 3));
+                console.log(isPrime(7));
+                console.log(nextPrime(7));
+                console.log(primeFactors(12));
+                console.log(fibonacci(10));
+                console.log(hypot(3.0, 4.0));
+                console.log(copysign(-5.0, 3.0));
+                console.log(fmod(7.5, 2.0));
+                console.log(logBase(8.0, 2.0));
+                console.log(powi(2.0, 3));
+                console.log(toPolar(3.0, 4.0));
+                console.log(toCartesian(5.0, 0.9272952180016122));
+                console.log(precise(0.1, 0.2));
             };
         "#,
     );

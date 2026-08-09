@@ -14,17 +14,20 @@
 // `sub` to exist on disk.
 //
 // Covers: the loop case, an unbound temporary, a bound name, and a rebind.
-import { readFileSync, writeFileSync } from "tyrus:fs";
+import { readFileSync, writeFileSync, type FsError } from "tyrus:fs";
 
 const main = (): void => {
     for (let i: i32 = 0; i < 200; i += 1) {
-        writeFileSync("./message.txt", "hello from tyrus", "utf8");
-
-        console.log(readFileSync("message.txt", "utf8").length);
-
-        let content: string = readFileSync("./message.txt", "utf8");
-        console.log(content.length);
-        content = readFileSync("sub/../message.txt", "utf8");
-        console.log(content.length);
+        try {
+            writeFileSync("./message.txt", "hello from tyrus");
+            console.log(readFileSync("message.txt").length);
+            console.log("assert:", 16);
+            let content: string = readFileSync("./message.txt");
+            console.log(content.length);
+            console.log("assert:", 16);
+            content = readFileSync("sub/../message.txt");
+            console.log(content.length);
+            console.log("assert:", 16);
+        } catch (e: FsError) {}
     }
 };

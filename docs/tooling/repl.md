@@ -21,7 +21,7 @@ The REPL requires an interactive terminal. It refuses to run in a non-TTY enviro
 
 ### Syntax Highlighting
 
-Code is highlighted in real time as you type, mirroring the editor default dark theme: control keywords in purple, strings and template literals in orange, numbers in green, types and declaration keywords in blue, identifiers in light cyan, operators in light gray, comments in dark olive, and function calls in yellow.
+Code is highlighted in real time as you type, mirroring the classic Monokai color scheme: control keywords and operators in pink/red, types and declaration keywords in cyan, strings and template literals in yellow, numbers in purple, function calls in green, identifiers in off-white, and comments in olive-gray.
 
 ### Auto-Completion
 
@@ -49,7 +49,7 @@ Every meta-command starts with `:`.
 | `:doc <symbol>` | Show documentation for a symbol |
 | `:edit` | Edit session buffer in external editor (`$EDITOR`) |
 | `:save <name.tyr>` | Save session buffer to `~/.tyrus/repl/<name>.tyr` |
-| `:restore <name\|file>` | Restore session buffer from a saved session or a file (validates code) |
+| `:restore <name\|file> [--merge\|-m]` | Restore a saved session or a file, resetting the session first (validates code) |
 | `:delete <name>` | Delete a saved session from `~/.tyrus/repl` |
 | `:reset` | Reset the entire session |
 | `:exit` | Exit the REPL |
@@ -60,7 +60,9 @@ Every meta-command starts with `:`.
 
 The REPL preserves your session state across commands. Variables, functions, and type aliases defined during the session remain available as you enter new code.
 
-Sessions are `.tyr` files stored in `~/.tyrus/repl/`, one per saved session, so they survive across REPL invocations and are independent of the current working directory. `:save <name.tyr>` writes the session buffer to `~/.tyrus/repl/<name>.tyr` and requires the `.tyr` extension; `:restore <name>` reloads a saved session (the extension is optional, and an existing file path also works) and replays it the way it was typed: each statement is echoed as a `tyrus> ` transcript with syntax highlighting and then run, so every program output appears right below the line that produced it. `:delete <name>` removes a saved session (the extension is optional too). `:list` shows the saved sessions with their line count, size, and when they were saved, newest first. If a restored unit contains invalid code, the restore is rejected and the session is left unchanged.
+Sessions are `.tyr` files stored in `~/.tyrus/repl/`, one per saved session, so they survive across REPL invocations and are independent of the current working directory. `:save <name.tyr>` writes the session buffer to `~/.tyrus/repl/<name>.tyr` and requires the `.tyr` extension; `:restore <name>` reloads a saved session (the extension is optional, and an existing file path also works) and replays it the way it was typed: each statement is echoed as a `tyrus> ` transcript with syntax highlighting and then run, so every program output appears right below the line that produced it. By default `:restore` resets the session first, so the restored code always runs the way it did at `:save` time; pass `--merge` (or `-m`) to keep the current buffer and merge the restored code into it instead. With `--merge`, a name already defined on either side aborts the restore with an error before anything runs, leaving the session unchanged — resolve the conflict with `:reset` and try again. `:delete <name>` removes a saved session (the extension is optional too). `:list` shows the saved sessions with their line count, size, and when they were saved, newest first. If a restored unit contains invalid code, the restore is rejected and the session is left unchanged.
+
+`:load <file>` replays a project file into the current session the same way `:restore` does: each statement is echoed as a `tyrus> ` transcript and then run, instead of only reporting a line count.
 
 `:reset` clears the buffer and returns to a clean state. `:clear` clears the screen without discarding the buffer.
 

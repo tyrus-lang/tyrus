@@ -252,10 +252,20 @@ pub(super) fn member_completion_receiver(source: &str, offset: usize) -> Option<
     (!receiver.is_empty()).then(|| receiver.to_string())
 }
 
+#[cfg(test)]
 pub(super) fn member_completion_items(
     source: &str,
     offset: usize,
     analysis: &DocumentAnalysis,
+) -> Option<Vec<CompletionItem>> {
+    member_completion_items_with_behaviors(source, offset, analysis, &HashMap::new())
+}
+
+pub(super) fn member_completion_items_with_behaviors(
+    source: &str,
+    offset: usize,
+    analysis: &DocumentAnalysis,
+    import_behaviors: &HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
 ) -> Option<Vec<CompletionItem>> {
     let receiver = member_completion_receiver(source, offset)?;
     if receiver == "console" {
@@ -362,12 +372,118 @@ pub(super) fn member_completion_items(
         .find(|symbol| symbol.name == receiver)
         .and_then(|symbol| symbol.semantic_type.clone())
         .or(declared_type);
-    Some(
-        receiver_type
-            .as_ref()
-            .and_then(member_completion_items_for_type)
-            .unwrap_or_default(),
-    )
+    let mut items = receiver_type
+        .as_ref()
+        .and_then(member_completion_items_for_type)
+        .unwrap_or_default();
+    if let Some(behavior_items) =
+        behavior_member_completion_items(source, offset, &receiver_type, import_behaviors)
+    {
+        items.extend(behavior_items);
+    }
+    Some(items)
+}
+
+fn behavior_member_completion_items(
+    source: &str,
+    offset: usize,
+    receiver_type: &Option<Type>,
+    import_behaviors: &HashMap<String, tyrus_core::ast::BehaviorInterfaceInfo>,
+) -> Option<Vec<CompletionItem>> {
+    let receiver_type = receiver_type.as_ref()?;
+    let receiver_name = receiver_type.to_string();
+    let prefix = source.get(..offset)?.trim_end();
+    let parse_source = prefix
+        .strip_suffix("?.")
+        .or_else(|| prefix.strip_suffix('.'))
+        .unwrap_or(prefix);
+    let program = Parser::from_source(parse_source)
+        .ok()?
+        .parse_program()
+        .ok()?;
+    let mut behaviors = HashMap::new();
+    for item in &program.items {
+        if let Item::BehaviorInterfaceDecl { name, .. } = item {
+            if let Some(behavior) =
+                tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+            {
+                behaviors.insert(
+                    name.clone(),
+                    (
+                        behavior.targets,
+                        behavior.extends,
+                        behavior.methods,
+                        behavior.binding_methods,
+                    ),
+                );
+            }
+        }
+    }
+    for (name, behavior) in import_behaviors {
+        behaviors.insert(
+            name.clone(),
+            (
+                behavior.targets.clone(),
+                behavior.extends.clone(),
+                behavior.methods.clone(),
+                behavior.binding_methods.clone(),
+            ),
+        );
+    }
+    let mut matching = Vec::new();
+    let mut pending = behaviors
+        .iter()
+        .filter(|(_, (targets, _, _, _))| targets.iter().any(|target| target == receiver_type))
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    while let Some(name) = pending.pop() {
+        if matching.contains(&name) {
+            continue;
+        }
+        matching.push(name.clone());
+        for (child, (_, extends, _, _)) in &behaviors {
+            if extends
+                .iter()
+                .any(|ty| matches!(ty, Type::Named(parent) if parent == &name))
+            {
+                pending.push(child.clone());
+            }
+        }
+    }
+    let mut items = Vec::new();
+    for name in matching {
+        let Some((_, _, methods, binding_methods)) = behaviors.get(&name) else {
+            continue;
+        };
+        for method in methods.iter().chain(binding_methods) {
+            let parameters = method
+                .params
+                .iter()
+                .skip(1)
+                .map(|param| {
+                    let name = match &param.pattern {
+                        tyrus_core::ast::ParamPattern::Name(name) => name.as_str(),
+                        _ => "value",
+                    };
+                    format!("{name}: {}", param.ty)
+                })
+                .collect::<Vec<_>>();
+            items.push(CompletionItem {
+                label: method.name.clone(),
+                kind: Some(CompletionItemKind::METHOD),
+                detail: Some(format!(
+                    "({receiver_name}) {}({}): {}",
+                    method.name,
+                    parameters.join(", "),
+                    method.ret_type
+                )),
+                insert_text: Some(format!("{}($0)", method.name)),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                ..CompletionItem::default()
+            });
+        }
+    }
+    Some(items)
 }
 
 fn native_static_completion_items(
@@ -1081,6 +1197,25 @@ pub(super) fn inferred_type_hints(
         }) else {
             continue;
         };
+        // An arrow function initializer already spells out its own parameter
+        // and return types, so a variable-level type hint would just repeat
+        // them right next to the declaration: `const main: () => Promise<void>
+        // = async (): Promise<void> => {}`.
+        if initializer_is_arrow_function(&tokens, index + 3) {
+            continue;
+        }
+        // A binding the checker rejected (e.g. E0310's object literal that
+        // needs an explicit interface annotation) leaves `symbol.ty` as
+        // `<inferred>` with no resolved type to show. Falling back to the raw
+        // pre-error type of the initializer expression would surface a value
+        // the checker itself refused to use, so skip the hint instead.
+        let has_error_diagnostic = analysis.diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == tyrus_core::analysis::DiagnosticSeverity::Error
+                && diagnostic.range == *name_range
+        });
+        if has_error_diagnostic {
+            continue;
+        }
         let ty = if symbol.ty.is_empty() || symbol.ty == "<inferred>" || symbol.ty == "unknown" {
             initializer_type_hint(&tokens, index + 2, analysis)
         } else {
@@ -1096,6 +1231,67 @@ pub(super) fn inferred_type_hints(
         hints.push((name_range.end, ty));
     }
     hints
+}
+
+/// Whether the tokens starting at `start` (the first token of a `const`/`let`
+/// initializer) form an arrow function: `(params) => ...`, optionally
+/// preceded by `async` and/or `<TypeParams>`.
+fn initializer_is_arrow_function(tokens: &[(Token, std::ops::Range<usize>)], start: usize) -> bool {
+    let mut i = start;
+    if matches!(tokens.get(i).map(|(token, _)| token), Some(Token::Async)) {
+        i += 1;
+    }
+    if matches!(tokens.get(i).map(|(token, _)| token), Some(Token::Lt)) {
+        let mut depth = 0i32;
+        loop {
+            match tokens.get(i).map(|(token, _)| token) {
+                Some(Token::Lt) => depth += 1,
+                Some(Token::Gt) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                Some(_) => {}
+                None => return false,
+            }
+            i += 1;
+        }
+    }
+    if !matches!(tokens.get(i).map(|(token, _)| token), Some(Token::LParen)) {
+        return false;
+    }
+    let mut parens = 0i32;
+    loop {
+        match tokens.get(i).map(|(token, _)| token) {
+            Some(Token::LParen) => parens += 1,
+            Some(Token::RParen) => {
+                parens -= 1;
+                if parens == 0 {
+                    i += 1;
+                    break;
+                }
+            }
+            Some(_) => {}
+            None => return false,
+        }
+        i += 1;
+    }
+    // Between the closing `)` and the `=>` there is only an optional return
+    // type/`throws` clause, which never contains a top-level `;`.
+    let mut depth = 0i32;
+    while let Some((token, _)) = tokens.get(i) {
+        match token {
+            Token::Arrow if depth == 0 => return true,
+            Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+            Token::Semicolon if depth == 0 => return false,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 fn initializer_type_hint(
@@ -1226,7 +1422,7 @@ fn parse_validator_hover_arg(
     let span: tyrus_core::span::Span = range.clone().into();
     let expr = match token {
         Token::IntLit(value) => ExprKind::IntLit(*value),
-        Token::FloatLit(value) => ExprKind::FloatLit(*value),
+        Token::FloatLit(value) => ExprKind::FloatLit(value.clone()),
         Token::StringLit(value) => ExprKind::StrLit(value.clone()),
         Token::True => ExprKind::BoolLit(true),
         Token::False => ExprKind::BoolLit(false),
@@ -2049,5 +2245,99 @@ mod tests {
         for expected in ["has", "delete", "keys", "size"] {
             assert!(labels.contains(&expected.to_string()), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn member_completion_offers_behavior_interface_methods() {
+        let source = r#"
+            interface User { age: u32; }
+            interface UserMethods at User {
+                isAdult(user: User): boolean { return user.age >= 18; }
+            }
+            const user: User = { age: 21 };
+            user.
+        "#;
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let method = items
+            .iter()
+            .find(|item| item.label == "isAdult")
+            .expect("behavior method should be offered");
+        assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
+        assert!(method
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("isAdult(): boolean")));
+    }
+
+    #[test]
+    fn member_completion_offers_behavior_methods_for_primitive_receivers() {
+        let source = r#"
+            interface NumberMethods at i32 {
+                isPositive(value: i32): boolean { return value > 0; }
+            }
+            const number: i32 = 4;
+            number.
+        "#;
+        let offset = source.rfind("number.").unwrap() + "number.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        let method = items
+            .iter()
+            .find(|item| item.label == "isPositive")
+            .expect("primitive behavior method should be offered");
+        assert_eq!(method.kind, Some(CompletionItemKind::METHOD));
+        assert!(method
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("isPositive(): boolean")));
+    }
+
+    #[test]
+    fn member_completion_offers_imported_behavior_methods() {
+        let source = r#"
+            import { User, UserMethods } from "./model";
+            const user: User = { age: 21 };
+            user.
+        "#;
+        let model = r#"
+            export interface User { age: u32; }
+            export const ageText = (user: User): string => user.age.toString();
+            export interface UserMethods at User { ageText; }
+        "#;
+        let program = Parser::from_source(model).unwrap().parse_program().unwrap();
+        let behavior = program
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::BehaviorInterfaceDecl { .. } => {
+                    tyrus_core::module_loader::behavior_interface_info(item, &program.items)
+                }
+                _ => None,
+            })
+            .expect("behavior interface should parse");
+        let mut imports = HashMap::new();
+        imports.insert("UserMethods".to_string(), behavior);
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items =
+            member_completion_items_with_behaviors(source, offset, &analysis, &imports).unwrap();
+        assert!(items.iter().any(|item| item.label == "ageText"));
+    }
+
+    #[test]
+    fn member_completion_offers_local_shorthand_behavior_bindings() {
+        let source = r#"
+            interface User { age: u32; }
+            const ageText = (user: User): string => user.age.toString();
+            interface UserMethods at User { ageText; }
+            const user: User = { age: 21 };
+            user.
+        "#;
+        let offset = source.rfind("user.").unwrap() + "user.".len();
+        let analysis = analyze(source);
+        let items = member_completion_items(source, offset, &analysis).unwrap();
+        assert!(items.iter().any(|item| item.label == "ageText"));
     }
 }

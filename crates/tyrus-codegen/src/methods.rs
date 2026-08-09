@@ -3,6 +3,12 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 
+/// Significant decimal digits the `f128` printer extracts. Its digit loop is
+/// unrolled to exactly this count, and the count travels to
+/// `tyrus_format_f128_digits` with the buffer, so the runtime never has to
+/// hardcode a matching value.
+const F128_DIGITS: u32 = 19;
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum ConsoleOutput {
     Stdout,
@@ -643,6 +649,21 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if let Some(symbol) = self
+            .extension_method_for(object, method)
+            .map(|extension| extension.symbol.clone())
+        {
+            let mut call_args = Vec::with_capacity(args.len() + 1);
+            call_args.push(object.clone());
+            call_args.extend(args.iter().cloned());
+            let call = Expr::synthetic(ExprKind::FnCall {
+                callee: symbol,
+                type_args: type_args.to_vec(),
+                args: call_args,
+            });
+            return self.emit_expr(&call);
+        }
+
         // The `char` methods: case mapping and the Unicode predicates.
         if self
             .expr_type_hint(object)
@@ -902,6 +923,19 @@ impl<'ctx> Codegen<'ctx> {
             return self.emit_http_router_method(object, method, args);
         }
 
+        if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher") {
+            if method == "close" && args.is_empty() {
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let watcher = self.emit_expr(object)?.into_pointer_value();
+                let fn_val =
+                    self.declare_libc_fn("tyrus_fs_watcher_close", &[ptr_type.into()], None);
+                self.builder
+                    .build_call(fn_val, &[watcher.into()], "fs_watcher_close")
+                    .unwrap();
+                return Ok(self.context.bool_type().const_zero().into());
+            }
+        }
+
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
             return result;
         }
@@ -931,6 +965,42 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    /// The extension method `object.method(...)` dispatches to, resolved
+    /// read-only from static types — the same lookup `emit_method_call`
+    /// performs before synthesizing its `FnCall`.
+    pub(super) fn extension_method_for(
+        &self,
+        object: &Expr,
+        method: &str,
+    ) -> Option<&ExtensionMethod> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        self.extension_methods.iter().rev().find(|extension| {
+            extension.name == method && self.resolve_type(&extension.target) == object_type
+        })
+    }
+
+    /// The result type of an extension method call. Dispatch lowers the call to
+    /// a plain function, so the type is that function's return type — looked up
+    /// exactly like `expr_type_hint`'s `FnCall` arm does, covering both a
+    /// method with an inline body (a `fn_signatures` entry) and a shorthand
+    /// binding to a `const` arrow (a closure-typed variable).
+    pub(super) fn extension_method_return_type(&self, object: &Expr, method: &str) -> Option<Type> {
+        let symbol = self.extension_method_for(object, method)?.symbol.clone();
+        self.fn_signatures
+            .get(&symbol)
+            .map(|(_, ret)| ret.clone())
+            .or_else(|| {
+                self.load_var(&symbol).map(|(_, ty)| ty).and_then(|ty| {
+                    match transparent_codegen_type(&ty) {
+                        Type::Function { ret, .. } => Some((**ret).clone()),
+                        _ => None,
+                    }
+                })
+            })
     }
 
     /// The signature of an interface/object field named `method` whose type is a
@@ -1811,6 +1881,26 @@ impl<'ctx> Codegen<'ctx> {
     /// (shortest round-trip, keeping a trailing `.0` for integral values).
     pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
         let f64_type = self.context.f64_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        // An `f32` is formatted at its own width. Widening it to `f64` first
+        // would print the widening artifact instead of the value the program
+        // holds: `0.1f32` came out as `0.10000000149011612`, the shortest text
+        // that round-trips the widened `f64` rather than the `f32`.
+        if float.get_type() == self.context.f32_type() {
+            let format_f32 = self.declare_libc_fn(
+                "tyrus_format_f32",
+                &[self.context.f32_type().into()],
+                Some(ptr_type.into()),
+            );
+            return self
+                .builder
+                .build_call(format_f32, &[float.into()], "float_fmt")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+        }
         let f64_val = if float.get_type() == f64_type {
             float
         } else if float.get_type().get_bit_width() < f64_type.get_bit_width() {
@@ -1822,7 +1912,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_float_trunc(float, f64_type, "float_fmt_trunc")
                 .unwrap()
         };
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let format_fn = self.declare_libc_fn(
             "tyrus_format_f64",
             &[f64_type.into()],
@@ -2414,6 +2503,15 @@ impl<'ctx> Codegen<'ctx> {
         function
     }
 
+    /// Print an `f128`.
+    ///
+    /// The value is handed to the runtime as its raw halves rather than
+    /// formatted here: this used to be ~470 lines of IR that peeled digits by
+    /// repeatedly multiplying the remainder by ten in `f128` arithmetic, and
+    /// every one of those multiplies rounded. `0.000025` printed as
+    /// `2.499999999999999999e-5` even though the stored value was correct.
+    /// `tyrus_format_f128` does the conversion in exact integer arithmetic and
+    /// returns the shortest text that round-trips.
     fn declare_print_f128(&self, output: ConsoleOutput) -> FunctionValue<'ctx> {
         let name = match output {
             ConsoleOutput::Stdout => "__tyrus_print_f128",
@@ -2423,7 +2521,9 @@ impl<'ctx> Codegen<'ctx> {
             return function;
         }
         let f128_type = self.context.f128_type();
-        let i32_type = self.context.i32_type();
+        let i64_type = self.context.i64_type();
+        let i128_type = self.context.i128_type();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.module.add_function(
             name,
             self.context.void_type().fn_type(&[f128_type.into()], false),
@@ -2431,381 +2531,49 @@ impl<'ctx> Codegen<'ctx> {
         );
         let outer = self.builder.get_insert_block();
         let entry = self.context.append_basic_block(function, "entry");
-        let nan_block = self.context.append_basic_block(function, "nan");
-        let negative_block = self.context.append_basic_block(function, "negative");
-        let abs_block = self.context.append_basic_block(function, "abs");
-        let infinity_block = self.context.append_basic_block(function, "infinity");
-        let zero_block = self.context.append_basic_block(function, "zero");
-        let normalize_large = self.context.append_basic_block(function, "normalize.large");
-        let normalize_large_body = self
-            .context
-            .append_basic_block(function, "normalize.large.body");
-        let normalize_small = self.context.append_basic_block(function, "normalize.small");
-        let normalize_small_body = self
-            .context
-            .append_basic_block(function, "normalize.small.body");
-        let print_block = self.context.append_basic_block(function, "print");
-        let print_fixed_block = self.context.append_basic_block(function, "print.fixed");
-        let print_scientific_block = self
-            .context
-            .append_basic_block(function, "print.scientific");
-        let done = self.context.append_basic_block(function, "done");
-
         self.builder.position_at_end(entry);
+
         let value = function.get_first_param().unwrap().into_float_value();
-        let is_nan = self
+        let bits = self
             .builder
-            .build_float_compare(inkwell::FloatPredicate::UNO, value, value, "f128_is_nan")
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_nan, nan_block, negative_block)
-            .unwrap();
-
-        self.builder.position_at_end(nan_block);
-        let nan = self
-            .builder
-            .build_global_string_ptr("NaN", "f128_nan")
-            .unwrap();
-        self.emit_printf_to(
-            "%s",
-            &[nan.as_pointer_value().into()],
-            "f128_nan_fmt",
-            output,
-        );
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(negative_block);
-        let is_negative = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OLT,
-                value,
-                f128_type.const_float(0.0),
-                "f128_is_negative",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_negative, abs_block, abs_block)
-            .unwrap();
-
-        self.builder.position_at_end(abs_block);
-        let negative_value = self
-            .builder
-            .build_float_sub(f128_type.const_float(-0.0), value, "f128_abs")
-            .unwrap();
-        let magnitude = self
-            .builder
-            .build_select(is_negative, negative_value, value, "f128_magnitude")
-            .unwrap()
-            .into_float_value();
-        let minus_block = self.context.append_basic_block(function, "minus");
-        let after_minus = self.context.append_basic_block(function, "after.minus");
-        self.builder
-            .build_conditional_branch(is_negative, minus_block, after_minus)
-            .unwrap();
-
-        self.builder.position_at_end(minus_block);
-        self.emit_putchar_to(i32_type.const_int('-' as u64, false), output);
-        self.builder
-            .build_unconditional_branch(after_minus)
-            .unwrap();
-
-        self.builder.position_at_end(after_minus);
-        let infinity = unsafe { f128_type.const_float_from_string("inf") };
-        let is_infinite = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OEQ,
-                magnitude,
-                infinity,
-                "f128_is_infinite",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_infinite, infinity_block, zero_block)
-            .unwrap();
-
-        self.builder.position_at_end(infinity_block);
-        let inf = self
-            .builder
-            .build_global_string_ptr("inf", "f128_inf")
-            .unwrap();
-        self.emit_printf_to(
-            "%s",
-            &[inf.as_pointer_value().into()],
-            "f128_inf_fmt",
-            output,
-        );
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(zero_block);
-        let is_zero = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OEQ,
-                magnitude,
-                f128_type.const_float(0.0),
-                "f128_is_zero",
-            )
-            .unwrap();
-        let zero_text = self
-            .builder
-            .build_global_string_ptr("0.000000000000000000e+0", "f128_zero")
-            .unwrap();
-        let nonzero = self.context.append_basic_block(function, "nonzero");
-        self.builder
-            .build_conditional_branch(is_zero, done, nonzero)
-            .unwrap();
-        self.builder.position_at_end(done);
-        self.emit_printf_to(
-            "%s",
-            &[zero_text.as_pointer_value().into()],
-            "f128_zero_fmt",
-            output,
-        );
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(nonzero);
-        let current = self
-            .builder
-            .build_alloca(f128_type, "f128_current")
-            .unwrap();
-        let exponent = self
-            .builder
-            .build_alloca(i32_type, "f128_exponent")
-            .unwrap();
-        self.builder.build_store(current, magnitude).unwrap();
-        self.builder
-            .build_store(exponent, i32_type.const_zero())
-            .unwrap();
-        self.builder
-            .build_unconditional_branch(normalize_large)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_large);
-        let current_value = self
-            .builder
-            .build_load(f128_type, current, "f128_large_current")
-            .unwrap()
-            .into_float_value();
-        let is_large = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OGE,
-                current_value,
-                f128_type.const_float(10.0),
-                "f128_is_large",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_large, normalize_large_body, normalize_small)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_large_body);
-        let divided = self
-            .builder
-            .build_float_div(current_value, f128_type.const_float(10.0), "f128_div10")
-            .unwrap();
-        self.builder.build_store(current, divided).unwrap();
-        let exponent_value = self
-            .builder
-            .build_load(i32_type, exponent, "f128_exponent")
+            .build_bit_cast(value, i128_type, "f128.bits")
             .unwrap()
             .into_int_value();
-        let exponent_next = self
+        let low = self
             .builder
-            .build_int_add(exponent_value, i32_type.const_int(1, false), "f128_exp_inc")
+            .build_int_truncate(bits, i64_type, "f128.bits.low")
             .unwrap();
-        self.builder.build_store(exponent, exponent_next).unwrap();
-        self.builder
-            .build_unconditional_branch(normalize_large)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_small);
-        let current_value = self
+        let shifted = self
             .builder
-            .build_load(f128_type, current, "f128_small_current")
-            .unwrap()
-            .into_float_value();
-        let is_small = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OLT,
-                current_value,
-                f128_type.const_float(1.0),
-                "f128_is_small",
+            .build_right_shift(
+                bits,
+                i128_type.const_int(64, false),
+                false,
+                "f128.bits.shift",
             )
             .unwrap();
-        self.builder
-            .build_conditional_branch(is_small, normalize_small_body, print_block)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_small_body);
-        let multiplied = self
+        let high = self
             .builder
-            .build_float_mul(current_value, f128_type.const_float(10.0), "f128_mul10")
+            .build_int_truncate(shifted, i64_type, "f128.bits.high")
             .unwrap();
-        self.builder.build_store(current, multiplied).unwrap();
-        let exponent_value = self
-            .builder
-            .build_load(i32_type, exponent, "f128_exponent")
-            .unwrap()
-            .into_int_value();
-        let exponent_next = self
-            .builder
-            .build_int_sub(exponent_value, i32_type.const_int(1, false), "f128_exp_dec")
-            .unwrap();
-        self.builder.build_store(exponent, exponent_next).unwrap();
-        self.builder
-            .build_unconditional_branch(normalize_small)
-            .unwrap();
-
-        self.builder.position_at_end(print_block);
-        let exponent_value = self
-            .builder
-            .build_load(i32_type, exponent, "f128_exponent_value")
-            .unwrap()
-            .into_int_value();
-        let exponent_is_nonnegative = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::SGE,
-                exponent_value,
-                i32_type.const_zero(),
-                "f128_fixed_nonnegative_exponent",
-            )
-            .unwrap();
-        let exponent_fits_fixed = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::SLE,
-                exponent_value,
-                i32_type.const_int(18, false),
-                "f128_fixed_exponent_fits",
-            )
-            .unwrap();
-        let use_fixed = self
-            .builder
-            .build_and(
-                exponent_is_nonnegative,
-                exponent_fits_fixed,
-                "f128_use_fixed",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(use_fixed, print_fixed_block, print_scientific_block)
-            .unwrap();
-
-        self.builder.position_at_end(print_fixed_block);
-        for digit_index in 0..19 {
-            let current_value = self
-                .builder
-                .build_load(f128_type, current, "f128_fixed_digit_current")
-                .unwrap()
-                .into_float_value();
-            let digit = self
-                .builder
-                .build_float_to_unsigned_int(current_value, i32_type, "f128_fixed_digit")
-                .unwrap();
-            let ascii = self
-                .builder
-                .build_int_add(
-                    digit,
-                    i32_type.const_int('0' as u64, false),
-                    "f128_fixed_digit_ascii",
-                )
-                .unwrap();
-            self.emit_putchar_to(ascii, output);
-            let is_decimal_position = self
-                .builder
-                .build_int_compare(
-                    inkwell::IntPredicate::EQ,
-                    exponent_value,
-                    i32_type.const_int(digit_index, false),
-                    "f128_fixed_decimal_position",
-                )
-                .unwrap();
-            let decimal_block = self
-                .context
-                .append_basic_block(function, "print.fixed.decimal");
-            let after_decimal = self
-                .context
-                .append_basic_block(function, "print.fixed.after.decimal");
-            self.builder
-                .build_conditional_branch(is_decimal_position, decimal_block, after_decimal)
-                .unwrap();
-
-            self.builder.position_at_end(decimal_block);
-            self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
-            self.builder
-                .build_unconditional_branch(after_decimal)
-                .unwrap();
-
-            self.builder.position_at_end(after_decimal);
-            let digit_float = self
-                .builder
-                .build_unsigned_int_to_float(digit, f128_type, "f128_fixed_digit_float")
-                .unwrap();
-            let remaining = self
-                .builder
-                .build_float_sub(current_value, digit_float, "f128_fixed_digit_remaining")
-                .unwrap();
-            let next = self
-                .builder
-                .build_float_mul(
-                    remaining,
-                    f128_type.const_float(10.0),
-                    "f128_fixed_digit_next",
-                )
-                .unwrap();
-            self.builder.build_store(current, next).unwrap();
-        }
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(print_scientific_block);
-        for digit_index in 0..19 {
-            let current_value = self
-                .builder
-                .build_load(f128_type, current, "f128_digit_current")
-                .unwrap()
-                .into_float_value();
-            let digit = self
-                .builder
-                .build_float_to_unsigned_int(current_value, i32_type, "f128_digit")
-                .unwrap();
-            let ascii = self
-                .builder
-                .build_int_add(
-                    digit,
-                    i32_type.const_int('0' as u64, false),
-                    "f128_digit_ascii",
-                )
-                .unwrap();
-            self.emit_putchar_to(ascii, output);
-            if digit_index == 0 {
-                self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
-            }
-            let digit_float = self
-                .builder
-                .build_unsigned_int_to_float(digit, f128_type, "f128_digit_float")
-                .unwrap();
-            let remaining = self
-                .builder
-                .build_float_sub(current_value, digit_float, "f128_digit_remaining")
-                .unwrap();
-            let next = self
-                .builder
-                .build_float_mul(remaining, f128_type.const_float(10.0), "f128_digit_next")
-                .unwrap();
-            self.builder.build_store(current, next).unwrap();
-        }
-        self.emit_putchar_to(i32_type.const_int('e' as u64, false), output);
-        self.emit_printf_to(
-            "%+d",
-            &[exponent_value.into()],
-            "f128_exponent_format",
-            output,
+        let format_fn = self.declare_libc_fn(
+            "tyrus_format_f128",
+            &[i64_type.into(), i64_type.into()],
+            Some(pointer.into()),
         );
+        let text = self
+            .builder
+            .build_call(format_fn, &[low.into(), high.into()], "f128.text")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_printf_to("%s", &[text.into()], "print.f128", output);
+        // The runtime hands back a fresh allocation on every call and nothing
+        // else takes ownership of it.
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[text.into()], "").unwrap();
         self.builder.build_return(None).unwrap();
 
         if let Some(block) = outer {

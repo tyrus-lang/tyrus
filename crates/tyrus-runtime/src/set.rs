@@ -210,6 +210,13 @@ mod tests {
             // Insertion order is preserved.
             assert_eq!(text(*slots).unwrap(), "alpha");
             assert_eq!(text(*slots.add(1)).unwrap(), "beta");
+            // String-kind output owns one `CString` per slot (from
+            // `tyrus_set_values`'s `into_raw`), which must be reclaimed
+            // before the backing `malloc` buffer itself.
+            for index in 0..array.length {
+                drop(CString::from_raw(*slots.add(index) as *mut c_char));
+            }
+            libc::free(array.data.cast());
             tyrus_set_free(set);
         }
     }

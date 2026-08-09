@@ -18,7 +18,9 @@ fn resolves_local_and_native_named_imports() {
             import { add as sum } from "./math";
             import { readFileSync } from "tyrus:fs";
             const result: i32 = sum(20, 22);
-            const text: string = readFileSync("message.txt", "utf8");
+            try {
+                const text: string = readFileSync("message.txt");
+            } catch (e: FsError) {}
         "#,
     )
     .unwrap();
@@ -42,11 +44,18 @@ fn resolves_local_and_native_named_imports() {
         Some(Expr { kind: ExprKind::FnCall { callee, .. }, .. }) if callee.starts_with("__tyrus_module_") && callee.ends_with("_add")
     ));
     let Item::Stmt(Stmt {
-        kind: StmtKind::VarDecl { value, .. },
+        kind: StmtKind::TryCatch { try_body, .. },
         ..
     }) = &program.items[2]
     else {
-        panic!("expected native function call");
+        panic!("expected try-catch block for native function call");
+    };
+    let Stmt {
+        kind: StmtKind::VarDecl { value, .. },
+        ..
+    } = &try_body[0]
+    else {
+        panic!("expected native function call inside try block");
     };
     assert!(matches!(
         value,
@@ -927,6 +936,82 @@ fn an_exported_binding_without_an_annotation_keeps_its_inferred_type() {
 }
 
 #[test]
+fn imports_and_renames_behavior_interfaces_with_their_targets() {
+    let root = module_test_root("behavior-interface");
+    fs::write(
+        root.join("model.tyr"),
+        r#"
+            export interface User { age: u32; }
+            export interface UserMethods at User {
+                isAdult(user: User): boolean { return user.age >= 18; }
+            }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { User, UserMethods } from "./model";
+            const accept = (rules: UserMethods): void => {};
+            const main = (): void => {
+                const user: User = { age: 21 };
+                console.log(user.isAdult());
+            };
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let behavior = program.items.iter().find_map(|item| match item {
+        Item::BehaviorInterfaceDecl {
+            name,
+            targets,
+            methods,
+            ..
+        } => Some((name.clone(), targets.clone(), methods.clone())),
+        _ => None,
+    });
+    let Some((name, targets, methods)) = behavior else {
+        panic!("expected imported behavior interface in merged program");
+    };
+    assert!(name.starts_with("__tyrus_module_"));
+    assert!(
+        matches!(targets.first(), Some(Type::Named(target)) if target.starts_with("__tyrus_module_"))
+    );
+    assert_eq!(methods[0].name, "isAdult");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn imports_behavior_interfaces_with_shorthand_bindings() {
+    let root = module_test_root("behavior-shorthand-import");
+    fs::write(
+        root.join("model.tyr"),
+        r#"
+            export interface User { age: u32; }
+            export const ageText = (user: User): string => user.age.toString();
+            export interface UserMethods at User { ageText; }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { User, UserMethods } from "./model";
+            const accept = (rules: UserMethods): void => {};
+            const main = (): void => {
+                const user: User = { age: 21 };
+                console.log(user.ageText());
+            };
+        "#,
+    )
+    .unwrap();
+
+    assert!(load_program(&root.join("main.tyr"), None).is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn two_modules_may_each_declare_an_enum_with_the_same_name() {
     // Regression: `item_name` did not cover `Item::EnumDecl`, so a local enum
     // was never renamed per module. Two modules each declaring `enum Status`
@@ -971,4 +1056,520 @@ fn two_modules_may_each_declare_an_enum_with_the_same_name() {
         "both enums must be renamed per module: {enums:?}"
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn exposes_math_constants() {
+    for constant in [
+        "PI", "E", "LN2", "LN10", "LOG2E", "LOG10E", "SQRT2", "EPSILON", "TAU",
+    ] {
+        let (ty, _, _) = native_export_info("tyrus:math", constant).unwrap();
+        assert_eq!(ty, Type::F64, "math constant `{constant}` must be f64");
+    }
+    assert!(native_export_info("tyrus:math", "UNKNOWN").is_none());
+}
+
+#[test]
+fn exposes_math_functions() {
+    let functions = [
+        (
+            "abs",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "sign",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "sqrt",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "cbrt",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "floor",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "ceil",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "trunc",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "round",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "sin",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "cos",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "tan",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "asin",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "acos",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "atan",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "atan2",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "sinh",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "cosh",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "tanh",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "exp",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "log",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "log10",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "log2",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "pow",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "max",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "min",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "imul",
+            Type::Function {
+                params: vec![Type::I32, Type::I32],
+                ret: Box::new(Type::I32),
+            },
+        ),
+        (
+            "clz32",
+            Type::Function {
+                params: vec![Type::I32],
+                ret: Box::new(Type::I32),
+            },
+        ),
+        (
+            "approxEqual",
+            Type::Function {
+                params: vec![Type::F64, Type::F64, Type::Optional(Box::new(Type::F64))],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        (
+            "clamp",
+            Type::Function {
+                params: vec![Type::F64, Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "clampMin",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "clampMax",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "lerp",
+            Type::Function {
+                params: vec![Type::F64, Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "inverseLerp",
+            Type::Function {
+                params: vec![Type::F64, Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "remap",
+            Type::Function {
+                params: vec![Type::F64, Type::F64, Type::F64, Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "degToRad",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "radToDeg",
+            Type::Function {
+                params: vec![Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "gcd",
+            Type::Function {
+                params: vec![Type::U32, Type::U32],
+                ret: Box::new(Type::U32),
+            },
+        ),
+        (
+            "lcm",
+            Type::Function {
+                params: vec![Type::U32, Type::U32],
+                ret: Box::new(Type::U32),
+            },
+        ),
+        (
+            "randomRange",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "smoothstep",
+            Type::Function {
+                params: vec![Type::F64, Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "roundTo",
+            Type::Function {
+                params: vec![Type::F64, Type::I32],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "precise",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "mean",
+            Type::Function {
+                params: vec![Type::Array(Box::new(Type::F64))],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "median",
+            Type::Function {
+                params: vec![Type::Array(Box::new(Type::F64))],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "mode",
+            Type::Function {
+                params: vec![Type::Array(Box::new(Type::F64))],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "variance",
+            Type::Function {
+                params: vec![Type::Array(Box::new(Type::F64))],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "stdDev",
+            Type::Function {
+                params: vec![Type::Array(Box::new(Type::F64))],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "percentile",
+            Type::Function {
+                params: vec![Type::F64, Type::Array(Box::new(Type::F64))],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "factorial",
+            Type::Function {
+                params: vec![Type::U128],
+                ret: Box::new(Type::U128),
+            },
+        ),
+        (
+            "permutation",
+            Type::Function {
+                params: vec![Type::U128, Type::U128],
+                ret: Box::new(Type::U128),
+            },
+        ),
+        (
+            "combination",
+            Type::Function {
+                params: vec![Type::U128, Type::U128],
+                ret: Box::new(Type::U128),
+            },
+        ),
+        (
+            "isPrime",
+            Type::Function {
+                params: vec![Type::U64],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        (
+            "nextPrime",
+            Type::Function {
+                params: vec![Type::U64],
+                ret: Box::new(Type::U64),
+            },
+        ),
+        (
+            "primeFactors",
+            Type::Function {
+                params: vec![Type::U64],
+                ret: Box::new(Type::Array(Box::new(Type::U64))),
+            },
+        ),
+        (
+            "fibonacci",
+            Type::Function {
+                params: vec![Type::U64],
+                ret: Box::new(Type::U64),
+            },
+        ),
+        (
+            "hypot",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "copysign",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "fmod",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "logBase",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "powi",
+            Type::Function {
+                params: vec![Type::F64, Type::I32],
+                ret: Box::new(Type::F64),
+            },
+        ),
+        (
+            "toPolar",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::Tuple(vec![Type::F64, Type::F64])),
+            },
+        ),
+        (
+            "toCartesian",
+            Type::Function {
+                params: vec![Type::F64, Type::F64],
+                ret: Box::new(Type::Tuple(vec![Type::F64, Type::F64])),
+            },
+        ),
+    ];
+    for (name, expected_ty) in functions {
+        let (ty, _, _) = native_export_info("tyrus:math", name).unwrap();
+        assert_eq!(ty, expected_ty, "math function `{name}` type mismatch");
+    }
+}
+
+#[test]
+fn resolves_math_named_imports() {
+    let root = std::env::temp_dir().join(format!("tyrus-math-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { PI, TAU } from "tyrus:math";
+            const circle: f64 = PI * 2.0;
+            const fullCircle: f64 = TAU;
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(program.imports.is_empty());
+    assert!(program.exports.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn resolves_math_namespace_imports() {
+    let root = std::env::temp_dir().join(format!("tyrus-math-ns-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        r#"
+            import * as math from "tyrus:math";
+            const circle: f64 = math.PI * 2.0;
+        "#,
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    assert!(program.imports.is_empty());
+    assert!(program.exports.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn original_global_name_undoes_only_a_real_module_prefix() {
+    use crate::module_loader::original_global_name;
+
+    // A renamed module global loses its `__tyrus_module_<id>_` prefix.
+    assert_eq!(
+        original_global_name("__tyrus_module_1_ownerText"),
+        "ownerText"
+    );
+    assert_eq!(original_global_name("__tyrus_module_42_a_b"), "a_b");
+    // Entry-file symbols are never prefixed, so they pass through untouched.
+    assert_eq!(original_global_name("ownerText"), "ownerText");
+    // A lookalike whose "id" is not numeric is a user name, not a prefix.
+    assert_eq!(
+        original_global_name("__tyrus_module_x_ownerText"),
+        "__tyrus_module_x_ownerText"
+    );
+    assert_eq!(original_global_name("__tyrus_module_"), "__tyrus_module_");
 }

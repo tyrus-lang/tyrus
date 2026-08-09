@@ -68,6 +68,8 @@ impl<'ctx> Codegen<'ctx> {
             pending_closure_drop_fn: None,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
+            extension_methods: Vec::new(),
+            behavior_targets: HashMap::new(),
             fn_owned_returns: HashSet::new(),
             fn_conditionally_owned_returns: HashSet::new(),
             fn_throws: HashMap::new(),
@@ -90,7 +92,7 @@ impl<'ctx> Codegen<'ctx> {
             async_prescan_types: HashMap::new(),
             type_aliases: HashMap::new(),
             interfaces,
-            enums: HashMap::new(),
+            enums: tyrus_core::builtin_interfaces::builtin_enums(),
             arrow_fn_count: 0,
             main_block: None,
             validation_depth: 0,
@@ -463,10 +465,24 @@ impl<'ctx> Codegen<'ctx> {
         exclude: Option<&str>,
     ) -> Result<(), String> {
         self.emit_owned_value_cleanups(exclude)?;
-        for (catch_top, previous) in self.catch_context_restores.iter().rev() {
+        for (catch_top, previous, _) in self.catch_context_restores.iter().rev() {
             self.builder.build_store(*catch_top, *previous).unwrap();
         }
         Ok(())
+    }
+
+    /// Releases temporaries and bindings in the scopes a recoverable native
+    /// error abandons before it jumps to the nearest catch context. Ownership
+    /// outside that try boundary remains live for code that continues after
+    /// the catch.
+    pub(super) fn emit_recoverable_runtime_error_cleanups(&mut self) -> Result<(), String> {
+        self.emit_pending_owned_native_result_cleanup();
+        let catch_scope_depth = self
+            .catch_context_restores
+            .last()
+            .map(|(_, _, depth)| *depth)
+            .unwrap_or(0);
+        self.emit_owned_value_cleanups_to_depth(catch_scope_depth, None)
     }
 
     /// Releases a value under its plan. The single place ownership turns into
@@ -742,6 +758,22 @@ impl<'ctx> Codegen<'ctx> {
                 .build_load(self.llvm_type(&ty), slot, "native.cleanup")
                 .unwrap();
             self.emit_owned_native_value_free(value, &ty);
+        }
+    }
+
+    fn emit_owned_native_cleanups_for_names(&mut self, scope_index: usize, names: &[String]) {
+        for name in names {
+            let Some(plan) = self.owned_native_vars[scope_index].get(name).cloned() else {
+                continue;
+            };
+            let Some((slot, ty)) = self.vars[scope_index].get(name).cloned() else {
+                continue;
+            };
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&ty), slot, "repl.cleanup")
+                .unwrap();
+            self.emit_owned_native_release(value, &ty, &plan);
         }
     }
 
@@ -1516,6 +1548,27 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Emits the cleanup for the currently pending temporary results without
+    /// consuming their bookkeeping. This is for generated failure branches:
+    /// the branch leaves the expression at runtime, while the compiler must
+    /// retain the same records to emit the ordinary cleanup on the success
+    /// branch.
+    pub(super) fn emit_pending_owned_native_result_cleanup(&mut self) {
+        for (value, ty, plan) in self.pending_owned_native_results.clone() {
+            self.emit_owned_native_release(value, &ty, &plan);
+        }
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
+            return;
+        };
+        for (value, ty, bit) in self.pending_conditionally_owned_results.clone() {
+            self.emit_conditionally_owned_release(value, &ty, bit, function);
+        }
+    }
+
     pub(super) fn transfer_owned_native_return(&mut self, value: BasicValueEnum<'ctx>) {
         if let Some(index) = self
             .pending_owned_native_results
@@ -1852,10 +1905,22 @@ impl<'ctx> Codegen<'ctx> {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
         };
-        owned_string_frame_method(method)
+        if owned_string_frame_method(method)
             && self
                 .expr_type_hint(object)
                 .is_some_and(|ty| matches!(transparent_codegen_type(&ty), Type::Str))
+        {
+            return true;
+        }
+        // A native crypto namespace call (`jwt.sign(...)`,
+        // `cipher.aes.decryptText(...)`) is not a string-instance method, so
+        // the check above never applies to it — `object` is a namespace, not
+        // a `Str`. Its runtime binding is a separate, syntactic ownership
+        // proof: `method_returns_owned_string` only admits targets whose
+        // codegen returns the call result directly with no borrowed-argument
+        // or output-param path.
+        self.crypto_call_target(object, method)
+            .is_some_and(tyrus_core::crypto::method_returns_owned_string)
     }
 
     pub(super) fn owned_user_function_call(&self, expression: &Expr) -> bool {
@@ -2449,7 +2514,7 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" {
+                if name == "HttpRouter" || name == "DigestStream" || name == "FSWatcher" {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -2780,7 +2845,16 @@ impl<'ctx> Codegen<'ctx> {
     /// Common codegen pipeline: normalize, resolve, forward-declare, emit,
     /// verify. Returns the verified module. Used by both file-based and JIT
     /// compilation.
-    pub(crate) fn codegen_and_verify(mut self, program: &Program) -> Result<Module<'ctx>, String> {
+    pub(crate) fn codegen_and_verify(self, program: &Program) -> Result<Module<'ctx>, String> {
+        self.codegen_and_verify_with_repl_cleanup(program, None, &[])
+    }
+
+    pub(crate) fn codegen_and_verify_with_repl_cleanup(
+        mut self,
+        program: &Program,
+        cleanup_name: Option<&str>,
+        cleanup_globals: &[String],
+    ) -> Result<Module<'ctx>, String> {
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
@@ -2790,6 +2864,114 @@ impl<'ctx> Codegen<'ctx> {
             &std::collections::HashMap::new(),
         );
         let program = &program;
+        for item in &program.items {
+            if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
+                self.behavior_targets.insert(name.clone(), targets.clone());
+            }
+        }
+        for _ in 0..program.items.len() {
+            let mut changed = false;
+            for item in &program.items {
+                let Item::BehaviorInterfaceDecl { name, extends, .. } = item else {
+                    continue;
+                };
+                let inherited = extends
+                    .iter()
+                    .filter_map(|supertype| {
+                        let Type::Named(super_name) = supertype else {
+                            return None;
+                        };
+                        self.behavior_targets.get(super_name).cloned()
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = self.behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl {
+                name,
+                targets,
+                methods,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let effective_targets = self
+                .behavior_targets
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| targets.clone());
+            for (target_index, target) in effective_targets.iter().enumerate() {
+                for method in methods {
+                    if !method.type_params.is_empty() {
+                        return Err(format!(
+                            "error: generic extension method `{}` is not supported yet",
+                            method.name
+                        ));
+                    }
+                    if matches!(method.ret_type, Type::Infer) {
+                        return Err(format!(
+                            "error: extension method `{}` must declare a return type",
+                            method.name
+                        ));
+                    }
+                    let symbol = format!("__tyrus_at_{}_{}_{}", name, method.name, target_index);
+                    if let Some(existing) = self
+                        .extension_methods
+                        .iter()
+                        .find(|existing| existing.target == *target && existing.name == method.name)
+                    {
+                        return Err(format!(
+                            "error[E0034]: multiple extension methods named `{}` apply to `{target}` through `{}` and `{name}`",
+                            method.name, existing.owner
+                        ));
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        symbol: symbol.clone(),
+                    });
+                }
+                if let Item::BehaviorInterfaceDecl { bindings, .. } = item {
+                    for binding in bindings {
+                        // A binding is one string doing two jobs: the symbol to
+                        // call, and the method name written at the call site
+                        // (`value.ownerText()`). The module loader renames the
+                        // symbol, so outside the entry file the two diverge —
+                        // registering the renamed symbol as the method name
+                        // made every call through a module-declared binding
+                        // fail to resolve.
+                        let method_name = tyrus_core::module_loader::original_global_name(binding);
+                        if let Some(existing) = self.extension_methods.iter().find(|existing| {
+                            existing.target == *target && existing.name == method_name
+                        }) {
+                            return Err(format!(
+                                "error[E0034]: multiple extension methods named `{method_name}` apply to `{target}` through `{}` and `{name}`",
+                                existing.owner
+                            ));
+                        }
+                        self.extension_methods.push(ExtensionMethod {
+                            owner: name.clone(),
+                            target: target.clone(),
+                            name: method_name.to_string(),
+                            symbol: binding.clone(),
+                        });
+                    }
+                }
+            }
+        }
         // `assertThrows` generates a `catch` for the type its argument
         // declares, so the declared effects have to be known before any body
         // is emitted.
@@ -2897,6 +3079,25 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl {
+                name,
+                targets: _,
+                methods,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let effective_targets = self.behavior_targets.get(name).cloned().unwrap_or_default();
+            for (target_index, target) in effective_targets.iter().enumerate() {
+                for method in methods {
+                    let symbol = format!("__tyrus_at_{}_{}_{}", name, method.name, target_index);
+                    let params = specialize_extension_receiver(&method.params, target);
+                    self.forward_declare_fn(&symbol, &params, &method.ret_type);
+                }
+            }
+        }
         // Register imported native namespace values so expr_type_hint can
         // resolve their types for method dispatch (e.g., digest.sha256()).
         for import in &program.imports {
@@ -2917,6 +3118,17 @@ impl<'ctx> Codegen<'ctx> {
                         self.store_var(&spec.local, global.as_pointer_value(), ty);
                     }
                 }
+            }
+        }
+        for name in tyrus_core::module_loader::math_constant_names() {
+            if let Some(value) = tyrus_core::module_loader::math_constant_value(name) {
+                let target = format!("__tyrus_math_{}", name);
+                let ty = Type::F64;
+                let llvm_ty = self.llvm_type(&ty);
+                let float_ty = llvm_ty.into_float_type();
+                let global = self.module.add_global(float_ty, None, &target);
+                global.set_initializer(&float_ty.const_float(value));
+                self.store_var(&target, global.as_pointer_value(), ty);
             }
         }
         // Forward-declare functions and module-level storage so references do
@@ -3051,6 +3263,10 @@ impl<'ctx> Codegen<'ctx> {
 
         self.finish_main();
 
+        if let Some(cleanup_name) = cleanup_name {
+            self.emit_repl_cleanup(cleanup_name, cleanup_globals)?;
+        }
+
         self.module.verify().map_err(|error| {
             if std::env::var("TYRUS_DUMP_IR").is_ok() {
                 eprintln!("{}", self.module.print_to_string().to_string());
@@ -3059,6 +3275,24 @@ impl<'ctx> Codegen<'ctx> {
         })?;
 
         Ok(self.module)
+    }
+
+    pub(crate) fn emit_repl_cleanup(
+        &mut self,
+        cleanup_name: &str,
+        globals: &[String],
+    ) -> Result<(), String> {
+        let function_type = self.context.void_type().fn_type(&[], false);
+        let function = self.module.add_function(cleanup_name, function_type, None);
+        let entry = self.context.append_basic_block(function, "entry");
+        let previous_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        self.emit_owned_native_cleanups_for_names(0, globals);
+        self.builder.build_return(None).unwrap();
+        if let Some(previous_block) = previous_block {
+            self.builder.position_at_end(previous_block);
+        }
+        Ok(())
     }
 
     pub fn compile(self, program: &Program, output: &str) -> Result<(), String> {
@@ -3123,8 +3357,8 @@ impl<'ctx> Codegen<'ctx> {
         if let Ok(target) = Target::from_triple(&target_triple) {
             if let Some(target_machine) = target.create_target_machine(
                 &target_triple,
-                &"",
-                &"",
+                "",
+                "",
                 inkwell::OptimizationLevel::None,
                 RelocMode::Default,
                 CodeModel::Default,
@@ -3517,6 +3751,26 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_item(&mut self, item: &Item) -> Result<(), String> {
         match item {
             Item::InterfaceDecl { .. } => Ok(()),
+            Item::BehaviorInterfaceDecl { name, methods, .. } => {
+                let effective_targets =
+                    self.behavior_targets.get(name).cloned().unwrap_or_default();
+                for (target_index, target) in effective_targets.iter().enumerate() {
+                    for method in methods {
+                        let synthetic = Item::FnDecl {
+                            name: format!("__tyrus_at_{}_{}_{}", name, method.name, target_index),
+                            is_async: false,
+                            type_params: method.type_params.clone(),
+                            params: specialize_extension_receiver(&method.params, target),
+                            ret_type: method.ret_type.clone(),
+                            throws: method.throws.clone(),
+                            body: method.body.clone(),
+                            span: method.span,
+                        };
+                        self.emit_item(&synthetic)?;
+                    }
+                }
+                Ok(())
+            }
             Item::TypeAlias { .. } => Ok(()),
             // Enums carry no runtime declaration; members lower at use sites.
             Item::EnumDecl { .. } => Ok(()),
@@ -5941,6 +6195,14 @@ impl<'ctx> Codegen<'ctx> {
         promise_free: FunctionValue<'ctx>,
     ) -> Result<Option<BasicBlock<'ctx>>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        if let AsyncAwaitKind::SwitchCaseExpression {
+            subject_storage,
+            subject_type,
+            ..
+        } = &await_site.kind
+        {
+            self.finish_async_switch_subject(poll, subject_storage, subject_type)?;
+        }
         let recovered = match &await_site.kind {
             _ if control_flow_contexts(await_site).is_some_and(|contexts| {
                 contexts
@@ -7525,6 +7787,14 @@ impl<'ctx> Codegen<'ctx> {
                             "async.finally.throw.reject",
                         )
                         .unwrap();
+                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[message.into()], "")
+                        .unwrap();
+                    self.builder
+                        .build_store(throw_slot, pointer.const_null())
+                        .unwrap();
+                    self.mark_async_frame_value_initialized(throw_storage, false);
                     self.builder
                         .build_return(Some(&self.context.i32_type().const_int(1, false)))
                         .unwrap();
@@ -8220,7 +8490,9 @@ impl<'ctx> Codegen<'ctx> {
             });
         }
         self.push_scope();
-        self.catch_context_restores.push((catch_top, previous));
+        let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.catch_context_restores
+            .push((catch_top, previous, catch_scope_depth));
         for statement in try_body {
             if self.current_block_terminated() {
                 break;
@@ -8259,6 +8531,7 @@ impl<'ctx> Codegen<'ctx> {
         // catch frame outlives the setjmp stack storage and owns its cleanup, so
         // clone the value deeply instead of treating borrowed fields as owned.
         self.emit_async_clone_value_into(error_frame_slot, error, &error_type)?;
+        self.mark_async_frame_slot_initialized(error_frame_slot, true);
         if !group.finally_body.is_empty() {
             self.finally_scopes.push(FinallyScope {
                 body: group.finally_body.clone(),
@@ -13310,7 +13583,6 @@ impl<'ctx> Codegen<'ctx> {
                 storage_name,
                 ty: param_type,
                 pattern: param.pattern.clone(),
-                rest: param.rest,
             });
         }
 
@@ -13360,13 +13632,26 @@ impl<'ctx> Codegen<'ctx> {
             .chain(catch_await_groups.iter().map(|group| group.outer_index))
             .chain(finally_await_groups.iter().map(|group| group.outer_index))
             .max();
-        if let Some(last_suspending_outer) = last_suspending_outer {
-            let mut frame_candidates = Vec::new();
-            for statement in &body[..=last_suspending_outer] {
-                frame_candidates.push(statement);
-                collect_nested_async_statements(statement, &mut frame_candidates);
+        {
+            let mut frame_candidates: Vec<(&Stmt, bool)> = Vec::new();
+            let preserved_end = if let Some(last_suspending_outer) = last_suspending_outer {
+                for statement in &body[..=last_suspending_outer] {
+                    frame_candidates.push((statement, false));
+                    let mut nested = Vec::new();
+                    collect_nested_async_statements(statement, &mut nested);
+                    frame_candidates.extend(nested.into_iter().map(|statement| (statement, false)));
+                }
+                last_suspending_outer + 1
+            } else {
+                0
+            };
+            for statement in &body[preserved_end..] {
+                frame_candidates.push((statement, true));
+                let mut nested = Vec::new();
+                collect_nested_async_statements(statement, &mut nested);
+                frame_candidates.extend(nested.into_iter().map(|statement| (statement, true)));
             }
-            for stmt in frame_candidates {
+            for (stmt, after_last_suspension) in frame_candidates {
                 if let StmtKind::VarDecl {
                     mutable,
                     name,
@@ -13375,6 +13660,9 @@ impl<'ctx> Codegen<'ctx> {
                 } = stmt.kind()
                 {
                     let resolved = self.resolve_binding_type(ty, value.as_ref())?;
+                    if after_last_suspension && resolved.is_copy() {
+                        continue;
+                    }
                     let static_string = !*mutable
                         && matches!(resolved, Type::Str)
                         && value
@@ -14359,10 +14647,15 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
-            if parameter.rest && element.is_copy() {
-                self.builder.build_store(slot, value).unwrap();
-                return Ok(());
-            }
+            // A rest parameter of Copy elements used to be adopted by pointer
+            // here — stored without cloning — while every other array
+            // parameter below clones. That made two owners of one buffer: the
+            // caller synthesizes the rest array as a temporary and releases it
+            // right after the call (`async_argument_cleanups`), and the frame's
+            // drop glue released it again. Worse than the double free, an async
+            // callee's frame outlives the call, so reading `values[i]` after
+            // the caller's release was a use-after-free. Cloning like every
+            // sibling case gives the frame a buffer of its own.
             if !element.is_copy() && !string_elements {
                 self.emit_async_clone_value_into(slot, value, &parameter.ty)?;
                 return Ok(());
@@ -14430,16 +14723,6 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value()
             };
             self.emit_abort_if_negative(status, "async parameter", "async.param.array")?;
-            if parameter.rest && string_elements {
-                let array = value.into_struct_value();
-                let data = self
-                    .builder
-                    .build_extract_value(array, 0, "async.param.rest.array.data")
-                    .unwrap()
-                    .into_pointer_value();
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[data.into()], "").unwrap();
-            }
             return Ok(());
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Optional(_))
             || self.async_object_fields(&parameter.ty).is_some()
@@ -14536,11 +14819,32 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// `Type::is_copy()` has no case for `Type::Named` at all — it cannot see
+    /// past the name to know whether it is a `ResolvedEnum` (a plain integer
+    /// repr, genuinely `Copy`, e.g. `DirEntryType`) or a heap-owning
+    /// interface/class, since that distinction lives in the codegen's own
+    /// `self.enums` registry, not in the AST-level `Type`. Every `is_copy()`
+    /// check below that decides whether a value needs drop glue must go
+    /// through this instead: undercounting a `ResolvedEnum` field as "not
+    /// Copy" does not just skip an optimization, it makes `async_frame_object`
+    /// answer "not supported" for the whole enclosing struct (its `.all(...)`
+    /// over fields), so a struct with an enum field never gets the owned-drop
+    /// path — and the fallback in `emit_owned_native_value_free` is a no-op
+    /// for named non-interface types, so no field, array buffer, or nested
+    /// allocation is ever freed. `DirEntry { name: string, type: DirEntryType
+    /// }` hit exactly this: `type` sank the whole struct's "supported" check,
+    /// and `readdir`'s `Array<DirEntry>` leaked both the array buffer and
+    /// every entry's `name` on every call.
+    fn is_copy_for_async(&self, ty: &Type) -> bool {
+        ty.is_copy()
+            || matches!(transparent_codegen_type(ty), Type::Named(name) if self.enums.contains_key(name))
+    }
+
     fn async_frame_object(&self, ty: &Type) -> bool {
         self.async_object_fields(ty).is_some_and(|fields| {
             fields.iter().all(|field| {
                 let field_type = self.resolve_type(&field_storage_type(field));
-                field_type.is_copy() || self.async_owned_value_supported(&field_type)
+                self.is_copy_for_async(&field_type) || self.async_owned_value_supported(&field_type)
             })
         })
     }
@@ -14552,14 +14856,18 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "Error" => true,
             Type::Lit(_) => true,
             Type::Str => true,
-            Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
-            Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
-            Type::Union(variants) => variants
-                .iter()
-                .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
-            Type::Tuple(elements) => elements
-                .iter()
-                .all(|element| element.is_copy() || self.async_owned_value_supported(element)),
+            Type::Array(element) => {
+                self.is_copy_for_async(element) || self.async_owned_value_supported(element)
+            }
+            Type::Optional(inner) => {
+                self.is_copy_for_async(inner) || self.async_owned_value_supported(inner)
+            }
+            Type::Union(variants) => variants.iter().all(|variant| {
+                self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
+            }),
+            Type::Tuple(elements) => elements.iter().all(|element| {
+                self.is_copy_for_async(element) || self.async_owned_value_supported(element)
+            }),
             Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
             _ => false,
         }
@@ -15253,7 +15561,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_async_value_ready_with_ownership(result, value, value_type, Some(source));
     }
 
-    fn emit_async_transferred_value_ready(
+    pub(super) fn emit_async_transferred_value_ready(
         &mut self,
         result: PointerValue<'ctx>,
         value: BasicValueEnum<'ctx>,
@@ -15915,8 +16223,18 @@ impl<'ctx> Codegen<'ctx> {
                     .build_call(free, &[value.into_pointer_value().into()], "")
                     .unwrap();
             }
+            // A native crypto call returning a claims aggregate
+            // (`jwt.verify(...)`) is neither a user function nor an array
+            // method, so neither predicate above recognizes it. It also never
+            // leaves a pending registration to identity-match: inside an async
+            // function `record_owned_native_result` is a no-op by design,
+            // because a value *moved* into the frame must not be freed at its
+            // source. This aggregate is not moved — `emit_async_clone_value_
+            // into` `strdup`s each string field — so the original buffers from
+            // `tyrus_json_document_get_string` leak unless freed right here.
             _ if (self.owned_user_function_call(expression)
-                || self.owned_array_method_call(expression))
+                || self.owned_array_method_call(expression)
+                || self.owned_crypto_claims_call(expression))
                 && self.async_owned_value_supported(&ty) =>
             {
                 self.emit_owned_native_value_free(value, &ty);
@@ -16139,7 +16457,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn async_owned_array_removal(&mut self, expression: &Expr) -> bool {
+    pub(super) fn async_owned_array_removal(&mut self, expression: &Expr) -> bool {
         let ExprKind::MethodCall { object, method, .. } = expression.kind() else {
             return false;
         };
@@ -16366,7 +16684,7 @@ impl<'ctx> Codegen<'ctx> {
                 let object_type = self.llvm_type(&ty).into_struct_type();
                 for (index, field) in fields.iter().enumerate() {
                     let field_type = self.resolve_type(&field_storage_type(field));
-                    if field_type.is_copy() {
+                    if self.is_copy_for_async(&field_type) {
                         continue;
                     }
                     let field_slot = self
@@ -16857,6 +17175,20 @@ fn validate_codegen_item(item: &Item) -> Result<(), String> {
         Item::InterfaceDecl { fields, .. } => {
             for field in fields {
                 validate_codegen_type(&field.ty)?;
+            }
+        }
+        Item::BehaviorInterfaceDecl {
+            methods, targets, ..
+        } => {
+            for target in targets {
+                validate_codegen_type(target)?;
+            }
+            for method in methods {
+                for param in &method.params {
+                    validate_codegen_type(&param.ty)?;
+                }
+                validate_codegen_type(&method.ret_type)?;
+                validate_codegen_stmts(&method.body)?;
             }
         }
         Item::TypeAlias { ty, .. } => validate_codegen_type(ty)?,
@@ -18586,7 +18918,6 @@ struct AsyncFrameParam {
     storage_name: String,
     ty: Type,
     pattern: ParamPattern,
-    rest: bool,
 }
 
 struct AsyncErrorCleanup<'ctx> {

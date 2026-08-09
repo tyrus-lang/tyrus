@@ -1,24 +1,27 @@
 ---
-title: writeFileSync
-description: Write UTF-8 files through the native tyrus:fs module.
+title: writeFile
+description: Write UTF-8 files asynchronously through the native tyrus:fs module.
 ---
 
-# writeFileSync
+# writeFile
 
-`writeFileSync` writes string data to a file through the native filesystem module.
+`writeFile` writes string data to a file asynchronously. If the file does not exist, it is created; if it exists, it is overwritten.
 
-<!-- @include: ../../.fragments/modules/fs/write-file-basic.md -->
+<!-- @include: ../../.fragments/modules/fs/write-file/basic-usage.md -->
 
 ## Signature
 
-<!-- @include: ../../.fragments/modules/fs/write-file-signature.md -->
+```typescript
+function writeFile(path: string, data: string): Promise<void>
+    throws FsError
+```
 
-The `encoding` argument is required and accepts `"utf8"` and `"utf-8"`.
+## Error Handling
 
-::: warning Keep stdout clean
-Use file writes for artifacts and `console.log` for normal program output. Runtime filesystem errors are written to stderr.
-:::
+If the file cannot be written, the returned promise is rejected with an `FsError`. Catch it with `try`/`catch`:
+
+<!-- @include: ../../.fragments/modules/fs/write-file/error-handling.md -->
 
 ## Copy a File
 
-<!-- @include: ../../.fragments/modules/fs/write-file-copy.md -->
+<!-- @include: ../../.fragments/modules/fs/write-file/copy.md -->

@@ -189,11 +189,12 @@ mod tests {
         };
 
         let described = unsafe { tyrus_validation_error_describe(ptr::null(), &issue, 1) };
-        let described = unsafe { CStr::from_ptr(described) };
+        let text = unsafe { CStr::from_ptr(described) }.to_str().unwrap();
         assert_eq!(
-            described.to_str().unwrap(),
+            text,
             "ValidationError: `@min(18)` failed for `age`: value must be at least 18"
         );
+        unsafe { drop(CString::from_raw(described as *mut c_char)) };
     }
 
     #[test]
@@ -209,11 +210,12 @@ mod tests {
         let issues = [issue, issue, issue];
 
         let described = unsafe { tyrus_validation_error_describe(ptr::null(), issues.as_ptr(), 3) };
-        let described = unsafe { CStr::from_ptr(described) };
+        let text = unsafe { CStr::from_ptr(described) }.to_str().unwrap();
         assert_eq!(
-            described.to_str().unwrap(),
+            text,
             "ValidationError: `@minLength(3)` failed for `username`: value must be at least 3 characters (and 2 more issues)"
         );
+        unsafe { drop(CString::from_raw(described as *mut c_char)) };
     }
 
     #[test]

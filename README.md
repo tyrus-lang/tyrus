@@ -317,11 +317,12 @@ A static library written in Rust that provides the runtime services the generate
 
 - **Console I/O** — `print`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
-- **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **File system** — `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
 - **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
+- **Temporal values** — `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 
@@ -1192,19 +1193,49 @@ The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real t
 
 ### `fs` methods
 
-Synchronous UTF-8 file operations use the same method names as Node.js:
+UTF-8 file operations use the same method names as Node.js, with both synchronous and asynchronous variants:
 
 ```typescript
-import { readFileSync, writeFileSync } from "tyrus:fs";
+import { readFile, readFileSync, writeFile, writeFileSync, exists, appendFile } from "tyrus:fs";
 
-writeFileSync("message.txt", "hello from tyrus", "utf8");
-const message: string = readFileSync("message.txt", "utf8");
+writeFileSync("message.txt", "hello from tyrus");
+const message: string = readFileSync("message.txt");
 console.log(message);
+
+const ok: boolean = exists("message.txt");
+appendFile("message.txt", "\nappended text");
+
+await writeFile("output.txt", "hello from tyrus");
+const data: string = await readFile("output.txt");
+console.log(data);
 ```
 
-`writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
+Directory and path manipulation:
 
-Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+```typescript
+import { mkdir, readdir, rm, cp, mv, removeAll } from "tyrus:fs";
+
+mkdir("./test-dir");
+await readdir("./"); // DirEntry[]
+rm("./test.txt");
+cp("./a.txt", "./b.txt", { recursive: true, force: true });
+mv("./a.txt", "./b.txt");
+removeAll("./test-dir");
+```
+
+Functions that can fail recoverably (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`) throw an `FsError` with a stable `code` field (e.g. `ERR_FS_NOT_FOUND`, `ERR_FS_PERMISSION_DENIED`) and a human-readable `message`. Wrap them in `try`/`catch` or declare `throws FsError`:
+
+```typescript
+import { readFile, type FsError } from "tyrus:fs";
+
+function loadConfig(path: string): string
+    throws FsError
+{
+    return readFile(path);
+}
+```
+
+`exists` returns `boolean` and never throws. Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
 
 ### `os` methods
 
@@ -1629,6 +1660,30 @@ const users: User[] = [
     { kind: "admin", name: "Ada", permissions: "root" },
     { kind: "guest", name: "Bob", expiresAt: 999 },
 ];
+```
+
+Behavior interfaces attach executable methods to named interfaces or primitive receivers with `at`. The receiver is an explicit first parameter, and the method is called with ordinary member syntax. An inferred receiver in a behavior with multiple `at` targets is specialized and checked separately for each target. Shorthand bindings can reference a local or imported function, and their signatures remain available across module boundaries:
+
+```typescript
+interface AgedUser {
+    id: i32;
+    name: string;
+    age: u32;
+    active: boolean;
+}
+
+interface UserMethods at AgedUser {
+    isAdult(user: AgedUser): boolean {
+        return user.age >= 18;
+    }
+}
+
+const ageText = (user: AgedUser): string => user.age.toString();
+interface UserText at AgedUser { ageText; }
+
+const user: AgedUser = { id: 1, name: "Ada", age: 21, active: true };
+console.log(user.isAdult()); // true
+console.log(user.ageText()); // "21"
 ```
 
 Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).

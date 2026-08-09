@@ -24,6 +24,7 @@ members = [
     "crates/tyrus-codegen",
     "crates/tyrus-lsp",
     "crates/tyrus-runtime",
+    "crates/tyrus-temporal-data",
     "crates/tyrus-validators",
     "crates/tyrus-fmt",
     "crates/tyrus-lint",
@@ -47,6 +48,7 @@ arboard = { version = "3", default-features = false }
 bytesize = "2"
 crossterm = "0.28"
 dark-light = "2"
+jiff = "0.2"
 directories = "6"
 figlet-rs = "1"
 fontdb = "0"

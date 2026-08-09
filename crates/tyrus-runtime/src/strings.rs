@@ -54,6 +54,30 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> *mut c_char {
     alloc_string(&formatted)
 }
 
+/// The `f32` sibling of [`tyrus_format_f64`]. Formatting an `f32` by widening
+/// it to `f64` first would print the widening artifact rather than the value:
+/// `0.1f32` reads back as `0.10000000149011612`, because that is the shortest
+/// text round-tripping the *`f64`*. Rounded against `f32` it is just `0.1`.
+#[no_mangle]
+pub extern "C" fn tyrus_format_f32(value: f32) -> *mut c_char {
+    let formatted = if value.is_finite() && value == value.trunc() {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
+    };
+    alloc_string(&formatted)
+}
+
+/// Format an `f128` from its two raw halves. The value cannot cross the ABI as
+/// a number — Rust has no stable `f128` — so the generated code hands over the
+/// bit pattern and [`crate::binary128`] produces the shortest text that still
+/// round-trips, the same guarantee `f32`/`f64` printing gives.
+/// Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> *mut c_char {
+    alloc_string(&crate::binary128::format(low, high))
+}
+
 /// Format a signed 128-bit integer as decimal. Every narrower signed integer is
 /// sign-extended to `i128` before calling this, so one helper covers them all.
 /// Returns a heap C string owned by the caller.
@@ -1120,6 +1144,35 @@ mod tests {
         CString::new(value).unwrap()
     }
 
+    /// Frees a `TyrusArray` produced by `tyrus_regex_exec_all`: the outer
+    /// array of per-match `TyrusArray`s and the string arrays it contains
+    /// are both `alloc_raw` buffers (not `malloc`), and each string slot is
+    /// an owned `CString` from `into_raw`.
+    unsafe fn free_regex_exec_all_result(out: &TyrusArray) {
+        let inner_arrays = out.data as *mut TyrusArray;
+        for match_index in 0..out.length {
+            let inner = &*inner_arrays.add(match_index);
+            let slots = inner.data as *mut *mut c_char;
+            for slot_index in 0..inner.length {
+                drop(CString::from_raw(*slots.add(slot_index)));
+            }
+            if !inner.data.is_null() {
+                let size = inner.length * std::mem::size_of::<*const c_char>();
+                std::alloc::dealloc(
+                    inner.data,
+                    std::alloc::Layout::from_size_align(size, 1).unwrap(),
+                );
+            }
+        }
+        if !out.data.is_null() {
+            let size = out.length * std::mem::size_of::<TyrusArray>();
+            std::alloc::dealloc(
+                out.data,
+                std::alloc::Layout::from_size_align(size, 1).unwrap(),
+            );
+        }
+    }
+
     #[test]
     fn regex_exec_all_returns_all_matches() {
         let pattern = cstr(r"\w+");
@@ -1145,6 +1198,7 @@ mod tests {
                 .to_str()
                 .unwrap();
             assert_eq!(s2, "world");
+            free_regex_exec_all_result(&out);
         }
     }
 
@@ -1201,6 +1255,7 @@ mod tests {
             assert_eq!(s1, "a");
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "1");
+            free_regex_exec_all_result(&out);
         }
     }
 
@@ -1281,6 +1336,14 @@ mod tests {
             assert_eq!(s1, "world");
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "foo");
+            // `tyrus_regex_split` forgets a `Vec<*const c_char>` (not an
+            // `alloc_raw` buffer) whose slots are owned `CString`s from
+            // `alloc_string`'s `into_raw`.
+            let reclaimed: Vec<*const c_char> =
+                Vec::from_raw_parts(out.data as *mut *const c_char, out.length, out.capacity);
+            for slot in reclaimed {
+                drop(CString::from_raw(slot as *mut c_char));
+            }
         }
     }
 

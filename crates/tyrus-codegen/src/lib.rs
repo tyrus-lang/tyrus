@@ -12,7 +12,8 @@ use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{CodeModel, RelocMode, Target, TargetMachine};
 use inkwell::types::{
-    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
+    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FloatType, FunctionType, IntType, PointerType,
+    StructType,
 };
 use inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
@@ -44,8 +45,8 @@ mod strings;
 mod validators;
 
 use helpers::{
-    closure_captures, field_storage_type, infer_codegen_generics, is_float_type,
-    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
+    closure_captures, const_float_literal, field_storage_type, infer_codegen_generics,
+    is_float_type, is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
     numeric_constant_type, substitute_type, transparent_codegen_type,
 };
 
@@ -187,6 +188,8 @@ pub struct Codegen<'ctx> {
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    extension_methods: Vec<ExtensionMethod>,
+    behavior_targets: HashMap<String, Vec<Type>>,
     /// Functions that hand the caller a container it must release, rather than
     /// a handle someone else still owns. See `returns_owned_container`.
     fn_owned_returns: HashSet<String>,
@@ -260,7 +263,7 @@ pub struct Codegen<'ctx> {
     async_catch_cleanup_scopes: Vec<AsyncCatchCleanupScope<'ctx>>,
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
-    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
+    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>, usize)>,
     /// A live `catch` binding's name and the slot holding whether its value is
     /// an allocation, for a `string` catch type only. Consulted when that exact
     /// binding is rethrown, so the runtime bit a `throw` set travels through a
@@ -285,6 +288,24 @@ pub struct Codegen<'ctx> {
     validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+}
+
+#[derive(Clone)]
+struct ExtensionMethod {
+    owner: String,
+    target: Type,
+    name: String,
+    symbol: String,
+}
+
+fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
+    let mut params = params.to_vec();
+    if let Some(receiver) = params.first_mut() {
+        if matches!(receiver.ty, Type::Infer) {
+            receiver.ty = target.clone();
+        }
+    }
+    params
 }
 
 #[derive(Clone, Copy)]

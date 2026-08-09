@@ -212,6 +212,30 @@ pub unsafe extern "C" fn tyrus_map_free(map: *mut TyrusMap) {
 mod tests {
     use super::*;
 
+    /// Frees a buffer returned by `tyrus_map_get`, which is always a fresh
+    /// `malloc` copy owned by the caller.
+    unsafe fn free_value(ptr: *mut u8) {
+        if !ptr.is_null() {
+            libc::free(ptr.cast());
+        }
+    }
+
+    /// Frees a `TyrusArray` produced by `tyrus_map_keys`/`tyrus_map_values`:
+    /// string-keyed output additionally owns one `CString` per slot (from
+    /// `collect`'s `into_raw`), which must be reclaimed before the backing
+    /// `malloc` buffer itself.
+    unsafe fn free_collected(array: &TyrusArray, owns_strings: bool) {
+        if owns_strings {
+            let slots = array.data as *mut *mut c_char;
+            for index in 0..array.length {
+                drop(CString::from_raw(*slots.add(index)));
+            }
+        }
+        if !array.data.is_null() {
+            libc::free(array.data.cast());
+        }
+    }
+
     unsafe fn insert_str_i32(map: *mut TyrusMap, key: &str, value: i32) {
         let key = CString::new(key).unwrap();
         let key_ptr = key.as_ptr();
@@ -243,6 +267,7 @@ mod tests {
             let value = tyrus_map_get(map, (&present_ptr as *const *const c_char).cast());
             assert!(!value.is_null());
             assert_eq!(*value.cast::<i32>(), 1);
+            free_value(value);
 
             let absent = CString::new("z").unwrap();
             let absent_ptr = absent.as_ptr();
@@ -266,10 +291,9 @@ mod tests {
 
             let key = CString::new("a").unwrap();
             let key_ptr = key.as_ptr();
-            assert_eq!(
-                *tyrus_map_get(map, (&key_ptr as *const *const c_char).cast()).cast::<i32>(),
-                9
-            );
+            let value = tyrus_map_get(map, (&key_ptr as *const *const c_char).cast());
+            assert_eq!(*value.cast::<i32>(), 9);
+            free_value(value);
             assert!(tyrus_map_delete(
                 map,
                 (&key_ptr as *const *const c_char).cast()
@@ -309,6 +333,8 @@ mod tests {
             let value_slots = values.data.cast::<i32>();
             assert_eq!(*value_slots, 1);
             assert_eq!(*value_slots.add(1), 2);
+            free_collected(&keys, true);
+            free_collected(&values, false);
             tyrus_map_free(map);
         }
     }
@@ -327,6 +353,7 @@ mod tests {
             assert!(tyrus_map_has(map, (&key as *const i32).cast()));
             let got = tyrus_map_get(map, (&key as *const i32).cast());
             assert_eq!(*got.cast::<i32>(), 70);
+            free_value(got);
             tyrus_map_free(map);
         }
     }

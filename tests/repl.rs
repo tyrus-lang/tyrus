@@ -21,6 +21,9 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(20);
 struct ReplSession {
     // Kept alive for the whole session so dropping the session kills the child.
     _process: PtyProcess,
+    // Each child needs isolated history and saved-session files. Keeping the
+    // temporary directory here also guarantees HOME outlives the child.
+    _home: tempfile::TempDir,
     master: std::fs::File,
     buffer: Vec<u8>,
 }
@@ -240,15 +243,18 @@ fn tyrus_binary() -> &'static str {
 /// saved-session manifest (`~/.tyrus/repl-sessions.json`) never touch the real
 /// user home.
 fn spawn_repl() -> ReplSession {
-    let home = std::env::temp_dir().join(format!("tyrus-repl-home-{}", std::process::id()));
-    let _ = fs::create_dir_all(&home);
+    let home = tempfile::Builder::new()
+        .prefix("tyrus-repl-home-")
+        .tempdir()
+        .expect("the REPL test HOME should be created");
     let mut cmd = Command::new(tyrus_binary());
-    cmd.arg("repl").env("HOME", &home);
+    cmd.arg("repl").env("HOME", home.path());
     let mut process = PtyProcess::new(cmd).unwrap();
     process.set_kill_timeout(Some(2000));
     let master = process.get_file_handle();
     let mut session = ReplSession {
         _process: process,
+        _home: home,
         master,
         buffer: Vec::new(),
     };
@@ -648,6 +654,7 @@ fn repl_enter_removes_pending_closer() {
     p.exp_string(".... ").unwrap();
     p.send_line(")").unwrap();
     p.exp_string("42").unwrap();
+    p.exp_after_last("42", "tyrus> ").unwrap();
     p.send_line(":exit").unwrap();
     p.exp_eof().unwrap();
 }

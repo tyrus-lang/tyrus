@@ -5,7 +5,7 @@ use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
-    if module == "tyrus:crypto" {
+    if module == "tyrus:crypto" || module == "tyrus:math" {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
     }
     match (module, name) {
@@ -172,6 +172,396 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Named("SystemCapability".to_string())],
             ret: Box::new(Type::Bool),
         }),
+        ("tyrus:temporal", "TimeZone") => Some(Type::Named("TimeZone".to_string())),
+        ("tyrus:temporal", "TemporalError") => Some(Type::Named("TemporalError".to_string())),
+        ("tyrus:temporal", "Instant") => Some(Type::Named("Instant".to_string())),
+        ("tyrus:temporal", "ZonedDateTime") => Some(Type::Named("ZonedDateTime".to_string())),
+        ("tyrus:temporal", "PlainDate") => Some(Type::Named("PlainDate".to_string())),
+        ("tyrus:temporal", "PlainTime") => Some(Type::Named("PlainTime".to_string())),
+        ("tyrus:temporal", "Duration") => Some(Type::Named("Duration".to_string())),
+        ("tyrus:temporal", "PlainDateTime") => Some(Type::Named("PlainDateTime".to_string())),
+        ("tyrus:temporal", "PlainYearMonth") => Some(Type::Named("PlainYearMonth".to_string())),
+        ("tyrus:temporal", "PlainMonthDay") => Some(Type::Named("PlainMonthDay".to_string())),
+        ("tyrus:temporal", "timeZone") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("TimeZone".to_string())),
+        }),
+        ("tyrus:temporal", "instantNow") => Some(Type::Function {
+            params: Vec::new(),
+            ret: Box::new(Type::Named("Instant".to_string())),
+        }),
+        ("tyrus:temporal", "zonedDateTimeFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("ZonedDateTime".to_string())),
+        }),
+        ("tyrus:temporal", "zonedDateTimeToInstant") => Some(Type::Function {
+            params: vec![Type::Named("ZonedDateTime".to_string())],
+            ret: Box::new(Type::Named("Instant".to_string())),
+        }),
+        ("tyrus:temporal", "zonedDateTimeToString") => Some(Type::Function {
+            params: vec![Type::Named("ZonedDateTime".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "instantToZonedDateTime") => Some(Type::Function {
+            params: vec![
+                Type::Named("Instant".to_string()),
+                Type::Named("TimeZone".to_string()),
+            ],
+            ret: Box::new(Type::Named("ZonedDateTime".to_string())),
+        }),
+        ("tyrus:temporal", "zonedDateTimeEquals") => Some(Type::Function {
+            params: vec![
+                Type::Named("ZonedDateTime".to_string()),
+                Type::Named("ZonedDateTime".to_string()),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:temporal", "zonedDateTimeAddDuration") => Some(Type::Function {
+            params: vec![
+                Type::Named("ZonedDateTime".to_string()),
+                Type::Named("Duration".to_string()),
+            ],
+            ret: Box::new(Type::Named("ZonedDateTime".to_string())),
+        }),
+        ("tyrus:temporal", "zonedDateTimeUntil") => Some(Type::Function {
+            params: vec![
+                Type::Named("ZonedDateTime".to_string()),
+                Type::Named("ZonedDateTime".to_string()),
+            ],
+            ret: Box::new(Type::Named("Duration".to_string())),
+        }),
+        ("tyrus:temporal", "zonedDateTimeFormat") => Some(Type::Function {
+            params: vec![Type::Named("ZonedDateTime".to_string()), Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "instantFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("Instant".to_string())),
+        }),
+        ("tyrus:temporal", "instantFromEpochMilliseconds") => Some(Type::Function {
+            params: vec![Type::I64],
+            ret: Box::new(Type::Named("Instant".to_string())),
+        }),
+        ("tyrus:temporal", "instantToEpochMilliseconds") => Some(Type::Function {
+            params: vec![Type::Named("Instant".to_string())],
+            ret: Box::new(Type::I64),
+        }),
+        ("tyrus:temporal", "instantToString") => Some(Type::Function {
+            params: vec![Type::Named("Instant".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "instantAddDuration" | "instantSubtractDuration") => {
+            Some(Type::Function {
+                params: vec![
+                    Type::Named("Instant".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                ret: Box::new(Type::Named("Instant".to_string())),
+            })
+        }
+        ("tyrus:temporal", "plainDateFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateFromFields") => Some(Type::Function {
+            params: vec![Type::Named("PlainDate".to_string())],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateWith") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDate".to_string()),
+                Type::Named("PlainDate".to_string()),
+            ],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateSubtractDuration") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDate".to_string()),
+                Type::Named("Duration".to_string()),
+            ],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateUntil" | "plainDateSince") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDate".to_string()),
+                Type::Named("PlainDate".to_string()),
+            ],
+            ret: Box::new(Type::Named("Duration".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateToString") => Some(Type::Function {
+            params: vec![Type::Named("PlainDate".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "plainDateEquals") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDate".to_string()),
+                Type::Named("PlainDate".to_string()),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:temporal", "plainDateAddDays") => Some(Type::Function {
+            params: vec![Type::Named("PlainDate".to_string()), Type::I64],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateDayOfWeek" | "plainDateDayOfYear") => Some(Type::Function {
+            params: vec![Type::Named("PlainDate".to_string())],
+            ret: Box::new(Type::U32),
+        }),
+        ("tyrus:temporal", "plainDateAddMonths" | "plainDateAddYears") => Some(Type::Function {
+            params: vec![Type::Named("PlainDate".to_string()), Type::I64],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateDaysUntil") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDate".to_string()),
+                Type::Named("PlainDate".to_string()),
+            ],
+            ret: Box::new(Type::I64),
+        }),
+        ("tyrus:temporal", "plainTimeFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("PlainTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeFromFields") => Some(Type::Function {
+            params: vec![Type::Named("PlainTime".to_string())],
+            ret: Box::new(Type::Named("PlainTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeSubtractDuration") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainTime".to_string()),
+                Type::Named("Duration".to_string()),
+            ],
+            ret: Box::new(Type::Named("PlainTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeUntil" | "plainTimeSince") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainTime".to_string()),
+                Type::Named("PlainTime".to_string()),
+            ],
+            ret: Box::new(Type::Named("Duration".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeToString") => Some(Type::Function {
+            params: vec![Type::Named("PlainTime".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "plainTimeEquals") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainTime".to_string()),
+                Type::Named("PlainTime".to_string()),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:temporal", "plainTimeAddSeconds") => Some(Type::Function {
+            params: vec![Type::Named("PlainTime".to_string()), Type::I64],
+            ret: Box::new(Type::Named("PlainTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeSecondsUntil") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainTime".to_string()),
+                Type::Named("PlainTime".to_string()),
+            ],
+            ret: Box::new(Type::I64),
+        }),
+        ("tyrus:temporal", "plainTimeAddNanoseconds") => Some(Type::Function {
+            params: vec![Type::Named("PlainTime".to_string()), Type::I64],
+            ret: Box::new(Type::Named("PlainTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeNanosecondsUntil") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainTime".to_string()),
+                Type::Named("PlainTime".to_string()),
+            ],
+            ret: Box::new(Type::I64),
+        }),
+        ("tyrus:temporal", "durationFromFields") => Some(Type::Function {
+            params: vec![Type::Named("Duration".to_string())],
+            ret: Box::new(Type::Named("Duration".to_string())),
+        }),
+        ("tyrus:temporal", "durationTotal") => Some(Type::Function {
+            params: vec![Type::Named("Duration".to_string()), Type::Str],
+            ret: Box::new(Type::I64),
+        }),
+        ("tyrus:temporal", "durationRound") => Some(Type::Function {
+            params: vec![
+                Type::Named("Duration".to_string()),
+                Type::Str,
+                Type::I64,
+                Type::Str,
+                Type::Named("PlainDate".to_string()),
+            ],
+            ret: Box::new(Type::Named("Duration".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateAddDuration") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDate".to_string()),
+                Type::Named("Duration".to_string()),
+            ],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:temporal", "plainTimeAddDuration") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainTime".to_string()),
+                Type::Named("Duration".to_string()),
+            ],
+            ret: Box::new(Type::Named("PlainTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateTimeFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("PlainDateTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateTimeFromFields") => Some(Type::Function {
+            params: vec![Type::Named("PlainDateTime".to_string())],
+            ret: Box::new(Type::Named("PlainDateTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateTimeToString") => Some(Type::Function {
+            params: vec![Type::Named("PlainDateTime".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "plainDateTimeEquals") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDateTime".to_string()),
+                Type::Named("PlainDateTime".to_string()),
+            ],
+            ret: Box::new(Type::Bool),
+        }),
+        ("tyrus:temporal", "plainDateTimeWith") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDateTime".to_string()),
+                Type::Named("PlainDateTime".to_string()),
+            ],
+            ret: Box::new(Type::Named("PlainDateTime".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateTimeAddDuration" | "plainDateTimeSubtractDuration") => {
+            Some(Type::Function {
+                params: vec![
+                    Type::Named("PlainDateTime".to_string()),
+                    Type::Named("Duration".to_string()),
+                ],
+                ret: Box::new(Type::Named("PlainDateTime".to_string())),
+            })
+        }
+        ("tyrus:temporal", "plainDateTimeUntil" | "plainDateTimeSince") => Some(Type::Function {
+            params: vec![
+                Type::Named("PlainDateTime".to_string()),
+                Type::Named("PlainDateTime".to_string()),
+            ],
+            ret: Box::new(Type::Named("Duration".to_string())),
+        }),
+        ("tyrus:temporal", "plainDateUntilWithOptions" | "plainDateSinceWithOptions") => {
+            Some(Type::Function {
+                params: vec![
+                    Type::Named("PlainDate".to_string()),
+                    Type::Named("PlainDate".to_string()),
+                    Type::Str,
+                    Type::Str,
+                    Type::I64,
+                    Type::Str,
+                ],
+                ret: Box::new(Type::Named("Duration".to_string())),
+            })
+        }
+        ("tyrus:temporal", "plainTimeUntilWithOptions" | "plainTimeSinceWithOptions") => {
+            Some(Type::Function {
+                params: vec![
+                    Type::Named("PlainTime".to_string()),
+                    Type::Named("PlainTime".to_string()),
+                    Type::Str,
+                    Type::Str,
+                    Type::I64,
+                    Type::Str,
+                ],
+                ret: Box::new(Type::Named("Duration".to_string())),
+            })
+        }
+        ("tyrus:temporal", "plainDateTimeUntilWithOptions" | "plainDateTimeSinceWithOptions") => {
+            Some(Type::Function {
+                params: vec![
+                    Type::Named("PlainDateTime".to_string()),
+                    Type::Named("PlainDateTime".to_string()),
+                    Type::Str,
+                    Type::Str,
+                    Type::I64,
+                    Type::Str,
+                ],
+                ret: Box::new(Type::Named("Duration".to_string())),
+            })
+        }
+        ("tyrus:temporal", "plainYearMonthFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("PlainYearMonth".to_string())),
+        }),
+        ("tyrus:temporal", "plainYearMonthFromFields") => Some(Type::Function {
+            params: vec![Type::Named("PlainYearMonth".to_string())],
+            ret: Box::new(Type::Named("PlainYearMonth".to_string())),
+        }),
+        ("tyrus:temporal", "plainYearMonthToString") => Some(Type::Function {
+            params: vec![Type::Named("PlainYearMonth".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "plainYearMonthAdd") => Some(Type::Function {
+            params: vec![Type::Named("PlainYearMonth".to_string()), Type::I64],
+            ret: Box::new(Type::Named("PlainYearMonth".to_string())),
+        }),
+        ("tyrus:temporal", "plainMonthDayFrom") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("PlainMonthDay".to_string())),
+        }),
+        ("tyrus:temporal", "plainMonthDayFromFields") => Some(Type::Function {
+            params: vec![Type::Named("PlainMonthDay".to_string())],
+            ret: Box::new(Type::Named("PlainMonthDay".to_string())),
+        }),
+        ("tyrus:temporal", "plainMonthDayToString") => Some(Type::Function {
+            params: vec![Type::Named("PlainMonthDay".to_string())],
+            ret: Box::new(Type::Str),
+        }),
+        ("tyrus:temporal", "plainMonthDayToPlainDate") => Some(Type::Function {
+            params: vec![Type::Named("PlainMonthDay".to_string()), Type::I32],
+            ret: Box::new(Type::Named("PlainDate".to_string())),
+        }),
+        ("tyrus:math", "abs")
+        | ("tyrus:math", "sign")
+        | ("tyrus:math", "sqrt")
+        | ("tyrus:math", "cbrt")
+        | ("tyrus:math", "floor")
+        | ("tyrus:math", "ceil")
+        | ("tyrus:math", "trunc")
+        | ("tyrus:math", "round")
+        | ("tyrus:math", "sin")
+        | ("tyrus:math", "cos")
+        | ("tyrus:math", "tan")
+        | ("tyrus:math", "asin")
+        | ("tyrus:math", "acos")
+        | ("tyrus:math", "atan")
+        | ("tyrus:math", "sinh")
+        | ("tyrus:math", "cosh")
+        | ("tyrus:math", "tanh")
+        | ("tyrus:math", "exp")
+        | ("tyrus:math", "log")
+        | ("tyrus:math", "log10")
+        | ("tyrus:math", "log2") => Some(Type::Function {
+            params: vec![Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "atan2") => Some(Type::Function {
+            params: vec![Type::F64, Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "pow") => Some(Type::Function {
+            params: vec![Type::F64, Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "max") | ("tyrus:math", "min") => Some(Type::Function {
+            params: vec![Type::F64, Type::F64],
+            ret: Box::new(Type::F64),
+        }),
+        ("tyrus:math", "imul") => Some(Type::Function {
+            params: vec![Type::I32, Type::I32],
+            ret: Box::new(Type::I32),
+        }),
+        ("tyrus:math", "clz32") => Some(Type::Function {
+            params: vec![Type::I32],
+            ret: Box::new(Type::I32),
+        }),
         _ => None,
     }
 }
@@ -252,6 +642,81 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:os", "accessibleColorContrast") => Some("(fg: Color, bg: Color) => boolean"),
         ("tyrus:os", "SystemCapability") => Some("enum SystemCapability"),
         ("tyrus:os", "hasCapability") => Some("(cap: SystemCapability) => boolean"),
+        ("tyrus:temporal", "TimeZone") => Some("enum TimeZone"),
+        ("tyrus:temporal", "TemporalError") => Some("{ code: string, message: string }"),
+        ("tyrus:temporal", "Instant") => Some("{ seconds: i64, nanoseconds: u32 }"),
+        ("tyrus:temporal", "ZonedDateTime") => Some("{ seconds: i64, nanoseconds: u32, timeZone: TimeZone }"),
+        ("tyrus:temporal", "PlainDate") => Some("{ year: i32, month: u32, day: u32 }"),
+        ("tyrus:temporal", "PlainTime") => Some("{ hour: u32, minute: u32, second: u32, nanosecond: u32 }"),
+        ("tyrus:temporal", "Duration") => Some("{ years: i64, months: i64, weeks: i64, days: i64, hours: i64, minutes: i64, seconds: i64, milliseconds: i64, microseconds: i64, nanoseconds: i64 }"),
+        ("tyrus:temporal", "PlainDateTime") => Some("{ date: PlainDate, time: PlainTime }"),
+        ("tyrus:temporal", "PlainYearMonth") => Some("{ year: i32, month: u32 }"),
+        ("tyrus:temporal", "PlainMonthDay") => Some("{ month: u32, day: u32 }"),
+        ("tyrus:temporal", "timeZone") => Some("(name: string) => TimeZone throws TemporalError"),
+        ("tyrus:temporal", "instantNow") => Some("() => Instant"),
+        ("tyrus:temporal", "zonedDateTimeFrom") => Some("(value: string) => ZonedDateTime throws TemporalError"),
+        ("tyrus:temporal", "zonedDateTimeToInstant") => Some("(value: ZonedDateTime) => Instant throws TemporalError"),
+        ("tyrus:temporal", "zonedDateTimeToString") => Some("(value: ZonedDateTime) => string throws TemporalError"),
+        ("tyrus:temporal", "instantToZonedDateTime") => Some("(instant: Instant, timeZone: TimeZone) => ZonedDateTime throws TemporalError"),
+        ("tyrus:temporal", "zonedDateTimeEquals") => Some("(left: ZonedDateTime, right: ZonedDateTime) => boolean"),
+        ("tyrus:temporal", "zonedDateTimeAddDuration") => Some("(value: ZonedDateTime, duration: Duration) => ZonedDateTime throws TemporalError"),
+        ("tyrus:temporal", "zonedDateTimeUntil") => Some("(start: ZonedDateTime, end: ZonedDateTime) => Duration throws TemporalError"),
+        ("tyrus:temporal", "zonedDateTimeFormat") => Some("(value: ZonedDateTime, pattern: string) => string throws TemporalError"),
+        ("tyrus:temporal", "instantFrom") => Some("(value: string) => Instant throws TemporalError"),
+        ("tyrus:temporal", "instantFromEpochMilliseconds") => Some("(milliseconds: i64) => Instant throws TemporalError"),
+        ("tyrus:temporal", "instantToEpochMilliseconds") => Some("(instant: Instant) => i64 throws TemporalError"),
+        ("tyrus:temporal", "instantToString") => Some("(instant: Instant) => string throws TemporalError"),
+        ("tyrus:temporal", "instantAddDuration" | "instantSubtractDuration") => Some("(instant: Instant, duration: Duration) => Instant throws TemporalError"),
+        ("tyrus:temporal", "plainDateFrom") => Some("(value: string) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateFromFields") => Some("(fields: PlainDate) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateWith") => Some("(date: PlainDate, fields: PlainDate) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateSubtractDuration") => Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateUntil" | "plainDateSince") => Some("(start: PlainDate, end: PlainDate) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainDateUntilWithOptions" | "plainDateSinceWithOptions") => Some("(start: PlainDate, end: PlainDate, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainDateToString") => Some("(date: PlainDate) => string throws TemporalError"),
+        ("tyrus:temporal", "plainDateEquals") => Some("(left: PlainDate, right: PlainDate) => boolean"),
+        ("tyrus:temporal", "plainDateAddDays") => Some("(date: PlainDate, days: i64) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateDayOfWeek") => {
+            Some("(date: PlainDate) => u32 throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateDayOfYear") => {
+            Some("(date: PlainDate) => u32 throws TemporalError")
+        }
+        ("tyrus:temporal", "plainDateAddMonths") => Some("(date: PlainDate, months: i64) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateAddYears") => Some("(date: PlainDate, years: i64) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainDateDaysUntil") => Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError"),
+        ("tyrus:temporal", "plainTimeFrom") => Some("(value: string) => PlainTime throws TemporalError"),
+        ("tyrus:temporal", "plainTimeFromFields") => Some("(fields: PlainTime) => PlainTime throws TemporalError"),
+        ("tyrus:temporal", "plainTimeSubtractDuration") => Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError"),
+        ("tyrus:temporal", "plainTimeUntil" | "plainTimeSince") => Some("(start: PlainTime, end: PlainTime) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainTimeUntilWithOptions" | "plainTimeSinceWithOptions") => Some("(start: PlainTime, end: PlainTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainTimeToString") => Some("(time: PlainTime) => string throws TemporalError"),
+        ("tyrus:temporal", "plainTimeEquals") => Some("(left: PlainTime, right: PlainTime) => boolean"),
+        ("tyrus:temporal", "plainTimeAddSeconds") => Some("(time: PlainTime, seconds: i64) => PlainTime throws TemporalError"),
+        ("tyrus:temporal", "plainTimeSecondsUntil") => Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError"),
+        ("tyrus:temporal", "plainTimeAddNanoseconds") => Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError"),
+        ("tyrus:temporal", "plainTimeNanosecondsUntil") => Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError"),
+        ("tyrus:temporal", "durationFromFields") => Some("(fields: Duration) => Duration"),
+        ("tyrus:temporal", "durationTotal") => Some("(duration: Duration, unit: string) => i64 throws TemporalError"),
+        ("tyrus:temporal", "durationRound") => Some("(duration: Duration, unit: string, increment: i64, mode: string, relativeTo: PlainDate) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainDateAddDuration") => Some("(date: PlainDate, duration: Duration) => PlainDate throws TemporalError"),
+        ("tyrus:temporal", "plainTimeAddDuration") => Some("(time: PlainTime, duration: Duration) => PlainTime throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeFrom") => Some("(value: string) => PlainDateTime throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeFromFields") => Some("(fields: PlainDateTime) => PlainDateTime throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeToString") => Some("(value: PlainDateTime) => string throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeEquals") => Some("(left: PlainDateTime, right: PlainDateTime) => boolean"),
+        ("tyrus:temporal", "plainDateTimeWith") => Some("(value: PlainDateTime, replacement: PlainDateTime) => PlainDateTime throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeAddDuration" | "plainDateTimeSubtractDuration") => Some("(value: PlainDateTime, duration: Duration) => PlainDateTime throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeUntil" | "plainDateTimeSince") => Some("(start: PlainDateTime, end: PlainDateTime) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainDateTimeUntilWithOptions" | "plainDateTimeSinceWithOptions") => Some("(start: PlainDateTime, end: PlainDateTime, largestUnit: string, smallestUnit: string, roundingIncrement: i64, roundingMode: string) => Duration throws TemporalError"),
+        ("tyrus:temporal", "plainYearMonthFrom") => Some("(value: string) => PlainYearMonth throws TemporalError"),
+        ("tyrus:temporal", "plainYearMonthFromFields") => Some("(fields: PlainYearMonth) => PlainYearMonth throws TemporalError"),
+        ("tyrus:temporal", "plainYearMonthToString") => Some("(value: PlainYearMonth) => string throws TemporalError"),
+        ("tyrus:temporal", "plainYearMonthAdd") => Some("(value: PlainYearMonth, months: i64) => PlainYearMonth throws TemporalError"),
+        ("tyrus:temporal", "plainMonthDayFrom") => Some("(value: string) => PlainMonthDay throws TemporalError"),
+        ("tyrus:temporal", "plainMonthDayFromFields") => Some("(fields: PlainMonthDay) => PlainMonthDay throws TemporalError"),
+        ("tyrus:temporal", "plainMonthDayToString") => Some("(value: PlainMonthDay) => string throws TemporalError"),
+        ("tyrus:temporal", "plainMonthDayToPlainDate") => Some("(value: PlainMonthDay, year: i32) => PlainDate throws TemporalError"),
         ("tyrus:crypto", "timingSafeEqual") => Some("(a: string | u8[], b: string | u8[]) => boolean — constant-time for equal lengths; length is not concealed"),
         ("tyrus:crypto", "encodeUtf8") => Some("(s: string) => u8[]"),
         ("tyrus:crypto", "decodeUtf8") => Some("(bytes: u8[]) => string"),
@@ -261,6 +726,77 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:crypto", "rand") => Some("namespace — uuidv7, uuidv4, ulid, randomBytes, randomInt, randomFloat"),
         ("tyrus:crypto", "argon2") => Some("namespace — bounded asynchronous Argon2id hash/verify and work-factor migration checks"),
         ("tyrus:crypto", "jwt") => Some("namespace — allowlisted HMAC, RSA, ECDSA, and EdDSA signing/verification plus hardened JWK/JWKS verification; decodeUnverified returns attacker-controlled claims"),
+        ("tyrus:math", "PI") => Some("f64 — ratio of circumference to diameter"),
+        ("tyrus:math", "E") => Some("f64 — base of natural logarithms"),
+        ("tyrus:math", "LN2") => Some("f64 — natural logarithm of 2"),
+        ("tyrus:math", "LN10") => Some("f64 — natural logarithm of 10"),
+        ("tyrus:math", "LOG2E") => Some("f64 — base-2 logarithm of E"),
+        ("tyrus:math", "LOG10E") => Some("f64 — base-10 logarithm of E"),
+        ("tyrus:math", "SQRT2") => Some("f64 — square root of 2"),
+        ("tyrus:math", "EPSILON") => Some("f64 — smallest difference between 1 and the next representable f64"),
+        ("tyrus:math", "TAU") => Some("f64 — two times PI (full circle in radians)"),
+        ("tyrus:math", "abs") => Some("(x: f64) => f64"),
+        ("tyrus:math", "sign") => Some("(x: f64) => f64"),
+        ("tyrus:math", "sqrt") => Some("(x: f64) => f64"),
+        ("tyrus:math", "cbrt") => Some("(x: f64) => f64"),
+        ("tyrus:math", "floor") => Some("(x: f64) => f64"),
+        ("tyrus:math", "ceil") => Some("(x: f64) => f64"),
+        ("tyrus:math", "trunc") => Some("(x: f64) => f64"),
+        ("tyrus:math", "round") => Some("(x: f64) => f64"),
+        ("tyrus:math", "sin") => Some("(x: f64) => f64"),
+        ("tyrus:math", "cos") => Some("(x: f64) => f64"),
+        ("tyrus:math", "tan") => Some("(x: f64) => f64"),
+        ("tyrus:math", "asin") => Some("(x: f64) => f64"),
+        ("tyrus:math", "acos") => Some("(x: f64) => f64"),
+        ("tyrus:math", "atan") => Some("(x: f64) => f64"),
+        ("tyrus:math", "atan2") => Some("(y: f64, x: f64) => f64"),
+        ("tyrus:math", "sinh") => Some("(x: f64) => f64"),
+        ("tyrus:math", "cosh") => Some("(x: f64) => f64"),
+        ("tyrus:math", "tanh") => Some("(x: f64) => f64"),
+        ("tyrus:math", "exp") => Some("(x: f64) => f64"),
+        ("tyrus:math", "log") => Some("(x: f64) => f64"),
+        ("tyrus:math", "log10") => Some("(x: f64) => f64"),
+        ("tyrus:math", "log2") => Some("(x: f64) => f64"),
+        ("tyrus:math", "pow") => Some("(base: f64, exp: f64) => f64"),
+        ("tyrus:math", "max") => Some("(a: f64, b: f64) => f64"),
+        ("tyrus:math", "min") => Some("(a: f64, b: f64) => f64"),
+        ("tyrus:math", "imul") => Some("(a: i32, b: i32) => i32"),
+        ("tyrus:math", "clz32") => Some("(x: i32) => i32"),
+        ("tyrus:math", "approxEqual") => Some("(a: f64, b: f64, tolerance?: f64) => boolean"),
+        ("tyrus:math", "clamp") => Some("(value: f64, min: f64, max: f64) => f64"),
+        ("tyrus:math", "clampMin") => Some("(value: f64, min: f64) => f64"),
+        ("tyrus:math", "clampMax") => Some("(value: f64, max: f64) => f64"),
+        ("tyrus:math", "lerp") => Some("(start: f64, end: f64, amount: f64) => f64"),
+        ("tyrus:math", "inverseLerp") => Some("(start: f64, end: f64, value: f64) => f64"),
+        ("tyrus:math", "remap") => Some("(value: f64, inMin: f64, inMax: f64, outMin: f64, outMax: f64) => f64"),
+        ("tyrus:math", "degToRad") => Some("(degrees: f64) => f64"),
+        ("tyrus:math", "radToDeg") => Some("(radians: f64) => f64"),
+        ("tyrus:math", "gcd") => Some("(a: u32, b: u32) => u32"),
+        ("tyrus:math", "lcm") => Some("(a: u32, b: u32) => u32"),
+        ("tyrus:math", "randomRange") => Some("(min: f64, max: f64) => f64"),
+        ("tyrus:math", "smoothstep") => Some("(edge0: f64, edge1: f64, x: f64) => f64"),
+        ("tyrus:math", "roundTo") => Some("(x: f64, decimals: i32) => f64"),
+        ("tyrus:math", "precise") => Some("(a: f64, b: f64) => f64"),
+        ("tyrus:math", "mean") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "median") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "mode") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "variance") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "stdDev") => Some("(values: f64[]) => f64"),
+        ("tyrus:math", "percentile") => Some("(p: f64, values: f64[]) => f64"),
+        ("tyrus:math", "factorial") => Some("(n: u128) => u128"),
+        ("tyrus:math", "permutation") => Some("(n: u128, k: u128) => u128"),
+        ("tyrus:math", "combination") => Some("(n: u128, k: u128) => u128"),
+        ("tyrus:math", "isPrime") => Some("(n: u64) => boolean"),
+        ("tyrus:math", "nextPrime") => Some("(n: u64) => u64"),
+        ("tyrus:math", "primeFactors") => Some("(n: u64) => u64[]"),
+        ("tyrus:math", "fibonacci") => Some("(n: u64) => u64"),
+        ("tyrus:math", "hypot") => Some("(x: f64, y: f64) => f64"),
+        ("tyrus:math", "copysign") => Some("(x: f64, y: f64) => f64"),
+        ("tyrus:math", "fmod") => Some("(x: f64, y: f64) => f64"),
+        ("tyrus:math", "logBase") => Some("(x: f64, base: f64) => f64"),
+        ("tyrus:math", "powi") => Some("(x: f64, exp: i32) => f64"),
+        ("tyrus:math", "toPolar") => Some("(x: f64, y: f64) => [f64, f64]"),
+        ("tyrus:math", "toCartesian") => Some("(r: f64, theta: f64) => [f64, f64]"),
         _ => None,
     }
 }
@@ -334,6 +870,37 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:crypto", "encodeUtf8") => &["s"][..],
         ("tyrus:crypto", "decodeUtf8") => &["bytes"][..],
         ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => &[][..],
+        (
+            "tyrus:math",
+            "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
+        ) => &[][..],
+        (
+            "tyrus:math",
+            "abs" | "sign" | "sqrt" | "cbrt" | "floor" | "ceil" | "trunc" | "round" | "sin" | "cos"
+            | "tan" | "asin" | "acos" | "atan" | "sinh" | "cosh" | "tanh" | "exp" | "log" | "log10"
+            | "log2" | "clz32" | "degToRad" | "radToDeg",
+        ) => &["x"][..],
+        (
+            "tyrus:math",
+            "atan2" | "pow" | "max" | "min" | "imul" | "gcd" | "lcm" | "randomRange",
+        ) => &["a", "b"][..],
+        ("tyrus:math", "approxEqual" | "clamp" | "lerp" | "inverseLerp" | "smoothstep") => {
+            &["a", "b", "c"][..]
+        }
+        ("tyrus:math", "clampMin" | "clampMax") => &["value", "limit"][..],
+        ("tyrus:math", "remap") => &["value", "inMin", "inMax", "outMin", "outMax"][..],
+        ("tyrus:math", "roundTo") => &["x", "decimals"][..],
+        ("tyrus:math", "precise") => &["a", "b"][..],
+        ("tyrus:math", "mean" | "median" | "mode" | "variance" | "stdDev") => &["values"][..],
+        ("tyrus:math", "percentile") => &["p", "values"][..],
+        ("tyrus:math", "factorial") => &["n"][..],
+        ("tyrus:math", "permutation" | "combination") => &["n", "k"][..],
+        ("tyrus:math", "isPrime" | "nextPrime" | "primeFactors" | "fibonacci") => &["n"][..],
+        ("tyrus:math", "hypot" | "copysign" | "fmod") => &["x", "y"][..],
+        ("tyrus:math", "logBase") => &["x", "base"][..],
+        ("tyrus:math", "powi") => &["x", "exp"][..],
+        ("tyrus:math", "toPolar") => &["x", "y"][..],
+        ("tyrus:math", "toCartesian") => &["r", "theta"][..],
         _ => return None,
     };
     Some(
@@ -458,6 +1025,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:cli", "integer") => Some(format!(
             "const port: i64 = {local}({{ message: \"Port?\", default: 3000, min: 1, max: 65535 }});"
         )),
+        ("tyrus:math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU") => Some(format!("const value: f64 = {local};")),
         _ => None,
     }
 }
@@ -494,6 +1062,13 @@ pub(super) fn native_enum_member_names(module: &str, name: &str) -> Option<Vec<S
         ),
         ("tyrus:os", "SystemCapability") => Some(
             tyrus_core::os::system_capability_enum()
+                .members
+                .into_iter()
+                .map(|(member, _)| member)
+                .collect(),
+        ),
+        ("tyrus:temporal", "TimeZone") => Some(
+            tyrus_core::temporal::time_zone_enum()
                 .members
                 .into_iter()
                 .map(|(member, _)| member)
@@ -797,6 +1372,77 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:crypto", "rand"),
         ("tyrus:crypto", "argon2"),
         ("tyrus:crypto", "jwt"),
+        ("tyrus:math", "PI"),
+        ("tyrus:math", "E"),
+        ("tyrus:math", "LN2"),
+        ("tyrus:math", "LN10"),
+        ("tyrus:math", "LOG2E"),
+        ("tyrus:math", "LOG10E"),
+        ("tyrus:math", "SQRT2"),
+        ("tyrus:math", "EPSILON"),
+        ("tyrus:math", "TAU"),
+        ("tyrus:math", "abs"),
+        ("tyrus:math", "sign"),
+        ("tyrus:math", "sqrt"),
+        ("tyrus:math", "cbrt"),
+        ("tyrus:math", "floor"),
+        ("tyrus:math", "ceil"),
+        ("tyrus:math", "trunc"),
+        ("tyrus:math", "round"),
+        ("tyrus:math", "sin"),
+        ("tyrus:math", "cos"),
+        ("tyrus:math", "tan"),
+        ("tyrus:math", "asin"),
+        ("tyrus:math", "acos"),
+        ("tyrus:math", "atan"),
+        ("tyrus:math", "atan2"),
+        ("tyrus:math", "sinh"),
+        ("tyrus:math", "cosh"),
+        ("tyrus:math", "tanh"),
+        ("tyrus:math", "exp"),
+        ("tyrus:math", "log"),
+        ("tyrus:math", "log10"),
+        ("tyrus:math", "log2"),
+        ("tyrus:math", "pow"),
+        ("tyrus:math", "max"),
+        ("tyrus:math", "min"),
+        ("tyrus:math", "imul"),
+        ("tyrus:math", "clz32"),
+        ("tyrus:math", "approxEqual"),
+        ("tyrus:math", "clamp"),
+        ("tyrus:math", "clampMin"),
+        ("tyrus:math", "clampMax"),
+        ("tyrus:math", "lerp"),
+        ("tyrus:math", "inverseLerp"),
+        ("tyrus:math", "remap"),
+        ("tyrus:math", "degToRad"),
+        ("tyrus:math", "radToDeg"),
+        ("tyrus:math", "gcd"),
+        ("tyrus:math", "lcm"),
+        ("tyrus:math", "randomRange"),
+        ("tyrus:math", "smoothstep"),
+        ("tyrus:math", "roundTo"),
+        ("tyrus:math", "precise"),
+        ("tyrus:math", "mean"),
+        ("tyrus:math", "median"),
+        ("tyrus:math", "mode"),
+        ("tyrus:math", "variance"),
+        ("tyrus:math", "stdDev"),
+        ("tyrus:math", "percentile"),
+        ("tyrus:math", "factorial"),
+        ("tyrus:math", "permutation"),
+        ("tyrus:math", "combination"),
+        ("tyrus:math", "isPrime"),
+        ("tyrus:math", "nextPrime"),
+        ("tyrus:math", "primeFactors"),
+        ("tyrus:math", "fibonacci"),
+        ("tyrus:math", "hypot"),
+        ("tyrus:math", "copysign"),
+        ("tyrus:math", "fmod"),
+        ("tyrus:math", "logBase"),
+        ("tyrus:math", "powi"),
+        ("tyrus:math", "toPolar"),
+        ("tyrus:math", "toCartesian"),
         ("tyrus:os", "EOL"),
         ("tyrus:os", "platform"),
         ("tyrus:os", "OsPlatform"),
@@ -859,6 +1505,16 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }
+            (
+                "tyrus:math",
+                "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU",
+            ) => SymbolKind::Variable,
+            (
+                "tyrus:math",
+                "abs" | "sign" | "sqrt" | "cbrt" | "floor" | "ceil" | "trunc" | "round" | "sin"
+                | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "sinh" | "cosh" | "tanh"
+                | "exp" | "log" | "log10" | "log2" | "pow" | "max" | "min" | "imul" | "clz32",
+            ) => SymbolKind::Function,
             _ => SymbolKind::Function,
         };
         IndexedExport {

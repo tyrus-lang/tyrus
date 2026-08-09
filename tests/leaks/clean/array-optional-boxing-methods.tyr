@@ -21,10 +21,10 @@ const main = (): void => {
         let words: string[] = ["alpha", "beta", "gamma", "delta"];
         let computed: string[] = ["ALPHA".toLowerCase(), "BETA".toLowerCase(), "GAMMA".toLowerCase()];
 
-        const at: string? = words.at(1);
+        const atValue: string? = words.at(1);
         const found: string? = words.find((w: string): boolean => w === "gamma");
         const foundLast: string? = words.findLast((w: string): boolean => w.length === 5);
-        total += (at ?? "").length + (found ?? "").length + (foundLast ?? "").length;
+        total += (atValue ?? "").length + (found ?? "").length + (foundLast ?? "").length;
 
         // Unbound temporaries: never named, swept at end of scope.
         words.at(0);

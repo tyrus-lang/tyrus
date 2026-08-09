@@ -3,7 +3,7 @@ title: Documentação em Português Brasileiro
 description: Documentação da linguagem Tyrus em português brasileiro.
 layout: home
 hero:
-  text: '<span class="hero-line">Sintaxe TypeScript.</span><span class="hero-line">Semântica Rust.</span>'
+  text: '<span class="hero-line">Sintaxe TypeScript</span><span class="hero-line">Semântica Rust</span><span class="hero-subtitle">Uma linguagem de programação feita para devs</span>'
   image:
     src: /tyrus-logo.png
     alt: Logotipo do Tyrus

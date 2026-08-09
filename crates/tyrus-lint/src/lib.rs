@@ -286,6 +286,7 @@ fn analyze_file_source_inner(
                 import_targets: None,
                 entry_point,
                 import_interfaces: Some(&import_interfaces),
+                import_behaviors: None,
                 import_type_aliases: Some(&import_type_aliases),
                 import_enums: Some(&import_enums),
                 import_throws: None,

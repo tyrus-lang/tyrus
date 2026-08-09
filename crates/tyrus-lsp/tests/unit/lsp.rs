@@ -591,14 +591,49 @@ fn inferred_type_hints_use_pipeline_initializer_types() {
 }
 
 #[test]
-fn inferred_type_hints_render_async_arrow_promise_return() {
+fn inferred_type_hints_skip_arrow_function_initializers() {
+    // An arrow function initializer already spells out its own parameter and
+    // return types, so a variable-level hint here would just repeat them:
+    // `const load: (value: i32) => Promise<i32> = async (value: i32) => value + 1;`.
     let source = "const load = async (value: i32) => value + 1;\n";
     let analysis = analyze(source);
     let hints = inferred_type_hints(source, &analysis);
     let offset = source.find("load").unwrap() + "load".len();
-    assert!(hints
-        .iter()
-        .any(|(hint_offset, ty)| *hint_offset == offset && ty == "(value: i32) => Promise<i32>"));
+    assert!(!hints.iter().any(|(hint_offset, _)| *hint_offset == offset));
+}
+
+#[test]
+fn inferred_type_hints_skip_arrow_function_with_explicit_return_type() {
+    let source = "const main = async (): Promise<void> => {};\n";
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("main").unwrap() + "main".len();
+    assert!(!hints.iter().any(|(hint_offset, _)| *hint_offset == offset));
+}
+
+#[test]
+fn inferred_type_hints_skip_bindings_rejected_by_e0310() {
+    // An object literal the checker rejects (ambiguous or missing interface
+    // match) leaves the binding's type unresolved. The fallback that recovers
+    // a type from the initializer's raw expression used to surface the
+    // pre-error type (`object`) here instead of showing no hint at all.
+    let source = concat!(
+        "interface User {\n",
+        "    name: string;\n",
+        "}\n",
+        "\n",
+        "export function main() {\n",
+        "    const user = { name: \"Eu\" };\n",
+        "    console.log(user);\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("user").unwrap() + "user".len();
+    assert!(
+        !hints.iter().any(|(hint_offset, _)| *hint_offset == offset),
+        "unexpected inlay hint for a binding the checker rejected: {hints:?}"
+    );
 }
 
 #[test]
@@ -2164,6 +2199,52 @@ fn exposes_native_module_signatures() {
         .contains("HttpError.custom"));
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
+    assert_eq!(
+        native_import_type("tyrus:temporal", "PlainDate")
+            .unwrap()
+            .to_string(),
+        "PlainDate"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateFrom"),
+        Some("(value: string) => PlainDate throws TemporalError")
+    );
+    assert_eq!(
+        native_import_type("tyrus:temporal", "plainDateAddDays")
+            .unwrap()
+            .to_string(),
+        "(PlainDate, i64) => PlainDate"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateDaysUntil"),
+        Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateDayOfWeek"),
+        Some("(date: PlainDate) => u32 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_type("tyrus:temporal", "PlainTime")
+            .unwrap()
+            .to_string(),
+        "PlainTime"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeFrom"),
+        Some("(value: string) => PlainTime throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeSecondsUntil"),
+        Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
+        Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
+    );
+    assert!(native_enum_member_names("tyrus:temporal", "TimeZone")
+        .unwrap()
+        .iter()
+        .any(|name| name == "Europe_Paris"));
     // tyrus:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("tyrus:cli", "multiselect")

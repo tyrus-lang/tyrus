@@ -5,7 +5,24 @@ fn find_staticlib() -> Option<std::path::PathBuf> {
     if candidate.is_file() {
         Some(candidate)
     } else {
-        None
+        let deps_dir = profile_dir.join("deps");
+        let mut candidates: Vec<_> = std::fs::read_dir(deps_dir)
+            .ok()?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name.starts_with("libtyrus_runtime-") && name.ends_with(".a")
+                    })
+            })
+            .collect();
+        candidates.sort_by_key(|path| {
+            std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .ok()
+        });
+        candidates.pop()
     }
 }
 
@@ -40,14 +57,16 @@ fn main() {
                 .unwrap()
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.extension().map_or(false, |e| e == "o"))
+                .filter(|p| p.extension().is_some_and(|e| e == "o"))
                 .collect();
             entries.sort();
             // Allow duplicate definitions: the rlib (linked by cargo) and these
             // extracted objects may define the same Rust-mangled symbols.
             println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");
+            println!("cargo:rustc-link-arg-tests=-Wl,--allow-multiple-definition");
             for o in &entries {
                 println!("cargo:rustc-link-arg-bins={}", o.display());
+                println!("cargo:rustc-link-arg-tests={}", o.display());
                 o_count += 1;
             }
             println!(
@@ -58,4 +77,5 @@ fn main() {
     }
     // Export all symbols so LLVM MCJIT can resolve them via dlsym(3).
     println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic");
+    println!("cargo:rustc-link-arg-tests=-Wl,--export-dynamic");
 }

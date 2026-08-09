@@ -47,25 +47,41 @@ fn is_control_keyword(word: &str) -> bool {
     CONTROL_KEYWORDS.contains(&word)
 }
 
-// The palette mirrors the editor default dark theme (VS Code Dark+): control
-// keywords purple, strings orange, numbers green, storage keywords/types blue,
-// identifiers light cyan, operators light gray, comments olive and function
-// calls yellow. Named ANSI colors keep the highlight readable on any terminal.
-const CONTROL_KEYWORD_COLOR: Color = Color::LightPurple;
-const KEYWORD_COLOR: Color = Color::LightBlue;
-const STRING_COLOR: Color = Color::LightYellow;
-const REGEX_COLOR: Color = Color::LightYellow;
-const NUMBER_COLOR: Color = Color::LightGreen;
-const FUNCTION_COLOR: Color = Color::Yellow;
-const IDENTIFIER_COLOR: Color = Color::White;
-const OPERATOR_COLOR: Color = Color::Red;
-const COMMENT_COLOR: Color = Color::DarkGray;
-/// Outermost bracket color (pink).
-const BRACKET_COLOR: Color = Color::Magenta;
-/// Color for brackets nested inside another bracket (dark blue).
-const BRACKET_NESTED_COLOR: Color = Color::Blue;
-/// Template interpolation marker (`${`).
-const INTERPOLATION_COLOR: Color = Color::Red;
+// The palette is the exact 24-bit RGB of the classic Monokai color scheme
+// (as shipped by VS Code's "Monokai" theme), not an approximation from the
+// 16-color ANSI palette: truecolor is effectively universal in terminals
+// today (iTerm2, Windows Terminal, GNOME Terminal, Alacritty, kitty, VS
+// Code's own integrated terminal, ...), so matching the editor exactly costs
+// nothing in practice.
+const CONTROL_KEYWORD_COLOR: Color = Color::Rgb(0xF9, 0x26, 0x72); // keyword.control (pink/red)
+const KEYWORD_COLOR: Color = Color::Rgb(0x66, 0xD9, 0xEF); // storage.type / storage.modifier / constant.language (cyan)
+const STRING_COLOR: Color = Color::Rgb(0xE6, 0xDB, 0x74); // string (yellow)
+const REGEX_COLOR: Color = STRING_COLOR; // string.regexp (Monokai does not special-case regex)
+const NUMBER_COLOR: Color = Color::Rgb(0xAE, 0x81, 0xFF); // constant.numeric (purple)
+const FUNCTION_COLOR: Color = Color::Rgb(0xA6, 0xE2, 0x2E); // entity.name.function (green)
+const IDENTIFIER_COLOR: Color = Color::Rgb(0xF8, 0xF8, 0xF2); // variable (off-white)
+const OPERATOR_COLOR: Color = CONTROL_KEYWORD_COLOR; // keyword.operator (same pink/red as control keywords)
+const COMMENT_COLOR: Color = Color::Rgb(0x75, 0x71, 0x5E); // comment (olive-gray)
+/// VS Code's default bracket-pair-colorization cycle
+/// (`editorBracketHighlight.foreground1/2/3`). This is a core editor
+/// feature independent of the color theme, so it stays the same under
+/// Monokai as under any other theme. Indexed by nesting depth modulo 3,
+/// matching the editor's own cycling behavior for deeply nested brackets.
+const BRACKET_COLORS: [Color; 3] = [
+    Color::Rgb(0xFF, 0xD7, 0x00), // gold
+    Color::Rgb(0xDA, 0x70, 0xD6), // orchid
+    Color::Rgb(0x17, 0x9F, 0xFF), // blue
+];
+/// Template interpolation marker (`${` / `}`), styled like plain punctuation
+/// (off-white), same as `IDENTIFIER_COLOR`.
+const INTERPOLATION_COLOR: Color = IDENTIFIER_COLOR;
+
+/// The bracket color for a given nesting depth (1 = outermost), cycling
+/// through [`BRACKET_COLORS`] the way VS Code's bracket-pair-colorization
+/// does for deeply nested brackets.
+fn bracket_color(depth: usize) -> Color {
+    BRACKET_COLORS[depth.saturating_sub(1) % BRACKET_COLORS.len()]
+}
 
 struct TyrusHighlighter;
 
@@ -135,8 +151,8 @@ fn lexed_highlight(line: &str, tokens: &[(Token, Range<usize>)]) -> StyledText {
     styled
 }
 
-/// Nesting depth (1-based) of each bracket token, so the outermost bracket can
-/// be painted pink and nested ones dark blue. Non-bracket tokens get depth 0.
+/// Nesting depth (1-based) of each bracket token, so brackets can cycle
+/// through [`BRACKET_COLORS`] by depth. Non-bracket tokens get depth 0.
 fn bracket_depths(tokens: &[(Token, Range<usize>)]) -> Vec<usize> {
     let mut depths = vec![0; tokens.len()];
     let mut depth = 0usize;
@@ -312,6 +328,7 @@ fn token_style(
         // `keyword.other`, `keyword.operator.expression` in the grammar)
         Token::Const
         | Token::Let
+        | Token::At
         | Token::Interface
         | Token::Enum
         | Token::Type
@@ -369,20 +386,13 @@ fn token_style(
         | Token::Ellipsis
         | Token::DotDotEq
         | Token::DotDot => Style::new().fg(OPERATOR_COLOR),
-        // Brackets: outermost is pink, nested ones are dark blue.
+        // Brackets cycle through VS Code's bracket-pair-colorization palette.
         Token::LParen
         | Token::RParen
         | Token::LBrace
         | Token::RBrace
         | Token::LBracket
-        | Token::RBracket => {
-            let color = if depth <= 1 {
-                BRACKET_COLOR
-            } else {
-                BRACKET_NESTED_COLOR
-            };
-            Style::new().fg(color)
-        }
+        | Token::RBracket => Style::new().fg(bracket_color(depth)),
         // Plain punctuation
         Token::Dot | Token::Colon | Token::Comma | Token::Semicolon | Token::AtSign => Style::new(),
         Token::Ident(name) => ident_style(name, index, tokens),
@@ -498,18 +508,10 @@ fn fallback_highlight(line: &str) -> StyledText {
         let style = match chars[i] {
             '(' | '[' | '{' => {
                 depth += 1;
-                Style::new().fg(if depth <= 1 {
-                    BRACKET_COLOR
-                } else {
-                    BRACKET_NESTED_COLOR
-                })
+                Style::new().fg(bracket_color(depth))
             }
             ')' | ']' | '}' => {
-                let color = if depth <= 1 {
-                    BRACKET_COLOR
-                } else {
-                    BRACKET_NESTED_COLOR
-                };
+                let color = bracket_color(depth);
                 depth = depth.saturating_sub(1);
                 Style::new().fg(color)
             }
@@ -1102,6 +1104,27 @@ fn display_sessions(dir: &Path) -> String {
     out
 }
 
+/// Names of top-level variables, functions, and types declared in `source`,
+/// used by `:restore --merge` to detect conflicts with the current session
+/// before executing anything.
+fn declared_names(source: &str) -> std::collections::HashSet<String> {
+    analysis::analyze(source)
+        .symbols
+        .into_iter()
+        .filter(|symbol| {
+            matches!(
+                symbol.kind,
+                analysis::SymbolKind::Variable
+                    | analysis::SymbolKind::Function
+                    | analysis::SymbolKind::Interface
+                    | analysis::SymbolKind::TypeAlias
+                    | analysis::SymbolKind::Enum
+            )
+        })
+        .map(|symbol| symbol.name)
+        .collect()
+}
+
 /// Wraps the session buffer in a `const main = (): void => { ... };` module.
 fn wrap_buffer(buffer: &str) -> String {
     let mut code = String::new();
@@ -1396,7 +1419,13 @@ impl Session {
         }
     }
 
-    fn restore(&mut self, arg: &str) {
+    /// Restores a saved session or file. By default this resets the
+    /// environment first, so the restored code always runs the way it did at
+    /// `:save` time. With `merge`, the current environment is kept and the
+    /// restored code is merged into it; a name already defined in either side
+    /// aborts the whole operation before anything is executed, leaving the
+    /// session unchanged.
+    fn restore(&mut self, arg: &str, merge: bool) {
         // An existing literal path wins (loading a project `.tyr` file);
         // otherwise the argument names a saved session in the sessions
         // directory, and `.tyr` is appended when the name has no extension.
@@ -1419,14 +1448,37 @@ impl Session {
             }
         };
 
+        if merge {
+            let mut conflicts: Vec<String> = declared_names(&self.buffer)
+                .intersection(&declared_names(&content))
+                .cloned()
+                .collect();
+            if !conflicts.is_empty() {
+                conflicts.sort();
+                eprintln!(
+                    "error: cannot merge `{path}`: already defined in the current session: {}\nUse :reset to clear the current session, or drop --merge to reset before restoring.",
+                    conflicts.join(", ")
+                );
+                return;
+            }
+        } else {
+            self.reset();
+        }
+
         let saved = self.snapshot();
         let line_count = content.lines().count();
         eprintln!("Restored {line_count} lines from `{path}`:");
+        self.replay_source(path.as_ref(), &content, saved);
+    }
 
-        // Replay the file the way it was typed: split it into units with the
-        // same completeness detection the run loop uses, echo each unit as a
-        // `tyrus> ` transcript with syntax highlighting, and run it — so every
-        // program output appears right below the line that produced it.
+    /// Replays `content` (read from `path`) the way it was typed: splits it
+    /// into units with the same completeness detection the run loop uses,
+    /// echoes each unit as a `tyrus> ` transcript with syntax highlighting,
+    /// and runs it — so every program output appears right below the line
+    /// that produced it. Used by `:restore` and `:load` alike. On any
+    /// failure, rolls back to `saved` and reports the error, leaving the
+    /// session unchanged.
+    fn replay_source(&mut self, path: &str, content: &str, saved: Snapshot) {
         let mut pending = String::new();
         let mut pending_lines: Vec<&str> = Vec::new();
         let mut failed = None;
@@ -1436,7 +1488,7 @@ impl Session {
             pending_lines.push(line);
             match input_status(&pending) {
                 InputStatus::Ready => {
-                    if !self.replay_unit(&pending.trim_end(), &pending_lines) {
+                    if !self.replay_unit(pending.trim_end(), &pending_lines) {
                         failed = Some(format!("`{path}` contains invalid tyrus code"));
                         break;
                     }
@@ -1542,36 +1594,15 @@ impl Session {
         };
 
         let saved = self.snapshot();
-        self.buffer.push_str(&content);
-        if !content.ends_with('\n') {
-            self.buffer.push('\n');
-        }
-        self.units.push(content.clone());
-        self.sync_buffer();
-
-        match self.compile_incremental() {
-            Ok(stdout) => {
-                let line_count = content.lines().count();
-                println!("Loaded {line_count} lines from `{path}`.");
-                if !stdout.is_empty() {
-                    print!("{}", stdout);
-                }
-            }
-            Err(stderr) => {
-                self.restore_snapshot(saved);
-                // Matches `restore`/`edit`: a failed compile may have run
-                // through the persistent JIT session before failing, so the
-                // next evaluation must re-register every unit from scratch
-                // rather than reuse a session that saw a rejected module.
-                self.reset_jit();
-                eprint!("{}", stderr);
-            }
-        }
+        let line_count = content.lines().count();
+        eprintln!("Loaded {line_count} lines from `{path}`:");
+        self.replay_source(path, &content, saved);
     }
 }
 
 /// The `:help` command list. Descriptions are aligned to the longest command
-/// (`:restore <name|file>`), so every description starts at the same column.
+/// (`:restore <name|file> [--merge|-m]`), so every description starts at the
+/// same column.
 fn help_lines() -> Vec<String> {
     let commands = [
         (":help", "Show this help"),
@@ -1585,8 +1616,8 @@ fn help_lines() -> Vec<String> {
             "Save session buffer to ~/.tyrus/repl/<name>.tyr",
         ),
         (
-            ":restore <name|file>",
-            "Restore buffer from a saved session or a file",
+            ":restore <name|file> [--merge|-m]",
+            "Restore a saved session (resets first; --merge keeps the current buffer)",
         ),
         (
             ":delete <name>",
@@ -1964,6 +1995,93 @@ mod tests {
         assert!(!dir.path().join("other.tyr").exists());
     }
 
+    #[test]
+    fn restore_without_merge_resets_before_loading() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        session.eval("let x: i32 = 10;").unwrap();
+        session.save("state1.tyr");
+        session.eval("let y: i32 = 20;").unwrap();
+
+        session.restore("state1", false);
+
+        // `y` was declared after the save, so the implicit reset dropped it;
+        // only the restored `x` survives.
+        assert!(session.buffer.contains("let x: i32 = 10;"));
+        assert!(!session.buffer.contains("let y: i32 = 20;"));
+    }
+
+    #[test]
+    fn restore_merge_rejects_conflicting_names_without_changing_the_session() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        session.eval("let x: i32 = 10;").unwrap();
+        session.save("state1.tyr");
+        session.eval("let y: i32 = 20;").unwrap();
+        let buffer_before = session.buffer.clone();
+
+        session.restore("state1", true);
+
+        // `x` is defined both in the saved session and the current buffer:
+        // the merge is rejected and the session is left untouched.
+        assert_eq!(session.buffer, buffer_before);
+    }
+
+    #[test]
+    fn restore_merge_loads_without_conflict() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        session.sessions_dir = dir.path().to_path_buf();
+        session.eval("let a: i32 = 1;").unwrap();
+        session.save("session_a.tyr");
+        session.reset();
+        session.eval("let b: i32 = 2;").unwrap();
+
+        session.restore("session_a", true);
+
+        assert!(session.buffer.contains("let a: i32 = 1;"));
+        assert!(session.buffer.contains("let b: i32 = 2;"));
+    }
+
+    #[test]
+    fn load_file_replays_each_statement_as_a_separate_unit() {
+        let mut session = Session::new();
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("file.tyr");
+        fs::write(
+            &path,
+            "const message: string = \"Hello World\";\nconsole.log(message);\n",
+        )
+        .unwrap();
+
+        session.load_file(path.to_str().unwrap());
+
+        assert!(session
+            .buffer
+            .contains("const message: string = \"Hello World\";"));
+        assert!(session.buffer.contains("console.log(message);"));
+        // Each statement replays as its own unit, matching `:restore`, rather
+        // than the whole file being pushed as a single incremental step.
+        assert_eq!(session.units.len(), 2);
+    }
+
+    #[test]
+    fn load_file_rolls_back_on_invalid_code() {
+        let mut session = Session::new();
+        session.eval("let x: i32 = 1;").unwrap();
+        let buffer_before = session.buffer.clone();
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("broken.tyr");
+        fs::write(&path, "let z: i32 = \n").unwrap();
+
+        session.load_file(path.to_str().unwrap());
+
+        assert_eq!(session.buffer, buffer_before);
+    }
+
     fn highlight_line(line: &str) -> StyledText {
         TyrusHighlighter.highlight(line, line.len())
     }
@@ -1983,65 +2101,66 @@ mod tests {
 
     #[test]
     fn highlighter_colors_keywords() {
-        // Control keywords render purple, matching the editor's `keyword.control`.
+        // Control keywords render pink/red, matching the editor's `keyword.control`.
         let styled = highlight_line("catch (error: unknown) {");
-        assert_eq!(fg_color(&styled, "catch"), Some(Color::LightPurple));
-        // Storage/declaration keywords and primitives render light blue,
-        // matching the editor's `storage.type`.
-        assert_eq!(fg_color(&styled, "unknown"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "catch"), Some(CONTROL_KEYWORD_COLOR));
+        // Storage/declaration keywords and primitives render cyan, matching
+        // the editor's `storage.type`.
+        assert_eq!(fg_color(&styled, "unknown"), Some(KEYWORD_COLOR));
         assert_eq!(
             fg_color(&highlight_line("try { } finally { }"), "finally"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("for (const x of xs)"), "of"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const x = 1;"), "const"),
-            Some(Color::LightBlue)
+            Some(KEYWORD_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("import { x } from \"mod\";"), "from"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
         // `when` lexes as an identifier but is a match-arm control keyword.
         assert_eq!(
             fg_color(&highlight_line("match (v) { when 1 => ok, }"), "when"),
-            Some(Color::LightPurple)
+            Some(CONTROL_KEYWORD_COLOR)
         );
     }
 
     #[test]
     fn highlighter_colors_primitive_types() {
         let styled = highlight_line("const x: i32 = 1;");
-        assert_eq!(fg_color(&styled, "i32"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "i32"), Some(KEYWORD_COLOR));
     }
 
     #[test]
     fn highlighter_colors_strings_templates_and_regex() {
         assert_eq!(
             fg_color(&highlight_line(r#"const s = "hi";"#), r#""hi""#),
-            Some(Color::LightYellow)
+            Some(STRING_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const c = 'x';"), "'x'"),
-            Some(Color::LightYellow)
+            Some(STRING_COLOR)
         );
-        // Template interpolation markers render red; the rest stays a string.
+        // Template interpolation markers render in the interpolation color;
+        // the rest stays a string.
         let styled = highlight_line("const t = `hi ${name}`;");
-        assert_eq!(fg_color(&styled, "`hi "), Some(Color::LightYellow));
-        assert_eq!(fg_color(&styled, "${"), Some(Color::Red));
-        assert_eq!(fg_color(&styled, "name}`"), Some(Color::LightYellow));
+        assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "name}`"), Some(STRING_COLOR));
         assert_eq!(
             fg_color(&highlight_line("const r = /ab+c/;"), "/ab+c/"),
-            Some(Color::LightYellow)
+            Some(REGEX_COLOR)
         );
         // A comment marker inside a string is not a comment.
         let styled = highlight_line(r#"console.log("// not a comment");"#);
         assert_eq!(
             fg_color(&styled, r#""// not a comment""#),
-            Some(Color::LightYellow)
+            Some(STRING_COLOR)
         );
         assert!(styled
             .buffer
@@ -2053,64 +2172,65 @@ mod tests {
     fn highlighter_colors_numbers_and_literals() {
         assert_eq!(
             fg_color(&highlight_line("const n = 42;"), "42"),
-            Some(Color::LightGreen)
+            Some(NUMBER_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const f = 3.14;"), "3.14"),
-            Some(Color::LightGreen)
+            Some(NUMBER_COLOR)
         );
         assert_eq!(
             fg_color(&highlight_line("const h = 0xFF;"), "0xFF"),
-            Some(Color::LightGreen)
+            Some(NUMBER_COLOR)
         );
         let styled = highlight_line("const ok = true;");
-        assert_eq!(fg_color(&styled, "true"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "true"), Some(KEYWORD_COLOR));
         assert_eq!(
             fg_color(&highlight_line("const missing = null;"), "null"),
-            Some(Color::LightBlue)
+            Some(KEYWORD_COLOR)
         );
     }
 
     #[test]
     fn highlighter_colors_comments() {
         let styled = highlight_line("const x = 1; // note");
-        assert_eq!(fg_color(&styled, "// note"), Some(Color::DarkGray));
+        assert_eq!(fg_color(&styled, "// note"), Some(COMMENT_COLOR));
         let styled = highlight_line("/* doc */ const x = 1;");
-        assert_eq!(fg_color(&styled, "/* doc */"), Some(Color::DarkGray));
+        assert_eq!(fg_color(&styled, "/* doc */"), Some(COMMENT_COLOR));
         let styled = highlight_line("const x = 1; /* a */ // b");
-        assert_eq!(fg_color(&styled, "/* a */"), Some(Color::DarkGray));
-        assert_eq!(fg_color(&styled, "// b"), Some(Color::DarkGray));
+        assert_eq!(fg_color(&styled, "/* a */"), Some(COMMENT_COLOR));
+        assert_eq!(fg_color(&styled, "// b"), Some(COMMENT_COLOR));
     }
 
     #[test]
     fn highlighter_colors_functions_and_operators() {
         let styled = highlight_line("const y = add(1, 2) + 3;");
-        assert_eq!(fg_color(&styled, "add"), Some(Color::Yellow));
-        assert_eq!(fg_color(&styled, "+"), Some(Color::Red));
+        assert_eq!(fg_color(&styled, "add"), Some(FUNCTION_COLOR));
+        assert_eq!(fg_color(&styled, "+"), Some(OPERATOR_COLOR));
         let styled = highlight_line("console.log(x);");
-        assert_eq!(fg_color(&styled, "log"), Some(Color::Yellow));
-        assert_eq!(fg_color(&styled, "console"), Some(Color::White));
+        assert_eq!(fg_color(&styled, "log"), Some(FUNCTION_COLOR));
+        assert_eq!(fg_color(&styled, "console"), Some(IDENTIFIER_COLOR));
     }
 
     #[test]
     fn highlighter_colors_identifiers() {
         let styled = highlight_line("let name = 1;");
-        assert_eq!(fg_color(&styled, "let"), Some(Color::LightBlue));
-        assert_eq!(fg_color(&styled, "name"), Some(Color::White));
-        assert_eq!(fg_color(&styled, "="), Some(Color::Red));
+        assert_eq!(fg_color(&styled, "let"), Some(KEYWORD_COLOR));
+        assert_eq!(fg_color(&styled, "name"), Some(IDENTIFIER_COLOR));
+        assert_eq!(fg_color(&styled, "="), Some(OPERATOR_COLOR));
     }
 
     #[test]
     fn highlighter_colors_brackets_and_interpolation() {
-        // Outermost brackets are pink; nested ones are dark blue.
+        // Brackets cycle through VS Code's bracket-pair-colorization palette
+        // by nesting depth.
         let styled = highlight_line("f(x[y]) { }");
-        assert_eq!(fg_color(&styled, "("), Some(Color::Magenta));
-        assert_eq!(fg_color(&styled, "[") == Some(Color::Blue), true);
-        assert_eq!(fg_color(&styled, "]"), Some(Color::Blue));
-        assert_eq!(fg_color(&styled, ")"), Some(Color::Magenta));
-        assert_eq!(fg_color(&styled, "{"), Some(Color::Magenta));
-        assert_eq!(fg_color(&styled, "}"), Some(Color::Magenta));
-        // Multiple nested brackets alternate from pink to dark blue.
+        assert_eq!(fg_color(&styled, "("), Some(BRACKET_COLORS[0]));
+        assert_eq!(fg_color(&styled, "["), Some(BRACKET_COLORS[1]));
+        assert_eq!(fg_color(&styled, "]"), Some(BRACKET_COLORS[1]));
+        assert_eq!(fg_color(&styled, ")"), Some(BRACKET_COLORS[0]));
+        assert_eq!(fg_color(&styled, "{"), Some(BRACKET_COLORS[0]));
+        assert_eq!(fg_color(&styled, "}"), Some(BRACKET_COLORS[0]));
+        // Nested brackets cycle to the next color in the palette.
         let styled = highlight_line("a((b))");
         let lparen_colors: Vec<Color> = styled
             .buffer
@@ -2118,7 +2238,7 @@ mod tests {
             .filter(|(_, segment)| segment == "(")
             .filter_map(|(style, _)| style.foreground)
             .collect();
-        assert_eq!(lparen_colors, vec![Color::Magenta, Color::Blue]);
+        assert_eq!(lparen_colors, vec![BRACKET_COLORS[0], BRACKET_COLORS[1]]);
     }
 
     #[test]
@@ -2131,30 +2251,31 @@ mod tests {
     #[test]
     fn highlighter_colors_reserved_future_keywords() {
         let styled = highlight_line("const class = 1;");
-        assert_eq!(fg_color(&styled, "class"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, "class"), Some(KEYWORD_COLOR));
         // Reserved words used as members render as plain identifiers
         // (mirroring the TextMate grammar's `(?<!\.)` skip), even when the
         // member is a function call.
         let styled = highlight_line("settings.delete");
-        assert_eq!(fg_color(&styled, "delete"), Some(Color::White));
+        assert_eq!(fg_color(&styled, "delete"), Some(IDENTIFIER_COLOR));
     }
 
     #[test]
     fn highlighter_fallback_colors_unterminated_string() {
         let styled = highlight_line(r#"const s = "abc"#);
-        assert_eq!(fg_color(&styled, r#""abc"#), Some(Color::LightYellow));
-        assert_eq!(fg_color(&styled, "const"), Some(Color::LightBlue));
+        assert_eq!(fg_color(&styled, r#""abc"#), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "const"), Some(KEYWORD_COLOR));
     }
 
     #[test]
     fn highlighter_fallback_colors_brackets_and_interpolation() {
-        // Unterminated templates still split `${` markers in red.
+        // Unterminated templates still split `${` markers in the
+        // interpolation color.
         let styled = highlight_line(r#"const t = `hi ${na"#);
-        assert_eq!(fg_color(&styled, "`hi "), Some(Color::LightYellow));
-        assert_eq!(fg_color(&styled, "${"), Some(Color::Red));
-        assert_eq!(fg_color(&styled, "na"), Some(Color::LightYellow));
-        // Brackets still alternate pink/dark blue while typing an unterminated
-        // string (which forces the fallback scanner).
+        assert_eq!(fg_color(&styled, "`hi "), Some(STRING_COLOR));
+        assert_eq!(fg_color(&styled, "${"), Some(INTERPOLATION_COLOR));
+        assert_eq!(fg_color(&styled, "na"), Some(STRING_COLOR));
+        // Brackets still cycle colors while typing an unterminated string
+        // (which forces the fallback scanner).
         let styled = highlight_line(r#"f((x); "oops"#);
         let lparen_colors: Vec<Color> = styled
             .buffer
@@ -2162,8 +2283,8 @@ mod tests {
             .filter(|(_, segment)| segment == "(")
             .filter_map(|(style, _)| style.foreground)
             .collect();
-        assert_eq!(lparen_colors, vec![Color::Magenta, Color::Blue]);
-        assert_eq!(fg_color(&styled, r#""oops"#), Some(Color::LightYellow));
+        assert_eq!(lparen_colors, vec![BRACKET_COLORS[0], BRACKET_COLORS[1]]);
+        assert_eq!(fg_color(&styled, r#""oops"#), Some(STRING_COLOR));
     }
 
     #[test]
@@ -2590,7 +2711,7 @@ mod tests {
 
             // save + restore: persist and reload session buffer
             session.save("session.tyr");
-            session.restore("session.tyr");
+            session.restore("session.tyr", false);
 
             // reset: clears buffer, creates new TempDir
             session.reset();
@@ -3039,10 +3160,25 @@ pub fn run() {
                                 }
                             }
                             "restore" => {
-                                if let Some(arg) = parts.get(1) {
-                                    session.restore(arg);
+                                if let Some(raw) = parts.get(1) {
+                                    let mut merge = false;
+                                    let mut name_tokens: Vec<&str> = Vec::new();
+                                    for token in raw.split_whitespace() {
+                                        if token == "--merge" || token == "-m" {
+                                            merge = true;
+                                        } else {
+                                            name_tokens.push(token);
+                                        }
+                                    }
+                                    if name_tokens.is_empty() {
+                                        eprintln!(
+                                            "error: usage: :restore <name|file> [--merge|-m]"
+                                        );
+                                    } else {
+                                        session.restore(&name_tokens.join(" "), merge);
+                                    }
                                 } else {
-                                    eprintln!("error: usage: :restore <name|file>");
+                                    eprintln!("error: usage: :restore <name|file> [--merge|-m]");
                                 }
                             }
                             "delete" => {

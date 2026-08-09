@@ -21,7 +21,7 @@ El REPL requiere un terminal interactivo. Se niega a ejecutarse en un entorno no
 
 ### Resaltado de sintaxis
 
-El código se resalta en tiempo real mientras escribes, reflejando el tema oscuro por defecto del editor: keywords de control en morado, strings y template literals en naranja, números en verde, tipos y keywords de declaración en azul, identificadores en cian claro, operadores en gris claro, comentarios en verde oliva oscuro y llamadas a función en amarillo.
+El código se resalta en tiempo real mientras escribes, reflejando el esquema de colores clásico de Monokai: keywords de control y operadores en rosa/rojo, tipos y keywords de declaración en cian, strings y template literals en amarillo, números en morado, llamadas a función en verde, identificadores en blanco grisáceo y comentarios en verde oliva grisáceo.
 
 ### Auto-completado
 
@@ -49,7 +49,7 @@ Todo metacomando comienza con `:`.
 | `:doc <symbol>` | Muestra documentación de un símbolo |
 | `:edit` | Edita el buffer de la sesión en el editor externo (`$EDITOR`) |
 | `:save <name.tyr>` | Guarda el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` |
-| `:restore <name\|file>` | Restaura el buffer de la sesión desde una sesión guardada o desde un archivo (valida el código) |
+| `:restore <name\|file> [--merge\|-m]` | Restaura una sesión guardada o un archivo, reiniciando la sesión antes (valida el código) |
 | `:delete <name>` | Elimina una sesión guardada de `~/.tyrus/repl` |
 | `:reset` | Reinicia la sesión completa |
 | `:exit` | Sale del REPL |
@@ -60,7 +60,9 @@ Todo metacomando comienza con `:`.
 
 El REPL preserva el estado de la sesión entre comandos. Las variables, funciones y alias de tipo definidos durante la sesión permanecen disponibles a medida que ingresas nuevo código.
 
-Las sesiones son archivos `.tyr` guardados en `~/.tyrus/repl/`, uno por sesión guardada, por lo que sobreviven entre invocaciones del REPL y son independientes del directorio actual. `:save <name.tyr>` escribe el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` y exige la extensión `.tyr`; `:restore <name>` recarga una sesión guardada (la extensión es opcional, y una ruta de archivo existente también funciona) y la reproduce tal como se escribió: cada sentencia se repite como una transcripción `tyrus> ` con syntax highlighting y luego se ejecuta, de modo que cada salida del programa aparece justo debajo de la línea que la produjo. `:delete <name>` elimina una sesión guardada (la extensión también es opcional). `:list` muestra las sesiones guardadas con su cantidad de líneas, tamaño y cuándo se guardaron, de la más reciente a la más antigua. Si una unidad restaurada contiene código inválido, el restore se rechaza y la sesión no se modifica.
+Las sesiones son archivos `.tyr` guardados en `~/.tyrus/repl/`, uno por sesión guardada, por lo que sobreviven entre invocaciones del REPL y son independientes del directorio actual. `:save <name.tyr>` escribe el buffer de la sesión en `~/.tyrus/repl/<name>.tyr` y exige la extensión `.tyr`; `:restore <name>` recarga una sesión guardada (la extensión es opcional, y una ruta de archivo existente también funciona) y la reproduce tal como se escribió: cada sentencia se repite como una transcripción `tyrus> ` con syntax highlighting y luego se ejecuta, de modo que cada salida del programa aparece justo debajo de la línea que la produjo. Por defecto `:restore` reinicia la sesión antes, de modo que el código restaurado siempre se ejecuta como estaba al momento del `:save`; pasa `--merge` (o `-m`) para mantener el buffer actual y fusionar el código restaurado en él. Con `--merge`, un nombre ya definido en cualquiera de los dos lados aborta el restore con un error antes de que se ejecute nada, dejando la sesión sin cambios — resuelve el conflicto con `:reset` e inténtalo de nuevo. `:delete <name>` elimina una sesión guardada (la extensión también es opcional). `:list` muestra las sesiones guardadas con su cantidad de líneas, tamaño y cuándo se guardaron, de la más reciente a la más antigua. Si una unidad restaurada contiene código inválido, el restore se rechaza y la sesión no se modifica.
+
+`:load <file>` reproduce un archivo del proyecto en la sesión actual del mismo modo que `:restore`: cada sentencia se repite como una transcripción `tyrus> ` y luego se ejecuta, en lugar de solo reportar una cantidad de líneas.
 
 `:reset` limpia el buffer y vuelve al estado inicial. `:clear` limpia la pantalla sin descartar el buffer.
 

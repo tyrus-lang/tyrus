@@ -2,7 +2,53 @@
 
 use super::*;
 use tyrus_core::ast::ExprKind;
+use tyrus_core::ast::FloatLiteral;
 use tyrus_core::ast::StmtKind;
+
+/// Whether `text` is a plain finite decimal literal — optional sign, digits, an
+/// optional fraction, and an optional decimal exponent. This is the only shape
+/// [`const_float_literal`] will hand to LLVM's string parser, which has no
+/// error path of its own.
+fn is_plain_decimal_literal(text: &str) -> bool {
+    let text = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (text, None),
+    };
+    let (integer, fraction) = match mantissa.split_once('.') {
+        Some((integer, fraction)) => (integer, Some(fraction)),
+        None => (mantissa, None),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(integer)
+        && fraction.is_none_or(digits)
+        && exponent
+            .is_none_or(|exponent| digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)))
+}
+
+/// Materialize a float constant of type `ty` from the literal's own decimal
+/// text, so LLVM rounds the decimal straight to the target format.
+///
+/// Going through the `f64` value instead would round twice: once into `f64` at
+/// parse time and again into `ty`. For `f128` that is not a rounding nicety but
+/// real data loss — the extra ~60 mantissa bits arrive as zeros, so the wider
+/// type silently delivered `f64` precision.
+pub(super) fn const_float_literal<'ctx>(
+    ty: FloatType<'ctx>,
+    literal: &FloatLiteral,
+) -> FloatValue<'ctx> {
+    if is_plain_decimal_literal(literal.text()) {
+        // SAFETY: `const_float_from_string` is unsafe because LLVM parses
+        // without reporting failure; it is only reached with text just proven
+        // to be a finite decimal literal, and never with the empty string its
+        // own assertion rejects.
+        unsafe { ty.const_float_from_string(literal.text()) }
+    } else {
+        // A synthesized literal whose text is not a plain decimal (an infinity
+        // parsed out of the environment, say) still has a well-defined `f64`.
+        ty.const_float(literal.value())
+    }
+}
 
 pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
     let mut names = tyrus_core::ast::block_referenced_identifiers(body);

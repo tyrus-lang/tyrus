@@ -1,3 +1,4 @@
+use crate::ast::FloatLiteral;
 use logos::Logos;
 use std::ops::Range;
 
@@ -129,7 +130,7 @@ fn decode_regex_literal(source: &str) -> RegexLiteral {
     }
 }
 
-fn decode_float(s: &str) -> Result<f64, ()> {
+fn decode_float(s: &str) -> Result<FloatLiteral, ()> {
     let value = s.parse::<f64>().map_err(|_| ())?;
     if !value.is_finite() {
         return Err(());
@@ -140,7 +141,9 @@ fn decode_float(s: &str) -> Result<f64, ()> {
             return Err(());
         }
     }
-    Ok(value)
+    // The source text travels with the value so an `f128` literal keeps the
+    // precision `f64` cannot hold; see `FloatLiteral`.
+    Ok(FloatLiteral::new(value, s))
 }
 
 fn valid_digit_separators(digits: &str, group_size: usize) -> bool {
@@ -340,6 +343,9 @@ pub enum Token {
     #[token("interface")]
     Interface,
 
+    #[token("at")]
+    At,
+
     #[token("enum")]
     Enum,
 
@@ -431,7 +437,7 @@ pub enum Token {
     // ── Literals ─────────────────────────────────────────────────────────────
     #[regex(r"[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?", |lex| decode_float(lex.slice()))]
     #[regex(r"[0-9]+[eE][+-]?[0-9]+", |lex| decode_float(lex.slice()))]
-    FloatLit(f64),
+    FloatLit(FloatLiteral),
 
     FloatOverflowLit,
 

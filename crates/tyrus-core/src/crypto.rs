@@ -193,6 +193,7 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
                     ret: Box::new(Type::Bool),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -207,6 +208,7 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
                     ret: Box::new(u8_array_type()),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -221,6 +223,7 @@ pub(crate) fn crypto_root_builtins() -> Vec<(String, ExportInfo)> {
                     ret: Box::new(Type::Str),
                 },
                 interface_fields: None,
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![Type::Named("Error".to_string())],
@@ -551,6 +554,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 target: "digest".to_string(),
                 ty: Type::Named("DigestNamespace".to_string()),
                 interface_fields: Some(digest_namespace_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -562,6 +566,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 target: "hmac".to_string(),
                 ty: Type::Named("HmacNamespace".to_string()),
                 interface_fields: Some(hmac_namespace_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -573,6 +578,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 target: "cipher".to_string(),
                 ty: Type::Named("CipherNamespace".to_string()),
                 interface_fields: Some(cipher_namespace_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -584,6 +590,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 target: "rand".to_string(),
                 ty: Type::Named("RandNamespace".to_string()),
                 interface_fields: Some(rand_namespace_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -595,6 +602,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 target: "argon2".to_string(),
                 ty: Type::Named("Argon2Namespace".to_string()),
                 interface_fields: Some(argon2_namespace_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -606,6 +614,7 @@ pub(crate) fn crypto_namespace_exports() -> Vec<(String, ExportInfo)> {
                 target: "jwt".to_string(),
                 ty: Type::Named("JwtNamespace".to_string()),
                 interface_fields: Some(jwt_namespace_fields()),
+                behavior_info: None,
                 type_alias_ty: None,
                 enum_info: None,
                 throws: vec![],
@@ -702,6 +711,42 @@ pub fn nested_crypto_method_target(namespace: &str, method: &str) -> Option<&'st
         ("CipherAesNamespace", "decryptBytesWithAad") => Some(CIPHER_AES_DECRYPT_BYTES_TARGET),
         _ => None,
     }
+}
+
+/// Whether a runtime target's native binding is proven, by construction, to
+/// always return a freshly allocated `*mut c_char` directly from its `libc`
+/// call — never a static or borrowed pointer. Async frame storage may only
+/// claim ownership of a syntactically provable source, and these one-shot
+/// crypto calls qualify the same way builtin string methods
+/// (`owned_string_frame_method`) do. Only targets whose codegen binding
+/// (`crates/tyrus-codegen/src/crypto.rs`) returns the call result directly,
+/// with no output-param/borrowed-argument path, belong here.
+pub fn method_returns_owned_string(target: &str) -> bool {
+    matches!(
+        target,
+        JWT_SIGN_TARGET
+            | DECODE_UTF8_TARGET
+            | RAND_UUIDV7_TARGET
+            | RAND_UUIDV4_TARGET
+            | RAND_ULID_TARGET
+            | CIPHER_AES_DECRYPT_STR_TARGET
+    )
+}
+
+/// Whether a runtime target builds its result as a claims aggregate whose
+/// `string` fields are freshly allocated buffers handed to generated code
+/// (`tyrus_json_document_get_string`). Async frame storage *clones* such an
+/// aggregate field by field, so the original must be released at the source —
+/// unlike a plain `string` local, which is moved into the frame intact.
+///
+/// `DIGEST_CREATE_TARGET` is deliberately absent: a `DigestStream` handle is
+/// released through `dispose`, never through the field-wise string free this
+/// predicate authorizes.
+pub fn method_returns_owned_claims(target: &str) -> bool {
+    matches!(
+        target,
+        JWT_VERIFY_TARGET | JWT_VERIFY_WITH_JWKS_TARGET | JWT_DECODE_TARGET
+    )
 }
 
 /// Returns whether a synchronous native crypto method can raise a catchable `Error`.

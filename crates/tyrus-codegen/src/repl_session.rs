@@ -41,7 +41,7 @@ use llvm_sys::orc2::{
 use llvm_sys::target::{
     LLVM_InitializeNativeAsmParser, LLVM_InitializeNativeAsmPrinter, LLVM_InitializeNativeTarget,
 };
-use tyrus_core::ast::Program;
+use tyrus_core::ast::{Item, Program, Stmt, StmtKind};
 
 use crate::core::capture_stdout;
 use crate::Codegen;
@@ -57,6 +57,8 @@ pub struct ReplJitSession {
     jit: LLVMOrcLLJITRef,
     main_dylib: LLVMOrcJITDylibRef,
     known_symbols: HashSet<String>,
+    cleanup_symbols: Vec<String>,
+    next_cleanup_id: usize,
 }
 
 impl ReplJitSession {
@@ -122,6 +124,8 @@ impl ReplJitSession {
                 jit,
                 main_dylib,
                 known_symbols: HashSet::new(),
+                cleanup_symbols: Vec::new(),
+                next_cleanup_id: 0,
             })
         }
     }
@@ -161,9 +165,15 @@ impl ReplJitSession {
             // corrupted session compiles anything else, and a double free
             // when `ts_context` is later disposed for real.
             let context = std::mem::ManuallyDrop::new(Context::new(raw_context));
+            let cleanup_name = format!("__tyrus_repl_cleanup_{}", self.next_cleanup_id);
+            self.next_cleanup_id += 1;
+            let new_globals = collect_new_globals(program, &self.known_symbols);
             let codegen = Codegen::new(&context, project_name, false);
-            let module = codegen.codegen_and_verify(program)?;
-
+            let module = codegen.codegen_and_verify_with_repl_cleanup(
+                program,
+                Some(&cleanup_name),
+                &new_globals,
+            )?;
             self.mark_known_symbols(&module);
             Codegen::<'_>::optimize_module(&module);
             let new_symbols = collect_new_symbols(&module);
@@ -184,6 +194,7 @@ impl ReplJitSession {
             }
 
             self.known_symbols.extend(new_symbols);
+            self.cleanup_symbols.push(cleanup_name);
         }
         Ok(())
     }
@@ -232,6 +243,21 @@ impl ReplJitSession {
 impl Drop for ReplJitSession {
     fn drop(&mut self) {
         unsafe {
+            for cleanup_name in self.cleanup_symbols.iter().rev() {
+                let Ok(cleanup_name) = CString::new(cleanup_name.as_str()) else {
+                    continue;
+                };
+                let mut address: u64 = 0;
+                let err = LLVMOrcLLJITLookup(self.jit, &mut address, cleanup_name.as_ptr());
+                if !err.is_null() {
+                    llvm_sys::error::LLVMConsumeError(err);
+                    continue;
+                }
+                if address != 0 {
+                    let cleanup: unsafe extern "C" fn() = std::mem::transmute(address);
+                    cleanup();
+                }
+            }
             let err = LLVMOrcDisposeLLJIT(self.jit);
             if !err.is_null() {
                 llvm_sys::error::LLVMConsumeError(err);
@@ -239,6 +265,26 @@ impl Drop for ReplJitSession {
             LLVMOrcDisposeThreadSafeContext(self.ts_context);
         }
     }
+}
+
+/// Return the externally visible globals introduced by this module. Globals
+/// from earlier REPL modules are already present in `known_symbols` and must
+/// be cleaned by their original module only.
+fn collect_new_globals(program: &Program, known_symbols: &HashSet<String>) -> Vec<String> {
+    program
+        .items
+        .iter()
+        .filter_map(|item| {
+            let Item::Stmt(Stmt {
+                kind: StmtKind::VarDecl { name, .. },
+                ..
+            }) = item
+            else {
+                return None;
+            };
+            (!known_symbols.contains(name)).then(|| name.clone())
+        })
+        .collect()
 }
 
 /// Names of the externally visible symbols a module defines. Functions that

@@ -71,6 +71,7 @@ impl ReplCompiler {
             clang_command.arg(runtime);
             clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
         }
+        configure_sanitizer_linking(&mut clang_command);
         let status = clang_command
             .args(["-o", &binary_path.to_string_lossy()])
             .status()
@@ -139,6 +140,16 @@ impl ReplCompiler {
         }
 
         Ok(stdout)
+    }
+}
+
+/// Link generated executables to the AddressSanitizer runtime when the host
+/// compiler itself is running under the sanitizer test harness.
+pub(crate) fn configure_sanitizer_linking(command: &mut process::Command) {
+    if std::env::var_os("TYRUS_LINK_ADDRESS_SANITIZER").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        command.arg("-fsanitize=address");
     }
 }
 
@@ -215,7 +226,7 @@ const main = (): void => { console.log(add(40, 2)); };
 
     #[test]
     fn jit_compile_error_propagates() {
-        let _guard = JIT_LOCK.lock().unwrap();
+        let _guard = acquire_jit_lock();
         let compiler = ReplCompiler::new();
         let dir = tempfile::TempDir::new().unwrap();
         let source = "const main = (): void => { let x = ; };\n";
@@ -225,7 +236,7 @@ const main = (): void => { console.log(add(40, 2)); };
 
     #[test]
     fn jit_double_print() {
-        let _guard = JIT_LOCK.lock().unwrap();
+        let _guard = acquire_jit_lock();
         let compiler = ReplCompiler::new();
         let dir = tempfile::TempDir::new().unwrap();
         let source =
