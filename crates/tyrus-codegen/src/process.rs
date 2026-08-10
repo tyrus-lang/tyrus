@@ -67,8 +67,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Emits `process.cwd()` as an owned `string`.
     pub(super) fn emit_process_cwd(&mut self) -> Result<BasicValueEnum<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let cwd_fn = self.declare_libc_fn("tyrus_process_cwd", &[], Some(pointer.into()));
+        let cwd_fn = self.declare_libc_fn("tyrus_process_cwd", &[], Some(self.string_abi_type()));
         let result = self
             .builder
             .build_call(cwd_fn, &[], "process.cwd")

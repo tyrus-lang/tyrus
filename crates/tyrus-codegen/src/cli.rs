@@ -72,7 +72,7 @@ impl<'ctx> Codegen<'ctx> {
         match ret {
             PromptReturn::Str => {
                 let function =
-                    self.declare_libc_fn(callee, &[ptr_type.into()], Some(ptr_type.into()));
+                    self.declare_libc_fn(callee, &[ptr_type.into()], Some(self.string_abi_type()));
                 Ok(self
                     .builder
                     .build_call(function, &[options_slot.into()], "cli_prompt")

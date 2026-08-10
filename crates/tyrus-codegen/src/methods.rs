@@ -35,11 +35,10 @@ impl<'ctx> Codegen<'ctx> {
             "test" => {
                 let input = self.emit_expr(&args[0])?.into_pointer_value();
                 let pattern = self.emit_expr(object)?.into_pointer_value();
-                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
                 let i64_type = self.context.i64_type();
                 let function = self.declare_libc_fn(
                     "tyrus_string_matches_regex",
-                    &[ptr_type.into(), ptr_type.into()],
+                    &[self.string_abi_type(), self.string_abi_type()],
                     Some(i64_type.into()),
                 );
                 let result = self
@@ -76,7 +75,11 @@ impl<'ctx> Codegen<'ctx> {
 
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec",
-                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    &[
+                        self.string_abi_type(),
+                        self.string_abi_type(),
+                        ptr_type.into(),
+                    ],
                     Some(i64_type.into()),
                 );
                 let matched = self
@@ -181,7 +184,11 @@ impl<'ctx> Codegen<'ctx> {
 
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec_all",
-                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    &[
+                        self.string_abi_type(),
+                        self.string_abi_type(),
+                        ptr_type.into(),
+                    ],
                     Some(i64_type.into()),
                 );
                 let matched = self
@@ -287,11 +294,10 @@ impl<'ctx> Codegen<'ctx> {
                     return Ok(global.as_pointer_value().into());
                 }
                 // Runtime for variables.
-                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
                 let fn_val = self.declare_libc_fn(
                     "tyrus_regex_to_string",
-                    &[ptr_type.into()],
-                    Some(ptr_type.into()),
+                    &[self.string_abi_type()],
+                    Some(self.string_abi_type()),
                 );
                 let regex_ptr = self.emit_expr(object)?.into_pointer_value();
                 let result = self
@@ -1875,7 +1881,6 @@ impl<'ctx> Codegen<'ctx> {
     /// (shortest round-trip, keeping a trailing `.0` for integral values).
     pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
         let f64_type = self.context.f64_type();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         // An `f32` is formatted at its own width. Widening it to `f64` first
         // would print the widening artifact instead of the value the program
         // holds: `0.1f32` came out as `0.10000000149011612`, the shortest text
@@ -1884,7 +1889,7 @@ impl<'ctx> Codegen<'ctx> {
             let format_f32 = self.declare_libc_fn(
                 "tyrus_format_f32",
                 &[self.context.f32_type().into()],
-                Some(ptr_type.into()),
+                Some(self.string_abi_type()),
             );
             return self
                 .builder
@@ -1909,7 +1914,7 @@ impl<'ctx> Codegen<'ctx> {
         let format_fn = self.declare_libc_fn(
             "tyrus_format_f64",
             &[f64_type.into()],
-            Some(ptr_type.into()),
+            Some(self.string_abi_type()),
         );
         self.builder
             .build_call(format_fn, &[f64_val.into()], "float_fmt")
@@ -1940,12 +1945,11 @@ impl<'ctx> Codegen<'ctx> {
                 .build_float_trunc(float, f64_type, "float_fmt_precision_trunc")
                 .unwrap()
         };
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let format_fn = self.declare_libc_fn(
             "tyrus_format_f64_precision",
             &[f64_type.into(), i32_type.into()],
-            Some(ptr_type.into()),
+            Some(self.string_abi_type()),
         );
         self.builder
             .build_call(
@@ -1973,7 +1977,6 @@ impl<'ctx> Codegen<'ctx> {
         hint: Option<&Type>,
         width: u32,
     ) -> PointerValue<'ctx> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let i128_type = self.context.i128_type();
         let unsigned = hint.is_some_and(is_unsigned_int_type);
@@ -1995,7 +1998,7 @@ impl<'ctx> Codegen<'ctx> {
         let format_fn = self.declare_libc_fn(
             formatter,
             &[i128_type.into(), i32_type.into()],
-            Some(ptr_type.into()),
+            Some(self.string_abi_type()),
         );
         self.builder
             .build_call(
@@ -2016,11 +2019,10 @@ impl<'ctx> Codegen<'ctx> {
     /// Render a `char` — a code point in a 32-bit integer — as its UTF-8 text.
     pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> PointerValue<'ctx> {
         let i32_type = self.context.i32_type();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let format_fn = self.declare_libc_fn(
             "tyrus_format_char",
             &[i32_type.into()],
-            Some(ptr_type.into()),
+            Some(self.string_abi_type()),
         );
         self.builder
             .build_call(format_fn, &[code_point.into()], "char_fmt")
@@ -2553,7 +2555,7 @@ impl<'ctx> Codegen<'ctx> {
         let format_fn = self.declare_libc_fn(
             "tyrus_format_f128",
             &[i64_type.into(), i64_type.into()],
-            Some(pointer.into()),
+            Some(self.string_abi_type()),
         );
         let text = self
             .builder

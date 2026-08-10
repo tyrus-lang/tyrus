@@ -47,7 +47,8 @@ impl<'ctx> Codegen<'ctx> {
 
         match &startup.init {
             EnvInit::File { path } => {
-                let init_fn = self.declare_libc_fn("tyrus_env_init", &[ptr_type.into()], None);
+                let init_fn =
+                    self.declare_libc_fn("tyrus_env_init", &[self.string_abi_type()], None);
                 let file = self
                     .builder
                     .build_global_string_ptr(path, "env.file")
@@ -62,7 +63,7 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let init_fn = self.declare_libc_fn(
                     "tyrus_env_init_sealed",
-                    &[ptr_type.into(), ptr_type.into()],
+                    &[self.string_abi_type(), self.string_abi_type()],
                     None,
                 );
                 let project = self
@@ -88,7 +89,11 @@ impl<'ctx> Codegen<'ctx> {
 
         let require_fn = self.declare_libc_fn(
             "tyrus_env_require",
-            &[ptr_type.into(), i32_type.into(), ptr_type.into()],
+            &[
+                self.string_abi_type(),
+                i32_type.into(),
+                self.string_abi_type(),
+            ],
             None,
         );
         for var in &startup.vars {
@@ -149,13 +154,12 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         ty: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let name_ptr = self
             .builder
             .build_global_string_ptr(name, "env.get.name")
             .unwrap();
         let call = |codegen: &Self, fn_name: &str, ret: BasicTypeEnum<'ctx>| {
-            let getter = codegen.declare_libc_fn(fn_name, &[ptr_type.into()], Some(ret));
+            let getter = codegen.declare_libc_fn(fn_name, &[codegen.string_abi_type()], Some(ret));
             codegen
                 .builder
                 .build_call(getter, &[name_ptr.as_pointer_value().into()], "env.get")
@@ -165,7 +169,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap()
         };
         let value = match ty {
-            Type::Str => call(self, "tyrus_env_get_str", ptr_type.into()),
+            Type::Str => call(self, "tyrus_env_get_str", self.string_abi_type()),
             Type::Bool => call(self, "tyrus_env_get_bool", self.context.bool_type().into()),
             Type::I64 => call(self, "tyrus_env_get_i64", self.context.i64_type().into()),
             Type::U64 => call(self, "tyrus_env_get_u64", self.context.i64_type().into()),

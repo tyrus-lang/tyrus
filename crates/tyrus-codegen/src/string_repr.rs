@@ -73,6 +73,24 @@ impl<'ctx> Codegen<'ctx> {
             .into()
     }
 
+    /// A `string` value the compiler knows the text of, as a native call wants
+    /// to receive it.
+    ///
+    /// The value-side twin of [`string_abi_type`](Self::string_abi_type), and it
+    /// still emits the NUL-terminated global it always did. The classification
+    /// problem is the same one: of the sixty-odd `build_global_string_ptr` sites,
+    /// some are `printf` formats and libc paths — which stay C strings forever —
+    /// and the rest are `string` values that have to become
+    /// [`const_string`](Self::const_string) at the flip. Marking them while the
+    /// two are identical is what makes that difference reviewable.
+    pub(super) fn const_string_abi(&self, text: &str, name: &str) -> BasicValueEnum<'ctx> {
+        self.builder
+            .build_global_string_ptr(text, name)
+            .expect("a global string is always emittable")
+            .as_pointer_value()
+            .into()
+    }
+
     /// Packs both lengths the way the representation stores them. `owned` is
     /// false for anything the compiler emits into `.rodata`.
     fn packed_lengths(bytes: usize, chars: usize, owned: bool) -> u64 {

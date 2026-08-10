@@ -641,7 +641,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     runtime_name,
-                    &[ptr_type.into(), ptr_type.into()],
+                    &[self.string_abi_type(), self.string_abi_type()],
                     Some(i64_type.into()),
                 );
                 let result = self
@@ -667,7 +667,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap_or_else(|| i64_type.const_zero());
                 let function = self.declare_libc_fn(
                     "tyrus_string_is_uuid",
-                    &[ptr_type.into(), i64_type.into()],
+                    &[self.string_abi_type(), i64_type.into()],
                     Some(i64_type.into()),
                 );
                 let result = self
@@ -757,7 +757,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_matches_regex",
-                    &[ptr_type.into(), ptr_type.into()],
+                    &[self.string_abi_type(), self.string_abi_type()],
                     Some(i64_type.into()),
                 );
                 let result = self
@@ -1650,11 +1650,10 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_string_length(&self, value: PointerValue<'ctx>) -> IntValue<'ctx> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let function = self.declare_libc_fn(
             "tyrus_string_len",
-            &[ptr_type.into()],
+            &[self.string_abi_type()],
             Some(i64_type.into()),
         );
         self.builder
@@ -1671,9 +1670,8 @@ impl<'ctx> Codegen<'ctx> {
         value: PointerValue<'ctx>,
         name: &str,
     ) -> Option<IntValue<'ctx>> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
-        let function = self.declare_libc_fn(name, &[ptr_type.into()], Some(i64_type.into()));
+        let function = self.declare_libc_fn(name, &[self.string_abi_type()], Some(i64_type.into()));
         Some(
             self.builder
                 .build_call(function, &[value.into()], "validator.string_predicate")
