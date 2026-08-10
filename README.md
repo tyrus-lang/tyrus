@@ -2541,6 +2541,16 @@ Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.s
 
 The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
 
+#### Array utility benchmarks
+
+The runtime includes a Criterion benchmark for the native `unique()` path. It measures input sizes 32, 1,024, and 16,384 using the same ABI entry point used by generated programs. Run it with:
+
+```text
+cargo bench -p tyrus-runtime --features benchmarking --bench array_utils
+```
+
+The benchmark is an engineering baseline for native throughput and allocation behavior; results depend on the host, compiler profile, and runtime environment.
+
 `count()` returns the array's length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)`, with no arrow function to write:
 
 ```typescript

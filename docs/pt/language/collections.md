@@ -25,6 +25,8 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Categoria | Métodos |
 | --- | --- |
 | Iteração & Transformação | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
+| Janelas e Matrizes | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
+| Deduplicação e Agrupamento | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
 | Busca & Teste | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
 | Fatiamento | [`slice()`](#slice), [`splitAt()`](#splitat) |
@@ -177,8 +179,6 @@ Retorna o último índice de um valor, ou `-1` se não encontrado.
 
 <!-- @include: ../../.fragments/language/collections/functional-lastIndexOf.md -->
 
-### Flatten & Reordenação
-
 ### Janelas, Acumulação e Matrizes
 
 #### `windows()`
@@ -251,6 +251,8 @@ const values: i32[] = [1, 2, 3, 4];
 const groups: Map<i32, i32[]> = values.groupBy(value => value % 2); // { 1: [1, 3], 0: [2, 4] }
 console.log(groups.keys());
 ```
+
+### Flatten & Reordenação
 
 #### `flat()`
 
