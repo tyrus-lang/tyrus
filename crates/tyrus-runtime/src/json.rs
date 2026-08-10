@@ -89,10 +89,16 @@ pub unsafe extern "C" fn tyrus_json_document_get_string(
     out: *mut *const c_char,
 ) -> i32 {
     match document_field_value(document, key) {
-        Ok(Some(Value::String(value))) => match CString::new(value.as_str()) {
-            Ok(value) => write_out(out, value.into_raw()),
-            Err(_) => JSON_TYPE_ERROR,
-        },
+        Ok(Some(Value::String(value))) => {
+            // A null here means the text held an interior NUL, which the caller
+            // distinguishes from an absent field by the error code.
+            let allocated = crate::strings::alloc_string(value.as_str());
+            if allocated.is_null() {
+                JSON_TYPE_ERROR
+            } else {
+                write_out(out, allocated)
+            }
+        }
         Ok(Some(_)) => JSON_TYPE_ERROR,
         Ok(None) => JSON_MISSING,
         Err(code) => code,
@@ -230,10 +236,14 @@ pub unsafe extern "C" fn tyrus_json_get_string(
     out: *mut *const c_char,
 ) -> i32 {
     match field_value(body, key) {
-        Ok(Some(Value::String(value))) => match CString::new(value) {
-            Ok(value) => write_out(out, value.into_raw()),
-            Err(_) => JSON_TYPE_ERROR,
-        },
+        Ok(Some(Value::String(value))) => {
+            let allocated = crate::strings::alloc_string(&value);
+            if allocated.is_null() {
+                JSON_TYPE_ERROR
+            } else {
+                write_out(out, allocated)
+            }
+        }
         Ok(Some(_)) => JSON_TYPE_ERROR,
         Ok(None) => JSON_MISSING,
         Err(code) => code,
@@ -407,12 +417,11 @@ pub unsafe extern "C" fn tyrus_json_builder_finish(
     let Some(builder) = builder.as_ref() else {
         return ptr::null();
     };
-    match serde_json::to_string(&builder.object)
-        .ok()
-        .and_then(|value| CString::new(value).ok())
-    {
-        Some(value) => value.into_raw(),
-        None => ptr::null(),
+    // `alloc_string` already answers null for an interior NUL, so the only
+    // failure left to fold in is serialization itself.
+    match serde_json::to_string(&builder.object) {
+        Ok(value) => crate::strings::alloc_string(&value).cast_const(),
+        Err(_) => ptr::null(),
     }
 }
 

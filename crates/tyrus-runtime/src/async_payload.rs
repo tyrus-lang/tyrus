@@ -32,15 +32,25 @@ pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(
     promise: *const crate::promise::TyrusPromise,
 ) -> *mut TyrusAsyncAggregateError {
     let (message, errors) = crate::promise::promise_error_parts(promise);
-    let message = CString::new(message)
-        .unwrap_or_else(|_| CString::new("Promise rejected").unwrap())
-        .into_raw();
+    // `alloc_string` is null for the one input `CString::new` rejects, an
+    // interior NUL, which is where the placeholder text belongs.
+    let message = crate::strings::alloc_string(&message);
+    let message = if message.is_null() {
+        crate::strings::alloc_string("Promise rejected")
+    } else {
+        message
+    };
     let mut errors = errors
         .into_iter()
         .map(|message| TyrusAsyncError {
-            message: CString::new(message)
-                .unwrap_or_else(|_| CString::new("Promise rejected").unwrap())
-                .into_raw(),
+            message: {
+                let allocated = crate::strings::alloc_string(&message);
+                if allocated.is_null() {
+                    crate::strings::alloc_string("Promise rejected")
+                } else {
+                    allocated
+                }
+            },
         })
         .collect::<Vec<_>>();
     let array = TyrusAsyncErrorArray {

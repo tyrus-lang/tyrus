@@ -354,9 +354,12 @@ unsafe fn settle_input(state: &Arc<CombinatorState>, index: usize) {
                     let (value, drop_value) = tyrus_promise_take_payload(*input);
                     (value, drop_value, ptr::null_mut())
                 } else {
-                    let error = CString::new(promise_error_string(*input))
-                        .unwrap_or_else(|_| CString::new("Promise rejected").unwrap())
-                        .into_raw();
+                    let error = crate::strings::alloc_string(&promise_error_string(*input));
+                    let error = if error.is_null() {
+                        crate::strings::alloc_string("Promise rejected")
+                    } else {
+                        error
+                    };
                     (ptr::null_mut(), None, error)
                 };
                 entries.push(TyrusSettledPromisePayload {

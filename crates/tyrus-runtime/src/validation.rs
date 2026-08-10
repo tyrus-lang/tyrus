@@ -2,7 +2,7 @@
 
 use super::panic::abort_with;
 use std::cell::RefCell;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, CStr};
 use std::ptr;
 
 thread_local! {
@@ -73,9 +73,16 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
         std::slice::from_raw_parts(issues, issue_count)
     };
     let Some(first) = issues.first() else {
-        return read(message)
-            .and_then(|message| CString::new(format!("ValidationError: {message}")).ok())
-            .map_or_else(fallback, |text| text.into_raw() as *const c_char);
+        let Some(message) = read(message) else {
+            return fallback();
+        };
+        let allocated =
+            crate::strings::alloc_string(&format!("ValidationError: {message}")).cast_const();
+        return if allocated.is_null() {
+            fallback()
+        } else {
+            allocated
+        };
     };
     let validator = read(first.validator).unwrap_or_else(|| "validator".to_string());
     let target = read(first.target).unwrap_or_else(|| "value".to_string());
@@ -168,6 +175,9 @@ pub unsafe extern "C" fn tyrus_panic_validation(message: *const c_char) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Only the tests build C strings directly now; the module itself allocates
+    // through `alloc_string`.
+    use std::ffi::CString;
     use std::ptr;
 
     #[test]
