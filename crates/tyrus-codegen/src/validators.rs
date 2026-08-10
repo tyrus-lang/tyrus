@@ -832,10 +832,8 @@ impl<'ctx> Codegen<'ctx> {
                 return Ok(None);
             };
             let expected = self
-                .builder
-                .build_global_string_ptr(expected, "validator.in_string")
-                .unwrap()
-                .as_pointer_value();
+                .const_string_abi(expected, "validator.in_string")
+                .into_pointer_value();
             return Ok(Some(self.emit_string_equals(
                 value.into_pointer_value(),
                 expected,
@@ -1394,32 +1392,21 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             let target = self.validation_target(target);
             let target = self
-                .builder
-                .build_global_string_ptr(&target, "validation.target")
-                .unwrap();
+                .const_string_abi(&target, "validation.target")
+                .into_pointer_value();
             let validator = self
-                .builder
-                .build_global_string_ptr(validator, "validation.validator")
-                .unwrap();
+                .const_string_abi(validator, "validation.validator")
+                .into_pointer_value();
             let detail = self
-                .builder
-                .build_global_string_ptr(detail, "validation.detail")
-                .unwrap();
+                .const_string_abi(detail, "validation.detail")
+                .into_pointer_value();
             let add = self.declare_libc_fn(
                 "tyrus_validation_issue_add",
                 &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
                 None,
             );
             self.builder
-                .build_call(
-                    add,
-                    &[
-                        target.as_pointer_value().into(),
-                        validator.as_pointer_value().into(),
-                        detail.as_pointer_value().into(),
-                    ],
-                    "",
-                )
+                .build_call(add, &[target.into(), validator.into(), detail.into()], "")
                 .unwrap();
             self.builder.build_unconditional_branch(valid).unwrap();
         }
@@ -1526,30 +1513,23 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(&Type::Named("ValidationError".to_string()))
             .into_struct_type();
         let name = self
-            .builder
-            .build_global_string_ptr("ValidationError", "validation.name")
-            .unwrap();
+            .const_string_abi("ValidationError", "validation.name")
+            .into_pointer_value();
         let message = self
-            .builder
-            .build_global_string_ptr(
+            .const_string_abi(
                 "one or more validation rules failed",
                 "validation.error.message",
             )
-            .unwrap();
+            .into_pointer_value();
         let mut error = error_type.const_zero();
         error = self
             .builder
-            .build_insert_value(error, name.as_pointer_value(), 0, "validation.error.name")
+            .build_insert_value(error, name, 0, "validation.error.name")
             .unwrap()
             .into_struct_value();
         error = self
             .builder
-            .build_insert_value(
-                error,
-                message.as_pointer_value(),
-                1,
-                "validation.error.message.value",
-            )
+            .build_insert_value(error, message, 1, "validation.error.message.value")
             .unwrap()
             .into_struct_value();
         error = self
@@ -1636,10 +1616,8 @@ impl<'ctx> Codegen<'ctx> {
             return None;
         };
         Some(
-            self.builder
-                .build_global_string_ptr(value, "validator.string_arg")
-                .unwrap()
-                .as_pointer_value(),
+            self.const_string_abi(value, "validator.string_arg")
+                .into_pointer_value(),
         )
     }
 
@@ -1653,10 +1631,8 @@ impl<'ctx> Codegen<'ctx> {
         };
         let pattern = tyrus_core::validators::regex_runtime_pattern(pattern, flags).ok()?;
         Some(
-            self.builder
-                .build_global_string_ptr(&pattern, "validator.regex_arg")
-                .unwrap()
-                .as_pointer_value(),
+            self.const_string_abi(&pattern, "validator.regex_arg")
+                .into_pointer_value(),
         )
     }
 

@@ -482,10 +482,8 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_expr(&args[1])?.into_pointer_value()
                 } else {
                     // Default pad string is " "
-                    self.builder
-                        .build_global_string_ptr(" ", "pad_default")
-                        .unwrap()
-                        .as_pointer_value()
+                    self.const_string_abi(" ", "pad_default")
+                        .into_pointer_value()
                 };
                 let runtime_name = if method == "padStart" {
                     "tyrus_string_pad_start"

@@ -208,10 +208,8 @@ impl<'ctx> Codegen<'ctx> {
         };
         let status = self.context.i32_type().const_int(status as u64, false);
         let error = self
-            .builder
-            .build_global_string_ptr(error_code, "http.error.code")
-            .unwrap()
-            .as_pointer_value();
+            .const_string_abi(error_code, "http.error.code")
+            .into_pointer_value();
         let message = self.emit_expr_as(message, &Type::Str)?.into_pointer_value();
         self.emit_http_error_value(status, error, message)
     }
@@ -412,10 +410,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let reply = self.emit_expr(object)?.into_pointer_value();
         let body = if args.is_empty() {
-            self.builder
-                .build_global_string_ptr("", "http.reply.empty.body")
-                .unwrap()
-                .as_pointer_value()
+            self.const_string_abi("", "http.reply.empty.body")
+                .into_pointer_value()
         } else {
             let [value] = args else {
                 return Err(format!(
@@ -582,7 +578,7 @@ impl<'ctx> Codegen<'ctx> {
             // (router, path, callback, body_limit, pre_handlers, pre_handlers_len)
             vec![
                 pointer.into(),
-                pointer.into(),
+                self.string_abi_type(),
                 pointer.into(),
                 i64_type.into(),
                 pointer.into(),
@@ -1194,9 +1190,8 @@ impl<'ctx> Codegen<'ctx> {
             None,
         );
         let message = self
-            .builder
-            .build_global_string_ptr(message, "http.validation.message")
-            .unwrap();
+            .const_string_abi(message, "http.validation.message")
+            .into_pointer_value();
         self.builder
             .build_call(
                 function,
@@ -1206,7 +1201,7 @@ impl<'ctx> Codegen<'ctx> {
                         .i32_type()
                         .const_int(status as u64, false)
                         .into(),
-                    message.as_pointer_value().into(),
+                    message.into(),
                 ],
                 "http.validation.error",
             )
@@ -1354,10 +1349,8 @@ impl<'ctx> Codegen<'ctx> {
             .build_alloca(llvm_type, "http.json.out")
             .unwrap();
         let key = self
-            .builder
-            .build_global_string_ptr(field, "http.json.key")
-            .unwrap()
-            .as_pointer_value();
+            .const_string_abi(field, "http.json.key")
+            .into_pointer_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let runtime = match transparent_codegen_type(ty) {
@@ -1389,7 +1382,11 @@ impl<'ctx> Codegen<'ctx> {
         };
         let function = self.declare_libc_fn(
             runtime,
-            &[pointer.into(), pointer.into(), pointer.into()],
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                pointer.into(),
+            ],
             Some(i32_type.into()),
         );
         let status = self
@@ -1540,16 +1537,15 @@ impl<'ctx> Codegen<'ctx> {
             None,
         );
         let message = self
-            .builder
-            .build_global_string_ptr("Invalid request body", "http.json.invalid.message")
-            .unwrap();
+            .const_string_abi("Invalid request body", "http.json.invalid.message")
+            .into_pointer_value();
         self.builder
             .build_call(
                 function,
                 &[
                     response_pointer.into(),
                     self.context.i32_type().const_int(400, false).into(),
-                    message.as_pointer_value().into(),
+                    message.into(),
                 ],
                 "http.json.invalid.response",
             )
@@ -1641,10 +1637,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let key = self
-            .builder
-            .build_global_string_ptr(field, "http.json.key")
-            .unwrap()
-            .as_pointer_value();
+            .const_string_abi(field, "http.json.key")
+            .into_pointer_value();
         let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) =
             match transparent_codegen_type(ty) {
                 Type::Str => (

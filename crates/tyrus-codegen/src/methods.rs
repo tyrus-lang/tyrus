@@ -288,10 +288,9 @@ impl<'ctx> Codegen<'ctx> {
                 if let ExprKind::RegexLit { pattern, flags } = object.kind() {
                     let text = format!("/{}/{}", pattern, flags);
                     let global = self
-                        .builder
-                        .build_global_string_ptr(&text, "regex.to_string")
-                        .unwrap();
-                    return Ok(global.as_pointer_value().into());
+                        .const_string_abi(&text, "regex.to_string")
+                        .into_pointer_value();
+                    return Ok(global.into());
                 }
                 // Runtime for variables.
                 let fn_val = self.declare_libc_fn(
@@ -1628,21 +1627,14 @@ impl<'ctx> Codegen<'ctx> {
             }
         } else if matches!(hint, Type::Bool) {
             let true_value = self
-                .builder
-                .build_global_string_ptr("true", "bool.true")
-                .unwrap();
+                .const_string_abi("true", "bool.true")
+                .into_pointer_value();
             let false_value = self
-                .builder
-                .build_global_string_ptr("false", "bool.false")
-                .unwrap();
+                .const_string_abi("false", "bool.false")
+                .into_pointer_value();
             let text = self
                 .builder
-                .build_select(
-                    val.into_int_value(),
-                    true_value.as_pointer_value(),
-                    false_value.as_pointer_value(),
-                    "bool.text",
-                )
+                .build_select(val.into_int_value(), true_value, false_value, "bool.text")
                 .unwrap();
             self.emit_printf_to("%s", &[text.into()], "print.bool", output);
         } else if matches!(transparent_codegen_type(hint), Type::Char) && val.is_int_value() {
@@ -2266,21 +2258,14 @@ impl<'ctx> Codegen<'ctx> {
         match transparent_codegen_type(hint) {
             Type::Bool => {
                 let truthy = self
-                    .builder
-                    .build_global_string_ptr("true", "obj.bool.true")
-                    .unwrap();
+                    .const_string_abi("true", "obj.bool.true")
+                    .into_pointer_value();
                 let falsy = self
-                    .builder
-                    .build_global_string_ptr("false", "obj.bool.false")
-                    .unwrap();
+                    .const_string_abi("false", "obj.bool.false")
+                    .into_pointer_value();
                 let text = self
                     .builder
-                    .build_select(
-                        val.into_int_value(),
-                        truthy.as_pointer_value(),
-                        falsy.as_pointer_value(),
-                        "obj.bool.text",
-                    )
+                    .build_select(val.into_int_value(), truthy, falsy, "obj.bool.text")
                     .unwrap();
                 printf_str("%s", text.into(), "obj.fmt.bool");
             }
@@ -2300,10 +2285,9 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 self.builder.position_at_end(null_bb);
                 let undefined = self
-                    .builder
-                    .build_global_string_ptr("undefined", "obj.opt.undef")
-                    .unwrap();
-                printf_str("%s", undefined.as_pointer_value().into(), "obj.fmt.undef");
+                    .const_string_abi("undefined", "obj.opt.undef")
+                    .into_pointer_value();
+                printf_str("%s", undefined.into(), "obj.fmt.undef");
                 self.builder.build_unconditional_branch(cont_bb).unwrap();
                 self.builder.position_at_end(some_bb);
                 // Optionals box their payload behind a pointer (see emit_expr_as):

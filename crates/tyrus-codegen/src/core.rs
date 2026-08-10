@@ -2369,11 +2369,10 @@ impl<'ctx> Codegen<'ctx> {
         // Alloca to hold the result string pointer
         let result_alloca = self.builder.build_alloca(ptr_ty, "typeof.result").unwrap();
         let unknown_str = self
-            .builder
-            .build_global_string_ptr("unknown", "typeof.default")
-            .unwrap();
+            .const_string_abi("unknown", "typeof.default")
+            .into_pointer_value();
         self.builder
-            .build_store(result_alloca, unknown_str.as_pointer_value())
+            .build_store(result_alloca, unknown_str)
             .unwrap();
 
         let merge_bb = self.context.append_basic_block(fn_val, "typeof.merge");
@@ -2828,15 +2827,34 @@ impl<'ctx> Codegen<'ctx> {
         params: &[BasicTypeEnum<'ctx>],
         return_type: Option<BasicTypeEnum<'ctx>>,
     ) -> FunctionValue<'ctx> {
-        if let Some(function) = self.module.get_function(name) {
-            return function;
-        }
-
         let params: Vec<_> = params.iter().map(|ty| (*ty).into()).collect();
         let function_type = match return_type {
             Some(ty) => ty.fn_type(&params, false),
             None => self.context.void_type().fn_type(&params, false),
         };
+
+        if let Some(function) = self.module.get_function(name) {
+            // The cache is keyed by name alone, so the *first* declaration of a
+            // runtime function decides its signature and every later one is
+            // discarded. Several functions are declared from more than one site,
+            // and two sites that disagree used to mean the second was silently
+            // ignored — the call would be emitted against the first spelling and
+            // the mismatch would surface, if at all, as a corrupt argument.
+            //
+            // This is checked rather than trusted because the string
+            // representation is migrating one call site at a time: marking one
+            // declaration of `tyrus_crypto_jwt_decode_unverified` and forgetting
+            // its twin is exactly the mistake this catches, and it is invisible
+            // otherwise.
+            debug_assert_eq!(
+                function.get_type(),
+                function_type,
+                "`{name}` is declared with two different signatures; the first one wins and this \
+                 call would be emitted against it"
+            );
+            return function;
+        }
+
         self.module.add_function(name, function_type, None)
     }
 

@@ -49,12 +49,9 @@ impl<'ctx> Codegen<'ctx> {
             EnvInit::File { path } => {
                 let init_fn =
                     self.declare_libc_fn("tyrus_env_init", &[self.string_abi_type()], None);
-                let file = self
-                    .builder
-                    .build_global_string_ptr(path, "env.file")
-                    .unwrap();
+                let file = self.const_string_abi(path, "env.file").into_pointer_value();
                 self.builder
-                    .build_call(init_fn, &[file.as_pointer_value().into()], "")
+                    .build_call(init_fn, &[file.into()], "")
                     .unwrap();
             }
             EnvInit::Sealed {
@@ -67,22 +64,13 @@ impl<'ctx> Codegen<'ctx> {
                     None,
                 );
                 let project = self
-                    .builder
-                    .build_global_string_ptr(project_name, "env.project")
-                    .unwrap();
+                    .const_string_abi(project_name, "env.project")
+                    .into_pointer_value();
                 let fingerprint = self
-                    .builder
-                    .build_global_string_ptr(fingerprint, "env.fingerprint")
-                    .unwrap();
+                    .const_string_abi(fingerprint, "env.fingerprint")
+                    .into_pointer_value();
                 self.builder
-                    .build_call(
-                        init_fn,
-                        &[
-                            project.as_pointer_value().into(),
-                            fingerprint.as_pointer_value().into(),
-                        ],
-                        "",
-                    )
+                    .build_call(init_fn, &[project.into(), fingerprint.into()], "")
                     .unwrap();
             }
         }
@@ -108,22 +96,20 @@ impl<'ctx> Codegen<'ctx> {
                 var.ty, var.name
             );
             let name = self
-                .builder
-                .build_global_string_ptr(&var.name, "env.name")
-                .unwrap();
+                .const_string_abi(&var.name, "env.name")
+                .into_pointer_value();
             let message = self
-                .builder
-                .build_global_string_ptr(&message, "env.message")
-                .unwrap();
+                .const_string_abi(&message, "env.message")
+                .into_pointer_value();
             self.builder
                 .build_call(
                     require_fn,
                     &[
-                        name.as_pointer_value().into(),
+                        name.into(),
                         i32_type
                             .const_int(env_type_code(&var.ty) as u64, false)
                             .into(),
-                        message.as_pointer_value().into(),
+                        message.into(),
                     ],
                     "",
                 )
@@ -155,14 +141,13 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let name_ptr = self
-            .builder
-            .build_global_string_ptr(name, "env.get.name")
-            .unwrap();
+            .const_string_abi(name, "env.get.name")
+            .into_pointer_value();
         let call = |codegen: &Self, fn_name: &str, ret: BasicTypeEnum<'ctx>| {
             let getter = codegen.declare_libc_fn(fn_name, &[codegen.string_abi_type()], Some(ret));
             codegen
                 .builder
-                .build_call(getter, &[name_ptr.as_pointer_value().into()], "env.get")
+                .build_call(getter, &[name_ptr.into()], "env.get")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()

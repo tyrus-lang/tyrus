@@ -2320,12 +2320,7 @@ impl<'ctx> Codegen<'ctx> {
         // Build a static array of string pointers, one per field name.
         let keys: Vec<PointerValue<'ctx>> = fields
             .iter()
-            .map(|f| {
-                self.builder
-                    .build_global_string_ptr(f, "forin.key")
-                    .unwrap()
-                    .as_pointer_value()
-            })
+            .map(|f| self.const_string_abi(f, "forin.key").into_pointer_value())
             .collect();
 
         // Alloca an array of pointers on the stack: [count x ptr]
@@ -3874,10 +3869,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             ThrownValue::Other => {
                 let s = self
-                    .builder
-                    .build_global_string_ptr("<error>", "throw.generic")
-                    .unwrap();
-                s.as_pointer_value().into()
+                    .const_string_abi("<error>", "throw.generic")
+                    .into_pointer_value();
+                s.into()
             }
         };
         self.builder

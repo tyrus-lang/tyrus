@@ -130,7 +130,11 @@ impl<'ctx> Codegen<'ctx> {
         };
         let token = self.emit_string_arg(&args[0])?;
         let json = if target == tyrus_core::crypto::JWT_DECODE_TARGET {
-            let function = self.declare_libc_fn(runtime, &[pointer.into()], Some(pointer.into()));
+            let function = self.declare_libc_fn(
+                runtime,
+                &[self.string_abi_type()],
+                Some(self.string_abi_type()),
+            );
             self.builder
                 .build_call(function, &[token.into()], "crypto.jwt.decode")
                 .map_err(|error| error.to_string())?
@@ -138,7 +142,11 @@ impl<'ctx> Codegen<'ctx> {
             let key = self.emit_string_arg(&args[1])?;
             let function = self.declare_libc_fn(
                 runtime,
-                &[pointer.into(), pointer.into(), pointer.into()],
+                &[
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                    pointer.into(),
+                ],
                 Some(pointer.into()),
             );
             self.builder
@@ -245,10 +253,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<IntValue<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let key = self
-            .builder
-            .build_global_string_ptr(field, "crypto.jwt.json.key")
-            .map_err(|error| error.to_string())?
-            .as_pointer_value();
+            .const_string_abi(field, "crypto.jwt.json.key")
+            .into_pointer_value();
         let (runtime, argument, argument_type): (
             &str,
             BasicMetadataValueEnum<'ctx>,
@@ -332,7 +338,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let function = self.declare_libc_fn(
             runtime,
-            &[pointer.into(), pointer.into(), argument_type],
+            &[pointer.into(), self.string_abi_type(), argument_type],
             Some(self.context.i32_type().into()),
         );
         Ok(self
@@ -430,10 +436,8 @@ impl<'ctx> Codegen<'ctx> {
             .build_store(output, llvm_type.const_zero())
             .map_err(|error| error.to_string())?;
         let key = self
-            .builder
-            .build_global_string_ptr(field, "crypto.jwt.json.key")
-            .map_err(|error| error.to_string())?
-            .as_pointer_value();
+            .const_string_abi(field, "crypto.jwt.json.key")
+            .into_pointer_value();
         let runtime = match transparent_codegen_type(field_type) {
             Type::Str => "tyrus_json_document_get_string",
             Type::Bool => "tyrus_json_document_get_bool",
@@ -451,7 +455,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let function = self.declare_libc_fn(
             runtime,
-            &[pointer.into(), pointer.into(), pointer.into()],
+            &[pointer.into(), self.string_abi_type(), pointer.into()],
             Some(self.context.i32_type().into()),
         );
         let status = self
@@ -785,7 +789,7 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::crypto::RAND_UUIDV4_TARGET => "tyrus_crypto_rand_uuidv4",
                     _ => "tyrus_crypto_rand_ulid",
                 };
-                let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(self.string_abi_type()));
                 let result = self
                     .builder
                     .build_call(fn_val, &[], "crypto.rand")
@@ -1135,7 +1139,11 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let fn_val = self.declare_libc_fn(
                     runtime_name,
-                    &[pointer.into(), pointer.into(), pointer.into()],
+                    &[
+                        self.string_abi_type(),
+                        self.string_abi_type(),
+                        pointer.into(),
+                    ],
                     Some(pointer.into()),
                 );
                 let result = self

@@ -358,13 +358,11 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|name| format!("internal: unknown text style `{name}`"))?;
         let text_value = self.emit_expr(text)?;
         let open_ptr = self
-            .builder
-            .build_global_string_ptr(&open, "style.open")
-            .unwrap();
+            .const_string_abi(&open, "style.open")
+            .into_pointer_value();
         let close_ptr = self
-            .builder
-            .build_global_string_ptr(tyrus_core::style_text::ANSI_RESET, "style.close")
-            .unwrap();
+            .const_string_abi(tyrus_core::style_text::ANSI_RESET, "style.close")
+            .into_pointer_value();
         let style_fn = self.declare_libc_fn(
             "tyrus_style",
             &[
@@ -378,11 +376,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_call(
                 style_fn,
-                &[
-                    open_ptr.as_pointer_value().into(),
-                    text_value.into(),
-                    close_ptr.as_pointer_value().into(),
-                ],
+                &[open_ptr.into(), text_value.into(), close_ptr.into()],
                 "styled",
             )
             .unwrap()
@@ -412,9 +406,8 @@ impl<'ctx> Codegen<'ctx> {
         let text_value = self.emit_expr(text)?;
         let font = font.unwrap_or(tyrus_core::figlet::DEFAULT_FONT);
         let font_ptr = self
-            .builder
-            .build_global_string_ptr(font, "figlet.font")
-            .unwrap();
+            .const_string_abi(font, "figlet.font")
+            .into_pointer_value();
         let figlet_fn = self.declare_libc_fn(
             "tyrus_figlet",
             &[self.string_abi_type(), self.string_abi_type()],
@@ -422,11 +415,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         Ok(self
             .builder
-            .build_call(
-                figlet_fn,
-                &[text_value.into(), font_ptr.as_pointer_value().into()],
-                "figlet",
-            )
+            .build_call(figlet_fn, &[text_value.into(), font_ptr.into()], "figlet")
             .unwrap()
             .try_as_basic_value()
             .basic()
@@ -1589,8 +1578,8 @@ impl<'ctx> Codegen<'ctx> {
                                 // Compile-time known concrete type — return string directly
                                 let s = Codegen::type_string_for_variant(&concrete);
                                 let global =
-                                    self.builder.build_global_string_ptr(s, "typeof").unwrap();
-                                return Ok(global.as_pointer_value().into());
+                                    self.const_string_abi(s, "typeof").into_pointer_value();
+                                return Ok(global.into());
                             }
                             // Runtime — emit tag dispatch
                             let fn_val = self
@@ -1610,10 +1599,9 @@ impl<'ctx> Codegen<'ctx> {
                     "unknown"
                 };
                 let global = self
-                    .builder
-                    .build_global_string_ptr(type_str, "typeof")
-                    .unwrap();
-                Ok(global.as_pointer_value().into())
+                    .const_string_abi(type_str, "typeof")
+                    .into_pointer_value();
+                Ok(global.into())
             }
             Expr {
                 kind: ExprKind::ObjectLit(_),
@@ -1825,8 +1813,8 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::StrLit(s),
                 ..
             } => {
-                let global = self.builder.build_global_string_ptr(s, "str").unwrap();
-                Ok(global.as_pointer_value().into())
+                let global = self.const_string_abi(s, "str").into_pointer_value();
+                Ok(global.into())
             }
 
             Expr {
@@ -1835,10 +1823,9 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let pattern = tyrus_core::validators::regex_runtime_pattern(pattern, flags)?;
                 let global = self
-                    .builder
-                    .build_global_string_ptr(&pattern, "regex")
-                    .unwrap();
-                Ok(global.as_pointer_value().into())
+                    .const_string_abi(&pattern, "regex")
+                    .into_pointer_value();
+                Ok(global.into())
             }
 
             Expr {
@@ -1849,10 +1836,8 @@ impl<'ctx> Codegen<'ctx> {
                 let flags = if let Some(flags) = flags {
                     self.emit_expr(flags)?.into_pointer_value()
                 } else {
-                    self.builder
-                        .build_global_string_ptr("", "regex_empty_flags")
-                        .unwrap()
-                        .as_pointer_value()
+                    self.const_string_abi("", "regex_empty_flags")
+                        .into_pointer_value()
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_regex_new",
@@ -6366,10 +6351,8 @@ impl<'ctx> Codegen<'ctx> {
         let mut result = i1_ty.const_zero();
         for field in &field_names {
             let field_ptr = self
-                .builder
-                .build_global_string_ptr(field, "in.field")
-                .unwrap()
-                .as_pointer_value();
+                .const_string_abi(field, "in.field")
+                .into_pointer_value();
             let is_eq = self.emit_string_equals(key_val, field_ptr, "in.eq")?;
             result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
         }
@@ -7693,21 +7676,14 @@ impl<'ctx> Codegen<'ctx> {
                 || integer.get_type().get_bit_width() == 1;
             if is_bool {
                 let truthy = self
-                    .builder
-                    .build_global_string_ptr("true", "template.bool.true")
-                    .unwrap();
+                    .const_string_abi("true", "template.bool.true")
+                    .into_pointer_value();
                 let falsy = self
-                    .builder
-                    .build_global_string_ptr("false", "template.bool.false")
-                    .unwrap();
+                    .const_string_abi("false", "template.bool.false")
+                    .into_pointer_value();
                 return Ok(self
                     .builder
-                    .build_select(
-                        integer,
-                        truthy.as_pointer_value(),
-                        falsy.as_pointer_value(),
-                        "template.bool",
-                    )
+                    .build_select(integer, truthy, falsy, "template.bool")
                     .unwrap()
                     .into_pointer_value());
             }
@@ -11488,16 +11464,12 @@ impl<'ctx> Codegen<'ctx> {
         if let ExprKind::RegexLit { pattern, flags } = object.kind() {
             return match field {
                 "source" => Ok(self
-                    .builder
-                    .build_global_string_ptr(pattern, "regex_source")
-                    .unwrap()
-                    .as_pointer_value()
+                    .const_string_abi(pattern, "regex_source")
+                    .into_pointer_value()
                     .into()),
                 "flags" => Ok(self
-                    .builder
-                    .build_global_string_ptr(flags, "regex_flags")
-                    .unwrap()
-                    .as_pointer_value()
+                    .const_string_abi(flags, "regex_flags")
+                    .into_pointer_value()
                     .into()),
                 "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
                 "ignoreCase" => {

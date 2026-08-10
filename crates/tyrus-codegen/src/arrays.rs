@@ -1628,10 +1628,8 @@ impl<'ctx> Codegen<'ctx> {
             }
             "join" => {
                 let separator = if args.is_empty() {
-                    self.builder
-                        .build_global_string_ptr(",", "array_join_separator")
-                        .unwrap()
-                        .as_pointer_value()
+                    self.const_string_abi(",", "array_join_separator")
+                        .into_pointer_value()
                 } else {
                     self.emit_expr_as(&args[0], &Type::Str)?
                         .into_pointer_value()
