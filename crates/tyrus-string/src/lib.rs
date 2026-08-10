@@ -139,6 +139,7 @@ impl TyrusString {
     ///
     /// The whole of this crate's logic lives here, over a plain slice, where
     /// the verifier can reach it.
+    #[inline]
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let (bytes_field, chars_field) = Self::length_fields(bytes)?;
         Some(Self {
@@ -150,6 +151,7 @@ impl TyrusString {
 
     /// The two length fields for a buffer, or `None` when it is too long to
     /// describe without overwriting the ownership bit.
+    #[inline]
     fn length_fields(bytes: &[u8]) -> Option<(u32, u32)> {
         if bytes.len() > MAX_BYTE_LEN {
             return None;
@@ -169,16 +171,19 @@ impl TyrusString {
 
     /// The number of characters, in constant time. This is what `length`
     /// returns, and reading it is the point of the whole representation.
+    #[inline]
     pub fn char_len(&self) -> usize {
         self.chars as usize
     }
 
     /// The number of UTF-8 bytes, in constant time.
+    #[inline]
     pub fn byte_len(&self) -> usize {
         (self.bytes & !OWNED) as usize
     }
 
     /// Whether this value is responsible for freeing the buffer.
+    #[inline]
     pub fn is_owned(&self) -> bool {
         self.bytes & OWNED != 0
     }
@@ -236,6 +241,31 @@ impl TyrusString {
     /// As [`borrowed`](Self::borrowed).
     pub unsafe fn borrowed_c(ptr: *const c_char, bytes: usize) -> Option<Self> {
         unsafe { Self::borrowed(ptr.cast::<u8>(), bytes) }
+    }
+
+    /// A string over a NUL-terminated buffer, finding the end with `strlen`.
+    ///
+    /// **A migration shim, not part of the design.** The whole point of storing
+    /// a length is to stop scanning for the end, and this scans. It exists so
+    /// the representation can be introduced behind the current FFI signatures —
+    /// which pass a pointer and no length — and validated against the test
+    /// corpus before those signatures change. It goes away when they do.
+    ///
+    /// A buffer holding an interior NUL is reported as ending there, which is
+    /// the same truncation the C ABI imposes today: this shim cannot see more
+    /// than the caller gave it a way to describe.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must be non-null, NUL-terminated and hold valid UTF-8, and the
+    /// buffer must outlive the returned value.
+    #[inline]
+    pub unsafe fn borrowed_from_c_str(ptr: *const c_char) -> Option<Self> {
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_bytes();
+        Self::from_bytes(bytes)
     }
 }
 

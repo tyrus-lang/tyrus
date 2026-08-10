@@ -725,6 +725,13 @@ pub unsafe extern "C" fn tyrus_string_len(s: *const c_char) -> i64 {
     // property of the byte, not of the sequence being well formed. The pointer
     // still has to be walked once to find its NUL, so this is one pass instead
     // of three.
+    //
+    // Deliberately *not* routed through `tyrus_string::TyrusString` yet. Doing
+    // so was measured at a 10% regression on short strings — the shape that
+    // dominates real use — for no gain at all, since the shim still has to walk
+    // the buffer while the signature carries no length. The representation
+    // earns its place here in Phase 4, when the length travels with the pointer
+    // and this becomes a field read.
     let bytes = unsafe { CStr::from_ptr(s) }.to_bytes();
     tyrus_validators::char_count_bytes(bytes) as i64
 }
