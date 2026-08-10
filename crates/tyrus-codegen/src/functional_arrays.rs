@@ -59,8 +59,8 @@ impl<'ctx> Codegen<'ctx> {
             "forEach" => self.emit_for_each(&view, args),
             "reduce" => self.emit_reduce(&view, args, expected, false),
             "reduceRight" => self.emit_reduce(&view, args, expected, true),
-            "sort" => self.emit_sort(&view, args, false),
-            "toSorted" => self.emit_sort(&view, args, true),
+            "sort" => self.emit_sort(&view, args, false, None),
+            "toSorted" => self.emit_sort(&view, args, true, None),
             "flat" => self.emit_flat(&view, args),
             "flatMap" => self.emit_flat_map(&view, args, expected),
             "count" => self.emit_count(&view, args),
@@ -108,7 +108,10 @@ impl<'ctx> Codegen<'ctx> {
         })
     }
 
-    fn functional_array_view(&mut self, object: &Expr) -> Result<ArrayView<'ctx>, String> {
+    pub(super) fn functional_array_view(
+        &mut self,
+        object: &Expr,
+    ) -> Result<ArrayView<'ctx>, String> {
         // A tuple has no heap buffer, so it is borrowed as an array view over its
         // own stack slot: the functional methods only read the receiver, and the
         // array they return is allocated fresh, so nothing frees or grows the
@@ -1166,6 +1169,7 @@ impl<'ctx> Codegen<'ctx> {
         view: &ArrayView<'ctx>,
         args: &[Expr],
         copy: bool,
+        keyed: Option<(usize, Type, bool)>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let target = if copy {
             let output = self
@@ -1336,17 +1340,48 @@ impl<'ctx> Codegen<'ctx> {
                 "sort_right_value",
             )
             .unwrap();
-        let comparison = if let Some((closure, params)) = &callback {
-            self.emit_closure_call(*closure, params, &Type::I32, &[left, right])?
-                .unwrap()
-                .into_int_value()
+        let (comparison, descending) = if let Some((closure, params)) = &callback {
+            (
+                self.emit_closure_call(*closure, params, &Type::I32, &[left, right])?
+                    .unwrap()
+                    .into_int_value(),
+                false,
+            )
+        } else if let Some((field_index, field_type, descending)) = &keyed {
+            let left_key = self
+                .builder
+                .build_extract_value(
+                    left.into_struct_value(),
+                    *field_index as u32,
+                    "sort_key_left",
+                )
+                .map_err(|error| error.to_string())?;
+            let right_key = self
+                .builder
+                .build_extract_value(
+                    right.into_struct_value(),
+                    *field_index as u32,
+                    "sort_key_right",
+                )
+                .map_err(|error| error.to_string())?;
+            (
+                self.emit_default_sort_comparison(field_type, left_key, right_key)?,
+                *descending,
+            )
         } else {
-            self.emit_default_sort_comparison(&view.element_type, left, right)?
+            (
+                self.emit_default_sort_comparison(&view.element_type, left, right)?,
+                false,
+            )
         };
         let should_swap = self
             .builder
             .build_int_compare(
-                IntPredicate::SGT,
+                if descending {
+                    IntPredicate::SLT
+                } else {
+                    IntPredicate::SGT
+                },
                 comparison,
                 self.context.i32_type().const_zero(),
                 "sort_should_swap",
@@ -1381,6 +1416,49 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_load(view.llvm_array_type, target, "sort_result")
             .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn emit_keyed_sort(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        copy: bool,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let key = match args.first().map(|argument| argument.kind()) {
+            Some(ExprKind::StrLit(key)) => key,
+            _ => {
+                return Err(
+                    "error: keyed array sorting requires a string literal field name".to_string(),
+                )
+            }
+        };
+        let fields = match transparent_codegen_type(&view.element_type) {
+            Type::Named(name) => self.interfaces.get(name),
+            Type::Object(fields) => Some(fields),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            format!(
+                "error: keyed array sorting requires object elements, found `{}`",
+                view.element_type
+            )
+        })?;
+        let field_index = fields
+            .iter()
+            .position(|field| field.name == *key)
+            .ok_or_else(|| {
+                format!(
+                    "error: sort key `{key}` is not a field of `{}`",
+                    view.element_type
+                )
+            })?;
+        let field = &fields[field_index];
+        let field_type = self.resolve_type(&field_storage_type(field));
+        let descending = matches!(
+            args.get(1).map(|argument| argument.kind()),
+            Some(ExprKind::StrLit(value)) if value == "desc"
+        );
+        self.emit_sort(view, &[], copy, Some((field_index, field_type, descending)))
     }
 
     fn emit_default_sort_comparison(

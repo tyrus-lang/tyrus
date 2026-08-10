@@ -26,9 +26,9 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | --- | --- |
 | Iteração & Transformação | [`map()`](#map), [`filter()`](#filter), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
 | Busca & Teste | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
-| Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
+| Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortBy()`](#sortby), [`sortedBy()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
 | Fatiamento | [`slice()`](#slice), [`splitAt()`](#splitat) |
-| Agregação | [`sum()`](#sum), [`product()`](#product), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Agregação | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutação | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
 | Acesso & Iteração | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
 | Cópia Imutável | [`with()`](#with) |
@@ -183,6 +183,50 @@ Retorna uma nova cópia ordenada sem modificar o original.
 
 <!-- @include: ../../.fragments/language/collections/functional-toSorted.md -->
 
+#### `sortBy()`
+
+Ordena um array in place por um campo resolvido estaticamente. A chave deve ser um literal string com o nome de um campo numérico, booleano, de caractere ou string. O segundo argumento é opcional: a ordem padrão é crescente e `"desc"` seleciona a ordem decrescente.
+
+<SignatureBlock>sortBy(key: keyof T, order?: "asc" | "desc"): this</SignatureBlock>
+
+```tyrus
+interface Score {
+    name: string;
+    points: i32;
+}
+
+let scores: Score[] = [
+    { name: "Ada", points: 30 },
+    { name: "Grace", points: 10 },
+    { name: "Linus", points: 20 },
+];
+scores.sortBy("points"); // [{ name: "Grace", points: 10 }, { name: "Linus", points: 20 }, { name: "Ada", points: 30 }]
+scores.sortBy("points", "desc"); // [{ name: "Ada", points: 30 }, { name: "Linus", points: 20 }, { name: "Grace", points: 10 }]
+```
+
+O campo é resolvido em compile-time, então o loop gerado lê o campo diretamente sem reflexão em runtime. `sortBy()` exige um receiver mutável em `let`.
+
+#### `sortedBy()`
+
+Retorna uma cópia ordenada por um campo resolvido estaticamente e mantém o receiver inalterado. O segundo argumento é opcional: a ordem padrão é crescente e `"desc"` seleciona a ordem decrescente. A primeira versão exige que os campos do elemento sejam `Copy`, evitando uma cópia rasa insegura de valores possuídos.
+
+<SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
+
+```tyrus
+interface Coordinate {
+    x: i32;
+    y: i32;
+}
+
+const points: Coordinate[] = [
+    { x: 3, y: 9 },
+    { x: 1, y: 4 },
+    { x: 2, y: 7 },
+];
+const byX: Coordinate[] = points.sortedBy("x"); // [{ x: 1, y: 4 }, { x: 2, y: 7 }, { x: 3, y: 9 }]
+const byYDesc: Coordinate[] = points.sortedBy("y", "desc"); // [{ x: 3, y: 9 }, { x: 2, y: 7 }, { x: 1, y: 4 }]
+```
+
 #### `reverse()`
 
 Inverte a ordem dos elementos in place.
@@ -282,6 +326,23 @@ console.log(empty.product()); // 1
 ```
 
 `product()` segue as mesmas regras de tipo numérico e loop nativo de `sum()`.
+
+#### `avg()`
+
+Retorna a média aritmética dos elementos numéricos. Arrays de inteiros, `f32` e `f64` retornam `f64?`; arrays de `f128` retornam `f128?`. Um array vazio produz ausência.
+
+<SignatureBlock>avg(): f64? | f128?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const average = values.avg(); // inferred as f64?
+console.log(average ?? 0.0); // 3.0
+
+const empty: i32[] = [];
+console.log(empty.avg() ?? 0.0); // 0.0
+```
+
+O resultado opcional deve ser tratado com `??`, narrowing ou outra operação válida de opcionais antes do uso numérico direto.
 
 #### `concat()`
 

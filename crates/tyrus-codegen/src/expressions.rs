@@ -6882,7 +6882,9 @@ impl<'ctx> Codegen<'ctx> {
                         Type::Array(_) => {
                             self.record_owned_native_result(result, ty);
                         }
-                        Type::Optional(_) if matches!(method.as_str(), "find" | "findLast") => {
+                        Type::Optional(_)
+                            if matches!(method.as_str(), "find" | "findLast" | "avg") =>
+                        {
                             self.record_owned_native_result_with(
                                 result,
                                 ty,

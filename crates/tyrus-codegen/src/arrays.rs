@@ -1318,6 +1318,15 @@ impl<'ctx> Codegen<'ctx> {
                 element,
                 method == "product",
             ),
+            "avg" => self.emit_array_average(array_slot, llvm_array_type, element),
+            "sortBy" => {
+                let view = self.functional_array_view(object)?;
+                self.emit_keyed_sort(&view, args, false)
+            }
+            "sortedBy" => {
+                let view = self.functional_array_view(object)?;
+                self.emit_keyed_sort(&view, args, true)
+            }
             "keys" => {
                 let keys_array_type = self.llvm_type(&Type::Array(Box::new(Type::Usize)));
                 let output = self
@@ -1866,6 +1875,223 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(done);
         self.builder
             .build_load(element_llvm, accumulator, "array_numeric_result")
+            .map_err(|error| error.to_string())
+    }
+
+    /// Compute an average in the widest floating representation required by
+    /// the element type and box only the present result. Empty arrays return a
+    /// null optional pointer without performing a division.
+    fn emit_array_average(
+        &mut self,
+        array_slot: PointerValue<'ctx>,
+        llvm_array_type: BasicTypeEnum<'ctx>,
+        element: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let array = self
+            .builder
+            .build_load(llvm_array_type, array_slot, "array_average")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, "array_average_data")
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let length = self
+            .builder
+            .build_extract_value(array, 1, "array_average_length")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let result_pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let output_type = if matches!(transparent_codegen_type(element), Type::F128) {
+            self.context.f128_type()
+        } else {
+            self.context.f64_type()
+        };
+        let result = self
+            .builder
+            .build_alloca(result_pointer, "array_average_result")
+            .unwrap();
+        self.builder
+            .build_store(result, result_pointer.const_null())
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: array average outside function")?;
+        let empty = self
+            .context
+            .append_basic_block(function, "array_average.empty");
+        let present = self
+            .context
+            .append_basic_block(function, "array_average.present");
+        let condition = self
+            .context
+            .append_basic_block(function, "array_average.condition");
+        let body = self
+            .context
+            .append_basic_block(function, "array_average.body");
+        let finish_value = self
+            .context
+            .append_basic_block(function, "array_average.finish_value");
+        let done = self
+            .context
+            .append_basic_block(function, "array_average.done");
+        let is_empty = self
+            .builder
+            .build_int_compare(
+                IntPredicate::EQ,
+                length,
+                self.context.i64_type().const_zero(),
+                "array_average_empty",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(is_empty, empty, present)
+            .unwrap();
+        self.builder.position_at_end(empty);
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(present);
+        let accumulator = self
+            .builder
+            .build_alloca(output_type, "array_average_accumulator")
+            .unwrap();
+        self.builder
+            .build_store(accumulator, output_type.const_zero())
+            .unwrap();
+        let index = self
+            .builder
+            .build_alloca(self.context.i64_type(), "array_average_index")
+            .unwrap();
+        self.builder
+            .build_store(index, self.context.i64_type().const_zero())
+            .unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(condition);
+        let current_index = self
+            .builder
+            .build_load(self.context.i64_type(), index, "array_average_index_value")
+            .unwrap()
+            .into_int_value();
+        let more = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                current_index,
+                length,
+                "array_average_more",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(more, body, finish_value)
+            .unwrap();
+        self.builder.position_at_end(body);
+        let element_llvm = self.llvm_type(element);
+        let element_pointer = unsafe {
+            self.builder
+                .build_gep(
+                    element_llvm,
+                    data,
+                    &[current_index],
+                    "array_average_element",
+                )
+                .unwrap()
+        };
+        let value = self
+            .builder
+            .build_load(element_llvm, element_pointer, "array_average_value")
+            .map_err(|error| error.to_string())?;
+        let value = match transparent_codegen_type(element) {
+            ty if is_float_type(ty) => {
+                let value = value.into_float_value();
+                if output_type.get_bit_width() == value.get_type().get_bit_width() {
+                    value
+                } else {
+                    self.builder
+                        .build_float_ext(value, output_type, "array_average_promote")
+                        .unwrap()
+                }
+            }
+            ty if is_unsigned_int_type(ty) => self
+                .builder
+                .build_unsigned_int_to_float(
+                    value.into_int_value(),
+                    output_type,
+                    "array_average_convert",
+                )
+                .unwrap(),
+            ty if is_integer_type(ty) => self
+                .builder
+                .build_signed_int_to_float(
+                    value.into_int_value(),
+                    output_type,
+                    "array_average_convert",
+                )
+                .unwrap(),
+            _ => {
+                return Err(format!(
+                    "error: array average is not supported for `{element}`"
+                ))
+            }
+        };
+        let current = self
+            .builder
+            .build_load(output_type, accumulator, "array_average_current")
+            .unwrap()
+            .into_float_value();
+        let next = self
+            .builder
+            .build_float_add(current, value, "array_average_sum")
+            .unwrap();
+        self.builder.build_store(accumulator, next).unwrap();
+        let next_index = self
+            .builder
+            .build_int_add(
+                current_index,
+                self.context.i64_type().const_int(1, false),
+                "array_average_next",
+            )
+            .unwrap();
+        self.builder.build_store(index, next_index).unwrap();
+        self.builder.build_unconditional_branch(condition).unwrap();
+        self.builder.position_at_end(finish_value);
+        let total = self
+            .builder
+            .build_load(output_type, accumulator, "array_average_total")
+            .unwrap()
+            .into_float_value();
+        let count = self
+            .builder
+            .build_unsigned_int_to_float(length, output_type, "array_average_count")
+            .unwrap();
+        let average = self
+            .builder
+            .build_float_div(total, count, "array_average_value")
+            .unwrap();
+        let malloc = self.declare_libc_fn(
+            "malloc",
+            &[self.context.i64_type().into()],
+            Some(result_pointer.into()),
+        );
+        let storage = self
+            .builder
+            .build_call(
+                malloc,
+                &[output_type.size_of().into()],
+                "array_average_storage",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: array average malloc returned void")?
+            .into_pointer_value();
+        self.builder.build_store(storage, average).unwrap();
+        self.builder.build_store(result, storage).unwrap();
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(result_pointer, result, "array_average_result_value")
             .map_err(|error| error.to_string())
     }
 

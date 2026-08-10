@@ -26,9 +26,9 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | --- | --- |
 | Iteration & Transformation | [`map()`](#map), [`filter()`](#filter), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
 | Search & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
-| Flatten & Reorder | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
+| Flatten & Reorder | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortby()`](#sortby), [`sortedby()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
 | Slicing | [`slice()`](#slice), [`splitAt()`](#splitat) |
-| Aggregation | [`sum()`](#sum), [`product()`](#product), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Aggregation | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutation | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
 | Access & Iteration | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
 | Immutable Copy | [`with()`](#with) |
@@ -183,6 +183,50 @@ Returns a new sorted copy without mutating the original.
 
 <!-- @include: ../.fragments/language/collections/functional-toSorted.md -->
 
+#### `sortBy()`
+
+Sorts an array in place by a statically resolved field. The key must be a string literal naming a numeric, boolean, character, or string field. The optional second argument controls the order: it defaults to ascending and accepts `"desc"` for descending order.
+
+<SignatureBlock>sortBy(key: keyof T, order?: "asc" | "desc"): this</SignatureBlock>
+
+```tyrus
+interface Score {
+    name: string;
+    points: i32;
+}
+
+let scores: Score[] = [
+    { name: "Ada", points: 30 },
+    { name: "Grace", points: 10 },
+    { name: "Linus", points: 20 },
+];
+scores.sortBy("points"); // [{ name: "Grace", points: 10 }, { name: "Linus", points: 20 }, { name: "Ada", points: 30 }]
+scores.sortBy("points", "desc"); // [{ name: "Ada", points: 30 }, { name: "Linus", points: 20 }, { name: "Grace", points: 10 }]
+```
+
+The field is resolved at compile time, so the generated loop reads the field directly without runtime reflection. `sortBy()` requires a mutable `let` receiver.
+
+#### `sortedBy()`
+
+Returns a sorted copy by a statically resolved field and leaves the receiver unchanged. Its optional second argument defaults to ascending and accepts `"desc"` for descending order. The first version requires the element fields to be `Copy`, preventing an unsafe shallow copy of owned values.
+
+<SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
+
+```tyrus
+interface Coordinate {
+    x: i32;
+    y: i32;
+}
+
+const points: Coordinate[] = [
+    { x: 3, y: 9 },
+    { x: 1, y: 4 },
+    { x: 2, y: 7 },
+];
+const byX: Coordinate[] = points.sortedBy("x"); // [{ x: 1, y: 4 }, { x: 2, y: 7 }, { x: 3, y: 9 }]
+const byYDesc: Coordinate[] = points.sortedBy("y", "desc"); // [{ x: 3, y: 9 }, { x: 2, y: 7 }, { x: 1, y: 4 }]
+```
+
 #### `reverse()`
 
 Reverses the array in place.
@@ -282,6 +326,23 @@ console.log(empty.product()); // 1
 ```
 
 `product()` follows the same numeric-type and native-loop rules as `sum()`.
+
+#### `avg()`
+
+Returns the arithmetic average of numeric elements. Integer, `f32`, and `f64` arrays return `f64?`; `f128` arrays return `f128?`. An empty array produces absence.
+
+<SignatureBlock>avg(): f64? | f128?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const average = values.avg(); // inferred as f64?
+console.log(average ?? 0.0); // 3.0
+
+const empty: i32[] = [];
+console.log(empty.avg() ?? 0.0); // 0.0
+```
+
+The optional result must be handled with `??`, narrowing, or another valid optional operation before direct numeric use.
 
 #### `concat()`
 

@@ -6481,12 +6481,24 @@ fn emits_async_http_handlers_that_return_promises_to_the_runtime() {
 #[test]
 fn emits_native_typescript_array_methods() {
     let source = r#"
+        interface Score {
+            score: i32;
+            id: i32;
+        }
         const main = (): void => {
             let values: i32[] = [1, 2, 3];
             const first: i32? = values.first();
             const last: i32? = values.last();
             const total: i32 = values.sum();
             const multiplied: i32 = values.product();
+            const average: f64? = values.avg();
+            let scores: Score[] = [
+                { score: 30, id: 3 },
+                { score: 10, id: 1 },
+                { score: 20, id: 2 },
+            ];
+            scores.sortBy("score", "desc");
+            const byId: Score[] = scores.sortedBy("id");
             let rotated: i32[] = [1, 2, 3, 4];
             rotated.rotate(1);
             rotated.rotate(-1);
@@ -6559,6 +6571,9 @@ fn emits_native_typescript_array_methods() {
     assert!(ir.contains("array_numeric.condition"));
     assert!(ir.contains("array_sum_next"));
     assert!(ir.contains("array_product_next"));
+    assert!(ir.contains("array_average.condition"));
+    assert!(ir.contains("sort_key_left"));
+    assert!(ir.contains("sort_key_right"));
     assert!(ir.contains("array_rotate.reverse.condition"));
     assert!(ir.contains("array_rotate.done"));
     std::fs::remove_file(ir_path).unwrap();

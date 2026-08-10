@@ -4,6 +4,82 @@ use super::*;
 use crate::ast::ExprKind;
 
 impl TypeChecker {
+    pub(super) fn check_array_keyed_sort(
+        &mut self,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        self.require_method_arity(method, args, 1, 2);
+        let key = match args.first().map(|arg| arg.kind()) {
+            Some(ExprKind::StrLit(key)) => key.clone(),
+            Some(argument) => {
+                self.check_expr(&Expr {
+                    kind: argument.clone(),
+                    span: args[0].span,
+                });
+                self.error(
+                    "E0308",
+                    format!("`{method}` expects a string literal field name as its first argument"),
+                    Some(method),
+                );
+                String::new()
+            }
+            None => String::new(),
+        };
+        let fields = match transparent_type(element) {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        let field = fields
+            .as_ref()
+            .and_then(|fields| fields.iter().find(|field| field.name == key));
+        let Some(field) = field else {
+            self.error(
+                "E0609",
+                format!("`{method}` key `{key}` is not a field of `{element}`"),
+                Some(method),
+            );
+            return ValueType::Known(Type::Array(Box::new(element.clone())));
+        };
+        if method == "sortedBy"
+            && !fields.as_ref().is_some_and(|fields| {
+                fields.iter().all(|field| {
+                    self.resolve_type_annotation(&field_value_type(field))
+                        .is_copy()
+                })
+            })
+        {
+            self.error(
+                "E0277",
+                "`sortedBy` currently requires an element type whose fields are all Copy; use `sortBy` for an in-place sort of owned values".to_string(),
+                Some(method),
+            );
+        }
+        let field_type = self.resolve_type_annotation(&field_value_type(field));
+        if !is_keyed_sort_type(&field_type) {
+            self.error(
+                "E0277",
+                format!("`{method}` cannot order field `{key}` of type `{field_type}`"),
+                Some(method),
+            );
+        }
+        if let Some(order) = args.get(1) {
+            match order.kind() {
+                ExprKind::StrLit(value) if value == "asc" || value == "desc" => {}
+                _ => {
+                    self.error(
+                        "E0308",
+                        format!("`{method}` order must be the string literal `asc` or `desc`"),
+                        Some(method),
+                    );
+                }
+            }
+        }
+        ValueType::Known(Type::Array(Box::new(element.clone())))
+    }
+
     pub(super) fn check_functional_array_method(
         &mut self,
         object: &Expr,
@@ -252,4 +328,28 @@ pub(super) fn flatten_array_type(element: &Type, depth: usize) -> Type {
         Type::Array(inner) => flatten_array_type(inner, depth - 1),
         other => other.clone(),
     }
+}
+
+fn is_keyed_sort_type(ty: &Type) -> bool {
+    matches!(
+        transparent_type(ty),
+        Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
+            | Type::F128
+            | Type::Bool
+            | Type::Char
+            | Type::Str
+    )
 }

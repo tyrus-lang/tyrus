@@ -6383,6 +6383,27 @@ impl TypeChecker {
                 let result = self.check_functional_array_method(object, element, method, args);
                 return optional_value_type(result, optional_receiver);
             }
+            if matches!(method, "sortBy" | "sortedBy") {
+                let mutates = method == "sortBy";
+                if mutates && readonly_receiver {
+                    self.error_at(
+                        "E2540",
+                        format!("cannot call mutating method `{method}` on readonly array"),
+                        object.span,
+                    );
+                }
+                if mutates
+                    && matches!(object.kind(), ExprKind::Ident(name) if self.lookup(name).is_some_and(|symbol| !symbol.mutable))
+                {
+                    self.error_at(
+                        "E0384",
+                        format!("cannot call mutating method `{method}` on immutable array"),
+                        object.span,
+                    );
+                }
+                let result = self.check_array_keyed_sort(element, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
             if method == "count" {
                 let result = self.check_array_count(element, args);
                 return optional_value_type(result, optional_receiver);
@@ -6400,6 +6421,21 @@ impl TypeChecker {
                         );
                     }
                     (0, 0, element.clone(), false)
+                }
+                "avg" => {
+                    if !is_numeric_type(element) {
+                        self.error(
+                            "E0277",
+                            format!("array method `avg` requires a numeric element type, found `{element}`"),
+                            Some(method),
+                        );
+                    }
+                    let average_type = if matches!(transparent_type(element), Type::F128) {
+                        Type::F128
+                    } else {
+                        Type::F64
+                    };
+                    (0, 0, Type::Optional(Box::new(average_type)), false)
                 }
                 "rotate" => (1, 1, Type::Array(Box::new(element.clone())), true),
                 "splice" => (1, usize::MAX, Type::Array(Box::new(element.clone())), true),
@@ -13932,7 +13968,7 @@ fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
             }
         }
         "pop" | "shift" => Some(-1),
-        "sort" | "reverse" | "rotate" | "fill" | "copyWithin" => Some(0),
+        "sort" | "sortBy" | "reverse" | "rotate" | "fill" | "copyWithin" => Some(0),
         _ => None,
     }
 }
