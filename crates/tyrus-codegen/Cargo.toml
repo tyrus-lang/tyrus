@@ -11,6 +11,7 @@ inkwell.workspace = true
 libc = "0.2"
 llvm-sys = "170.2.0"
 tyrus-core = { path = "../tyrus-core" }
+tyrus-string = { path = "../tyrus-string" }
 
 [dev-dependencies]
 logos.workspace = true

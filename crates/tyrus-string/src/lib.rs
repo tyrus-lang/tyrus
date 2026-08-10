@@ -10,6 +10,13 @@ use std::ffi::{CString, NulError};
 const OWNED_BIT: u32 = 1 << 31;
 const BYTE_MASK: u32 = !OWNED_BIT;
 
+/// Packs the length fields into the two-register ABI representation.
+#[must_use]
+pub const fn pack_lengths(bytes: u32, chars: u32, owned: bool) -> u64 {
+    let ownership = if owned { OWNED_BIT } else { 0 };
+    ((chars as u64) << 32) | (bytes | ownership) as u64
+}
+
 /// A UTF-8 string value with its byte and character lengths carried inline.
 ///
 /// The layout is intentionally 16 bytes: a pointer followed by two `u32`
@@ -37,10 +44,19 @@ impl TyrusString {
     /// Creates a non-owning value referring to a static string literal.
     #[must_use]
     pub fn from_static(value: &'static str) -> Self {
+        assert!(
+            value.len() <= BYTE_MASK as usize,
+            "Tyrus string exceeds 2 GiB"
+        );
+        let chars = value.chars().count();
+        assert!(
+            chars <= u32::MAX as usize,
+            "Tyrus string has too many characters"
+        );
         Self {
             ptr: value.as_ptr() as *mut u8,
             bytes_and_ownership: value.len() as u32,
-            chars: value.chars().count() as u32,
+            chars: chars as u32,
         }
     }
 
@@ -52,8 +68,9 @@ impl TyrusString {
             bytes.len() <= BYTE_MASK as usize,
             "Tyrus string exceeds 2 GiB"
         );
+        let chars = value.chars().count();
         assert!(
-            value.chars().count() <= u32::MAX as usize,
+            chars <= u32::MAX as usize,
             "Tyrus string has too many characters"
         );
         let mut owned = bytes.to_vec();
@@ -62,7 +79,7 @@ impl TyrusString {
         Self {
             ptr,
             bytes_and_ownership: bytes.len() as u32 | OWNED_BIT,
-            chars: value.chars().count() as u32,
+            chars: chars as u32,
         }
     }
 
@@ -110,7 +127,7 @@ impl TyrusString {
     /// Returns the packed `(bytes, chars)` representation used by the ABI.
     #[must_use]
     pub const fn packed_lengths(self) -> u64 {
-        ((self.chars as u64) << 32) | (self.bytes_and_ownership as u64)
+        ((self.chars as u64) << 32) | self.bytes_and_ownership as u64
     }
 
     /// Views the value as UTF-8 without scanning for a terminator.
@@ -145,6 +162,9 @@ impl TyrusString {
         }
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs;
 
 #[cfg(test)]
 mod tests {
@@ -198,5 +218,15 @@ mod tests {
         assert_eq!(value.byte_len(), 7);
         assert_eq!(value.char_len(), 3);
         assert!(value.is_owned());
+    }
+
+    #[test]
+    fn packed_lengths_match_the_documented_abi() {
+        let value = TyrusString::from_static("hé");
+        assert_eq!(value.packed_lengths(), pack_lengths(3, 2, false));
+        assert_eq!(
+            pack_lengths(7, 3, true),
+            (3_u64 << 32) | (OWNED_BIT | 7) as u64
+        );
     }
 }

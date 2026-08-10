@@ -1140,6 +1140,12 @@ pub unsafe extern "C" fn tyrus_string_chars(s: *const c_char, out_array: *mut Ty
 mod tests {
     use super::*;
 
+    #[test]
+    fn length_counts_unicode_scalars_not_utf8_bytes() {
+        let value = CString::new("hé🦀").unwrap();
+        assert_eq!(unsafe { tyrus_string_len(value.as_ptr()) }, 3);
+    }
+
     fn cstr(value: &str) -> CString {
         CString::new(value).unwrap()
     }

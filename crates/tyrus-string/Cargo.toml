@@ -8,3 +8,6 @@ description = "The length-carrying string representation used by Tyrus."
 
 [dependencies]
 tyrus-validators = { path = "../tyrus-validators" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
