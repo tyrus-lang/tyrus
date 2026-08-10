@@ -71,6 +71,7 @@ mod promise_chains;
 mod promise_combinators;
 mod set;
 mod strings;
+mod strings_core;
 mod style;
 mod temporal;
 mod types;

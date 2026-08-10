@@ -5,6 +5,8 @@
 
 use super::*;
 
+use crate::strings_core as core;
+
 /// Borrows a C string from the generated code as `&str`, validating UTF-8.
 ///
 /// This borrows rather than copies. It used to end in `.map(str::to_owned)`,
@@ -39,41 +41,13 @@ fn panic_message(message: String) -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-fn normalize_index(index: i64, length: i64) -> i64 {
-    if index < 0 {
-        (length + index).max(0)
-    } else {
-        index.min(length)
-    }
-}
-
-fn clamp_byte_index(index: i64, len: usize) -> usize {
-    if index < 0 {
-        0
-    } else {
-        (index as usize).min(len)
-    }
-}
-
-/// Sentinel the codegen passes for an omitted trailing index argument
-/// (`slice(start)`, `lastIndexOf(search)`). It has to be a value no real index
-/// can take: a string cannot hold `i64::MAX` code points. `-1` was used here
-/// before and collided with the legitimate "one from the end" index, which is
-/// what made `"hello".slice(1)` return `"ell"`.
-const INDEX_UNSET: i64 = i64::MAX;
-
-// Every index in the string API is measured in characters, never in UTF-8
-// bytes, so that positions agree with `length` and `chars()`. Byte offsets leak
-// the encoding into the language: they disagree with `length` on any non-ASCII
-// text, and slicing one that lands inside a multi-byte character panics instead
-// of producing a value.
-//
-// The conversion lives in `tyrus-validators` — a crate with no dependencies,
-// which is what lets Kani verify the boundary invariant these three share (see
-// `crates/tyrus-validators/src/kani_proofs.rs`).
-use tyrus_validators::{
-    byte_offset_of_char as byte_offset, char_count as char_len, char_index_of_byte as char_index,
-};
+// Indices and the omitted-argument sentinel moved to `strings_core` along with
+// the operations that use them: this module no longer converts between
+// characters and byte offsets anywhere, which was the point of the split. The
+// sentinel is re-exported because the tests below drive the entry points with
+// it, exactly as the generated code does.
+#[cfg(test)]
+use crate::strings_core::INDEX_UNSET;
 
 /// Format a float for display: shortest round-tripping representation, but
 /// keeping a trailing `.0` for integral values (so `1.0` prints as `1.0`,
@@ -323,11 +297,7 @@ pub unsafe extern "C" fn tyrus_string_char_at(s: *const c_char, index: i64) -> *
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let index = normalize_index(index, char_len(&text) as i64) as usize;
-    match text.chars().nth(index) {
-        Some(character) => alloc_string(&character.to_string()),
-        None => alloc_string(""),
-    }
+    alloc_string(&core::char_at(text, index))
 }
 
 #[no_mangle]
@@ -335,10 +305,7 @@ pub unsafe extern "C" fn tyrus_string_char_code_at(s: *const c_char, index: i64)
     let Ok(text) = text(s) else {
         return -1;
     };
-    let index = normalize_index(index, char_len(&text) as i64) as usize;
-    text.chars()
-        .nth(index)
-        .map_or(-1, |character| character as i32)
+    core::char_code_at(text, index)
 }
 
 #[no_mangle]
@@ -378,10 +345,7 @@ pub unsafe extern "C" fn tyrus_string_count_occurrences(
     let (Ok(text), Ok(sub)) = (text(s), text(sub)) else {
         return 0;
     };
-    if sub.is_empty() {
-        return 0;
-    }
-    text.matches(sub).count() as i64
+    core::count_occurrences(text, sub)
 }
 
 #[no_mangle]
@@ -733,7 +697,7 @@ pub unsafe extern "C" fn tyrus_string_len(s: *const c_char) -> i64 {
     // earns its place here in Phase 4, when the length travels with the pointer
     // and this becomes a field read.
     let bytes = unsafe { CStr::from_ptr(s) }.to_bytes();
-    tyrus_validators::char_count_bytes(bytes) as i64
+    core::length_of_bytes(bytes)
 }
 
 #[no_mangle]
@@ -858,19 +822,7 @@ pub unsafe extern "C" fn tyrus_string_index_of(
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return -1;
     };
-    let len = char_len(&text);
-    if search.is_empty() {
-        return clamp_byte_index(from_index, len) as i64;
-    }
-    let from = from_index.max(0) as usize;
-    if from >= len {
-        return -1;
-    }
-    let start = byte_offset(&text, from);
-    text[start..]
-        .find(&search)
-        .map(|offset| char_index(&text, start + offset) as i64)
-        .unwrap_or(-1)
+    core::index_of(text, search, from_index)
 }
 
 #[no_mangle]
@@ -882,42 +834,7 @@ pub unsafe extern "C" fn tyrus_string_last_index_of(
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return -1;
     };
-    let len = char_len(&text);
-    if search.is_empty() {
-        return clamp_byte_index(from_index, len) as i64;
-    }
-    let search_len = char_len(&search);
-    // Exclusive end of the window to search, in code points: a match has to
-    // *start* at or before `from_index`, so the window extends past it by the
-    // length of the search text.
-    //
-    // A negative `from_index` means position zero, not "search everything".
-    // Those two used to share a branch, which made `"abcabc".lastIndexOf("a",
-    // -1)` answer `3` where JavaScript answers `0`. They are distinguishable
-    // only because an omitted argument now arrives as `INDEX_UNSET` rather than
-    // as `-1`.
-    // The negative case is tested before any `as usize`, since casting a
-    // negative to `usize` produces a huge number that would pass an `>= len`
-    // test and land back on the wrong branch.
-    let window_end = if from_index == INDEX_UNSET {
-        len
-    } else if from_index < 0 {
-        search_len.min(len)
-    } else if from_index as usize >= len {
-        len
-    } else {
-        (from_index as usize)
-            .min(len.saturating_sub(search_len))
-            .saturating_add(search_len)
-    };
-    if window_end < search_len {
-        return -1;
-    }
-    let end = byte_offset(&text, window_end);
-    text[..end]
-        .rfind(&search)
-        .map(|offset| char_index(&text, offset) as i64)
-        .unwrap_or(-1)
+    core::last_index_of(text, search, from_index)
 }
 
 #[no_mangle]
@@ -925,19 +842,7 @@ pub unsafe extern "C" fn tyrus_string_slice(s: *const c_char, start: i64, end: i
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let len = char_len(&text) as i64;
-    let start = normalize_index(start, len);
-    let end = if end == INDEX_UNSET {
-        len
-    } else {
-        normalize_index(end, len)
-    };
-    if start >= end {
-        return alloc_string("");
-    }
-    let start = byte_offset(&text, start as usize);
-    let end = byte_offset(&text, end as usize);
-    alloc_string(&text[start..end])
+    alloc_string(core::slice(text, start, end))
 }
 
 #[no_mangle]
@@ -949,26 +854,7 @@ pub unsafe extern "C" fn tyrus_string_substring(
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let len = char_len(&text) as i64;
-    let start = start.clamp(0, len);
-    // `substring` clamps a negative bound to zero rather than counting from the
-    // end, and swaps the pair when they arrive reversed.
-    let end = if end == INDEX_UNSET {
-        len
-    } else {
-        end.clamp(0, len)
-    };
-    let (start, end) = if start > end {
-        (end, start)
-    } else {
-        (start, end)
-    };
-    if start >= end {
-        return alloc_string("");
-    }
-    let start = byte_offset(&text, start as usize);
-    let end = byte_offset(&text, end as usize);
-    alloc_string(&text[start..end])
+    alloc_string(core::substring(text, start, end))
 }
 
 #[no_mangle]
@@ -1020,7 +906,7 @@ pub unsafe extern "C" fn tyrus_string_replace(
     let (Ok(text), Ok(search), Ok(replacement)) = (text(s), text(search), text(replacement)) else {
         return std::ptr::null_mut();
     };
-    alloc_string(&text.replacen(&search, &replacement, 1))
+    alloc_string(&core::replace_first(text, search, replacement))
 }
 
 #[no_mangle]
@@ -1028,11 +914,7 @@ pub unsafe extern "C" fn tyrus_string_repeat(s: *const c_char, count: i64) -> *m
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let count = count.max(0) as usize;
-    if count == 0 || text.is_empty() {
-        return alloc_string("");
-    }
-    alloc_string(&text.repeat(count))
+    alloc_string(&core::repeat(text, count))
 }
 
 #[no_mangle]
@@ -1044,13 +926,7 @@ pub unsafe extern "C" fn tyrus_string_pad_start(
     let (Ok(text), Ok(pad)) = (text(s), text(pad_string)) else {
         return std::ptr::null_mut();
     };
-    let target = target_length.max(0) as usize;
-    let len = char_len(&text);
-    if len >= target || pad.is_empty() {
-        return alloc_string(&text);
-    }
-    let padding: String = pad.chars().cycle().take(target - len).collect();
-    alloc_string(&format!("{padding}{text}"))
+    alloc_string(&core::pad_start(text, target_length, pad))
 }
 
 #[no_mangle]
@@ -1062,13 +938,7 @@ pub unsafe extern "C" fn tyrus_string_pad_end(
     let (Ok(text), Ok(pad)) = (text(s), text(pad_string)) else {
         return std::ptr::null_mut();
     };
-    let target = target_length.max(0) as usize;
-    let len = char_len(&text);
-    if len >= target || pad.is_empty() {
-        return alloc_string(&text);
-    }
-    let padding: String = pad.chars().cycle().take(target - len).collect();
-    alloc_string(&format!("{text}{padding}"))
+    alloc_string(&core::pad_end(text, target_length, pad))
 }
 
 #[no_mangle]
@@ -1079,10 +949,7 @@ pub unsafe extern "C" fn tyrus_string_concat(
     let (Ok(text), Ok(other)) = (text(s), text(other)) else {
         return std::ptr::null_mut();
     };
-    let mut result = String::with_capacity(text.len() + other.len());
-    result.push_str(text);
-    result.push_str(other);
-    alloc_string(&result)
+    alloc_string(&core::concat(text, other))
 }
 
 #[no_mangle]
@@ -1103,11 +970,7 @@ pub unsafe extern "C" fn tyrus_string_split(
     let (Ok(text), Ok(separator)) = (text(s), text(separator)) else {
         return set_empty(out_array);
     };
-    let parts: Vec<&str> = if separator.is_empty() {
-        text.split("").filter(|s| !s.is_empty()).collect()
-    } else {
-        text.split(&separator).collect()
-    };
+    let parts = core::split(text, separator);
     let count = parts.len();
     if count == 0 {
         return set_empty(out_array);
