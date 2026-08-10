@@ -65,7 +65,11 @@ impl<'ctx> Codegen<'ctx> {
             )?;
             let function = self.declare_libc_fn(
                 "tyrus_crypto_jwt_sign",
-                &[pointer.into(), pointer.into(), pointer.into()],
+                &[
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                    pointer.into(),
+                ],
                 Some(pointer.into()),
             );
             let result = self
@@ -210,7 +214,7 @@ impl<'ctx> Codegen<'ctx> {
         let finish = self.declare_libc_fn(
             "tyrus_json_builder_finish",
             &[pointer.into()],
-            Some(pointer.into()),
+            Some(self.string_abi_type()),
         );
         let json = self
             .builder
@@ -358,7 +362,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         let parse = self.declare_libc_fn(
             "tyrus_json_document_parse",
-            &[pointer.into(), pointer.into()],
+            &[self.string_abi_type(), pointer.into()],
             Some(pointer.into()),
         );
         let document = self
@@ -549,8 +553,8 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn guard_crypto_runtime_error(&mut self) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let take = self.declare_libc_fn("tyrus_crypto_take_error", &[], Some(pointer.into()));
+        let take =
+            self.declare_libc_fn("tyrus_crypto_take_error", &[], Some(self.string_abi_type()));
         let message = self
             .builder
             .build_call(take, &[], "crypto.error.take")
@@ -672,7 +676,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into_pointer_value();
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_encode_utf8",
-                    &[pointer.into(), pointer.into()],
+                    &[self.string_abi_type(), pointer.into()],
                     None,
                 );
                 let output = self.allocate_crypto_array_output("crypto.encode_utf8.output");
@@ -690,7 +694,7 @@ impl<'ctx> Codegen<'ctx> {
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_decode_utf8",
                     &[pointer.into(), self.usize_type().into()],
-                    Some(pointer.into()),
+                    Some(self.string_abi_type()),
                 );
                 let result = self
                     .builder
@@ -1037,7 +1041,7 @@ impl<'ctx> Codegen<'ctx> {
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_argon2_verify",
                     &[
-                        pointer.into(),
+                        self.string_abi_type(),
                         pointer.into(),
                         self.usize_type().into(),
                         pointer.into(),
@@ -1065,7 +1069,7 @@ impl<'ctx> Codegen<'ctx> {
                 let hash = self.emit_string_arg(&args[0])?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_argon2_needs_rehash",
-                    &[pointer.into()],
+                    &[self.string_abi_type()],
                     Some(self.context.bool_type().into()),
                 );
                 let result = self
@@ -1091,7 +1095,11 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_jwt_sign",
-                    &[pointer.into(), pointer.into(), pointer.into()],
+                    &[
+                        self.string_abi_type(),
+                        self.string_abi_type(),
+                        pointer.into(),
+                    ],
                     Some(pointer.into()),
                 );
                 let result = self
@@ -1156,7 +1164,7 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_jwt_fetch_jwks",
-                    &[pointer.into(), pointer.into()],
+                    &[self.string_abi_type(), pointer.into()],
                     Some(pointer.into()),
                 );
                 let result = self
@@ -1180,8 +1188,8 @@ impl<'ctx> Codegen<'ctx> {
                 let token = self.emit_string_arg(&args[0])?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_jwt_decode_unverified",
-                    &[pointer.into()],
-                    Some(pointer.into()),
+                    &[self.string_abi_type()],
+                    Some(self.string_abi_type()),
                 );
                 let result = self
                     .builder
@@ -1200,7 +1208,7 @@ impl<'ctx> Codegen<'ctx> {
                 let alg = self.emit_string_arg(&args[0])?;
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_digest_create",
-                    &[pointer.into()],
+                    &[self.string_abi_type()],
                     Some(pointer.into()),
                 );
                 let result = self

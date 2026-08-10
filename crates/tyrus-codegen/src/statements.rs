@@ -3804,7 +3804,7 @@ impl<'ctx> Codegen<'ctx> {
         if let Some((async_result, message)) = async_throw {
             let reject = self.declare_libc_fn(
                 "tyrus_promise_reject_pending",
-                &[ptr_ty.into(), ptr_ty.into()],
+                &[ptr_ty.into(), self.string_abi_type()],
                 Some(i32_ty.into()),
             );
             self.builder
@@ -3876,8 +3876,12 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 let describe = self.declare_libc_fn(
                     "tyrus_validation_error_describe",
-                    &[ptr_ty.into(), ptr_ty.into(), self.context.i64_type().into()],
-                    Some(ptr_ty.into()),
+                    &[
+                        self.string_abi_type(),
+                        ptr_ty.into(),
+                        self.context.i64_type().into(),
+                    ],
+                    Some(self.string_abi_type()),
                 );
                 self.builder
                     .build_call(
