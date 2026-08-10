@@ -1163,8 +1163,7 @@ impl<'ctx> Codegen<'ctx> {
             // SkipList.new(element_size, compare) -> *mut TyrusSkipList
             tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => {
                 let elem_ty = element_type.ok_or_else(|| {
-                    "error: `SkipList` requires a type argument like `SkipList<i32>()`"
-                        .to_string()
+                    "error: `SkipList` requires a type argument like `SkipList<i32>()`".to_string()
                 })?;
                 let element_size = self.type_size(elem_ty)?;
                 let saved_block = self.builder.get_insert_block();

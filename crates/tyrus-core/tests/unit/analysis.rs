@@ -2916,10 +2916,7 @@ fn skip_list_type_checks_and_reports_type_arity_argument_and_method_errors() {
         analysis.diagnostics
     );
     let unorderable_span = source.find("SkipList<boolean[]>()").unwrap();
-    assert_eq!(
-        &source[unorderable.range.clone()],
-        "SkipList<boolean[]>()"
-    );
+    assert_eq!(&source[unorderable.range.clone()], "SkipList<boolean[]>()");
     assert_eq!(
         unorderable.range,
         unorderable_span..unorderable_span + "SkipList<boolean[]>()".len()
@@ -2930,7 +2927,9 @@ fn skip_list_type_checks_and_reports_type_arity_argument_and_method_errors() {
         .iter()
         .find(|diagnostic| {
             diagnostic.code == "E0061"
-                && diagnostic.message.contains("`SkipList` expects 0 arguments")
+                && diagnostic
+                    .message
+                    .contains("`SkipList` expects 0 arguments")
         })
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     let call_span = source.find("SkipList<i32>(3)").unwrap();
@@ -2956,17 +2955,18 @@ fn skip_list_type_checks_and_reports_type_arity_argument_and_method_errors() {
         unknown_method.message,
         analysis.diagnostics
     );
-    assert!(
-        unknown_method
-            .message
-            .contains("`insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`")
-    );
+    assert!(unknown_method
+        .message
+        .contains("`insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`"));
 
     let wrong_arg = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| {
-            diagnostic.code == "E0308" && diagnostic.message.contains("expected `i32`, found `string`")
+            diagnostic.code == "E0308"
+                && diagnostic
+                    .message
+                    .contains("expected `i32`, found `string`")
         })
         .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
     assert!(

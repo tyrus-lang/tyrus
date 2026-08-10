@@ -5393,7 +5393,11 @@ impl TypeChecker {
         // algorithm constructors below must also match the bare member name
         // while diagnostics keep the author's `alg.SkipList` spelling.
         let callee_short = crate::module_loader::namespace_member_display(callee)
-            .and_then(|display| display.rsplit_once('.').map(|(_, member)| member.to_owned()))
+            .and_then(|display| {
+                display
+                    .rsplit_once('.')
+                    .map(|(_, member)| member.to_owned())
+            })
             .unwrap_or_else(|| callee.to_owned());
         self.check_call_effects(callee, args, span);
         self.check_file_encoding_argument(callee, args);

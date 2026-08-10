@@ -120,7 +120,11 @@ pub unsafe extern "C" fn tyrus_skip_list_new(
         len: 0,
         element_size,
         compare,
-        rng: if seed == 0 { 0x853C_49E6_748F_EA9B } else { seed },
+        rng: if seed == 0 {
+            0x853C_49E6_748F_EA9B
+        } else {
+            seed
+        },
     });
     Box::into_raw(list)
 }
@@ -247,11 +251,7 @@ fn extreme(list: &TyrusSkipList, want_max: bool) -> *mut u8 {
         return ptr::null_mut();
     }
     unsafe {
-        std::ptr::copy_nonoverlapping(
-            list.nodes[current].key.as_ptr(),
-            storage,
-            list.element_size,
-        );
+        std::ptr::copy_nonoverlapping(list.nodes[current].key.as_ptr(), storage, list.element_size);
     }
     storage
 }
