@@ -28,7 +28,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Search & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reorder | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`toReversed()`](#toreversed) |
 | Slicing | [`slice()`](#slice), [`splitAt()`](#splitat) |
-| Aggregation | [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Aggregation | [`sum()`](#sum), [`product()`](#product), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutation | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
 | Access & Iteration | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
 | Immutable Copy | [`with()`](#with) |
@@ -234,6 +234,40 @@ Returns the length, or counts occurrences of a value or predicate match.
 <!-- @include: ../.fragments/language/collections/functional-count.md -->
 
 `count()` returns the length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)` with no arrow function to write. An identifier that already resolves in scope is not free, so the expression is checked as an ordinary `count(value)` call instead — comparing its (constant) `boolean` result against the element type is a compile error naming the identifier that shadowed the implicit parameter. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
+
+#### `sum()`
+
+Returns the sum of all numeric elements using the array's element type. An empty numeric array returns that type's zero value.
+
+<SignatureBlock>sum(): T</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const total = values.sum(); // inferred as i32
+console.log(total); // 9
+
+const empty: i32[] = [];
+console.log(empty.sum()); // 0
+```
+
+`sum()` is rejected for non-numeric element types and is compiled as a direct native loop without a callback or per-element runtime dispatch.
+
+#### `product()`
+
+Returns the product of all numeric elements using the array's element type. An empty numeric array returns that type's one value.
+
+<SignatureBlock>product(): T</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const product = values.product(); // inferred as i32
+console.log(product); // 24
+
+const empty: i32[] = [];
+console.log(empty.product()); // 1
+```
+
+`product()` follows the same numeric-type and native-loop rules as `sum()`.
 
 #### `concat()`
 

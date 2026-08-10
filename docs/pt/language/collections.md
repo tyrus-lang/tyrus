@@ -28,7 +28,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Busca & Teste | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`toReversed()`](#toreversed) |
 | Fatiamento | [`slice()`](#slice), [`splitAt()`](#splitat) |
-| Agregação | [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Agregação | [`sum()`](#sum), [`product()`](#product), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutação | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
 | Acesso & Iteração | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
 | Cópia Imutável | [`with()`](#with) |
@@ -234,6 +234,40 @@ Retorna o comprimento, ou conta ocorrências de um valor ou predicado.
 <!-- @include: ../../.fragments/language/collections/functional-count.md -->
 
 `count()` retorna o comprimento; `count(valor)` conta elementos iguais a `valor`; `count(condição)` — uma expressão comum referenciando exatamente um identificador ainda não declarado no escopo atual — vira uma condição implícita por elemento, açúcar para `count((implicitParam): boolean => condição)` sem precisar escrever nenhuma arrow function. Um identificador que já resolve no escopo não é livre, então a expressão é checada como uma chamada comum `count(valor)` — comparar seu resultado (constante) `boolean` contra o tipo do elemento é erro de compilação citando o identificador que sombreou o parâmetro implícito. Uma expressão referenciando mais de um identificador não declarado também é erro de compilação, já que o açúcar só introduz um parâmetro implícito.
+
+#### `sum()`
+
+Retorna a soma de todos os elementos numéricos usando o tipo dos elementos do array. Um array numérico vazio retorna o valor zero desse tipo.
+
+<SignatureBlock>sum(): T</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const total = values.sum(); // inferred as i32
+console.log(total); // 9
+
+const empty: i32[] = [];
+console.log(empty.sum()); // 0
+```
+
+`sum()` é rejeitado para tipos de elemento não numéricos e é compilado como um loop nativo direto, sem callback ou despacho ao runtime por elemento.
+
+#### `product()`
+
+Retorna o produto de todos os elementos numéricos usando o tipo dos elementos do array. Um array numérico vazio retorna o valor um desse tipo.
+
+<SignatureBlock>product(): T</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const product = values.product(); // inferred as i32
+console.log(product); // 24
+
+const empty: i32[] = [];
+console.log(empty.product()); // 1
+```
+
+`product()` segue as mesmas regras de tipo numérico e loop nativo de `sum()`.
 
 #### `concat()`
 
