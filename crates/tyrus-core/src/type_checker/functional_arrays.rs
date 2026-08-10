@@ -117,7 +117,15 @@ impl TypeChecker {
             "filter" => {
                 self.require_method_arity(method, args, 1, 1);
                 if let Some(callback) = args.first() {
-                    self.check_array_callback(callback, &callback_parameters, &Type::Bool, method);
+                    let implicit_callback = self
+                        .implicit_array_predicate(callback)
+                        .unwrap_or_else(|| callback.clone());
+                    self.check_array_callback(
+                        &implicit_callback,
+                        &callback_parameters,
+                        &Type::Bool,
+                        method,
+                    );
                 }
                 ValueType::Known(array)
             }
@@ -193,14 +201,7 @@ impl TypeChecker {
             }
             "uniqueBy" => {
                 self.require_method_arity(method, args, 1, 1);
-                let key_type = args.first().and_then(|callback| {
-                    self.check_array_callback(callback, &callback_parameters, &Type::Infer, method)
-                });
-                if let Some(ref key_type) = key_type {
-                    if !is_hashable_array_key(&key_type) {
-                        self.error("E0277", format!("`uniqueBy` callback must return a hashable type, found `{key_type}`"), Some(method));
-                    }
-                }
+                let _key_type = self.check_array_hash_key(element, method, args);
                 if !self.resolve_type_annotation(element).is_copy()
                     && !matches!(transparent_type(element), Type::Str)
                 {
@@ -214,14 +215,7 @@ impl TypeChecker {
             }
             "groupBy" => {
                 self.require_method_arity(method, args, 1, 1);
-                let key_type = args.first().and_then(|callback| {
-                    self.check_array_callback(callback, &callback_parameters, &Type::Infer, method)
-                });
-                if let Some(ref key_type) = key_type {
-                    if !is_hashable_array_key(&key_type) {
-                        self.error("E0277", format!("`groupBy` callback must return a hashable type, found `{key_type}`"), Some(method));
-                    }
-                }
+                let key_type = self.check_array_hash_key(element, method, args);
                 if !self.resolve_type_annotation(element).is_copy() {
                     self.error(
                         "E0277",
@@ -272,14 +266,30 @@ impl TypeChecker {
             "some" | "every" => {
                 self.require_method_arity(method, args, 1, 1);
                 if let Some(callback) = args.first() {
-                    self.check_array_callback(callback, &callback_parameters, &Type::Bool, method);
+                    let implicit_callback = self
+                        .implicit_array_predicate(callback)
+                        .unwrap_or_else(|| callback.clone());
+                    self.check_array_callback(
+                        &implicit_callback,
+                        &callback_parameters,
+                        &Type::Bool,
+                        method,
+                    );
                 }
                 ValueType::Known(Type::Bool)
             }
             "find" | "findLast" | "findIndex" | "findLastIndex" => {
                 self.require_method_arity(method, args, 1, 1);
                 if let Some(callback) = args.first() {
-                    self.check_array_callback(callback, &callback_parameters, &Type::Bool, method);
+                    let implicit_callback = self
+                        .implicit_array_predicate(callback)
+                        .unwrap_or_else(|| callback.clone());
+                    self.check_array_callback(
+                        &implicit_callback,
+                        &callback_parameters,
+                        &Type::Bool,
+                        method,
+                    );
                 }
                 if matches!(method, "findIndex" | "findLastIndex") {
                     ValueType::Known(Type::I64)
@@ -442,6 +452,65 @@ impl TypeChecker {
                 Some(method),
             );
         }
+    }
+}
+
+impl TypeChecker {
+    fn check_array_hash_key(
+        &mut self,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Type> {
+        let Some(argument) = args.first() else {
+            return None;
+        };
+        if !matches!(argument.kind(), ExprKind::StrLit(_)) {
+            let callback = self
+                .implicit_array_predicate(argument)
+                .unwrap_or_else(|| argument.clone());
+            let array = Type::Array(Box::new(element.clone()));
+            return self.check_array_callback(
+                &callback,
+                &[element.clone(), Type::Usize, array],
+                &Type::Infer,
+                method,
+            );
+        }
+        let ExprKind::StrLit(key) = argument.kind() else {
+            unreachable!()
+        };
+        let fields = match transparent_type(element) {
+            Type::Named(name) => self.interfaces.get(name).cloned(),
+            Type::Object(fields) => Some(fields.clone()),
+            _ => None,
+        };
+        let Some(fields) = fields else {
+            self.error(
+                "E0277",
+                format!("`{method}` requires object elements, found `{element}`"),
+                Some(method),
+            );
+            return None;
+        };
+        let Some(field) = fields.iter().find(|field| field.name == *key) else {
+            self.error(
+                "E0609",
+                format!("`{method}` key `{key}` is not a field of `{element}`"),
+                Some(method),
+            );
+            return None;
+        };
+        let field_type = self.resolve_type_annotation(&field.ty);
+        if !is_hashable_array_key(&field_type) {
+            self.error(
+                "E0277",
+                format!("`{method}` field `{key}` must be hashable, found `{field_type}`"),
+                Some(method),
+            );
+            return None;
+        }
+        Some(field_type)
     }
 }
 

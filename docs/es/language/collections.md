@@ -37,6 +37,8 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 
 ### Iteración & Transformación
 
+Los métodos basados en predicados (`filter`, `partition`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `uniqueBy` y `groupBy`) aceptan una callback arrow explícita o una expresión implícita como `value > 2`; el tipo del elemento se infiere a partir del array receptor.
+
 #### `map()`
 
 Crea un nuevo array aplicando una transformación a cada elemento.
@@ -234,21 +236,23 @@ console.log(distinct);
 
 #### `uniqueBy()`
 
-`uniqueBy(callback)` conserva el primer elemento para cada resultado hashable distinto de la callback.
+`uniqueBy(selector)` conserva el primer elemento para cada clave hashable distinta. El selector puede ser el nombre de un campo para elementos objeto, una callback explícita o una expresión implícita, cuyo tipo de elemento se infiere automáticamente.
 
 ```tyrus
 const values: i32[] = [1, 2, 3, 4, 5];
 const oddAndEven: i32[] = values.uniqueBy(value => value % 2); // [1, 2]
+const oddAndEvenImplicit: i32[] = values.uniqueBy(value % 2); // [1, 2]
 console.log(oddAndEven);
 ```
 
 #### `groupBy()`
 
-`groupBy(callback)` crea un mapa desde cada resultado hashable de la callback hacia un array de elementos en su orden original. La primera implementación exige elementos Copy para que cada grupo sea propietario de sus valores de forma segura.
+`groupBy(selector)` crea un mapa desde cada clave hashable hacia un array de elementos en su orden original. El selector puede ser el nombre de un campo para elementos objeto, una callback explícita o una expresión implícita, cuyo tipo de elemento se infiere automáticamente. La primera implementación exige elementos Copy para que cada grupo sea propietario de sus valores de forma segura.
 
 ```tyrus
 const values: i32[] = [1, 2, 3, 4];
 const groups: Map<i32, i32[]> = values.groupBy(value => value % 2); // { 1: [1, 3], 0: [2, 4] }
+const groupsImplicit: Map<i32, i32[]> = values.groupBy(value % 2); // { 1: [1, 3], 0: [2, 4] }
 console.log(groups.keys());
 ```
 

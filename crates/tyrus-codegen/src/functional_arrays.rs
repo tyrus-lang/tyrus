@@ -578,7 +578,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Usize,
             view.array_type.clone(),
         ];
-        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
+        let predicate = self.hash_callback_expr(&args[0]);
+        let (callback, callback_params) =
+            self.emit_callback(&predicate, &available, &Type::Bool)?;
         let (output, output_type) = self.empty_array_slot(&view.element_type, "filter_output");
         self.emit_forward_loop(view.length, "array.filter", |this, index| {
             let element = this.load_array_element(view, index);
@@ -933,23 +935,80 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
+    fn array_hash_field(
+        &self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+        method: &str,
+    ) -> Result<(usize, Type), String> {
+        let key = match args.first().map(|argument| argument.kind()) {
+            Some(ExprKind::StrLit(key)) => key,
+            _ => {
+                return Err(format!(
+                    "error: `{method}` requires a string literal field name"
+                ))
+            }
+        };
+        let fields = match transparent_codegen_type(&view.element_type) {
+            Type::Named(name) => self.interfaces.get(name),
+            Type::Object(fields) => Some(fields),
+            _ => None,
+        }
+        .ok_or_else(|| format!("error: `{method}` requires object elements"))?;
+        let index = fields
+            .iter()
+            .position(|field| field.name == *key)
+            .ok_or_else(|| format!("error: `{method}` key `{key}` is not a field"))?;
+        let field_type = self.resolve_type(&field_storage_type(&fields[index]));
+        Ok((index, field_type))
+    }
+
+    fn hash_callback_expr(&self, expression: &Expr) -> Expr {
+        if matches!(
+            expression.kind(),
+            ExprKind::ArrowFn { .. } | ExprKind::Ident(_)
+        ) {
+            return expression.clone();
+        }
+        let Some(name) = self.count_free_variable(expression) else {
+            return expression.clone();
+        };
+        implicit_count_condition(&name, expression.clone())
+    }
+
     fn emit_unique_by(
         &mut self,
         view: &ArrayView<'ctx>,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let field_index = matches!(
+            args.first().map(|argument| argument.kind()),
+            Some(ExprKind::StrLit(_))
+        )
+        .then(|| self.array_hash_field(view, args, "uniqueBy"))
+        .transpose()?;
+        let callback_expr = (!field_index.is_some()).then(|| self.hash_callback_expr(&args[0]));
         let available = [
             view.element_type.clone(),
             Type::Usize,
             view.array_type.clone(),
         ];
-        let key_type = self
-            .infer_callback_return_type(&args[0], &available)
+        let key_type = field_index
+            .as_ref()
+            .map(|(_, key_type)| key_type.clone())
+            .or_else(|| {
+                callback_expr
+                    .as_ref()
+                    .and_then(|callback| self.infer_callback_return_type(callback, &available))
+            })
             .ok_or("error: cannot infer uniqueBy key type")?;
+        let callback = callback_expr
+            .as_ref()
+            .map(|callback| self.emit_callback(callback, &available, &key_type))
+            .transpose()?;
         let map = self.emit_map_new(&key_type, &Type::Bool)?;
         let (output, output_type) = self.empty_array_slot(&view.element_type, "unique_by_output");
         self.reserve_array(output, view.length, &view.element_type)?;
-        let (callback, callback_params) = self.emit_callback(&args[0], &available, &key_type)?;
         let pointer = self.collection_ptr_type();
         let has = self.declare_libc_fn(
             "tyrus_map_has",
@@ -963,11 +1022,20 @@ impl<'ctx> Codegen<'ctx> {
         );
         self.emit_forward_loop(view.length, "array.unique_by", |this, index| {
             let element = this.load_array_element(view, index);
-            let arguments =
-                this.callback_arguments(callback_params.len(), element, index, view.value);
-            let key = this
-                .emit_closure_call(callback, &callback_params, &key_type, &arguments)?
-                .ok_or("internal: uniqueBy callback returned void")?;
+            let key = if let Some((callback, callback_params)) = &callback {
+                let arguments =
+                    this.callback_arguments(callback_params.len(), element, index, view.value);
+                this.emit_closure_call(*callback, callback_params, &key_type, &arguments)?
+                    .ok_or("internal: uniqueBy callback returned void")?
+            } else {
+                this.builder
+                    .build_extract_value(
+                        element.into_struct_value(),
+                        field_index.as_ref().unwrap().0 as u32,
+                        "unique_by_key",
+                    )
+                    .map_err(|error| error.to_string())?
+            };
             let key_ptr = this.emit_value_slot(key, &key_type);
             let present = this
                 .builder
@@ -1002,7 +1070,9 @@ impl<'ctx> Codegen<'ctx> {
             this.builder.position_at_end(skip);
             Ok(())
         })?;
-        self.release_synchronous_closure(callback, false)?;
+        if let Some((callback, _)) = callback {
+            self.release_synchronous_closure(callback, false)?;
+        }
         let free = self.declare_libc_fn("tyrus_map_free", &[pointer.into()], None);
         self.builder
             .build_call(free, &[map.into()], "unique_by_free")
@@ -1017,14 +1087,31 @@ impl<'ctx> Codegen<'ctx> {
         view: &ArrayView<'ctx>,
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        let field_index = matches!(
+            args.first().map(|argument| argument.kind()),
+            Some(ExprKind::StrLit(_))
+        )
+        .then(|| self.array_hash_field(view, args, "groupBy"))
+        .transpose()?;
+        let callback_expr = (!field_index.is_some()).then(|| self.hash_callback_expr(&args[0]));
         let available = [
             view.element_type.clone(),
             Type::Usize,
             view.array_type.clone(),
         ];
-        let key_type = self
-            .infer_callback_return_type(&args[0], &available)
+        let key_type = field_index
+            .as_ref()
+            .map(|(_, key_type)| key_type.clone())
+            .or_else(|| {
+                callback_expr
+                    .as_ref()
+                    .and_then(|callback| self.infer_callback_return_type(callback, &available))
+            })
             .ok_or("error: cannot infer groupBy key type")?;
+        let callback = callback_expr
+            .as_ref()
+            .map(|callback| self.emit_callback(callback, &available, &key_type))
+            .transpose()?;
         let pointer = self.collection_ptr_type();
         let key_size = self
             .llvm_type(&key_type)
@@ -1067,14 +1154,22 @@ impl<'ctx> Codegen<'ctx> {
             &[pointer.into(), pointer.into(), pointer.into()],
             Some(self.context.i32_type().into()),
         );
-        let (callback, callback_params) = self.emit_callback(&args[0], &available, &key_type)?;
         self.emit_forward_loop(view.length, "array.group_by", |this, index| {
             let element = this.load_array_element(view, index);
-            let arguments =
-                this.callback_arguments(callback_params.len(), element, index, view.value);
-            let key = this
-                .emit_closure_call(callback, &callback_params, &key_type, &arguments)?
-                .ok_or("internal: groupBy callback returned void")?;
+            let key = if let Some((callback, callback_params)) = &callback {
+                let arguments =
+                    this.callback_arguments(callback_params.len(), element, index, view.value);
+                this.emit_closure_call(*callback, callback_params, &key_type, &arguments)?
+                    .ok_or("internal: groupBy callback returned void")?
+            } else {
+                this.builder
+                    .build_extract_value(
+                        element.into_struct_value(),
+                        field_index.as_ref().unwrap().0 as u32,
+                        "group_by_key",
+                    )
+                    .map_err(|error| error.to_string())?
+            };
             let key_ptr = this.emit_value_slot(key, &key_type);
             let value_ptr = this.emit_value_slot(element, &view.element_type);
             let status = this
@@ -1091,7 +1186,9 @@ impl<'ctx> Codegen<'ctx> {
                 .into_int_value();
             this.emit_abort_if_negative(status, "groupBy", "array.groupBy")
         })?;
-        self.release_synchronous_closure(callback, false)?;
+        if let Some((callback, _)) = callback {
+            self.release_synchronous_closure(callback, false)?;
+        }
         self.record_owned_native_result(
             map.into(),
             Type::Map(
@@ -1347,7 +1444,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Usize,
             view.array_type.clone(),
         ];
-        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
+        let predicate = self.hash_callback_expr(&args[0]);
+        let (callback, callback_params) =
+            self.emit_callback(&predicate, &available, &Type::Bool)?;
         let result = self
             .builder
             .build_alloca(self.context.bool_type(), "predicate_result")
@@ -1552,7 +1651,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Usize,
             view.array_type.clone(),
         ];
-        let (callback, callback_params) = self.emit_callback(&args[0], &available, &Type::Bool)?;
+        let predicate = self.hash_callback_expr(&args[0]);
+        let (callback, callback_params) =
+            self.emit_callback(&predicate, &available, &Type::Bool)?;
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let result_type: BasicTypeEnum<'ctx> = if return_index {

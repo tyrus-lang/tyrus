@@ -37,6 +37,8 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 
 ### Iteration & Transformation
 
+Predicate-based methods (`filter`, `partition`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `uniqueBy`, and `groupBy`) accept either an explicit arrow callback or an implicit expression such as `value > 2`; the element type is inferred from the receiver array.
+
 #### `map()`
 
 Creates a new array by applying a transformation callback to every element.
@@ -234,21 +236,23 @@ console.log(distinct);
 
 #### `uniqueBy()`
 
-`uniqueBy(callback)` keeps the first element for each distinct hashable callback result.
+`uniqueBy(selector)` keeps the first element for each distinct hashable key. The selector can be a field name for object elements, an explicit callback, or an implicit expression where the element is inferred automatically.
 
 ```tyrus
 const values: i32[] = [1, 2, 3, 4, 5];
 const oddAndEven: i32[] = values.uniqueBy(value => value % 2); // [1, 2]
+const oddAndEvenImplicit: i32[] = values.uniqueBy(value % 2); // [1, 2]
 console.log(oddAndEven);
 ```
 
 #### `groupBy()`
 
-`groupBy(callback)` creates a map from each hashable callback result to an array of elements in their original order. The first implementation requires Copy elements so each group owns its values safely.
+`groupBy(selector)` creates a map from each hashable key to an array of elements in their original order. The selector can be a field name for object elements, an explicit callback, or an implicit expression where the element is inferred automatically. The first implementation requires Copy elements so each group owns its values safely.
 
 ```tyrus
 const values: i32[] = [1, 2, 3, 4];
 const groups: Map<i32, i32[]> = values.groupBy(value => value % 2); // { 1: [1, 3], 0: [2, 4] }
+const groupsImplicit: Map<i32, i32[]> = values.groupBy(value % 2); // { 1: [1, 3], 0: [2, 4] }
 console.log(groups.keys());
 ```
 

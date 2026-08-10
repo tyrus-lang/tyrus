@@ -2543,7 +2543,7 @@ The native backend implements the static `Array.isArray(value)`, `Array.of(...)`
 
 #### Array utility benchmarks
 
-The runtime includes a Criterion benchmark for the native `unique()` path. It measures input sizes 32, 1,024, and 16,384 using the same ABI entry point used by generated programs. Run it with:
+The runtime includes Criterion benchmarks for the native `unique()` and `groupBy()` paths, plus a deliberately quadratic `unique()` baseline. They measure input sizes 32, 1,024, and 16,384 using the same ABI entry points used by generated programs. Run them with:
 
 ```text
 cargo bench -p tyrus-runtime --features benchmarking --bench array_utils

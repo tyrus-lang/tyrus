@@ -1369,7 +1369,9 @@ impl BorrowChecker {
                 if !builtin_namespace {
                     self.check_expr_read(object);
                 }
-                // `count` and `partition` implicit conditions (`numbers.count(number > 3)`)
+                // Predicate-based array methods accept an implicit condition
+                // (`numbers.count(number > 3)`) that is synthesized as a
+                // callback by the type checker and code generator.
                 // never desugars into a real `ArrowFn` node in this AST — the
                 // type checker only synthesizes one transiently for its own
                 // check — so a free identifier here would otherwise report
@@ -1380,7 +1382,20 @@ impl BorrowChecker {
                 // the sole free variable — or all of them, when there is more
                 // than one and the type checker's own `E1356` already owns
                 // that diagnostic — does not also get flagged here.
-                if matches!(method.as_str(), "count" | "partition") {
+                if matches!(
+                    method.as_str(),
+                    "count"
+                        | "filter"
+                        | "partition"
+                        | "uniqueBy"
+                        | "groupBy"
+                        | "some"
+                        | "every"
+                        | "find"
+                        | "findLast"
+                        | "findIndex"
+                        | "findLastIndex"
+                ) {
                     if let Some(arg) = args.first() {
                         let free: Vec<String> = expr_referenced_identifiers(arg)
                             .into_iter()
@@ -1679,6 +1694,8 @@ fn is_sync_array_method(method: &str) -> bool {
         "map"
             | "filter"
             | "partition"
+            | "uniqueBy"
+            | "groupBy"
             | "some"
             | "every"
             | "find"

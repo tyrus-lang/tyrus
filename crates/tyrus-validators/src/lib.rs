@@ -600,4 +600,51 @@ mod tests {
         // B is single-quoted (not interpolatable): kept literally.
         assert_eq!(env_resolve(&entries)[1], Ok("${A}".to_string()));
     }
+
+    #[test]
+    fn string_offsets_use_unicode_scalar_indices() {
+        let value = "hé🦀".as_bytes();
+        assert_eq!(char_count_bytes(value), Some(3));
+        assert_eq!(byte_offset_of_char(value, 0), Some(0));
+        assert_eq!(byte_offset_of_char(value, 2), Some(3));
+        assert_eq!(byte_offset_of_char(value, 3), Some(value.len()));
+        assert_eq!(char_index_of_byte(value, 3), Some(2));
+        assert_eq!(char_index_of_byte(value, 2), None);
+    }
+
+    #[test]
+    fn string_offsets_reject_invalid_utf8() {
+        let value = [0xf0, 0x28, 0x8c, 0xbc];
+        assert_eq!(char_count_bytes(&value), None);
+        assert_eq!(byte_offset_of_char(&value, 0), None);
+        assert_eq!(char_index_of_byte(&value, 0), None);
+    }
+}
+/// Counts Unicode scalar values in valid UTF-8 text.
+#[must_use]
+pub fn char_count_bytes(value: &[u8]) -> Option<usize> {
+    std::str::from_utf8(value)
+        .ok()
+        .map(|text| text.chars().count())
+}
+
+/// Returns the byte offset of the character at `index` in valid UTF-8 text.
+#[must_use]
+pub fn byte_offset_of_char(value: &[u8], index: usize) -> Option<usize> {
+    let text = std::str::from_utf8(value).ok()?;
+    text.char_indices()
+        .nth(index)
+        .map(|(offset, _)| offset)
+        .or_else(|| (index == text.chars().count()).then_some(value.len()))
+}
+
+/// Returns the character index containing `byte_offset`, or `None` when the
+/// offset is not on a UTF-8 character boundary.
+#[must_use]
+pub fn char_index_of_byte(value: &[u8], byte_offset: usize) -> Option<usize> {
+    let text = std::str::from_utf8(value).ok()?;
+    if byte_offset > value.len() || !text.is_char_boundary(byte_offset) {
+        return None;
+    }
+    Some(text[..byte_offset].chars().count())
 }

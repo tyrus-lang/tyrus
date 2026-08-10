@@ -3943,6 +3943,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
 #[test]
 fn console_error_and_warn_write_to_stderr() {
     let source = r#"
+        interface Item { group: i32; value: i32; }
         const main = (): void => {
             console.log("out");
             console.error("err", 1);
@@ -6582,6 +6583,7 @@ fn emits_native_typescript_array_methods() {
 #[test]
 fn emits_contextual_synchronous_functional_array_methods() {
     let source = r#"
+        interface Item { group: i32; value: i32; }
         const main = (): void => {
             const values: i32[] = [1, 2, 3, 4];
             const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
@@ -6590,11 +6592,23 @@ fn emits_contextual_synchronous_functional_array_methods() {
             const products: [i32, i32][] = values.cartesianProduct([10, 20]);
             const matrix: i32[][] = [[1, 2], [3, 4]];
             const transposed: i32[][] = matrix.transpose();
-            const uniqueByParity: i32[] = values.uniqueBy(value => value % 2);
-            const grouped: Map<i32, i32[]> = values.groupBy(value => value % 2);
+            const items: Item[] = [{ group: 1, value: 10 }, { group: 2, value: 20 }, { group: 1, value: 30 }];
+            const uniqueByGroup: Item[] = items.uniqueBy("group");
+            const grouped: Map<i32, Item[]> = items.groupBy("group");
+            const uniqueByParityCallback: i32[] = values.uniqueBy(value => value % 2);
+            const uniqueByParityImplicit: i32[] = values.uniqueBy(value % 2);
+            const groupedParityCallback: Map<i32, i32[]> = values.groupBy(value => value % 2);
+            const groupedParityImplicit: Map<i32, i32[]> = values.groupBy(value % 2);
             const mapped: i32[] = values.map(value => value * 2);
             const filtered: i32[] = mapped.filter(value => value > 2);
+            const filteredImplicit: i32[] = mapped.filter(value > 2);
+            const hasLarge: boolean = values.some(value > 3);
+            const allPositive: boolean = values.every(value > 0);
             const found: i32? = filtered.findLast(value => value === 8);
+            const foundImplicit: i32? = values.find(value === 3);
+            const foundLastImplicit: i32? = values.findLast(value > 1);
+            const firstLargeIndex: i64 = values.findIndex(value > 2);
+            const lastLargeIndex: i64 = values.findLastIndex(value > 2);
             const total: i32 = filtered.reduce((sum, value) => sum + value, 0);
             const right: i32 = filtered.reduceRight((sum, value) => sum - value);
             let sortable: i32[] = [3, 1, 2];
@@ -6615,7 +6629,7 @@ fn emits_contextual_synchronous_functional_array_methods() {
             console.log(scanned[4]);
             console.log(products[0][1]);
             console.log(transposed[0][1]);
-            console.log(uniqueByParity[1]);
+            console.log(uniqueByGroup[1].value);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
