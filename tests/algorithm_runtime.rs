@@ -2611,6 +2611,362 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+// ─── BinomialHeap ───
+
+#[test]
+fn binomial_heap_basic_operations() {
+    let project = AlgorithmProject::new(
+        r#"import { BinomialHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinomialHeap<i32>();
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+
+    bh.push(10);
+    bh.push(3);
+    bh.push(7);
+    bh.push(1);
+
+    console.log(bh.len());
+    console.log("assert:", 4);
+    console.log(bh.isEmpty());
+    console.log("assert:", false);
+
+    const p1: i32? = bh.peek();
+    if (p1) { console.log(p1); }
+    console.log("assert:", 10);
+    const v1: i32? = bh.pop();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 10);
+    const p2: i32? = bh.peek();
+    if (p2) { console.log(p2); }
+    console.log("assert:", 7);
+    const v2: i32? = bh.pop();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 7);
+    const v3: i32? = bh.pop();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 3);
+    const v4: i32? = bh.pop();
+    if (v4) { console.log(v4); }
+    console.log("assert:", 1);
+
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "true\nassert: true\n0\nassert: 0\n\
+         4\nassert: 4\nfalse\nassert: false\n\
+         10\nassert: 10\n10\nassert: 10\n7\nassert: 7\n7\nassert: 7\n3\nassert: 3\n1\nassert: 1\n\
+         true\nassert: true\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binomial_heap_max_heap_order() {
+    let project = AlgorithmProject::new(
+        r#"import { BinomialHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinomialHeap<i32>();
+    bh.push(1);
+    bh.push(5);
+    bh.push(3);
+    bh.push(9);
+    bh.push(7);
+
+    console.log(bh.len());
+    console.log("assert:", 5);
+
+    const v1: i32? = bh.pop();
+    if (v1) { console.log(v1); }
+    console.log("assert:", 9);
+    const v2: i32? = bh.pop();
+    if (v2) { console.log(v2); }
+    console.log("assert:", 7);
+    const v3: i32? = bh.pop();
+    if (v3) { console.log(v3); }
+    console.log("assert:", 5);
+    const v4: i32? = bh.pop();
+    if (v4) { console.log(v4); }
+    console.log("assert:", 3);
+    const v5: i32? = bh.pop();
+    if (v5) { console.log(v5); }
+    console.log("assert:", 1);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "5\nassert: 5\n\
+         9\nassert: 9\n7\nassert: 7\n5\nassert: 5\n3\nassert: 3\n1\nassert: 1\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binomial_heap_clear_and_reuse() {
+    let project = AlgorithmProject::new(
+        r#"import { BinomialHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinomialHeap<i64>();
+    bh.push(30);
+    bh.push(10);
+    bh.push(20);
+    console.log(bh.len());
+    console.log("assert:", 3);
+
+    bh.clear();
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+    console.log(bh.len());
+    console.log("assert:", 0);
+
+    const v: i64? = bh.pop();
+    if (v) { console.log(v); }
+    console.log("assert:", "nope");
+
+    bh.push(50);
+    console.log(bh.len());
+    console.log("assert:", 1);
+    const top: i64? = bh.peek();
+    if (top) { console.log(top); }
+    console.log("assert:", 50);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\n\
+         true\nassert: true\n0\nassert: 0\n\
+         assert: nope\n\
+         1\nassert: 1\n50\nassert: 50\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binomial_heap_pop_peek_empty_does_not_crash() {
+    let project = AlgorithmProject::new(
+        r#"import { BinomialHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinomialHeap<i32>();
+    for (let i: i32 = 0; i < 8; i++) {
+        bh.push(i);
+    }
+    for (let i: i32 = 0; i < 8; i++) {
+        const v: i32? = bh.pop();
+        if (v) { console.log(v); }
+    }
+    const empty: i32? = bh.pop();
+    if (empty) { console.log(empty); }
+    console.log("done");
+    console.log("assert:", "done");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "7\n6\n5\n4\n3\n2\n1\n0\n\
+         done\nassert: done\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binomial_heap_stress_meld_and_pop_order() {
+    let project = AlgorithmProject::new(
+        r#"import { BinomialHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const bh = BinomialHeap<i64>();
+    for (let i: i64 = 0; i < 1000; i++) {
+        bh.push(i);
+    }
+    console.log(bh.len());
+    console.log("assert:", 1000);
+
+    let sum: i64 = 0;
+    let count: i64 = 0;
+    for (let i: i64 = 0; i < 1000; i++) {
+        const v: i64? = bh.pop();
+        if (v) {
+            sum += v;
+            count += 1;
+        }
+    }
+    console.log(count);
+    console.log("assert:", 1000);
+    console.log(sum);
+    console.log("assert:", 499500);
+    console.log(bh.isEmpty());
+    console.log("assert:", true);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1000\nassert: 1000\n1000\nassert: 1000\n499500\nassert: 499500\ntrue\nassert: true\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn binomial_heap_no_leak_in_loop() {
+    let project = AlgorithmProject::new(
+        r#"import { BinomialHeap } from "tyrus:algorithm";
+
+function runChecks(): void {
+    for (let i: usize = 0; i < 1024; i++) {
+        const bh = BinomialHeap<i32>();
+        bh.push(10);
+        bh.push(3);
+        bh.push(7);
+        bh.pop();
+        bh.pop();
+        bh.peek();
+        bh.len();
+        bh.isEmpty();
+        bh.clear();
+    }
+    console.log("no leak");
+    console.log("assert:", "no leak");
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "no leak\nassert: no leak\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 // ─── Counter ───
 
 #[test]

@@ -803,6 +803,14 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::BinomialHeap(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_binomial_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "binomial_heap.drop")
+                    .unwrap();
+                return;
+            }
             Type::UnionFind(_) => {
                 let free = self.declare_libc_fn("tyrus_union_find_free", &[pointer.into()], None);
                 self.builder
@@ -2421,6 +2429,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Map(_, _)
             | Type::Set(_)
             | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
             | Type::UnionFind(_)
             | Type::Counter(_)
             | Type::Deque(_)
@@ -2537,6 +2546,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Map(_, _)
             | Type::Set(_)
             | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
             | Type::UnionFind(_)
             | Type::Counter(_)
             | Type::Deque(_)
@@ -15647,6 +15657,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         }
         Type::Set(value) => validate_codegen_type(value),
         Type::BinaryHeap(value) => validate_codegen_type(value),
+        Type::BinomialHeap(value) => validate_codegen_type(value),
         Type::UnionFind(value) => validate_codegen_type(value),
         Type::Counter(value) => validate_codegen_type(value),
         Type::Deque(value) => validate_codegen_type(value),

@@ -1792,7 +1792,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if matches!(
                     transparent_codegen_type(&object_type),
-                    Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_)
+                    Type::Set(_) | Type::BinaryHeap(_) | Type::BinomialHeap(_) | Type::UnionFind(_)
                 ) && field == "size"
                 {
                     return self.emit_set_size(object);
@@ -2289,6 +2289,15 @@ impl<'ctx> Codegen<'ctx> {
                         let result =
                             self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
                         let heap_ty = Type::BinaryHeap(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, heap_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BINOMIAL_HEAP_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let heap_ty =
+                            Type::BinomialHeap(Box::new(elem_ty.unwrap_or(Type::Unknown)));
                         self.record_owned_native_result(result, heap_ty);
                         return Ok(result);
                     }
@@ -2847,6 +2856,7 @@ impl<'ctx> Codegen<'ctx> {
                                         Type::Map(_, _)
                                             | Type::Set(_)
                                             | Type::BinaryHeap(_)
+                                            | Type::BinomialHeap(_)
                                             | Type::UnionFind(_)
                                     ))
                         })
@@ -3555,7 +3565,10 @@ impl<'ctx> Codegen<'ctx> {
                 expected,
             ) if is_functional_array_method(method) => {
                 if let Some(obj_ty) = self.expr_type_hint(object) {
-                    if matches!(obj_ty, Type::BinaryHeap(_) | Type::UnionFind(_)) {
+                    if matches!(
+                        obj_ty,
+                        Type::BinaryHeap(_) | Type::BinomialHeap(_) | Type::UnionFind(_)
+                    ) {
                         if let Some(result) = self.emit_algorithm_method_call(object, method, args)
                         {
                             return result;
@@ -6834,6 +6847,22 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::BinaryHeap(_), "isEmpty") => {
                         return Some(Type::Bool);
                     }
+                    (Type::BinomialHeap(_), "pop" | "peek") => {
+                        let inner = match &obj_ty {
+                            Type::BinomialHeap(e) => e.as_ref().clone(),
+                            _ => return None,
+                        };
+                        return Some(Type::Optional(Box::new(inner)));
+                    }
+                    (Type::BinomialHeap(_), "push") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::BinomialHeap(_), "len") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::BinomialHeap(_), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
                     (Type::Counter(_), "count" | "total") => {
                         return Some(Type::I32);
                     }
@@ -7262,6 +7291,11 @@ impl<'ctx> Codegen<'ctx> {
                             .cloned()
                             .map(|t| Type::BinaryHeap(Box::new(t)))
                             .or_else(|| Some(Type::BinaryHeap(Box::new(Type::Unknown)))),
+                        tyrus_core::algorithm::BINOMIAL_HEAP_NEW_TARGET => type_args
+                            .first()
+                            .cloned()
+                            .map(|t| Type::BinomialHeap(Box::new(t)))
+                            .or_else(|| Some(Type::BinomialHeap(Box::new(Type::Unknown)))),
                         tyrus_core::algorithm::COUNTER_NEW_TARGET => type_args
                             .first()
                             .cloned()
@@ -7469,6 +7503,16 @@ impl<'ctx> Codegen<'ctx> {
                     };
                 }
                 if let Type::BinaryHeap(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pop" | "peek" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "push" | "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::BinomialHeap(element) = transparent_codegen_type(&object_type) {
                     let element = element.as_ref().clone();
                     return match method.as_str() {
                         "pop" | "peek" => Some(Type::Optional(Box::new(element))),
@@ -7869,7 +7913,11 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn field_type_on(&self, object_type: &Type, field: &str) -> Option<Type> {
         if matches!(
             transparent_codegen_type(object_type),
-            Type::Map(_, _) | Type::Set(_) | Type::BinaryHeap(_) | Type::UnionFind(_)
+            Type::Map(_, _)
+                | Type::Set(_)
+                | Type::BinaryHeap(_)
+                | Type::BinomialHeap(_)
+                | Type::UnionFind(_)
         ) && field == "size"
         {
             return Some(Type::Usize);

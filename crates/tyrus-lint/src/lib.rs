@@ -662,6 +662,9 @@ fn expand_local_type(ty: &Type, program: &Program, visiting: &mut HashSet<String
         Type::BinaryHeap(inner) => {
             Type::BinaryHeap(Box::new(expand_local_type(inner, program, visiting)))
         }
+        Type::BinomialHeap(inner) => {
+            Type::BinomialHeap(Box::new(expand_local_type(inner, program, visiting)))
+        }
         Type::UnionFind(inner) => {
             Type::UnionFind(Box::new(expand_local_type(inner, program, visiting)))
         }

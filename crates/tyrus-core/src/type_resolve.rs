@@ -180,6 +180,7 @@ impl GenericDefs {
             }
             Type::Set(value) => Type::Set(Box::new(recur(value, diags))),
             Type::BinaryHeap(value) => Type::BinaryHeap(Box::new(recur(value, diags))),
+            Type::BinomialHeap(value) => Type::BinomialHeap(Box::new(recur(value, diags))),
             Type::UnionFind(value) => Type::UnionFind(Box::new(recur(value, diags))),
             Type::Counter(value) => Type::Counter(Box::new(recur(value, diags))),
             Type::Deque(value) => Type::Deque(Box::new(recur(value, diags))),
@@ -277,6 +278,9 @@ impl GenericDefs {
             }
             "BinaryHeap" if args.len() == 1 => {
                 return Type::BinaryHeap(Box::new(args.into_iter().next().unwrap()))
+            }
+            "BinomialHeap" if args.len() == 1 => {
+                return Type::BinomialHeap(Box::new(args.into_iter().next().unwrap()))
             }
             "UnionFind" if args.len() == 1 => {
                 return Type::UnionFind(Box::new(args.into_iter().next().unwrap()))
@@ -867,6 +871,7 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
         ),
         Type::Set(value) => Type::Set(Box::new(substitute(value, map))),
         Type::BinaryHeap(value) => Type::BinaryHeap(Box::new(substitute(value, map))),
+        Type::BinomialHeap(value) => Type::BinomialHeap(Box::new(substitute(value, map))),
         Type::UnionFind(value) => Type::UnionFind(Box::new(substitute(value, map))),
         Type::Counter(value) => Type::Counter(Box::new(substitute(value, map))),
         Type::Deque(value) => Type::Deque(Box::new(substitute(value, map))),
@@ -1556,6 +1561,16 @@ mod tests {
                 }
             ),
             Type::BinaryHeap(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "BinomialHeap".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::BinomialHeap(Box::new(Type::I32))
         );
         assert_eq!(
             resolve_ok(

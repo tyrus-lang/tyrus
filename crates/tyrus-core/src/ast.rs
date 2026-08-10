@@ -86,6 +86,8 @@ pub enum Type {
     Set(Box<Type>),
     /// `BinaryHeap<T>` — a runtime binary max-heap (priority queue).
     BinaryHeap(Box<Type>),
+    /// `BinomialHeap<T>` — a runtime binomial max-heap (priority queue).
+    BinomialHeap(Box<Type>),
     /// `UnionFind<T>` — a runtime disjoint-set (union-find) data structure.
     UnionFind(Box<Type>),
     /// `Counter<T>` — a runtime frequency counter (hash map T → i32).
@@ -263,6 +265,7 @@ impl std::fmt::Display for Type {
             Type::Map(key, value) => write!(f, "Record<{key}, {value}>"),
             Type::Set(value) => write!(f, "Set<{value}>"),
             Type::BinaryHeap(value) => write!(f, "BinaryHeap<{value}>"),
+            Type::BinomialHeap(value) => write!(f, "BinomialHeap<{value}>"),
             Type::UnionFind(value) => write!(f, "UnionFind<{value}>"),
             Type::Counter(value) => write!(f, "Counter<{value}>"),
             Type::Deque(value) => write!(f, "Deque<{value}>"),

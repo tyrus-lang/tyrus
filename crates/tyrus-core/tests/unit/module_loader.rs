@@ -981,6 +981,7 @@ fn explicit_algorithm_type_annotations_survive_renaming() {
         r#"
             import {
                 BinaryHeap,
+                BinomialHeap,
                 SortedSet,
                 SortedMap,
                 UnionFind,
@@ -1006,6 +1007,7 @@ fn explicit_algorithm_type_annotations_survive_renaming() {
 
             function runChecks(): void {
                 const h: BinaryHeap<i32> = BinaryHeap<i32>();
+                const bh: BinomialHeap<i32> = BinomialHeap<i32>();
                 const s: SortedSet<i32> = SortedSet<i32>();
                 const m: SortedMap<string, i32> = SortedMap<string, i32>();
                 const u: UnionFind = UnionFind(8);
@@ -1026,6 +1028,7 @@ fn explicit_algorithm_type_annotations_survive_renaming() {
                 const trie: Trie = Trie();
 
                 h.push(9);
+                bh.push(9);
                 c.add(5);
                 d.pushBack(7);
                 ll.pushBack(3);

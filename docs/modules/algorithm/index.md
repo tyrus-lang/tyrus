@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Native algorithm primitives: disjoint sets, priority queues, frequency counters, double-ended queues, Fenwick trees, segment trees, sparse tables, bit sets, Bloom filters, prefix trees, suffix arrays, suffix trees, and linked lists."
+description: "Native algorithm primitives: disjoint sets, priority queues, binomial heaps, frequency counters, double-ended queues, Fenwick trees, segment trees, sparse tables, bit sets, Bloom filters, prefix trees, suffix arrays, suffix trees, and linked lists."
 ---
 
 # Algorithm
@@ -11,6 +11,7 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 |-----------|-------------|------|
 | `UnionFind<T>` | Disjoint set (union-find) with path compression and union by rank | [UnionFind](./union-find) |
 | `BinaryHeap<T>` | Binary max-heap priority queue | [BinaryHeap](./binary-heap) |
+| `BinomialHeap<T>` | Binomial max-heap priority queue with O(log n) meld | [BinomialHeap](./binomial-heap) |
 | `Counter<T>` | Frequency counter with insertion-order preservation | [Counter](./counter) |
 | `Deque<T>` | Double-ended queue | [Deque](./deque) |
 | `FenwickTree` | Fenwick tree (binary indexed tree) for prefix sums | [FenwickTree](./fenwick-tree) |

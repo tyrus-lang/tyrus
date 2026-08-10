@@ -23,6 +23,15 @@ pub const BINARY_HEAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_binary_heap_is_
 pub const BINARY_HEAP_CLEAR_TARGET: &str = "__tyrus_algorithm_binary_heap_clear";
 pub const BINARY_HEAP_FREE_TARGET: &str = "__tyrus_algorithm_binary_heap_free";
 
+pub const BINOMIAL_HEAP_NEW_TARGET: &str = "__tyrus_algorithm_binomial_heap_new";
+pub const BINOMIAL_HEAP_PUSH_TARGET: &str = "__tyrus_algorithm_binomial_heap_push";
+pub const BINOMIAL_HEAP_POP_TARGET: &str = "__tyrus_algorithm_binomial_heap_pop";
+pub const BINOMIAL_HEAP_PEEK_TARGET: &str = "__tyrus_algorithm_binomial_heap_peek";
+pub const BINOMIAL_HEAP_LEN_TARGET: &str = "__tyrus_algorithm_binomial_heap_len";
+pub const BINOMIAL_HEAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_binomial_heap_is_empty";
+pub const BINOMIAL_HEAP_CLEAR_TARGET: &str = "__tyrus_algorithm_binomial_heap_clear";
+pub const BINOMIAL_HEAP_FREE_TARGET: &str = "__tyrus_algorithm_binomial_heap_free";
+
 pub const COUNTER_NEW_TARGET: &str = "__tyrus_algorithm_counter_new";
 pub const COUNTER_FROM_ARRAY_TARGET: &str = "__tyrus_algorithm_counter_from_array";
 pub const COUNTER_ADD_TARGET: &str = "__tyrus_algorithm_counter_add";
@@ -299,6 +308,59 @@ pub fn union_find_interface_fields() -> Vec<Field> {
 // at the type-checker level.
 
 pub fn binary_heap_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "push",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "pop",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "peek",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "len",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "clear",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
+            },
+        ),
+    ]
+}
+
+// ─── BinomialHeap interface fields ───
+//
+// BinomialHeap<T> is generic; the element type is erased at the C ABI boundary.
+// All methods operate on opaque pointers. The type parameter T is tracked only
+// at the type-checker level.
+
+pub fn binomial_heap_interface_fields() -> Vec<Field> {
     vec![
         algorithm_field(
             "push",
@@ -1488,6 +1550,20 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         },
     );
     builtins.insert(
+        "BinomialHeap".to_string(),
+        ExportInfo {
+            target: BINOMIAL_HEAP_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Named("BinomialHeap".to_string())),
+            },
+            interface_fields: Some(binomial_heap_interface_fields()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
         "Counter".to_string(),
         ExportInfo {
             target: COUNTER_NEW_TARGET.to_string(),
@@ -1666,6 +1742,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
     vec![
         ("UnionFind".to_string(), union_find_interface_fields()),
         ("BinaryHeap".to_string(), binary_heap_interface_fields()),
+        ("BinomialHeap".to_string(), binomial_heap_interface_fields()),
         ("Counter".to_string(), counter_interface_fields()),
         ("Deque".to_string(), deque_interface_fields()),
         ("FenwickTree".to_string(), fenwick_tree_interface_fields()),
@@ -1713,6 +1790,12 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("BinaryHeap", "len") => Some(BINARY_HEAP_LEN_TARGET),
         ("BinaryHeap", "isEmpty") => Some(BINARY_HEAP_IS_EMPTY_TARGET),
         ("BinaryHeap", "clear") => Some(BINARY_HEAP_CLEAR_TARGET),
+        ("BinomialHeap", "push") => Some(BINOMIAL_HEAP_PUSH_TARGET),
+        ("BinomialHeap", "pop") => Some(BINOMIAL_HEAP_POP_TARGET),
+        ("BinomialHeap", "peek") => Some(BINOMIAL_HEAP_PEEK_TARGET),
+        ("BinomialHeap", "len") => Some(BINOMIAL_HEAP_LEN_TARGET),
+        ("BinomialHeap", "isEmpty") => Some(BINOMIAL_HEAP_IS_EMPTY_TARGET),
+        ("BinomialHeap", "clear") => Some(BINOMIAL_HEAP_CLEAR_TARGET),
         ("Counter", "add") => Some(COUNTER_ADD_TARGET),
         ("Counter", "remove") => Some(COUNTER_REMOVE_TARGET),
         ("Counter", "count") => Some(COUNTER_COUNT_TARGET),
@@ -1856,6 +1939,12 @@ pub fn algorithm_method_parameter_names(
         ("BinaryHeap", "len") => Some(&[]),
         ("BinaryHeap", "isEmpty") => Some(&[]),
         ("BinaryHeap", "clear") => Some(&[]),
+        ("BinomialHeap", "push") => Some(&["item"]),
+        ("BinomialHeap", "pop") => Some(&[]),
+        ("BinomialHeap", "peek") => Some(&[]),
+        ("BinomialHeap", "len") => Some(&[]),
+        ("BinomialHeap", "isEmpty") => Some(&[]),
+        ("BinomialHeap", "clear") => Some(&[]),
         ("Counter", "add") => Some(&["item", "count"]),
         ("Counter", "remove") => Some(&["item", "count"]),
         ("Counter", "count") => Some(&["item"]),
@@ -1989,6 +2078,7 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
         name,
         "UnionFind"
             | "BinaryHeap"
+            | "BinomialHeap"
             | "Counter"
             | "Deque"
             | "FenwickTree"

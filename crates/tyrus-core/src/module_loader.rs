@@ -1396,6 +1396,7 @@ impl Renamer {
             | Type::KeyOf(inner)
             | Type::Set(inner)
             | Type::BinaryHeap(inner)
+            | Type::BinomialHeap(inner)
             | Type::UnionFind(inner)
             | Type::Counter(inner)
             | Type::Deque(inner)

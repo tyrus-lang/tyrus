@@ -25,6 +25,7 @@ mod arrays;
 mod async_payload;
 mod avl_tree;
 mod binary_heap;
+mod binomial_heap;
 mod bitset;
 mod bloom_filter;
 mod centroid;

@@ -500,6 +500,7 @@ pub(super) fn member_completion_items_for_type(ty: &Type) -> Option<Vec<Completi
         Type::Map(_, _) => Some(map_completion_items()),
         Type::Set(_) => Some(set_completion_items()),
         Type::BinaryHeap(_) => Some(binary_heap_completion_items()),
+        Type::BinomialHeap(_) => Some(binomial_heap_completion_items()),
         Type::UnionFind(_) => Some(union_find_completion_items()),
         Type::Counter(_) => Some(counter_completion_items()),
         Type::Deque(_) => Some(deque_completion_items()),
@@ -667,6 +668,13 @@ fn parse_completion_type(source: &str) -> Option<Type> {
     {
         let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
         return Some(Type::BinaryHeap(Box::new(element)));
+    }
+    if let Some(inner) = source
+        .strip_prefix("BinomialHeap<")
+        .and_then(|value| value.strip_suffix('>'))
+    {
+        let element = parse_completion_type(inner.trim()).unwrap_or(Type::Unknown);
+        return Some(Type::BinomialHeap(Box::new(element)));
     }
     if let Some(inner) = source
         .strip_prefix("UnionFind<")
@@ -1744,6 +1752,17 @@ fn algorithm_completion_items(methods: &[(&str, &str, &[&str])]) -> Vec<Completi
 }
 
 pub(super) fn binary_heap_completion_items() -> Vec<CompletionItem> {
+    algorithm_completion_items(&[
+        ("push", "(item: T) => void", &["item"]),
+        ("pop", "() => T?", &[]),
+        ("peek", "() => T?", &[]),
+        ("len", "() => usize", &[]),
+        ("isEmpty", "() => boolean", &[]),
+        ("clear", "() => void", &[]),
+    ])
+}
+
+pub(super) fn binomial_heap_completion_items() -> Vec<CompletionItem> {
     algorithm_completion_items(&[
         ("push", "(item: T) => void", &["item"]),
         ("pop", "() => T?", &[]),

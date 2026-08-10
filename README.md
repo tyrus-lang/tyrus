@@ -321,7 +321,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `BloomFilter` (probabilistic set membership with a configurable false-positive rate), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), `SkipList<T>` (randomized skip list keeping elements sorted with expected O(log n) insert, remove and contains), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n), and the `centroidDecomposition` constructor building a `Centroid` handle over an adjacency-list tree with centroid-tree parent and depth per vertex
+- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (binary max-heap priority queue), `BinomialHeap<T>` (binomial max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `BloomFilter` (probabilistic set membership with a configurable false-positive rate), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), `SkipList<T>` (randomized skip list keeping elements sorted with expected O(log n) insert, remove and contains), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n), and the `centroidDecomposition` constructor building a `Centroid` handle over an adjacency-list tree with centroid-tree parent and depth per vertex
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -2128,6 +2128,7 @@ The `tyrus:algorithm` module provides native, opaque-handle data structures back
 import {
     UnionFind,
     BinaryHeap,
+    BinomialHeap,
     Counter,
     Deque,
     FenwickTree,
@@ -2403,6 +2404,85 @@ console.log(empty ?? -1); // -1
 | `push` | O(log n) |
 | `pop` | O(log n) |
 | `peek` | O(1) |
+| `len` | O(1) |
+| `isEmpty` | O(1) |
+| `clear` | O(n) |
+
+#### BinomialHeap
+
+`BinomialHeap<T>` implements a **max-heap** priority queue as a forest of binomial trees, with the largest element always at the top. Unlike a binary heap, its merge operation is O(log n), which makes it a natural building block for larger priority-queue compositions.
+
+```typescript
+const bh: BinomialHeap<i32> = BinomialHeap<i32>();
+bh.push(3);
+bh.push(1);
+bh.push(4);
+
+const top: i32? = bh.peek();
+if (top) {
+    console.log(top); // 4
+}
+
+const val: i32? = bh.pop();
+if (val) {
+    console.log(val); // 4
+}
+
+const val2: i32? = bh.pop();
+if (val2) {
+    console.log(val2); // 3
+}
+
+console.log(bh.len()); // 1
+```
+
+##### Construction
+
+| Syntax | Description |
+|--------|-------------|
+| `BinomialHeap<T>()` | Create a new empty heap |
+
+The type parameter `T` determines the element type. `T` can be an ordered numeric type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, or `f128`).
+
+##### Methods — BinomialHeap
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `push` | `(T) => void` | `void` | Insert an element |
+| `pop` | `() => T?` | `T?` | Remove and return the largest element, or empty if empty |
+| `peek` | `() => T?` | `T?` | Return the largest element without removing it, or empty if empty |
+| `len` | `() => usize` | `usize` | Number of elements |
+| `isEmpty` | `() => boolean` | `boolean` | Whether the heap has no elements |
+| `clear` | `() => void` | `void` | Remove all elements |
+
+`pop()` and `peek()` return `T?` — call with a presence check or default value:
+
+```typescript
+const bh: BinomialHeap<i32> = BinomialHeap<i32>();
+bh.push(10);
+bh.push(20);
+
+const top: i32? = bh.peek();
+if (top) {
+    console.log(top); // 20
+}
+
+const val: i32? = bh.pop();
+if (val) {
+    console.log(val); // 20
+}
+
+const empty: i32? = bh.pop();
+console.log(empty ?? -1); // -1
+```
+
+##### Complexity — BinomialHeap
+
+| Operation | Time Complexity |
+|-----------|-----------------|
+| `push` | Amortized O(1), worst-case O(log n) |
+| `pop` | O(log n) |
+| `peek` | O(log n) |
 | `len` | O(1) |
 | `isEmpty` | O(1) |
 | `clear` | O(n) |

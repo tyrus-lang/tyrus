@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos, colas de prioridad, contadores de frecuencia, colas de doble extremo, árboles de Fenwick, árboles de segmentos, tablas dispersas, conjuntos de bits, filtros de Bloom, árboles de prefijo, suffix arrays, suffix trees y listas enlazadas."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, colas de prioridad, heaps binomiales, contadores de frecuencia, colas de doble extremo, árboles de Fenwick, árboles de segmentos, tablas dispersas, conjuntos de bits, filtros de Bloom, árboles de prefijo, suffix arrays, suffix trees y listas enlazadas."
 ---
 
 # Algorithm
@@ -11,6 +11,7 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 |-----------|-------------|--------|
 | `UnionFind<T>` | Conjunto disjunto (union-find) con compresión de camino y unión por rango | [UnionFind](./union-find) |
 | `BinaryHeap<T>` | Cola de prioridad max-heap binaria | [BinaryHeap](./binary-heap) |
+| `BinomialHeap<T>` | Cola de prioridad max-heap binomial con meld O(log n) | [BinomialHeap](./binomial-heap) |
 | `Counter<T>` | Contador de frecuencia con preservación de orden de inserción | [Counter](./counter) |
 | `Deque<T>` | Cola de doble extremo | [Deque](./deque) |
 | `FenwickTree` | Árbol de Fenwick (binary indexed tree) para sumas de prefijo | [FenwickTree](./fenwick-tree) |

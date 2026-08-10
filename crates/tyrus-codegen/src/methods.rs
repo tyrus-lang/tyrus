@@ -752,6 +752,7 @@ impl<'ctx> Codegen<'ctx> {
             let is_algorithm = matches!(
                 transparent_codegen_type(&ty),
                 Type::BinaryHeap(_)
+                    | Type::BinomialHeap(_)
                     | Type::UnionFind(_)
                     | Type::Counter(_)
                     | Type::Deque(_)

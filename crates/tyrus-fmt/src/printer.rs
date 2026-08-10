@@ -796,6 +796,11 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::BinomialHeap(value) => {
+                self.push("BinomialHeap<");
+                self.print_type(value);
+                self.push(">");
+            }
             Type::UnionFind(value) => {
                 self.push("UnionFind<");
                 self.print_type(value);
@@ -2727,6 +2732,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
         Type::Set(value) => 6 + type_inline_len(value),
         Type::BinaryHeap(value) => 13 + type_inline_len(value),
+        Type::BinomialHeap(value) => 14 + type_inline_len(value),
         Type::UnionFind(value) => 11 + type_inline_len(value),
         Type::Counter(value) => 9 + type_inline_len(value),
         Type::Deque(value) => 7 + type_inline_len(value),

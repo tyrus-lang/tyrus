@@ -550,6 +550,13 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_collection_array(handle, "tyrus_binary_heap_values", &element);
                 Ok(Some((array, element)))
             }
+            Type::BinomialHeap(element) => {
+                let element = element.as_ref().clone();
+                let handle = self.emit_expr(object)?.into_pointer_value();
+                let array =
+                    self.emit_collection_array(handle, "tyrus_binomial_heap_values", &element);
+                Ok(Some((array, element)))
+            }
             Type::UnionFind(element) => {
                 let element = element.as_ref().clone();
                 let handle = self.emit_expr(object)?.into_pointer_value();

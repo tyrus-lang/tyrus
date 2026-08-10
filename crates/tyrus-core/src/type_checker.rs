@@ -3285,6 +3285,7 @@ impl TypeChecker {
                     // `[K, V]` entries (matching JavaScript).
                     ValueType::Known(Type::Set(element))
                     | ValueType::Known(Type::BinaryHeap(element))
+                    | ValueType::Known(Type::BinomialHeap(element))
                     | ValueType::Known(Type::UnionFind(element))
                     | ValueType::Known(Type::Counter(element))
                     | ValueType::Known(Type::Deque(element)) => Some(element.as_ref().clone()),
@@ -3597,6 +3598,7 @@ impl TypeChecker {
             | Type::KeyOf(inner)
             | Type::Set(inner)
             | Type::BinaryHeap(inner)
+            | Type::BinomialHeap(inner)
             | Type::UnionFind(inner)
             | Type::Counter(inner)
             | Type::Deque(inner)
@@ -4985,6 +4987,7 @@ impl TypeChecker {
             | Some(Type::Array(elem))
             | Some(Type::Set(elem))
             | Some(Type::BinaryHeap(elem))
+            | Some(Type::BinomialHeap(elem))
             | Some(Type::UnionFind(elem))
             | Some(Type::Counter(elem))
             | Some(Type::Deque(elem)) => {
@@ -5598,12 +5601,20 @@ impl TypeChecker {
                 }
             }
         }
-        // BinaryHeap<T> is generic: thread the type argument through the return type.
-        if callee_short == "BinaryHeap" {
+        // BinaryHeap<T> / BinomialHeap<T> are generic: thread the type argument
+        // through the return type.
+        let heap_name = if callee_short == "BinaryHeap" {
+            Some("BinaryHeap")
+        } else if callee_short == "BinomialHeap" {
+            Some("BinomialHeap")
+        } else {
+            None
+        };
+        if let Some(heap_name) = heap_name {
             let element = if type_args.is_empty() {
                 self.error(
                     "E0107",
-                    "`BinaryHeap` requires exactly one explicit element type".to_string(),
+                    format!("`{heap_name}` requires exactly one explicit element type"),
                     Some(callee),
                 );
                 return ValueType::Error;
@@ -5630,12 +5641,17 @@ impl TypeChecker {
             ) {
                 self.error(
                     "E0277",
-                    format!("`BinaryHeap` element type must be an ordered numeric type, found `{element}`"),
+                    format!("`{heap_name}` element type must be an ordered numeric type, found `{element}`"),
                     Some(callee),
                 );
                 return ValueType::Error;
             }
-            return ValueType::Known(Type::BinaryHeap(Box::new(element)));
+            let heap_ty = if heap_name == "BinaryHeap" {
+                Type::BinaryHeap(Box::new(element))
+            } else {
+                Type::BinomialHeap(Box::new(element))
+            };
+            return ValueType::Known(heap_ty);
         }
         // UnionFind<T> is generic: thread the type argument and validate unsigned integer.
         if callee_short == "UnionFind" {
@@ -6474,6 +6490,48 @@ impl TypeChecker {
                 self.error(
                     "E0599",
                     format!("no method named `{method}` for `BinaryHeap<{element}>`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        for arg in args {
+            let actual = self.check_expr_as(arg, element);
+            self.require_assignable(element, &actual, method, "E0308");
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_binomial_heap_method(
+        &mut self,
+        _object: &Expr,
+        element: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "push" => (1, 1, Type::Void),
+            "pop" | "peek" => (0, 0, Type::Optional(Box::new(element.clone()))),
+            "len" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "clear" => (0, 0, Type::Void),
+            _ => {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for `BinomialHeap<{element}>`"),
                     Some(method),
                 );
                 for arg in args {
@@ -7966,6 +8024,11 @@ impl TypeChecker {
             let result = self.check_binary_heap_method(object, &element, method, args);
             return optional_value_type(result, optional_receiver);
         }
+        if let ValueType::Known(Type::BinomialHeap(element)) = &object_ty {
+            let element = element.as_ref().clone();
+            let result = self.check_binomial_heap_method(object, &element, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
         if let ValueType::Known(Type::UnionFind(element)) = &object_ty {
             let element = element.as_ref().clone();
             let result = self.check_union_find_method(object, &element, method, args);
@@ -8541,6 +8604,11 @@ impl TypeChecker {
             ValueType::Known(Type::BinaryHeap(_)) => self
                 .interfaces
                 .get("BinaryHeap")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BinomialHeap(_)) => self
+                .interfaces
+                .get("BinomialHeap")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::UnionFind(_)) => self
@@ -10504,6 +10572,7 @@ impl TypeChecker {
                 Type::Map(_, _)
                     | Type::Set(_)
                     | Type::BinaryHeap(_)
+                    | Type::BinomialHeap(_)
                     | Type::UnionFind(_)
                     | Type::Counter(_)
                     | Type::Deque(_)
@@ -10525,6 +10594,7 @@ impl TypeChecker {
         if let Some(
             Type::Set(_)
             | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
             | Type::UnionFind(_)
             | Type::Counter(_)
             | Type::Deque(_)
@@ -13700,6 +13770,7 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::Map(_, _)
         | Type::Set(_)
         | Type::BinaryHeap(_)
+        | Type::BinomialHeap(_)
         | Type::UnionFind(_)
         | Type::Counter(_)
         | Type::Deque(_)

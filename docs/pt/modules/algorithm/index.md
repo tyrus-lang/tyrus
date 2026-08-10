@@ -1,6 +1,6 @@
 ---
 title: Algorithm
-description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, filtros de Bloom, árvores de prefixo, suffix arrays, suffix trees e listas encadeadas."
+description: "Primitivas de algoritmos nativos: conjuntos disjuntos, filas de prioridade, heaps binomiais, contadores de frequência, filas de duas pontas, árvores de Fenwick, árvores de segmentos, tabelas esparsas, conjuntos de bits, filtros de Bloom, árvores de prefixo, suffix arrays, suffix trees e listas encadeadas."
 ---
 
 # Algorithm
@@ -11,6 +11,7 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 |-----------|-----------|--------|
 | `UnionFind<T>` | Conjunto disjunto (union-find) com compressão de caminho e união por rank | [UnionFind](./union-find) |
 | `BinaryHeap<T>` | Fila de prioridade max-heap binária | [BinaryHeap](./binary-heap) |
+| `BinomialHeap<T>` | Fila de prioridade max-heap binomial com meld O(log n) | [BinomialHeap](./binomial-heap) |
 | `Counter<T>` | Contador de frequência com preservação de ordem de inserção | [Counter](./counter) |
 | `Deque<T>` | Fila de duas pontas | [Deque](./deque) |
 | `FenwickTree` | Árvore de Fenwick (binary indexed tree) para somas de prefixo | [FenwickTree](./fenwick-tree) |

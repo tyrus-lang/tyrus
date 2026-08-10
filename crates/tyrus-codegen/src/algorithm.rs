@@ -12,6 +12,9 @@ impl<'ctx> Codegen<'ctx> {
         let obj_ty = self.expr_type_hint(object)?;
         let (ty_name, element_ty) = match &obj_ty {
             Type::BinaryHeap(element) => ("BinaryHeap".to_string(), Some(element.as_ref().clone())),
+            Type::BinomialHeap(element) => {
+                ("BinomialHeap".to_string(), Some(element.as_ref().clone()))
+            }
             Type::UnionFind(element) => ("UnionFind".to_string(), Some(element.as_ref().clone())),
             Type::Counter(element) => ("Counter".to_string(), Some(element.as_ref().clone())),
             Type::Deque(element) => ("Deque".to_string(), Some(element.as_ref().clone())),
@@ -42,6 +45,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Centroid => ("Centroid".to_string(), None),
             Type::Named(name)
                 if name == "BinaryHeap"
+                    || name == "BinomialHeap"
                     || name == "UnionFind"
                     || name == "Counter"
                     || name == "Deque"
@@ -414,6 +418,159 @@ impl<'ctx> Codegen<'ctx> {
                     self.declare_libc_fn("tyrus_binary_heap_clear", &[pointer.into()], None);
                 self.builder
                     .build_call(fn_val, &[heap.into()], "bh.clear")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // BinomialHeap.new(element_size, compare) -> *mut TyrusBinomialHeap
+            tyrus_core::algorithm::BINOMIAL_HEAP_NEW_TARGET => {
+                let elem_ty = element_type.ok_or_else(|| {
+                    "error: `BinomialHeap` requires a type argument like `BinomialHeap<i32>()`"
+                        .to_string()
+                })?;
+                let element_size = self.type_size(elem_ty)?;
+                let saved_block = self.builder.get_insert_block();
+                let compare_fn = self.emit_ordered_comparator(elem_ty)?;
+                if let Some(block) = saved_block {
+                    self.builder.position_at_end(block);
+                }
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_binomial_heap_new",
+                    &[self.context.i64_type().into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[element_size.into(), compare_fn.into()],
+                        "binh.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // BinomialHeap.push(item) -> void
+            tyrus_core::algorithm::BINOMIAL_HEAP_PUSH_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `push` expects 1 argument".into());
+                }
+                let heap = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `push`".to_string())?;
+                let item = self.emit_expr_as(&args[1], elem_ty)?;
+                let slot = self.emit_value_slot(item, elem_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_binomial_heap_push",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[heap.into(), slot.into()], "binh.push")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // BinomialHeap.pop() -> T?
+            tyrus_core::algorithm::BINOMIAL_HEAP_POP_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `pop` expects 0 arguments".into());
+                }
+                let heap = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `pop`".to_string())?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "binh.pop.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_binomial_heap_pop",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[heap.into(), output.into()], "binh.pop")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "binh.pop")?
+            }
+            // BinomialHeap.peek() -> T?
+            tyrus_core::algorithm::BINOMIAL_HEAP_PEEK_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `peek` expects 0 arguments".into());
+                }
+                let heap = self.emit_expr(&args[0])?;
+                let elem_ty = element_type
+                    .ok_or_else(|| "error: cannot infer element type for `peek`".to_string())?;
+                let llvm_elem_ty = self.llvm_type(elem_ty);
+                let output = self
+                    .builder
+                    .build_alloca(llvm_elem_ty, "binh.peek.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_binomial_heap_peek",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                let ok = self
+                    .builder
+                    .build_call(fn_val, &[heap.into(), output.into()], "binh.peek")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_int_value();
+                self.emit_binary_heap_optional(ok, output, elem_ty, "binh.peek")?
+            }
+            // BinomialHeap.len() -> usize
+            tyrus_core::algorithm::BINOMIAL_HEAP_LEN_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `len` expects 0 arguments".into());
+                }
+                let heap = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_binomial_heap_len",
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[heap.into()], "binh.len")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // BinomialHeap.isEmpty() -> bool
+            tyrus_core::algorithm::BINOMIAL_HEAP_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let heap = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_binomial_heap_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[heap.into()], "binh.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // BinomialHeap.clear() -> void
+            tyrus_core::algorithm::BINOMIAL_HEAP_CLEAR_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `clear` expects 0 arguments".into());
+                }
+                let heap = self.emit_expr(&args[0])?;
+                let fn_val =
+                    self.declare_libc_fn("tyrus_binomial_heap_clear", &[pointer.into()], None);
+                self.builder
+                    .build_call(fn_val, &[heap.into()], "binh.clear")
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
