@@ -1736,30 +1736,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
                 {
-                    // A literal has a compiler-known Unicode scalar count, so
-                    // do not emit `strlen` just to rediscover it at runtime.
-                    // Dynamic strings retain the existing ABI path until the
-                    // length-carrying representation is activated globally.
-                    if let ExprKind::StrLit(value) = object.kind() {
-                        return Ok(self
-                            .usize_type()
-                            .const_int(value.chars().count() as u64, false)
-                            .into());
-                    }
                     let s = self.emit_expr(object)?.into_pointer_value();
                     let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
                     let usize_type = self.usize_type();
-                    // The runtime counts Unicode scalar values, which is the
-                    // language contract for `string.length`; libc `strlen`
-                    // would return UTF-8 bytes instead.
-                    let string_len = self.declare_libc_fn(
-                        "tyrus_string_len",
-                        &[ptr_type.into()],
-                        Some(usize_type.into()),
-                    );
+                    let strlen =
+                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(usize_type.into()));
                     let length = self
                         .builder
-                        .build_call(string_len, &[s.into()], "string_length")
+                        .build_call(strlen, &[s.into()], "string_length")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()

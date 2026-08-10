@@ -41,11 +41,6 @@ mod process;
 mod repl_session;
 mod statements;
 use statements::ThrownValue;
-#[allow(
-    dead_code,
-    reason = "the representation is verified before the ABI switch activates it"
-)]
-mod string_repr;
 mod strings;
 mod validators;
 

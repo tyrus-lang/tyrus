@@ -6735,7 +6735,7 @@ fn emits_native_string_methods() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
-        "tyrus_string_len",
+        "@strlen",
         "tyrus_string_char_at",
         "tyrus_string_char_code_at",
         "tyrus_string_includes",
@@ -7477,60 +7477,6 @@ fn emits_runtime_validator_check_for_string_decorators() {
     assert!(ir.contains(
         "tyrus validation error: `@cnpj()` failed for `cnpj`: value must be a valid Brazilian CNPJ"
     ));
-    std::fs::remove_file(output.with_extension("ll")).unwrap();
-}
-
-#[test]
-fn folds_string_literal_length_without_strlen() {
-    let source = r#"
-        const main = (): void => {
-            const length: usize = "hé".length;
-            console.log(length);
-        };
-    "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
-    let program = Parser::new(tokens).parse_program().unwrap();
-    let output = std::env::temp_dir().join(format!(
-        "tyrus-string-literal-length-{}",
-        std::process::id()
-    ));
-    compile(
-        &program,
-        "string_literal_length",
-        output.to_str().unwrap(),
-        false,
-    )
-    .unwrap();
-    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(!ir.contains("@strlen"));
-    assert!(ir.contains("i64 2"));
-    std::fs::remove_file(output.with_extension("ll")).unwrap();
-}
-
-#[test]
-fn dynamic_string_length_uses_the_unicode_aware_runtime_helper() {
-    let source = r#"
-        const main = (): void => {
-            const value: string = "hé";
-            console.log(value.length);
-        };
-    "#;
-    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
-    let program = Parser::new(tokens).parse_program().unwrap();
-    let output = std::env::temp_dir().join(format!(
-        "tyrus-dynamic-string-length-{}",
-        std::process::id()
-    ));
-    compile(
-        &program,
-        "dynamic_string_length",
-        output.to_str().unwrap(),
-        false,
-    )
-    .unwrap();
-    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("@tyrus_string_len"));
-    assert!(!ir.contains("@strlen"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 

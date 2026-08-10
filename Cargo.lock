@@ -4772,7 +4772,6 @@ dependencies = [
  "llvm-sys",
  "logos",
  "tyrus-core",
- "tyrus-string",
 ]
 
 [[package]]
@@ -4870,13 +4869,6 @@ dependencies = [
  "uuid",
  "whoami",
  "zeroize",
-]
-
-[[package]]
-name = "tyrus-string"
-version = "0.1.0"
-dependencies = [
- "tyrus-validators",
 ]
 
 [[package]]
