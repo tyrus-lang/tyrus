@@ -7,7 +7,7 @@ use super::*;
 use tyrus_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
-    fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
+    pub(super) fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
         self.context.ptr_type(inkwell::AddressSpace::default())
     }
 
@@ -18,18 +18,25 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
     }
 
-    /// Runtime `kind` for a key/element type: 1 hashes by string content, 0 by
-    /// raw bytes.
+    /// Runtime `kind` for a key/element type: 1 hashes string content, 2/3
+    /// hash canonical f32/f64 values, and 0 hashes other values by bytes.
     fn collection_kind(&self, ty: &Type) -> IntValue<'ctx> {
-        let is_string = matches!(transparent_codegen_type(ty), Type::Str);
-        self.context
-            .i32_type()
-            .const_int(if is_string { 1 } else { 0 }, false)
+        let kind = match transparent_codegen_type(ty) {
+            Type::Str => 1,
+            Type::F32 => 2,
+            Type::F64 => 3,
+            _ => 0,
+        };
+        self.context.i32_type().const_int(kind, false)
     }
 
     /// Stores a key/value into a fresh stack slot and returns the slot pointer,
     /// which is how the runtime receives keys and values.
-    fn emit_value_slot(&mut self, value: BasicValueEnum<'ctx>, ty: &Type) -> PointerValue<'ctx> {
+    pub(super) fn emit_value_slot(
+        &mut self,
+        value: BasicValueEnum<'ctx>,
+        ty: &Type,
+    ) -> PointerValue<'ctx> {
         let slot = self
             .builder
             .build_alloca(self.llvm_type(ty), "collection_slot")
@@ -54,7 +61,7 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Map ────────────────────────────────────────────────────────────────────
 
-    fn emit_map_new(
+    pub(super) fn emit_map_new(
         &mut self,
         key_ty: &Type,
         value_ty: &Type,

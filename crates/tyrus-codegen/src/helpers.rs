@@ -327,24 +327,5 @@ pub(super) fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type
 }
 
 pub(super) fn is_functional_array_method(method: &str) -> bool {
-    matches!(
-        method,
-        "map"
-            | "filter"
-            | "partition"
-            | "some"
-            | "every"
-            | "find"
-            | "findLast"
-            | "findIndex"
-            | "findLastIndex"
-            | "forEach"
-            | "reduce"
-            | "reduceRight"
-            | "sort"
-            | "toSorted"
-            | "flat"
-            | "flatMap"
-            | "count"
-    )
+    tyrus_core::type_checker::is_functional_array_method_surface(method) || method == "count"
 }

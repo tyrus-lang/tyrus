@@ -23,6 +23,8 @@ mod functional_arrays;
 
 use functional_arrays::is_functional_array_method;
 
+pub use functional_arrays::is_functional_array_method as is_functional_array_method_surface;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckSeverity {
     Error,

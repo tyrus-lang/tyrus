@@ -201,6 +201,25 @@ unsafe fn ensure_array_capacity(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_array_reserve(
+    array: *mut TyrusArray,
+    required: i64,
+    element_size: i64,
+) -> i32 {
+    let (Some(array), Ok(required), Ok(element_size)) = (
+        array.as_mut(),
+        usize::try_from(required),
+        usize::try_from(element_size),
+    ) else {
+        return -1;
+    };
+    if element_size == 0 || ensure_array_capacity(array, required, element_size).is_err() {
+        return -1;
+    }
+    0
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_array_push(
     array: *mut TyrusArray,
     value: *const u8,
@@ -503,6 +522,72 @@ pub unsafe extern "C" fn tyrus_array_unique(
         }
     }
     1
+}
+
+/// Builds a stable array containing the first occurrence of every distinct
+/// element. Equality uses the same scalar/string/float policy as
+/// `tyrus_array_unique`, while the output owns copied elements.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_unique_values(
+    array: *const TyrusArray,
+    output: *mut TyrusArray,
+    element_size: usize,
+    kind: i32,
+) -> i32 {
+    let (Some(array), Some(output)) = (array.as_ref(), output.as_mut()) else {
+        return -1;
+    };
+    *output = TyrusArray {
+        data: std::ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if element_size == 0 || validate_array(array, element_size).is_err() {
+        return -1;
+    }
+    let mut seen_bytes: HashSet<Vec<u8>> = HashSet::with_capacity(array.length);
+    let mut seen_floats: HashSet<u64> = HashSet::with_capacity(array.length);
+    for index in 0..array.length {
+        let source = array.data.add(index * element_size);
+        let is_new = if matches!(kind, F32_ELEMENT | F64_ELEMENT) {
+            let Some(key) = float_unique_key(source, kind) else {
+                continue;
+            };
+            seen_floats.insert(key)
+        } else if kind == STRING_ELEMENT {
+            let text = *(source.cast::<*const c_char>());
+            let key = if text.is_null() {
+                Vec::new()
+            } else {
+                CStr::from_ptr(text).to_bytes().to_vec()
+            };
+            seen_bytes.insert(key)
+        } else {
+            seen_bytes.insert(std::slice::from_raw_parts(source, element_size).to_vec())
+        };
+        if !is_new {
+            continue;
+        }
+        let status = if kind == STRING_ELEMENT {
+            let text = *(source.cast::<*const c_char>());
+            if text.is_null() {
+                -1
+            } else {
+                tyrus_array_push_owned_string(output, text)
+            }
+        } else {
+            tyrus_array_push(output, source, element_size)
+        };
+        if status < 0 {
+            if kind == STRING_ELEMENT {
+                drop_string_elements(output);
+            } else if !output.data.is_null() {
+                free(output.data.cast());
+            }
+            return -1;
+        }
+    }
+    0
 }
 
 #[no_mangle]
@@ -1206,6 +1291,30 @@ pub unsafe extern "C" fn tyrus_array_join(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unique_values_preserves_first_occurrences_and_order() {
+        let values = vec![3_i32, 1, 3, 2, 1];
+        let input = TyrusArray {
+            data: values.as_ptr() as *mut u8,
+            length: values.len(),
+            capacity: values.len(),
+        };
+        let mut output = TyrusArray {
+            data: std::ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        };
+        unsafe {
+            assert_eq!(
+                tyrus_array_unique_values(&input, &mut output, std::mem::size_of::<i32>(), 0),
+                0
+            );
+            let result = std::slice::from_raw_parts(output.data.cast::<i32>(), output.length);
+            assert_eq!(result, &[3, 1, 2]);
+            free(output.data.cast());
+        }
+    }
 
     /// Two equal strings live at different addresses, so `@unique` has to look
     /// at what they hold. Hashing the pointer instead of the text would call

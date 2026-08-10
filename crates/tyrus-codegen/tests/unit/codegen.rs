@@ -6585,6 +6585,13 @@ fn emits_contextual_synchronous_functional_array_methods() {
         const main = (): void => {
             const values: i32[] = [1, 2, 3, 4];
             const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
+            const windowed: i32[][] = values.windows(2);
+            const scanned: i32[] = values.scan(0, (sum, value) => sum + value);
+            const products: [i32, i32][] = values.cartesianProduct([10, 20]);
+            const matrix: i32[][] = [[1, 2], [3, 4]];
+            const transposed: i32[][] = matrix.transpose();
+            const uniqueByParity: i32[] = values.uniqueBy(value => value % 2);
+            const grouped: Map<i32, i32[]> = values.groupBy(value => value % 2);
             const mapped: i32[] = values.map(value => value * 2);
             const filtered: i32[] = mapped.filter(value => value > 2);
             const found: i32? = filtered.findLast(value => value === 8);
@@ -6604,6 +6611,11 @@ fn emits_contextual_synchronous_functional_array_methods() {
             console.log(flat[0]);
             console.log(expanded[0]);
             console.log(partitioned[0][0]);
+            console.log(windowed[0][0]);
+            console.log(scanned[4]);
+            console.log(products[0][1]);
+            console.log(transposed[0][1]);
+            console.log(uniqueByParity[1]);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -6630,6 +6642,12 @@ fn emits_contextual_synchronous_functional_array_methods() {
         "array.partition.condition",
         "partition.accepted",
         "partition.rejected",
+        "array.windows.condition",
+        "array.scan.condition",
+        "array.cartesian.outer.condition",
+        "array.transpose.columns.condition",
+        "array.unique_by.condition",
+        "array.group_by.condition",
         "array.find.done",
         "reduce.condition",
         "stable_sort.pass.condition",

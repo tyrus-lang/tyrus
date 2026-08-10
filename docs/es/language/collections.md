@@ -179,6 +179,79 @@ Devuelve el último índice de un valor, o `-1` si no se encuentra.
 
 ### Flatten & Reordenación
 
+### Ventanas, Acumulación y Matrices
+
+#### `windows()`
+
+`windows(size)` devuelve copias superpuestas de `size` elementos consecutivos. El receiver no cambia; `windows(0)` se rechaza y un tamaño mayor que el array devuelve un array vacío.
+
+```tyrus
+const readings: i32[] = [2, 4, 6, 8];
+const windows: i32[][] = readings.windows(3); // [[2, 4, 6], [4, 6, 8]]
+console.log(windows);
+```
+
+#### `scan()`
+
+`scan(initial, callback)` devuelve el acumulador inicial seguido por cada valor acumulado. La callback recibe el acumulador y el elemento actual, y el receiver no cambia.
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const totals: i32[] = values.scan(0, (total, value) => total + value); // [0, 2, 5, 9]
+console.log(totals);
+```
+
+#### `cartesianProduct()`
+
+`cartesianProduct(other)` devuelve pares en orden lexicográfico del receiver y del argumento. Cualquier entrada vacía produce un resultado vacío, y el receiver no cambia.
+
+```tyrus
+const left: i32[] = [1, 2];
+const right: i32[] = [10, 20];
+const pairs: [i32, i32][] = left.cartesianProduct(right); // [[1, 10], [1, 20], [2, 10], [2, 20]]
+console.log(pairs);
+```
+
+#### `transpose()`
+
+`transpose()` convierte una matriz rectangular en columnas. Las matrices vacías y las matrices con filas de ancho cero devuelven arrays vacíos; las filas irregulares fallan antes de producir un resultado parcial.
+
+```tyrus
+const matrix: i32[][] = [[1, 2], [3, 4], [5, 6]];
+const columns: i32[][] = matrix.transpose(); // [[1, 3, 5], [2, 4, 6]]
+console.log(columns);
+```
+
+#### `unique()`
+
+`unique()` devuelve la primera aparición de cada valor distinto en el orden de entrada. No muta el receiver y usa la política nativa de igualdad para strings y números.
+
+```tyrus
+const values: i32[] = [3, 1, 3, 2, 1];
+const distinct: i32[] = values.unique(); // [3, 1, 2]
+console.log(distinct);
+```
+
+#### `uniqueBy()`
+
+`uniqueBy(callback)` conserva el primer elemento para cada resultado hashable distinto de la callback.
+
+```tyrus
+const values: i32[] = [1, 2, 3, 4, 5];
+const oddAndEven: i32[] = values.uniqueBy(value => value % 2); // [1, 2]
+console.log(oddAndEven);
+```
+
+#### `groupBy()`
+
+`groupBy(callback)` crea un mapa desde cada resultado hashable de la callback hacia un array de elementos en su orden original. La primera implementación exige elementos Copy para que cada grupo sea propietario de sus valores de forma segura.
+
+```tyrus
+const values: i32[] = [1, 2, 3, 4];
+const groups: Map<i32, i32[]> = values.groupBy(value => value % 2); // { 1: [1, 3], 0: [2, 4] }
+console.log(groups.keys());
+```
+
 #### `flat()`
 
 Aplana arrays anidados en un nivel.

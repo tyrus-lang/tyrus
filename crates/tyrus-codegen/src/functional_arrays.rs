@@ -51,6 +51,13 @@ impl<'ctx> Codegen<'ctx> {
             "map" => self.emit_map(&view, args, expected),
             "filter" => self.emit_filter(&view, args),
             "partition" => self.emit_partition(&view, args),
+            "windows" => self.emit_windows(&view, args),
+            "scan" => self.emit_scan(&view, args),
+            "unique" => self.emit_unique(&view),
+            "uniqueBy" => self.emit_unique_by(&view, args),
+            "groupBy" => self.emit_group_by(&view, args),
+            "cartesianProduct" => self.emit_cartesian_product(&view, args),
+            "transpose" => self.emit_transpose(&view),
             "some" => self.emit_predicate_terminal(&view, args, false, true, "some"),
             "every" => self.emit_predicate_terminal(&view, args, true, false, "every"),
             "find" => self.emit_find_variant(&view, args, false, false),
@@ -410,6 +417,41 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    fn reserve_array(
+        &mut self,
+        array: PointerValue<'ctx>,
+        count: IntValue<'ctx>,
+        element: &Type,
+    ) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let size = self
+            .llvm_type(element)
+            .size_of()
+            .ok_or_else(|| format!("error: type `{element}` has no native size"))?;
+        let reserve = self.declare_libc_fn(
+            "tyrus_array_reserve",
+            &[
+                pointer.into(),
+                self.context.i64_type().into(),
+                self.context.i64_type().into(),
+            ],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                reserve,
+                &[array.into(), count.into(), size.into()],
+                "array_reserve",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_abort_if_negative(status, "reserve", "array.reserve")
+    }
+
     fn emit_forward_loop<F>(
         &mut self,
         length: IntValue<'ctx>,
@@ -645,6 +687,629 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(tuple, rejected_value, 1, "partition_tuple")
             .map_err(|error| error.to_string())?;
         Ok(tuple.into_struct_value().into())
+    }
+
+    fn emit_windows(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let size = self.emit_expr_as(&args[0], &Type::Usize)?.into_int_value();
+        let output_element = Type::Array(Box::new(view.element_type.clone()));
+        let (output, output_type) = self.empty_array_slot(&output_element, "windows_output");
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: windows outside function")?;
+        let invalid = self.context.append_basic_block(function, "windows.invalid");
+        let check_length = self
+            .context
+            .append_basic_block(function, "windows.check.length");
+        let too_large = self
+            .context
+            .append_basic_block(function, "windows.too.large");
+        let body = self.context.append_basic_block(function, "windows.body");
+        let done = self.context.append_basic_block(function, "windows.done");
+        let nonzero = self
+            .builder
+            .build_int_compare(
+                IntPredicate::NE,
+                size,
+                self.context.i64_type().const_zero(),
+                "windows_size_nonzero",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(nonzero, check_length, invalid)
+            .unwrap();
+        self.builder.position_at_end(invalid);
+        let message = self
+            .builder
+            .build_global_string_ptr(
+                "error: windows size must be greater than zero\n",
+                "windows_error",
+            )
+            .unwrap();
+        self.builder
+            .build_call(
+                self.declare_dprintf(),
+                &[
+                    self.context.i32_type().const_int(2, false).into(),
+                    message.as_pointer_value().into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_exit_failure();
+        self.builder.position_at_end(check_length);
+        let valid = self
+            .builder
+            .build_int_compare(IntPredicate::ULE, size, view.length, "windows_size_valid")
+            .unwrap();
+        self.builder
+            .build_conditional_branch(valid, body, too_large)
+            .unwrap();
+        self.builder.position_at_end(too_large);
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(body);
+        let count = self
+            .builder
+            .build_int_sub(view.length, size, "windows_count_base")
+            .unwrap();
+        let count = self
+            .builder
+            .build_int_add(
+                count,
+                self.context.i64_type().const_int(1, false),
+                "windows_count",
+            )
+            .unwrap();
+        self.reserve_array(output, count, &output_element)?;
+        self.emit_forward_loop(count, "array.windows", |this, index| {
+            let end = this
+                .builder
+                .build_int_add(index, size, "windows_end")
+                .unwrap();
+            let window_type = this.llvm_type(&output_element);
+            let window = this
+                .builder
+                .build_alloca(window_type, "windows_window")
+                .unwrap();
+            this.reserve_array(window, size, &view.element_type)?;
+            let pointer = this.context.ptr_type(inkwell::AddressSpace::default());
+            let i64_type = this.context.i64_type();
+            let i32_type = this.context.i32_type();
+            let slice_name = if matches!(transparent_codegen_type(&view.element_type), Type::Str) {
+                "tyrus_array_slice_owned_strings"
+            } else {
+                "tyrus_array_slice"
+            };
+            let slice = this.declare_libc_fn(
+                slice_name,
+                &[
+                    pointer.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    i64_type.into(),
+                    pointer.into(),
+                ],
+                Some(i32_type.into()),
+            );
+            let element_size = this.llvm_type(&view.element_type).size_of().unwrap();
+            let status = this
+                .builder
+                .build_call(
+                    slice,
+                    &[
+                        view.slot.into(),
+                        index.into(),
+                        end.into(),
+                        element_size.into(),
+                        window.into(),
+                    ],
+                    "windows_slice",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            this.emit_abort_if_negative(status, "windows", "array.windows")?;
+            let value = this
+                .builder
+                .build_load(window_type, window, "windows_value")
+                .unwrap();
+            this.push_array_value(output, &output_element, value)
+        })?;
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(output_type, output, "windows_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_scan(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let accumulator_type = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer scan accumulator type")?;
+        let available = [accumulator_type.clone(), view.element_type.clone()];
+        let (callback, callback_params) =
+            self.emit_callback(&args[1], &available, &accumulator_type)?;
+        let (output, output_type) = self.empty_array_slot(&accumulator_type, "scan_output");
+        let accumulator = self
+            .builder
+            .build_alloca(self.llvm_type(&accumulator_type), "scan_accumulator")
+            .unwrap();
+        let initial = self.emit_expr_as(&args[0], &accumulator_type)?;
+        self.builder.build_store(accumulator, initial).unwrap();
+        let output_length = self
+            .builder
+            .build_int_add(
+                view.length,
+                self.context.i64_type().const_int(1, false),
+                "scan_output_length",
+            )
+            .unwrap();
+        self.reserve_array(output, output_length, &accumulator_type)?;
+        self.push_array_value(output, &accumulator_type, initial)?;
+        self.emit_forward_loop(view.length, "array.scan", |this, index| {
+            let current = this
+                .builder
+                .build_load(
+                    this.llvm_type(&accumulator_type),
+                    accumulator,
+                    "scan_current",
+                )
+                .unwrap();
+            let element = this.load_array_element(view, index);
+            let arguments = [current, element]
+                .into_iter()
+                .take(callback_params.len())
+                .collect::<Vec<_>>();
+            let next = this
+                .emit_closure_call(callback, &callback_params, &accumulator_type, &arguments)?
+                .ok_or("internal: scan callback returned void")?;
+            this.builder.build_store(accumulator, next).unwrap();
+            this.push_array_value(output, &accumulator_type, next)
+        })?;
+        self.release_synchronous_closure(callback, false)?;
+        self.builder
+            .build_load(output_type, output, "scan_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_unique(&mut self, view: &ArrayView<'ctx>) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let output_type = self.llvm_type(&Type::Array(Box::new(view.element_type.clone())));
+        let output = self
+            .builder
+            .build_alloca(output_type, "unique_output")
+            .unwrap();
+        self.builder
+            .build_store(output, output_type.const_zero())
+            .unwrap();
+        let function = self.declare_libc_fn(
+            "tyrus_array_unique_values",
+            &[
+                pointer.into(),
+                pointer.into(),
+                self.context.i64_type().into(),
+                self.context.i32_type().into(),
+            ],
+            Some(self.context.i32_type().into()),
+        );
+        let element_size = self
+            .llvm_type(&view.element_type)
+            .size_of()
+            .ok_or_else(|| format!("error: type `{}` has no native size", view.element_type))?;
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[
+                    view.slot.into(),
+                    output.into(),
+                    element_size.into(),
+                    self.context
+                        .i32_type()
+                        .const_int(self.array_element_kind(&view.element_type), false)
+                        .into(),
+                ],
+                "unique_status",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_abort_if_negative(status, "unique", "array.unique")?;
+        self.builder
+            .build_load(output_type, output, "unique_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_unique_by(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::Usize,
+            view.array_type.clone(),
+        ];
+        let key_type = self
+            .infer_callback_return_type(&args[0], &available)
+            .ok_or("error: cannot infer uniqueBy key type")?;
+        let map = self.emit_map_new(&key_type, &Type::Bool)?;
+        let (output, output_type) = self.empty_array_slot(&view.element_type, "unique_by_output");
+        self.reserve_array(output, view.length, &view.element_type)?;
+        let (callback, callback_params) = self.emit_callback(&args[0], &available, &key_type)?;
+        let pointer = self.collection_ptr_type();
+        let has = self.declare_libc_fn(
+            "tyrus_map_has",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.bool_type().into()),
+        );
+        let insert = self.declare_libc_fn(
+            "tyrus_map_insert",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            None,
+        );
+        self.emit_forward_loop(view.length, "array.unique_by", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let key = this
+                .emit_closure_call(callback, &callback_params, &key_type, &arguments)?
+                .ok_or("internal: uniqueBy callback returned void")?;
+            let key_ptr = this.emit_value_slot(key, &key_type);
+            let present = this
+                .builder
+                .build_call(has, &[map.into(), key_ptr.into()], "unique_by_present")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            let function = this
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: uniqueBy outside function")?;
+            let skip = this.context.append_basic_block(function, "unique_by.skip");
+            let take = this.context.append_basic_block(function, "unique_by.take");
+            this.builder
+                .build_conditional_branch(present, skip, take)
+                .unwrap();
+            this.builder.position_at_end(take);
+            this.push_array_value(output, &view.element_type, element)?;
+            let value = this.context.bool_type().const_int(1, false);
+            let value_ptr = this.emit_value_slot(value.into(), &Type::Bool);
+            this.builder
+                .build_call(
+                    insert,
+                    &[map.into(), key_ptr.into(), value_ptr.into()],
+                    "unique_by_insert",
+                )
+                .unwrap();
+            this.builder.build_unconditional_branch(skip).unwrap();
+            this.builder.position_at_end(skip);
+            Ok(())
+        })?;
+        self.release_synchronous_closure(callback, false)?;
+        let free = self.declare_libc_fn("tyrus_map_free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[map.into()], "unique_by_free")
+            .unwrap();
+        self.builder
+            .build_load(output_type, output, "unique_by_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_group_by(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::Usize,
+            view.array_type.clone(),
+        ];
+        let key_type = self
+            .infer_callback_return_type(&args[0], &available)
+            .ok_or("error: cannot infer groupBy key type")?;
+        let pointer = self.collection_ptr_type();
+        let key_size = self
+            .llvm_type(&key_type)
+            .size_of()
+            .ok_or("error: groupBy key has no native size")?;
+        let element_size = self
+            .llvm_type(&view.element_type)
+            .size_of()
+            .ok_or("error: groupBy element has no native size")?;
+        let new = self.declare_libc_fn(
+            "tyrus_map_new_grouped",
+            &[
+                self.context.i64_type().into(),
+                self.context.i32_type().into(),
+                self.context.i64_type().into(),
+            ],
+            Some(pointer.into()),
+        );
+        let map = self
+            .builder
+            .build_call(
+                new,
+                &[
+                    key_size.into(),
+                    self.context
+                        .i32_type()
+                        .const_int(self.array_element_kind(&key_type), false)
+                        .into(),
+                    element_size.into(),
+                ],
+                "group_by_map",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let push = self.declare_libc_fn(
+            "tyrus_map_group_push",
+            &[pointer.into(), pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let (callback, callback_params) = self.emit_callback(&args[0], &available, &key_type)?;
+        self.emit_forward_loop(view.length, "array.group_by", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let key = this
+                .emit_closure_call(callback, &callback_params, &key_type, &arguments)?
+                .ok_or("internal: groupBy callback returned void")?;
+            let key_ptr = this.emit_value_slot(key, &key_type);
+            let value_ptr = this.emit_value_slot(element, &view.element_type);
+            let status = this
+                .builder
+                .build_call(
+                    push,
+                    &[map.into(), key_ptr.into(), value_ptr.into()],
+                    "group_by_push",
+                )
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_int_value();
+            this.emit_abort_if_negative(status, "groupBy", "array.groupBy")
+        })?;
+        self.release_synchronous_closure(callback, false)?;
+        self.record_owned_native_result(
+            map.into(),
+            Type::Map(
+                Box::new(key_type),
+                Box::new(Type::Array(Box::new(view.element_type.clone()))),
+            ),
+        );
+        Ok(map.into())
+    }
+
+    fn emit_cartesian_product(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let other = self.functional_array_view(&args[0])?;
+        let tuple_element =
+            Type::Tuple(vec![view.element_type.clone(), other.element_type.clone()]);
+        let (output, output_type) = self.empty_array_slot(&tuple_element, "cartesian_output");
+        let product = self
+            .builder
+            .build_int_mul(view.length, other.length, "cartesian_product_length")
+            .unwrap();
+        let overflow = self
+            .builder
+            .build_int_compare(
+                IntPredicate::ULT,
+                product,
+                view.length,
+                "cartesian_overflow",
+            )
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: cartesianProduct outside function")?;
+        let error = self
+            .context
+            .append_basic_block(function, "cartesian.overflow");
+        let proceed = self
+            .context
+            .append_basic_block(function, "cartesian.proceed");
+        self.builder
+            .build_conditional_branch(overflow, error, proceed)
+            .unwrap();
+        self.builder.position_at_end(error);
+        let message = self
+            .builder
+            .build_global_string_ptr(
+                "error: cartesianProduct result is too large\n",
+                "cartesian_error",
+            )
+            .unwrap();
+        self.builder
+            .build_call(
+                self.declare_dprintf(),
+                &[
+                    self.context.i32_type().const_int(2, false).into(),
+                    message.as_pointer_value().into(),
+                ],
+                "",
+            )
+            .unwrap();
+        self.emit_exit_failure();
+        self.builder.position_at_end(proceed);
+        self.reserve_array(output, product, &tuple_element)?;
+        self.emit_forward_loop(view.length, "array.cartesian.outer", |this, left_index| {
+            let left = this.load_array_element(view, left_index);
+            this.emit_forward_loop(
+                other.length,
+                "array.cartesian.inner",
+                |this, right_index| {
+                    let right = this.load_array_element(&other, right_index);
+                    let tuple_type = this.llvm_type(&tuple_element).into_struct_type();
+                    let tuple = tuple_type.get_undef();
+                    let tuple = this
+                        .builder
+                        .build_insert_value(tuple, left, 0, "cartesian_left")
+                        .map_err(|error| error.to_string())?;
+                    let tuple = this
+                        .builder
+                        .build_insert_value(tuple, right, 1, "cartesian_right")
+                        .map_err(|error| error.to_string())?;
+                    this.push_array_value(output, &tuple_element, tuple.into_struct_value().into())
+                },
+            )
+        })?;
+        self.builder
+            .build_load(output_type, output, "cartesian_result")
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_transpose(&mut self, view: &ArrayView<'ctx>) -> Result<BasicValueEnum<'ctx>, String> {
+        let Type::Array(inner) = transparent_codegen_type(&view.element_type) else {
+            return Err("error: `transpose` requires a two-dimensional array".to_string());
+        };
+        let output_element = Type::Array(inner.clone());
+        let (output, output_type) = self.empty_array_slot(&output_element, "transpose_output");
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: transpose outside function")?;
+        let no_rows = self.context.append_basic_block(function, "transpose.empty");
+        let rows_body = self.context.append_basic_block(function, "transpose.rows");
+        let done = self.context.append_basic_block(function, "transpose.done");
+        let has_rows = self
+            .builder
+            .build_int_compare(
+                IntPredicate::UGT,
+                view.length,
+                self.context.i64_type().const_zero(),
+                "transpose_has_rows",
+            )
+            .unwrap();
+        self.builder
+            .build_conditional_branch(has_rows, rows_body, no_rows)
+            .unwrap();
+        self.builder.position_at_end(no_rows);
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(rows_body);
+        let first_row = self
+            .load_array_element(view, self.context.i64_type().const_zero())
+            .into_struct_value();
+        let columns = self
+            .builder
+            .build_extract_value(first_row, 1, "transpose_columns")
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        self.reserve_array(output, columns, &output_element)?;
+        self.emit_forward_loop(view.length, "array.transpose.validate", |this, row| {
+            let row_value = this.load_array_element(view, row).into_struct_value();
+            let row_length = this
+                .builder
+                .build_extract_value(row_value, 1, "transpose_row_length")
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            let rectangular = this
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    row_length,
+                    columns,
+                    "transpose_rectangular",
+                )
+                .unwrap();
+            let function = this
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+                .ok_or("internal: transpose validation outside function")?;
+            let error = this
+                .context
+                .append_basic_block(function, "transpose.invalid");
+            let valid = this.context.append_basic_block(function, "transpose.valid");
+            this.builder
+                .build_conditional_branch(rectangular, valid, error)
+                .unwrap();
+            this.builder.position_at_end(error);
+            let message = this
+                .builder
+                .build_global_string_ptr(
+                    "error: transpose requires rows with equal length\n",
+                    "transpose_error",
+                )
+                .unwrap();
+            this.builder
+                .build_call(
+                    this.declare_dprintf(),
+                    &[
+                        this.context.i32_type().const_int(2, false).into(),
+                        message.as_pointer_value().into(),
+                    ],
+                    "",
+                )
+                .unwrap();
+            this.emit_exit_failure();
+            this.builder.position_at_end(valid);
+            Ok(())
+        })?;
+        self.emit_forward_loop(columns, "array.transpose.columns", |this, column| {
+            let (column_output, column_type) = this.empty_array_slot(inner, "transpose_column");
+            this.reserve_array(column_output, view.length, inner)?;
+            this.emit_forward_loop(view.length, "array.transpose.rows", |this, row| {
+                let row_value = this.load_array_element(view, row).into_struct_value();
+                let row_data = this
+                    .builder
+                    .build_extract_value(row_value, 0, "transpose_row_data")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let element_slot = unsafe {
+                    this.builder
+                        .build_gep(
+                            this.llvm_type(inner),
+                            row_data,
+                            &[column],
+                            "transpose_element_slot",
+                        )
+                        .unwrap()
+                };
+                let element = this
+                    .builder
+                    .build_load(this.llvm_type(inner), element_slot, "transpose_element")
+                    .unwrap();
+                this.push_array_value(column_output, inner, element)
+            })?;
+            let column_value = this
+                .builder
+                .build_load(column_type, column_output, "transpose_column_value")
+                .map_err(|error| error.to_string())?;
+            this.push_array_value(output, &output_element, column_value)
+        })?;
+        self.builder.build_unconditional_branch(done).unwrap();
+        self.builder.position_at_end(done);
+        self.builder
+            .build_load(output_type, output, "transpose_result")
+            .map_err(|error| error.to_string())
     }
 
     fn emit_for_each(

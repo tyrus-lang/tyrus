@@ -211,6 +211,7 @@ impl GenericDefs {
             "Extract" => return self.exclude_extract(name, &args, diags, true),
             "ReturnType" => return self.return_type(&args, diags),
             "Parameters" => return self.parameters(&args, diags),
+            "KeysOfByType" => return self.keys_of_by_type(&args, diags),
             "HttpReply" if args.len() == 1 => {
                 return Type::Apply {
                     name: name.to_string(),
@@ -625,6 +626,26 @@ impl GenericDefs {
             subject: None,
         });
         Type::Never
+    }
+
+    fn keys_of_by_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("KeysOfByType", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("KeysOfByType", &args[0], diags);
+        };
+        let wanted = &args[1];
+        let variants = fields
+            .into_iter()
+            .filter(|field| self.resolve_depth(&field.ty, &mut Vec::new(), 0) == *wanted)
+            .map(|field| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(field.name)))))
+            .collect::<Vec<_>>();
+        if variants.is_empty() {
+            Type::Never
+        } else {
+            Type::Union(variants)
+        }
     }
 
     fn resolve_keyof(&self, inner: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
@@ -1350,6 +1371,25 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["name", "age"]);
+    }
+
+    #[test]
+    fn resolves_keys_of_by_type_to_exact_field_matches() {
+        let (defs, _) = defs("interface Product { id: i32; name: string; optional: string?; }");
+        let keys = resolve_ok(
+            &defs,
+            &Type::Apply {
+                name: "KeysOfByType".into(),
+                args: vec![Type::Named("Product".into()), Type::Str],
+            },
+        );
+        let Type::Union(variants) = keys else {
+            panic!("expected union");
+        };
+        assert_eq!(variants.len(), 1);
+        assert!(
+            matches!(&variants[0], Type::Lit(expr) if matches!(&expr.kind, ExprKind::StrLit(name) if name == "name"))
+        );
     }
 
     #[test]

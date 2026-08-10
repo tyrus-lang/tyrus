@@ -146,6 +146,129 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Tuple(vec![array.clone(), array]))
             }
+            "windows" => {
+                self.require_method_arity(method, args, 1, 1);
+                if let Some(size) = args.first() {
+                    let size_type = self.check_expr_as(size, &Type::Usize);
+                    if matches!(size.kind(), ExprKind::IntLit(value) if *value == 0) {
+                        self.error(
+                            "E0747",
+                            "`windows` size must be greater than zero".to_string(),
+                            Some(method),
+                        );
+                    }
+                    let _ = size_type;
+                }
+                ValueType::Known(Type::Array(Box::new(array)))
+            }
+            "scan" => {
+                self.require_method_arity(method, args, 2, 2);
+                let accumulator = args
+                    .first()
+                    .map(|initial| self.check_expr(initial))
+                    .and_then(|value| concrete_value_type(&value))
+                    .unwrap_or(Type::Infer);
+                if let Some(callback) = args.get(1) {
+                    self.check_array_callback(
+                        callback,
+                        &[accumulator.clone(), element.clone()],
+                        &accumulator,
+                        method,
+                    );
+                }
+                ValueType::Known(Type::Array(Box::new(accumulator)))
+            }
+            "unique" => {
+                self.require_method_arity(method, args, 0, 0);
+                if !self.resolve_type_annotation(element).is_copy()
+                    && !matches!(transparent_type(element), Type::Str)
+                {
+                    self.error(
+                        "E0277",
+                        "`unique` currently requires Copy elements or `string`".to_string(),
+                        Some(method),
+                    );
+                }
+                ValueType::Known(array)
+            }
+            "uniqueBy" => {
+                self.require_method_arity(method, args, 1, 1);
+                let key_type = args.first().and_then(|callback| {
+                    self.check_array_callback(callback, &callback_parameters, &Type::Infer, method)
+                });
+                if let Some(ref key_type) = key_type {
+                    if !is_hashable_array_key(&key_type) {
+                        self.error("E0277", format!("`uniqueBy` callback must return a hashable type, found `{key_type}`"), Some(method));
+                    }
+                }
+                if !self.resolve_type_annotation(element).is_copy()
+                    && !matches!(transparent_type(element), Type::Str)
+                {
+                    self.error(
+                        "E0277",
+                        "`uniqueBy` currently requires Copy elements or `string`".to_string(),
+                        Some(method),
+                    );
+                }
+                ValueType::Known(array)
+            }
+            "groupBy" => {
+                self.require_method_arity(method, args, 1, 1);
+                let key_type = args.first().and_then(|callback| {
+                    self.check_array_callback(callback, &callback_parameters, &Type::Infer, method)
+                });
+                if let Some(ref key_type) = key_type {
+                    if !is_hashable_array_key(&key_type) {
+                        self.error("E0277", format!("`groupBy` callback must return a hashable type, found `{key_type}`"), Some(method));
+                    }
+                }
+                if !self.resolve_type_annotation(element).is_copy() {
+                    self.error(
+                        "E0277",
+                        "`groupBy` currently requires Copy elements for ownership-safe groups"
+                            .to_string(),
+                        Some(method),
+                    );
+                }
+                let key_type = key_type.unwrap_or(Type::Infer);
+                ValueType::Known(Type::Map(Box::new(key_type), Box::new(array)))
+            }
+            "cartesianProduct" => {
+                self.require_method_arity(method, args, 1, 1);
+                let other = args
+                    .first()
+                    .map(|argument| self.check_expr(argument))
+                    .and_then(|value| concrete_value_type(&value));
+                let Some(Type::Array(other_element)) = other else {
+                    self.error(
+                        "E0277",
+                        "`cartesianProduct` expects an array argument".to_string(),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                };
+                if !self.resolve_type_annotation(element).is_copy()
+                    || !self.resolve_type_annotation(&other_element).is_copy()
+                {
+                    self.error("E0277", "`cartesianProduct` currently requires Copy elements for ownership-safe tuple materialization".to_string(), Some(method));
+                }
+                ValueType::Known(Type::Array(Box::new(Type::Tuple(vec![
+                    element.clone(),
+                    *other_element,
+                ]))))
+            }
+            "transpose" => {
+                self.require_method_arity(method, args, 0, 0);
+                let Type::Array(inner) = transparent_type(element) else {
+                    self.error(
+                        "E0277",
+                        "`transpose` requires a two-dimensional array".to_string(),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                };
+                ValueType::Known(Type::Array(Box::new(Type::Array(inner.clone()))))
+            }
             "some" | "every" => {
                 self.require_method_arity(method, args, 1, 1);
                 if let Some(callback) = args.first() {
@@ -354,12 +477,19 @@ fn implicit_array_predicate(free_name: &str, body: Expr) -> Expr {
     })
 }
 
-pub(super) fn is_functional_array_method(method: &str) -> bool {
+pub fn is_functional_array_method(method: &str) -> bool {
     matches!(
         method,
         "map"
             | "filter"
             | "partition"
+            | "windows"
+            | "scan"
+            | "unique"
+            | "uniqueBy"
+            | "groupBy"
+            | "cartesianProduct"
+            | "transpose"
             | "some"
             | "every"
             | "find"
@@ -373,6 +503,29 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
             | "toSorted"
             | "flat"
             | "flatMap"
+    )
+}
+
+fn is_hashable_array_key(ty: &Type) -> bool {
+    matches!(
+        transparent_type(ty),
+        Type::Str
+            | Type::Bool
+            | Type::Char
+            | Type::I8
+            | Type::I16
+            | Type::I32
+            | Type::I64
+            | Type::I128
+            | Type::Isize
+            | Type::U8
+            | Type::U16
+            | Type::U32
+            | Type::U64
+            | Type::U128
+            | Type::Usize
+            | Type::F32
+            | Type::F64
     )
 }
 

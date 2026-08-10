@@ -81,3 +81,8 @@ required-features = ["benchmarking"]
 name = "crypto_scalability"
 harness = false
 required-features = ["benchmarking"]
+
+[[bench]]
+name = "array_utils"
+harness = false
+required-features = ["benchmarking"]
