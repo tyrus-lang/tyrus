@@ -232,11 +232,11 @@ scores.sortBy("points"); // [{ name: "Grace", points: 10 }, { name: "Linus", poi
 scores.sortBy("points", "desc"); // [{ name: "Ada", points: 30 }, { name: "Linus", points: 20 }, { name: "Grace", points: 10 }]
 ```
 
-The field is resolved at compile time, so the generated loop reads the field directly without runtime reflection. `sortBy()` requires a mutable `let` receiver.
+The field is resolved at compile time, so the generated stable merge-sort loop reads the field directly without runtime reflection. `sortBy()` requires a mutable `let` receiver and runs in `O(n log n)` time with `O(n)` auxiliary space.
 
 #### `sortedBy()`
 
-Returns a sorted copy by a statically resolved field and leaves the receiver unchanged. Its optional second argument defaults to ascending and accepts `"desc"` for descending order. The first version requires the element fields to be `Copy`, preventing an unsafe shallow copy of owned values.
+Returns a sorted copy by a statically resolved field and leaves the receiver unchanged. Its optional second argument defaults to ascending and accepts `"desc"` for descending order. The first version requires the element fields to be `Copy`, preventing an unsafe shallow copy of owned values. It uses stable `O(n log n)` merge sort with `O(n)` auxiliary space.
 
 <SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
 

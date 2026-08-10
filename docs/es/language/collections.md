@@ -232,11 +232,11 @@ scores.sortBy("points"); // [{ name: "Grace", points: 10 }, { name: "Linus", poi
 scores.sortBy("points", "desc"); // [{ name: "Ada", points: 30 }, { name: "Linus", points: 20 }, { name: "Grace", points: 10 }]
 ```
 
-El campo se resuelve en compile-time, por lo que el bucle generado lo lee directamente sin reflexión en runtime. `sortBy()` requiere un receiver mutable en `let`.
+El campo se resuelve en compile-time, por lo que el bucle de merge sort estable generado lo lee directamente sin reflexión en runtime. `sortBy()` requiere un receiver mutable en `let` y funciona en `O(n log n)` con `O(n)` de espacio auxiliar.
 
 #### `sortedBy()`
 
-Devuelve una copia ordenada por un campo resuelto estáticamente y deja el receiver sin cambios. El segundo argumento es opcional: el orden predeterminado es ascendente y `"desc"` selecciona el orden descendente. La primera versión requiere que los campos del elemento sean `Copy`, evitando una copia superficial insegura de valores poseídos.
+Devuelve una copia ordenada por un campo resuelto estáticamente y deja el receiver sin cambios. El segundo argumento es opcional: el orden predeterminado es ascendente y `"desc"` selecciona el orden descendente. La primera versión requiere que los campos del elemento sean `Copy`, evitando una copia superficial insegura de valores poseídos. Usa merge sort estable `O(n log n)` con `O(n)` de espacio auxiliar.
 
 <SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
 

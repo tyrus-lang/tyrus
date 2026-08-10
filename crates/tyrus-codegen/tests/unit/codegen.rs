@@ -3668,7 +3668,7 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("@tyrus_array_reverse"));
     assert!(ir.contains("@tyrus_array_fill_owned_string"));
     assert!(ir.contains("@tyrus_array_copy_within_owned_strings"));
-    assert!(ir.contains("sort.swap"));
+    assert!(ir.contains("stable_sort.take.right"));
     assert!(ir.contains("@tyrus_array_splice_owned_strings"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
@@ -6572,8 +6572,8 @@ fn emits_native_typescript_array_methods() {
     assert!(ir.contains("array_sum_next"));
     assert!(ir.contains("array_product_next"));
     assert!(ir.contains("array_average.condition"));
-    assert!(ir.contains("sort_key_left"));
-    assert!(ir.contains("sort_key_right"));
+    assert!(ir.contains("stable_sort_key_left"));
+    assert!(ir.contains("stable_sort_key_right"));
     assert!(ir.contains("array_rotate.reverse.condition"));
     assert!(ir.contains("array_rotate.done"));
     std::fs::remove_file(ir_path).unwrap();
@@ -6632,7 +6632,8 @@ fn emits_contextual_synchronous_functional_array_methods() {
         "partition.rejected",
         "array.find.done",
         "reduce.condition",
-        "sort.outer.condition",
+        "stable_sort.pass.condition",
+        "stable_sort.merge.condition",
         "array.flat.condition",
         "array.flatMap.condition",
         "array.forEach.condition",
