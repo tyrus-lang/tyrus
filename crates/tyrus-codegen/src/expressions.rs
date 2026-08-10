@@ -637,10 +637,15 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_extract_value(reason, 0, "settled.reason.message")
             .unwrap();
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[message.into()], "")
-            .unwrap();
+        self.emit_string_release(message.into_pointer_value())?;
+        let free = self.declare_libc_fn(
+            "free",
+            &[self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .into()],
+            None,
+        );
         self.builder.build_unconditional_branch(next).unwrap();
         self.builder.position_at_end(next);
         let incremented = self

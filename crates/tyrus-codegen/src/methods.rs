@@ -1641,9 +1641,8 @@ impl<'ctx> Codegen<'ctx> {
             // A `char` prints as its character, not as its code point.
             let text = self.emit_format_char(val.into_int_value());
             self.emit_printf_to("%s", &[text.into()], "print.char", output);
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder.build_call(free, &[text.into()], "").unwrap();
+            self.emit_string_release(text)
+                .expect("releasing a rendered string is always emittable");
         } else if val.is_int_value() {
             let is_unsigned = is_unsigned_int_type(hint);
             let int_val = self.promote_int_for_printf(val.into_int_value(), is_unsigned);
@@ -1685,9 +1684,8 @@ impl<'ctx> Codegen<'ctx> {
             // already track and free it on their own terms. This one never
             // did: every `console.log` of a plain float, or a float nested
             // in a tuple/array/object, leaked its rendered buffer.
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder.build_call(free, &[text.into()], "").unwrap();
+            self.emit_string_release(text)
+                .expect("releasing a rendered string is always emittable");
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
@@ -2316,9 +2314,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::Char if val.is_int_value() => {
                 let text = self.emit_format_char(val.into_int_value());
                 printf_str("%s", text.into(), "obj.fmt.char");
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[text.into()], "").unwrap();
+                self.emit_string_release(text)
+                    .expect("releasing a rendered string is always emittable");
             }
             hint if val.is_int_value() => {
                 let unsigned = is_unsigned_int_type(hint);
@@ -2349,9 +2346,8 @@ impl<'ctx> Codegen<'ctx> {
             _ if val.is_float_value() => {
                 let text = self.emit_format_f64(val.into_float_value());
                 printf_str("%s", text.into(), "obj.fmt.float");
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[text.into()], "").unwrap();
+                self.emit_string_release(text)
+                    .expect("releasing a rendered string is always emittable");
             }
             _ if val.is_pointer_value() => {
                 printf_str("\"%s\"", val.into(), "obj.fmt.str");
@@ -2503,7 +2499,6 @@ impl<'ctx> Codegen<'ctx> {
         let f128_type = self.context.f128_type();
         let i64_type = self.context.i64_type();
         let i128_type = self.context.i128_type();
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.module.add_function(
             name,
             self.context.void_type().fn_type(&[f128_type.into()], false),
@@ -2552,8 +2547,8 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_printf_to("%s", &[text.into()], "print.f128", output);
         // The runtime hands back a fresh allocation on every call and nothing
         // else takes ownership of it.
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder.build_call(free, &[text.into()], "").unwrap();
+        self.emit_string_release(text)
+            .expect("releasing a rendered string is always emittable");
         self.builder.build_return(None).unwrap();
 
         if let Some(block) = outer {

@@ -7805,10 +7805,7 @@ impl<'ctx> Codegen<'ctx> {
                             "async.finally.throw.reject",
                         )
                         .unwrap();
-                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                    self.builder
-                        .build_call(free, &[message.into()], "")
-                        .unwrap();
+                    self.emit_string_release(message.into_pointer_value())?;
                     self.builder
                         .build_store(throw_slot, pointer.const_null())
                         .unwrap();
@@ -13510,10 +13507,7 @@ impl<'ctx> Codegen<'ctx> {
                                 "async.switch.finally.throw.reject",
                             )
                             .unwrap();
-                        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                        self.builder
-                            .build_call(free, &[message.into()], "")
-                            .unwrap();
+                        self.emit_string_release(message.into_pointer_value())?;
                         self.builder
                             .build_store(throw_slot, pointer.const_null())
                             .unwrap();

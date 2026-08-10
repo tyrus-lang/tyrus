@@ -705,10 +705,7 @@ impl<'ctx> Codegen<'ctx> {
                         .build_load(pointer, target, "async.string.array.element.previous")
                         .unwrap()
                         .into_pointer_value();
-                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                    self.builder
-                        .build_call(free, &[previous.into()], "")
-                        .unwrap();
+                    self.emit_string_release(previous)?;
                     self.emit_async_cleanup_source_expression(source_value, element, value)?;
                 }
                 self.builder.build_store(target, stored_value).unwrap();
@@ -1560,10 +1557,8 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(pointer, slot, &format!("async.local.{name}.old"))
             .unwrap()
             .into_pointer_value();
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[old_value.into()], "")
-            .unwrap();
+        self.emit_string_release(old_value)
+            .expect("releasing a superseded string is always emittable");
         self.builder.build_unconditional_branch(store).unwrap();
         self.builder.position_at_end(store);
         self.builder.build_store(slot, value).unwrap();

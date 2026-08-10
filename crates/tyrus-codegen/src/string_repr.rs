@@ -273,6 +273,29 @@ impl<'ctx> Codegen<'ctx> {
         Ok(buffer.into())
     }
 
+    /// Releases a string's buffer.
+    ///
+    /// The third seam, and the one the plan calls the dangerous part: of the
+    /// sixty `free` sites in the code generator, some release a string, others
+    /// release an array buffer, a boxed optional, a closure environment or a
+    /// promise. Only the first kind changes, and telling them apart by hand
+    /// *after* the representation moved is how a `free` ends up on the wrong
+    /// pointer — which is a crash, not a leak.
+    ///
+    /// Today this is the same unconditional `free` it always was. After the flip
+    /// it consults the ownership bit and releases only what the value owns,
+    /// which is what finally makes a `.rodata` literal safe to reach a release
+    /// path at all. Until then the caller is still responsible for not handing
+    /// it a literal, exactly as before.
+    pub(super) fn emit_string_release(&self, value: PointerValue<'ctx>) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[value.into()], "")
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
     /// Packs both lengths the way the representation stores them. `owned` is
     /// false for anything the compiler emits into `.rodata`.
     fn packed_lengths(bytes: usize, chars: usize, owned: bool) -> u64 {

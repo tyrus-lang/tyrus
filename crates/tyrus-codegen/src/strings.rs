@@ -536,8 +536,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_pointer_value();
                     if owns_result {
-                        let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
-                        self.builder.build_call(free, &[result.into()], "").unwrap();
+                        self.emit_string_release(result)?;
                     }
                     result = call_result;
                     owns_result = true;
