@@ -11,6 +11,7 @@
 //! path and the user's arguments start at index 1 — the C and Rust convention.
 
 use super::strings::alloc_string;
+use tyrus_string::TyrusString;
 use super::types::TyrusArray;
 use std::ffi::c_char;
 
@@ -77,7 +78,7 @@ pub extern "C" fn tyrus_process_ppid() -> u32 {
 /// Returns the current working directory as a freshly allocated C string the
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_process_cwd() -> *mut c_char {
+pub extern "C" fn tyrus_process_cwd() -> TyrusString {
     let cwd = std::env::current_dir()
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();

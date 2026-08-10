@@ -1,6 +1,7 @@
 //! Native filesystem operations for `tyrus:fs`.
 
 use crate::promise::TyrusPromise;
+use tyrus_string::TyrusString;
 use crate::strings::alloc_string;
 use std::ffi::{c_char, CStr, CString};
 use std::fs;
@@ -57,7 +58,7 @@ pub unsafe extern "C" fn tyrus_fs_take_error(out: *mut FsErrorTaken) {
     });
 }
 
-fn path_text(value: *const c_char) -> Result<String, ()> {
+fn path_text(value: TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());
     }
@@ -113,7 +114,7 @@ fn collect_dir_entries(dir: &Path, recursive: bool) -> Vec<FsDirEntry> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_read_file_sync(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_read_file_sync(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(path) else {
         return ptr::null_mut();
     };
@@ -131,7 +132,7 @@ pub unsafe extern "C" fn tyrus_fs_read_file_sync(path: *const c_char) -> *mut c_
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_write_file_sync(path: *const c_char, data: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_write_file_sync(path: TyrusString, data: TyrusString) {
     let Ok(path_str) = path_text(path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
@@ -145,7 +146,7 @@ pub unsafe extern "C" fn tyrus_fs_write_file_sync(path: *const c_char, data: *co
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_exists(path: *const c_char) -> bool {
+pub unsafe extern "C" fn tyrus_fs_exists(path: TyrusString) -> bool {
     let Ok(text) = path_text(path) else {
         return false;
     };
@@ -154,7 +155,7 @@ pub unsafe extern "C" fn tyrus_fs_exists(path: *const c_char) -> bool {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_read_file(path: *const c_char) -> *mut TyrusPromise {
+pub unsafe extern "C" fn tyrus_fs_read_file(path: TyrusString) -> *mut TyrusPromise {
     let Ok(text) = path_text(path) else {
         let promise = crate::tyrus_promise_pending();
         unsafe { crate::tyrus_promise_retain(promise) };
@@ -191,8 +192,8 @@ pub unsafe extern "C" fn tyrus_fs_read_file(path: *const c_char) -> *mut TyrusPr
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_write_file(
-    path: *const c_char,
-    data: *const c_char,
+    path: TyrusString,
+    data: TyrusString,
 ) -> *mut TyrusPromise {
     let Ok(path_str) = path_text(path) else {
         let promise = crate::tyrus_promise_pending();
@@ -244,8 +245,8 @@ pub unsafe extern "C" fn tyrus_fs_write_file(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_append_file(
-    path: *const c_char,
-    data: *const c_char,
+    path: TyrusString,
+    data: TyrusString,
 ) -> *mut TyrusPromise {
     let Ok(path_str) = path_text(path) else {
         let promise = crate::tyrus_promise_pending();
@@ -328,7 +329,7 @@ pub struct CpOptionsFfi {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_readdir(
-    path: *const c_char,
+    path: TyrusString,
     options: *const ReaddirOptionsFfi,
     out: *mut crate::types::TyrusArray,
 ) {
@@ -367,7 +368,7 @@ pub unsafe extern "C" fn tyrus_fs_readdir(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_mkdir(path: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_mkdir(path: TyrusString) {
     let Ok(text) = path_text(path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
@@ -378,7 +379,7 @@ pub unsafe extern "C" fn tyrus_fs_mkdir(path: *const c_char) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_rm(path: *const c_char, options: *const RmOptionsFfi) {
+pub unsafe extern "C" fn tyrus_fs_rm(path: TyrusString, options: *const RmOptionsFfi) {
     let recursive = if options.is_null() {
         false
     } else {
@@ -421,8 +422,8 @@ pub unsafe extern "C" fn tyrus_fs_rm(path: *const c_char, options: *const RmOpti
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_cp(
-    src: *const c_char,
-    dest: *const c_char,
+    src: TyrusString,
+    dest: TyrusString,
     options: *const CpOptionsFfi,
 ) {
     let recursive = if options.is_null() {
@@ -500,7 +501,7 @@ pub unsafe extern "C" fn tyrus_fs_cp(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_mv(src: *const c_char, dest: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_mv(src: TyrusString, dest: TyrusString) {
     let Ok(src_text) = path_text(src) else {
         fs_error!(
             c"ERR_FS_INVALID_PATH",
@@ -523,7 +524,7 @@ pub unsafe extern "C" fn tyrus_fs_mv(src: *const c_char, dest: *const c_char) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_remove_all(path: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_remove_all(path: TyrusString) {
     let Ok(text) = path_text(path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
@@ -567,7 +568,7 @@ pub struct FsDiskUsage {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_stat(path: *const c_char, out: *mut FsFileStats) {
+pub unsafe extern "C" fn tyrus_fs_stat(path: TyrusString, out: *mut FsFileStats) {
     if out.is_null() {
         return;
     }
@@ -620,7 +621,7 @@ pub unsafe extern "C" fn tyrus_fs_stat(path: *const c_char, out: *mut FsFileStat
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_metadata(path: *const c_char, out: *mut FsMetadata) {
+pub unsafe extern "C" fn tyrus_fs_metadata(path: TyrusString, out: *mut FsMetadata) {
     if out.is_null() {
         return;
     }
@@ -683,7 +684,7 @@ pub unsafe extern "C" fn tyrus_fs_metadata(path: *const c_char, out: *mut FsMeta
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_disk_usage(path: *const c_char, out: *mut FsDiskUsage) {
+pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDiskUsage) {
     if out.is_null() {
         return;
     }
@@ -730,7 +731,7 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: *const c_char, out: *mut FsDi
 /// `mime` once did, let a present value's own bytes be misread as a nested
 /// pointer by drop glue that unconditionally dereferences the box,
 /// corrupting memory on the first non-null result.
-fn box_optional_pointer(value: *mut c_char) -> *mut c_char {
+fn box_optional_pointer(value: *mut c_char) -> TyrusString {
     let storage = unsafe { libc::malloc(std::mem::size_of::<*mut c_char>()) } as *mut *mut c_char;
     if storage.is_null() {
         return std::ptr::null_mut();
@@ -740,7 +741,7 @@ fn box_optional_pointer(value: *mut c_char) -> *mut c_char {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_mime(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(path) else {
         return std::ptr::null_mut();
     };
@@ -772,7 +773,7 @@ pub unsafe extern "C" fn tyrus_fs_mime(path: *const c_char) -> *mut c_char {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_chmod(path: *const c_char, mode: i32) {
+pub unsafe extern "C" fn tyrus_fs_chmod(path: TyrusString, mode: i32) {
     let Ok(text) = path_text(path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
@@ -796,7 +797,7 @@ pub unsafe extern "C" fn tyrus_fs_chmod(path: *const c_char, mode: i32) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_chown(path: *const c_char, uid: u32, gid: u32) {
+pub unsafe extern "C" fn tyrus_fs_chown(path: TyrusString, uid: u32, gid: u32) {
     let Ok(text) = path_text(path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
@@ -841,7 +842,7 @@ pub struct FsFSWatcher {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_watch(
-    path: *const c_char,
+    path: TyrusString,
     out: *mut *mut std::os::raw::c_void,
 ) -> *mut std::os::raw::c_void {
     if out.is_null() {
@@ -907,7 +908,7 @@ pub unsafe extern "C" fn tyrus_fs_watcher_close(watcher: *mut std::os::raw::c_vo
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_readlink(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_readlink(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(path) else {
         return std::ptr::null_mut();
     };
@@ -919,7 +920,7 @@ pub unsafe extern "C" fn tyrus_fs_readlink(path: *const c_char) -> *mut c_char {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_symlink(original: *const c_char, link: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_symlink(original: TyrusString, link: TyrusString) {
     let Ok(orig_text) = path_text(original) else {
         fs_error!(
             c"ERR_FS_INVALID_PATH",
@@ -952,7 +953,7 @@ pub unsafe extern "C" fn tyrus_fs_symlink(original: *const c_char, link: *const 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_hard_link(original: *const c_char, link: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_hard_link(original: TyrusString, link: TyrusString) {
     let Ok(orig_text) = path_text(original) else {
         fs_error!(
             c"ERR_FS_INVALID_PATH",
@@ -975,7 +976,7 @@ pub unsafe extern "C" fn tyrus_fs_hard_link(original: *const c_char, link: *cons
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_canonicalize(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_canonicalize(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(path) else {
         set_fs_error(c"ERR_FS_INVALID_PATH", c"path must be a valid string");
         return std::ptr::null_mut();
@@ -1120,7 +1121,7 @@ fn collect_glob(pattern: &str) -> Vec<*const c_char> {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_glob(
-    pattern: *const c_char,
+    pattern: TyrusString,
     out: *mut crate::types::TyrusStringArray,
 ) {
     if out.is_null() {
@@ -1207,7 +1208,7 @@ fn collect_search(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_search(
-    pattern: *const c_char,
+    pattern: TyrusString,
     options: *const SearchOptionsFfi,
     out: *mut crate::types::TyrusStringArray,
 ) {
@@ -1290,8 +1291,8 @@ fn collect_string_array(vec: Vec<String>) -> crate::types::TyrusStringArray {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_diff(
-    path1: *const c_char,
-    path2: *const c_char,
+    path1: TyrusString,
+    path2: TyrusString,
     out: *mut FsDiffResult,
 ) {
     if out.is_null() {
@@ -1397,7 +1398,7 @@ pub unsafe extern "C" fn tyrus_fs_diff(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_atomic_write(path: *const c_char, data: *const c_char) {
+pub unsafe extern "C" fn tyrus_fs_atomic_write(path: TyrusString, data: TyrusString) {
     let Ok(path_str) = path_text(path) else {
         fs_error!(c"ERR_FS_INVALID_PATH", c"path must be a valid string", ());
     };
@@ -1433,7 +1434,7 @@ pub unsafe extern "C" fn tyrus_fs_temp_dir(out: *mut FsTempDir) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_temp_file() -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_temp_file() -> TyrusString {
     let temp_dir = std::env::temp_dir();
     let temp_name = format!("tyrus_{}.tmp", uuid::Uuid::new_v4());
     let temp_path = temp_dir.join(&temp_name);

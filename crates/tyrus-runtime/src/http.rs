@@ -1,6 +1,7 @@
 //! Native HTTP routing, handler dispatch, and server lifecycle.
 
 use super::*;
+use tyrus_string::TyrusString;
 
 fn empty_json_object() -> String {
     "{}".to_string()
@@ -296,7 +297,7 @@ unsafe fn collect_pre_handlers(
 
 unsafe fn add_route(
     router: *mut HttpRouter,
-    path: *const c_char,
+    path: TyrusString,
     handler: Option<HttpHandler>,
     body_limit: i64,
     pre_handlers: *const HttpPreHandler,
@@ -343,7 +344,7 @@ macro_rules! route_function {
         #[no_mangle]
         pub unsafe extern "C" fn $name(
             router: *mut HttpRouter,
-            path: *const c_char,
+            path: TyrusString,
             handler: Option<HttpHandler>,
             body_limit: i64,
             pre_handlers: *const HttpPreHandler,
@@ -375,7 +376,7 @@ route_function!(tyrus_http_router_trace, Method::TRACE);
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_router_all(
     router: *mut HttpRouter,
-    path: *const c_char,
+    path: TyrusString,
     handler: Option<HttpHandler>,
     body_limit: i64,
     pre_handlers: *const HttpPreHandler,
@@ -463,7 +464,7 @@ pub unsafe extern "C" fn tyrus_http_router_listen(router: *mut HttpRouter, port:
 pub unsafe extern "C" fn tyrus_http_set_validation_error(
     response: *mut HttpResponse,
     status: i32,
-    message: *const c_char,
+    message: TyrusString,
 ) {
     let Some(response) = response.as_mut() else {
         return;
@@ -481,8 +482,8 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     response: *mut HttpResponse,
-    name: *const c_char,
-    value: *const c_char,
+    name: TyrusString,
+    value: TyrusString,
 ) -> i32 {
     let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(name), text(value)) else {
         return -1;
@@ -497,7 +498,7 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     response: *mut HttpResponse,
-    name: *const c_char,
+    name: TyrusString,
 ) -> i32 {
     let (Some(response), Ok(name)) = (response.as_mut(), text(name)) else {
         return -1;
@@ -516,8 +517,8 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
 pub unsafe extern "C" fn tyrus_http_reply_error(
     response: *mut HttpResponse,
     status: i32,
-    error: *const c_char,
-    message: *const c_char,
+    error: TyrusString,
+    message: TyrusString,
 ) -> i32 {
     let (Some(response), Ok(error), Ok(message)) = (response.as_mut(), text(error), text(message))
     else {

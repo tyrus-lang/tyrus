@@ -1,6 +1,7 @@
 //! Native Promise handle ABI used by async lowering.
 
 use super::*;
+use tyrus_string::TyrusString;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -143,7 +144,7 @@ fn cstring_lossy(message: impl Into<String>) -> CString {
     CString::new(message).unwrap_or_else(|_| CString::new("tyrus promise error").unwrap())
 }
 
-unsafe fn message_from_ptr(message: *const c_char, fallback: &str) -> String {
+unsafe fn message_from_ptr(message: TyrusString, fallback: &str) -> String {
     if message.is_null() {
         fallback.to_string()
     } else {
@@ -210,7 +211,7 @@ pub extern "C" fn tyrus_promise_resolve_void() -> *mut TyrusPromise {
 ///
 /// `message` must be null or a valid NUL-terminated C string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_reject(message: *const c_char) -> *mut TyrusPromise {
+pub unsafe extern "C" fn tyrus_promise_reject(message: TyrusString) -> *mut TyrusPromise {
     let message = message_from_ptr(message, "tyrus promise rejected");
     Arc::into_raw(Arc::new(TyrusPromise::rejected(message))).cast_mut()
 }
@@ -221,7 +222,7 @@ pub unsafe extern "C" fn tyrus_promise_reject(message: *const c_char) -> *mut Ty
 ///
 /// `message` must be null or a valid NUL-terminated C string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_cancelled(message: *const c_char) -> *mut TyrusPromise {
+pub unsafe extern "C" fn tyrus_promise_cancelled(message: TyrusString) -> *mut TyrusPromise {
     let message = message_from_ptr(message, "tyrus promise cancelled");
     Arc::into_raw(Arc::new(TyrusPromise::cancelled(message))).cast_mut()
 }
@@ -289,7 +290,7 @@ pub unsafe extern "C" fn tyrus_promise_fulfill_owned(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_reject_pending(
     promise: *mut TyrusPromise,
-    message: *const c_char,
+    message: TyrusString,
 ) -> i32 {
     let promise = promise_ref(promise);
     let waiters = {
@@ -317,7 +318,7 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_cancel_pending(
     promise: *mut TyrusPromise,
-    message: *const c_char,
+    message: TyrusString,
 ) -> i32 {
     let promise = promise_ref(promise);
     let waiters = {
@@ -452,7 +453,7 @@ pub(crate) unsafe fn promise_error_parts(promise: *const TyrusPromise) -> (Strin
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_error_message(
     promise: *const TyrusPromise,
-) -> *const c_char {
+) -> TyrusString {
     promise_data(promise_ref(promise))
         .error
         .as_ref()
@@ -477,7 +478,7 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(
 pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
     promise: *const TyrusPromise,
     index: usize,
-) -> *const c_char {
+) -> TyrusString {
     promise_data(promise_ref(promise))
         .error
         .as_ref()

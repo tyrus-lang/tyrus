@@ -11,6 +11,7 @@
 //! `tyrus-core/src/cli.rs`). Optional fields are pointers: null means absent.
 
 use super::*;
+use tyrus_string::TyrusString;
 use inquire::validator::Validation;
 use inquire::{CustomType, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
 use std::io::IsTerminal;
@@ -23,7 +24,7 @@ type OptStr = *const *const c_char;
 
 #[repr(C)]
 pub struct InputOpts {
-    message: *const c_char,
+    message: TyrusString,
     default: OptStr,
     placeholder: OptStr,
     help: OptStr,
@@ -35,7 +36,7 @@ pub struct InputOpts {
 
 #[repr(C)]
 pub struct PasswordOpts {
-    message: *const c_char,
+    message: TyrusString,
     help: OptStr,
     confirm: *const bool,
     confirm_message: OptStr,
@@ -45,7 +46,7 @@ pub struct PasswordOpts {
 
 #[repr(C)]
 pub struct ConfirmOpts {
-    message: *const c_char,
+    message: TyrusString,
     default: *const bool,
     help: OptStr,
     yes: OptStr,
@@ -54,7 +55,7 @@ pub struct ConfirmOpts {
 
 #[repr(C)]
 pub struct SelectOpts {
-    message: *const c_char,
+    message: TyrusString,
     choices: TyrusStringArray,
     default: OptStr,
     help: OptStr,
@@ -63,7 +64,7 @@ pub struct SelectOpts {
 
 #[repr(C)]
 pub struct MultiSelectOpts {
-    message: *const c_char,
+    message: TyrusString,
     choices: TyrusStringArray,
     help: OptStr,
     page_size: *const i32,
@@ -72,7 +73,7 @@ pub struct MultiSelectOpts {
 
 #[repr(C)]
 pub struct NumberOpts {
-    message: *const c_char,
+    message: TyrusString,
     default: *const f64,
     min: *const f64,
     max: *const f64,
@@ -81,7 +82,7 @@ pub struct NumberOpts {
 
 #[repr(C)]
 pub struct IntegerOpts {
-    message: *const c_char,
+    message: TyrusString,
     default: *const i64,
     min: *const i64,
     max: *const i64,
@@ -118,7 +119,7 @@ fn finish<T>(result: Result<T, InquireError>, prompt: &str) -> T {
     }
 }
 
-fn required_text(value: *const c_char, prompt: &str) -> String {
+fn required_text(value: TyrusString, prompt: &str) -> String {
     text(value).unwrap_or_else(|_| cli_panic(format!("error: `{prompt}` requires a `message`")))
 }
 
@@ -153,7 +154,7 @@ fn choices(array: &TyrusStringArray) -> Vec<String> {
         .collect()
 }
 
-fn alloc(value: &str) -> *mut c_char {
+fn alloc(value: &str) -> TyrusString {
     crate::strings::alloc_string(&value)
 }
 
@@ -184,7 +185,7 @@ unsafe fn pattern_validator(
 /// # Safety
 /// `options` must point to a valid `InputOpts` with valid C-string fields.
 #[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> *mut c_char {
+pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> TyrusString {
     require_tty("input");
     let options = &*options;
     let message = required_text(options.message, "input");
@@ -235,7 +236,7 @@ pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> *mut c_
 /// # Safety
 /// `options` must point to a valid `PasswordOpts`.
 #[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> *mut c_char {
+pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> TyrusString {
     require_tty("password");
     let options = &*options;
     let message = required_text(options.message, "password");
@@ -292,7 +293,7 @@ pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> boo
 /// # Safety
 /// `options` must point to a valid `SelectOpts`.
 #[no_mangle]
-pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> *mut c_char {
+pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> TyrusString {
     require_tty("select");
     let options = &*options;
     let message = required_text(options.message, "select");
@@ -455,7 +456,7 @@ mod tests {
         // pointer to the string pointer. A single-pointer read (the previous bug)
         // would treat the address bytes as text and drop the value.
         let owned = CString::new("Confirm password").unwrap();
-        let inner: *const c_char = owned.as_ptr();
+        let inner: TyrusString = owned.as_ptr();
         let boxed: OptStr = &inner as *const *const c_char;
         assert_eq!(
             unsafe { optional_text(boxed) },

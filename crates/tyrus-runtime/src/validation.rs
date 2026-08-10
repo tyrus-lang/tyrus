@@ -1,6 +1,7 @@
 //! Validation-failure handling exposed to generated tyrus programs.
 
 use super::panic::abort_with;
+use tyrus_string::TyrusString;
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::ptr;
@@ -16,16 +17,16 @@ thread_local! {
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TyrusValidationIssue {
-    pub target: *const c_char,
-    pub validator: *const c_char,
-    pub message: *const c_char,
+    pub target: TyrusString,
+    pub validator: TyrusString,
+    pub message: TyrusString,
 }
 
 /// A structured validation error exposed to generated programs.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct TyrusValidationError {
-    pub message: *const c_char,
+    pub message: TyrusString,
     pub issues: *const TyrusValidationIssue,
     pub issue_count: usize,
 }
@@ -59,12 +60,12 @@ pub unsafe extern "C" fn tyrus_validation_error_has_issues(
 /// point to `issue_count` initialized issues.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_validation_error_describe(
-    message: *const c_char,
+    message: TyrusString,
     issues: *const TyrusValidationIssue,
     issue_count: usize,
-) -> *const c_char {
+) -> TyrusString {
     let fallback = || crate::strings::alloc_string("ValidationError").cast_const();
-    let read = |text: *const c_char| -> Option<String> {
+    let read = |text: TyrusString| -> Option<String> {
         (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
     };
     let issues = if issues.is_null() {
@@ -112,9 +113,9 @@ pub extern "C" fn tyrus_validation_issues_begin() {
 
 #[no_mangle]
 pub extern "C" fn tyrus_validation_issue_add(
-    target: *const c_char,
-    validator: *const c_char,
-    message: *const c_char,
+    target: TyrusString,
+    validator: TyrusString,
+    message: TyrusString,
 ) {
     VALIDATION_ISSUES.with(|issues| {
         issues.borrow_mut().push(TyrusValidationIssue {
@@ -168,7 +169,7 @@ pub unsafe extern "C" fn tyrus_validation_issues_free(
 /// `message` must be either null or a valid NUL-terminated C string pointer for
 /// the duration of the call.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_panic_validation(message: *const c_char) -> ! {
+pub unsafe extern "C" fn tyrus_panic_validation(message: TyrusString) -> ! {
     abort_with(message, "tyrus validation error")
 }
 

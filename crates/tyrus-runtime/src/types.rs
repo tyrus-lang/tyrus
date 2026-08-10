@@ -1,23 +1,24 @@
 //! Stable C-compatible layouts shared by runtime subsystems.
 
 use super::*;
+use tyrus_string::TyrusString;
 
 #[repr(C)]
 pub struct HttpRequest {
-    pub method: *const c_char,
-    pub path: *const c_char,
-    pub body: *const c_char,
-    pub params: *const c_char,
-    pub query: *const c_char,
-    pub headers: *const c_char,
-    pub cookies: *const c_char,
+    pub method: TyrusString,
+    pub path: TyrusString,
+    pub body: TyrusString,
+    pub params: TyrusString,
+    pub query: TyrusString,
+    pub headers: TyrusString,
+    pub cookies: TyrusString,
 }
 
 #[repr(C)]
 pub struct HttpResponse {
     pub status: i32,
-    pub body: *const c_char,
-    pub cookies: *const c_char,
+    pub body: TyrusString,
+    pub cookies: TyrusString,
 }
 
 // The HTTP runtime transfers this response slot across an await boundary only
@@ -28,8 +29,8 @@ unsafe impl Send for HttpResponse {}
 #[repr(C)]
 pub struct HttpError {
     pub status: i32,
-    pub error: *const c_char,
-    pub message: *const c_char,
+    pub error: TyrusString,
+    pub message: TyrusString,
 }
 
 #[repr(C)]
@@ -71,7 +72,7 @@ pub struct HttpRouter {
     pub(super) cors: Option<CorsLayer>,
 }
 
-pub(super) fn text(value: *const c_char) -> Result<String, ()> {
+pub(super) fn text(value: TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());
     }

@@ -1,13 +1,14 @@
 //! Native array storage and C ABI operations.
 
 use super::*;
+use tyrus_string::TyrusString;
 use std::collections::HashSet;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn free(pointer: *mut c_void);
-    fn strdup(value: *const c_char) -> *mut c_char;
+    fn strdup(value: TyrusString) -> TyrusString;
 }
 
 unsafe fn drop_string_elements(array: &mut TyrusArray) {
@@ -244,7 +245,7 @@ pub unsafe extern "C" fn tyrus_array_unshift(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_push_owned_string(
     array: *mut TyrusArray,
-    value: *const c_char,
+    value: TyrusString,
 ) -> i64 {
     let Some(array) = array.as_mut() else {
         return -1;
@@ -273,7 +274,7 @@ pub unsafe extern "C" fn tyrus_array_push_owned_string(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_unshift_owned_string(
     array: *mut TyrusArray,
-    value: *const c_char,
+    value: TyrusString,
 ) -> i64 {
     let Some(array) = array.as_mut() else {
         return -1;
@@ -738,7 +739,7 @@ pub unsafe extern "C" fn tyrus_array_fill(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_fill_owned_string(
     array: *mut TyrusArray,
-    value: *const c_char,
+    value: TyrusString,
     start: i64,
     end: i64,
 ) -> i32 {
@@ -1077,7 +1078,7 @@ pub unsafe extern "C" fn tyrus_array_with(
 pub unsafe extern "C" fn tyrus_array_with_owned_strings(
     array: *const TyrusArray,
     index: i64,
-    value: *const c_char,
+    value: TyrusString,
     output: *mut TyrusArray,
 ) -> i32 {
     let Some(array_ref) = array.as_ref() else {
@@ -1174,8 +1175,8 @@ pub unsafe extern "C" fn tyrus_array_keys(array: *const TyrusArray, output: *mut
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_join(
     array: *const TyrusArray,
-    separator: *const c_char,
-) -> *mut c_char {
+    separator: TyrusString,
+) -> TyrusString {
     let Some(array) = array.as_ref() else {
         return std::ptr::null_mut();
     };

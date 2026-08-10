@@ -8,6 +8,7 @@
 //! validation panic path (stderr + non-zero exit status).
 
 use super::panic::abort_with;
+use tyrus_string::TyrusString;
 use directories::BaseDirs;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -129,7 +130,7 @@ fn parse_typed(value: &str, type_code: u32) -> Option<Parsed> {
     }
 }
 
-unsafe fn text_or_abort(value: *const c_char, what: &str) -> String {
+unsafe fn text_or_abort(value: TyrusString, what: &str) -> String {
     if value.is_null() {
         abort_with(
             std::ptr::null(),
@@ -155,7 +156,7 @@ fn abort_runtime(message: impl AsRef<str>) -> ! {
 ///
 /// `path` must be a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_init(path: *const c_char) {
+pub unsafe extern "C" fn tyrus_env_init(path: TyrusString) {
     let path = text_or_abort(path, "env file path");
     let file_values = std::fs::read_to_string(&path)
         .map(|content| parse_env_file(&content))
@@ -177,8 +178,8 @@ pub unsafe extern "C" fn tyrus_env_init(path: *const c_char) {
 /// pointers.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_init_sealed(
-    project_name: *const c_char,
-    fingerprint: *const c_char,
+    project_name: TyrusString,
+    fingerprint: TyrusString,
 ) {
     let project_name = text_or_abort(project_name, "project name");
     let expected_fingerprint = text_or_abort(fingerprint, "sealed env fingerprint");
@@ -202,9 +203,9 @@ pub unsafe extern "C" fn tyrus_env_init_sealed(
 /// (`message` may be null for the default message).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_require(
-    name: *const c_char,
+    name: TyrusString,
     type_code: u32,
-    message: *const c_char,
+    message: TyrusString,
 ) {
     let name = text_or_abort(name, "env variable name");
     let mut state = state()
@@ -230,7 +231,7 @@ pub unsafe extern "C" fn tyrus_env_require(
     }
 }
 
-fn raw_value(name: *const c_char) -> String {
+fn raw_value(name: TyrusString) -> String {
     let name = unsafe { text_or_abort(name, "env variable name") };
     let state = state()
         .lock()
@@ -248,7 +249,7 @@ fn raw_value(name: *const c_char) -> String {
     }
 }
 
-fn parsed_value(name: *const c_char) -> Parsed {
+fn parsed_value(name: TyrusString) -> Parsed {
     let name_text = unsafe { text_or_abort(name, "env variable name") };
     let state = state()
         .lock()
@@ -272,7 +273,7 @@ fn parsed_value(name: *const c_char) -> Parsed {
 ///
 /// `name` must be a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_str(name: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_env_get_str(name: TyrusString) -> TyrusString {
     let value = raw_value(name);
     crate::strings::alloc_string(&value)
 }
@@ -283,7 +284,7 @@ pub unsafe extern "C" fn tyrus_env_get_str(name: *const c_char) -> *mut c_char {
 ///
 /// `name` must be a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_i64(name: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_env_get_i64(name: TyrusString) -> i64 {
     match parsed_value(name) {
         Parsed::I64(value) => value,
         Parsed::U64(value) => value as i64,
@@ -297,7 +298,7 @@ pub unsafe extern "C" fn tyrus_env_get_i64(name: *const c_char) -> i64 {
 ///
 /// `name` must be a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_u64(name: *const c_char) -> u64 {
+pub unsafe extern "C" fn tyrus_env_get_u64(name: TyrusString) -> u64 {
     match parsed_value(name) {
         Parsed::U64(value) => value,
         Parsed::I64(value) => value as u64,
@@ -311,7 +312,7 @@ pub unsafe extern "C" fn tyrus_env_get_u64(name: *const c_char) -> u64 {
 ///
 /// `name` must be a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_f64(name: *const c_char) -> f64 {
+pub unsafe extern "C" fn tyrus_env_get_f64(name: TyrusString) -> f64 {
     match parsed_value(name) {
         Parsed::F64(value) => value,
         _ => 0.0,
@@ -324,7 +325,7 @@ pub unsafe extern "C" fn tyrus_env_get_f64(name: *const c_char) -> f64 {
 ///
 /// `name` must be a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_bool(name: *const c_char) -> bool {
+pub unsafe extern "C" fn tyrus_env_get_bool(name: TyrusString) -> bool {
     matches!(parsed_value(name), Parsed::Bool(true))
 }
 

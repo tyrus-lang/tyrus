@@ -1,38 +1,46 @@
-//! Native string operations exposed through C ABI.
+//! Native string operations exposed across the ABI.
 //!
-//! All functions take C strings (`*const c_char`) and return heap-allocated
-//! C strings where applicable. The caller owns the returned memory.
+//! Every function here takes and returns [`TyrusString`] — a pointer plus both
+//! lengths, sixteen bytes travelling in two registers. What each operation
+//! computes lives in [`crate::strings_core`]; this module is only the boundary.
+//!
+//! The old shape was `*const c_char` in and a heap `*mut c_char` out, which
+//! meant every call opened with a `strlen` to find where its input ended. That
+//! scan is gone: the length arrives with the pointer.
 
 use super::*;
 
 use crate::strings_core as core;
+use tyrus_string::TyrusString;
 
-/// Borrows a C string from the generated code as `&str`, validating UTF-8.
+/// Borrows the text of a string, or fails when there is none.
 ///
-/// This borrows rather than copies. It used to end in `.map(str::to_owned)`,
-/// which allocated and memcpy'd the entire receiver on *every* call into this
-/// module — so `s.length`, `s.includes(...)` and the other functions that
-/// logically allocate nothing still paid a malloc, a copy of the whole string
-/// and a free just to look at it. Nothing here needs ownership: every one of
-/// these functions reads the input and either returns a number or builds a
-/// fresh string from it.
+/// This is where the `strlen` used to be. The value already carries its byte
+/// length, so the borrow is two field reads and a slice — no scan, and no
+/// validation pass either, since the constructors only accept UTF-8.
 ///
 /// # Safety
 ///
 /// The returned lifetime is chosen by the caller and is not tied to anything
-/// real, so it must not outlive `value`. Every caller is an `extern "C"`
+/// real, so it must not outlive the buffer. Every caller is an `extern "C"`
 /// entry point that uses the borrow within the call and never stores it, which
-/// the module contract already requires: the pointer stays valid for the
+/// the module contract already requires: the buffer stays valid for the
 /// complete call.
-fn text<'a>(value: *const c_char) -> Result<&'a str, ()> {
+fn text<'a>(value: TyrusString) -> Result<&'a str, ()> {
     if value.is_null() {
         return Err(());
     }
-    unsafe { CStr::from_ptr(value) }.to_str().map_err(|_| ())
+    // SAFETY: the buffer outlives the call, per the module contract above.
+    Ok(unsafe { std::mem::transmute::<&str, &'a str>(value.as_str()) })
 }
 
-pub(crate) fn alloc_string(value: &str) -> *mut c_char {
-    CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
+/// The single allocation point for text this module produces.
+///
+/// Unlike the `CString` it replaces, this cannot fail on an interior NUL —
+/// there is no terminator for a NUL to collide with — so a string holding
+/// U+0000 now round-trips like any other.
+pub(crate) fn alloc_string(value: &str) -> TyrusString {
+    TyrusString::from_str_owned(value).unwrap_or_else(TyrusString::null)
 }
 
 fn panic_message(message: String) -> ! {
@@ -53,7 +61,7 @@ use crate::strings_core::INDEX_UNSET;
 /// keeping a trailing `.0` for integral values (so `1.0` prints as `1.0`,
 /// not `1` or `1.000000`). Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_f64(value: f64) -> *mut c_char {
+pub extern "C" fn tyrus_format_f64(value: f64) -> TyrusString {
     let formatted = if value.is_finite() && value == value.trunc() {
         format!("{value:.1}")
     } else {
@@ -67,7 +75,7 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> *mut c_char {
 /// `0.1f32` reads back as `0.10000000149011612`, because that is the shortest
 /// text round-tripping the *`f64`*. Rounded against `f32` it is just `0.1`.
 #[no_mangle]
-pub extern "C" fn tyrus_format_f32(value: f32) -> *mut c_char {
+pub extern "C" fn tyrus_format_f32(value: f32) -> TyrusString {
     let formatted = if value.is_finite() && value == value.trunc() {
         format!("{value:.1}")
     } else {
@@ -82,7 +90,7 @@ pub extern "C" fn tyrus_format_f32(value: f32) -> *mut c_char {
 /// round-trips, the same guarantee `f32`/`f64` printing gives.
 /// Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> *mut c_char {
+pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> TyrusString {
     alloc_string(&crate::binary128::format(low, high))
 }
 
@@ -90,7 +98,7 @@ pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> *mut c_char {
 /// sign-extended to `i128` before calling this, so one helper covers them all.
 /// Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_i128(value: i128) -> *mut c_char {
+pub extern "C" fn tyrus_format_i128(value: i128) -> TyrusString {
     alloc_string(&value.to_string())
 }
 
@@ -100,7 +108,7 @@ pub extern "C" fn tyrus_format_i128(value: i128) -> *mut c_char {
 /// caller would not have already rejected upstream (the parser only accepts
 /// decimal digits). Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_f64_precision(value: f64, precision: u32) -> *mut c_char {
+pub extern "C" fn tyrus_format_f64_precision(value: f64, precision: u32) -> TyrusString {
     alloc_string(&format!("{value:.*}", precision as usize))
 }
 
@@ -109,13 +117,13 @@ pub extern "C" fn tyrus_format_f64_precision(value: f64, precision: u32) -> *mut
 /// count against the padding width, matching Rust's own `{:0width}`.
 /// Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_i128_padded(value: i128, width: u32) -> *mut c_char {
+pub extern "C" fn tyrus_format_i128_padded(value: i128, width: u32) -> TyrusString {
     alloc_string(&format!("{value:0width$}", width = width as usize))
 }
 
 /// The unsigned sibling of [`tyrus_format_i128_padded`].
 #[no_mangle]
-pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> *mut c_char {
+pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> TyrusString {
     alloc_string(&format!("{value:0width$}", width = width as usize))
 }
 
@@ -125,7 +133,7 @@ pub extern "C" fn tyrus_format_u128_padded(value: u128, width: u32) -> *mut c_ch
 /// compiler bug; it renders as the replacement character rather than aborting.
 /// Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_char(value: u32) -> *mut c_char {
+pub extern "C" fn tyrus_format_char(value: u32) -> TyrusString {
     let character = char::from_u32(value).unwrap_or(char::REPLACEMENT_CHARACTER);
     alloc_string(&character.to_string())
 }
@@ -140,7 +148,7 @@ pub extern "C" fn tyrus_char_is_valid(value: u32) -> bool {
 /// Format an unsigned 128-bit integer as decimal. Narrower unsigned integers are
 /// zero-extended to `u128` first. Returns a heap C string owned by the caller.
 #[no_mangle]
-pub extern "C" fn tyrus_format_u128(value: u128) -> *mut c_char {
+pub extern "C" fn tyrus_format_u128(value: u128) -> TyrusString {
     alloc_string(&value.to_string())
 }
 
@@ -203,9 +211,9 @@ fn leading_number(text: &str, allow_fraction: bool) -> Option<&str> {
 
 /// `parseInt(text)` — the leading base-10 integer, or null when absent.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_parse_i64(text: *const c_char) -> *mut i64 {
+pub unsafe extern "C" fn tyrus_parse_i64(text: TyrusString) -> *mut i64 {
     let Ok(text) = self::text(text) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     match leading_number(&text, false).and_then(|prefix| prefix.parse::<i64>().ok()) {
         Some(value) => box_value(value),
@@ -220,9 +228,9 @@ pub unsafe extern "C" fn tyrus_parse_i64(text: *const c_char) -> *mut i64 {
 macro_rules! parse_int_at_width {
     ($name:ident, $ty:ty) => {
         #[no_mangle]
-        pub unsafe extern "C" fn $name(text: *const c_char) -> *mut $ty {
+        pub unsafe extern "C" fn $name(text: TyrusString) -> *mut $ty {
             let Ok(text) = self::text(text) else {
-                return std::ptr::null_mut();
+                return TyrusString::null();
             };
             match leading_number(&text, false).and_then(|prefix| prefix.parse::<$ty>().ok()) {
                 Some(value) => box_value(value),
@@ -246,9 +254,9 @@ parse_int_at_width!(tyrus_parse_usize, usize);
 
 /// `parseFloat(text)` at `f32` width — the leading floating-point number.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_parse_f32_leading(text: *const c_char) -> *mut f32 {
+pub unsafe extern "C" fn tyrus_parse_f32_leading(text: TyrusString) -> *mut f32 {
     let Ok(text) = self::text(text) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     match leading_number(&text, true).and_then(|prefix| prefix.parse::<f32>().ok()) {
         Some(value) => box_value(value),
@@ -258,9 +266,9 @@ pub unsafe extern "C" fn tyrus_parse_f32_leading(text: *const c_char) -> *mut f3
 
 /// `Number(text)` at `f32` width — the whole trimmed string as a float.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_parse_f32_whole(text: *const c_char) -> *mut f32 {
+pub unsafe extern "C" fn tyrus_parse_f32_whole(text: TyrusString) -> *mut f32 {
     let Ok(text) = self::text(text) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     match text.trim().parse::<f32>() {
         Ok(value) => box_value(value),
@@ -270,9 +278,9 @@ pub unsafe extern "C" fn tyrus_parse_f32_whole(text: *const c_char) -> *mut f32 
 
 /// `parseFloat(text)` — the leading floating-point number, or null when absent.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_parse_f64_leading(text: *const c_char) -> *mut f64 {
+pub unsafe extern "C" fn tyrus_parse_f64_leading(text: TyrusString) -> *mut f64 {
     let Ok(text) = self::text(text) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     match leading_number(&text, true).and_then(|prefix| prefix.parse::<f64>().ok()) {
         Some(value) => box_value(value),
@@ -282,9 +290,9 @@ pub unsafe extern "C" fn tyrus_parse_f64_leading(text: *const c_char) -> *mut f6
 
 /// `Number(text)` — the whole trimmed string as a float, or null when invalid.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_parse_f64_whole(text: *const c_char) -> *mut f64 {
+pub unsafe extern "C" fn tyrus_parse_f64_whole(text: TyrusString) -> *mut f64 {
     let Ok(text) = self::text(text) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     match text.trim().parse::<f64>() {
         Ok(value) => box_value(value),
@@ -293,15 +301,15 @@ pub unsafe extern "C" fn tyrus_parse_f64_whole(text: *const c_char) -> *mut f64 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_char_at(s: *const c_char, index: i64) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_char_at(s: TyrusString, index: i64) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&core::char_at(text, index))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_char_code_at(s: *const c_char, index: i64) -> i32 {
+pub unsafe extern "C" fn tyrus_string_char_code_at(s: TyrusString, index: i64) -> i32 {
     let Ok(text) = text(s) else {
         return -1;
     };
@@ -309,7 +317,7 @@ pub unsafe extern "C" fn tyrus_string_char_code_at(s: *const c_char, index: i64)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_includes(s: *const c_char, search: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_includes(s: TyrusString, search: TyrusString) -> i64 {
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return 0;
     };
@@ -317,7 +325,7 @@ pub unsafe extern "C" fn tyrus_string_includes(s: *const c_char, search: *const 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_starts_with(s: *const c_char, search: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_starts_with(s: TyrusString, search: TyrusString) -> i64 {
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return 0;
     };
@@ -325,7 +333,7 @@ pub unsafe extern "C" fn tyrus_string_starts_with(s: *const c_char, search: *con
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_ends_with(s: *const c_char, search: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_ends_with(s: TyrusString, search: TyrusString) -> i64 {
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return 0;
     };
@@ -339,8 +347,8 @@ pub unsafe extern "C" fn tyrus_string_ends_with(s: *const c_char, search: *const
 /// reproducing Python's `str.count("")` oddity (`len + 1`).
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_count_occurrences(
-    s: *const c_char,
-    sub: *const c_char,
+    s: TyrusString,
+    sub: TyrusString,
 ) -> i64 {
     let (Ok(text), Ok(sub)) = (text(s), text(sub)) else {
         return 0;
@@ -350,8 +358,8 @@ pub unsafe extern "C" fn tyrus_string_count_occurrences(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_search_regex(
-    s: *const c_char,
-    pattern: *const c_char,
+    s: TyrusString,
+    pattern: TyrusString,
 ) -> i32 {
     let (Ok(text), Ok(pattern)) = (text(s), text(pattern)) else {
         return -1;
@@ -364,8 +372,8 @@ pub unsafe extern "C" fn tyrus_string_search_regex(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_matches_regex(
-    s: *const c_char,
-    pattern: *const c_char,
+    s: TyrusString,
+    pattern: TyrusString,
 ) -> i64 {
     let (Ok(text), Ok(pattern)) = (text(s), text(pattern)) else {
         return 0;
@@ -378,8 +386,8 @@ pub unsafe extern "C" fn tyrus_string_matches_regex(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_regex_exec(
-    pattern: *const c_char,
-    input: *const c_char,
+    pattern: TyrusString,
+    input: TyrusString,
     out: *mut TyrusArray,
 ) -> i64 {
     let (Ok(pattern), Ok(input)) = (text(pattern), text(input)) else {
@@ -438,8 +446,8 @@ pub unsafe extern "C" fn tyrus_regex_exec(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_regex_exec_all(
-    pattern: *const c_char,
-    input: *const c_char,
+    pattern: TyrusString,
+    input: TyrusString,
     out: *mut TyrusArray,
 ) -> i64 {
     let (Ok(pattern), Ok(input)) = (text(pattern), text(input)) else {
@@ -520,24 +528,24 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_regex_replace(
-    pattern: *const c_char,
-    input: *const c_char,
-    replacement: *const c_char,
-) -> *mut c_char {
+    pattern: TyrusString,
+    input: TyrusString,
+    replacement: TyrusString,
+) -> TyrusString {
     let (Ok(pattern), Ok(input), Ok(replacement)) = (text(pattern), text(input), text(replacement))
     else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Ok(regex) = regex::Regex::new(&pattern) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&regex.replace(input, replacement))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_regex_split(
-    pattern: *const c_char,
-    input: *const c_char,
+    pattern: TyrusString,
+    input: TyrusString,
     out_array: *mut TyrusArray,
 ) {
     let set_empty = |arr: *mut TyrusArray| {
@@ -577,9 +585,9 @@ pub unsafe extern "C" fn tyrus_regex_split(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_regex_new(
-    pattern: *const c_char,
-    flags: *const c_char,
-) -> *mut c_char {
+    pattern: TyrusString,
+    flags: TyrusString,
+) -> TyrusString {
     let Ok(pattern) = text(pattern) else {
         panic_message("new RegExp pattern must be a valid string".to_string());
     };
@@ -632,25 +640,25 @@ fn parse_regex_compiled(pattern: &str) -> (&str, &str) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_get_source(pattern: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_regex_get_source(pattern: TyrusString) -> TyrusString {
     let Ok(pattern) = text(pattern) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let (source, _) = parse_regex_compiled(&pattern);
     alloc_string(source)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_get_flags(pattern: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_regex_get_flags(pattern: TyrusString) -> TyrusString {
     let Ok(pattern) = text(pattern) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let (_, flags) = parse_regex_compiled(&pattern);
     alloc_string(flags)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_to_string(pattern: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_regex_to_string(pattern: TyrusString) -> TyrusString {
     let Ok(pattern) = text(pattern) else {
         return alloc_string("/(?:)/");
     };
@@ -659,7 +667,7 @@ pub unsafe extern "C" fn tyrus_regex_to_string(pattern: *const c_char) -> *mut c
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_has_flag(pattern: *const c_char, flag_byte: i64) -> i64 {
+pub unsafe extern "C" fn tyrus_regex_has_flag(pattern: TyrusString, flag_byte: i64) -> i64 {
     let Ok(pattern) = text(pattern) else {
         return 0;
     };
@@ -679,7 +687,7 @@ fn alloc_raw(size: usize) -> *mut u8 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_len(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_len(s: TyrusString) -> i64 {
     if s.is_null() {
         return -1;
     }
@@ -701,7 +709,7 @@ pub unsafe extern "C" fn tyrus_string_len(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_not_blank(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_not_blank(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -709,7 +717,7 @@ pub unsafe extern "C" fn tyrus_string_not_blank(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_trimmed(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_trimmed(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -717,7 +725,7 @@ pub unsafe extern "C" fn tyrus_string_is_trimmed(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_lowercase(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_lowercase(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -725,7 +733,7 @@ pub unsafe extern "C" fn tyrus_string_is_lowercase(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_uppercase(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_uppercase(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -733,7 +741,7 @@ pub unsafe extern "C" fn tyrus_string_is_uppercase(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_email(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_email(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -741,7 +749,7 @@ pub unsafe extern "C" fn tyrus_string_is_email(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_url(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_url(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -749,7 +757,7 @@ pub unsafe extern "C" fn tyrus_string_is_url(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_uuid(s: *const c_char, version: i64) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_uuid(s: TyrusString, version: i64) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -758,7 +766,7 @@ pub unsafe extern "C" fn tyrus_string_is_uuid(s: *const c_char, version: i64) ->
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_ip(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_ip(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -766,7 +774,7 @@ pub unsafe extern "C" fn tyrus_string_is_ip(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_ipv4(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_ipv4(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -774,7 +782,7 @@ pub unsafe extern "C" fn tyrus_string_is_ipv4(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_ipv6(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_ipv6(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -782,7 +790,7 @@ pub unsafe extern "C" fn tyrus_string_is_ipv6(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_e164(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_e164(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -790,7 +798,7 @@ pub unsafe extern "C" fn tyrus_string_is_e164(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_cep(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_cep(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -798,7 +806,7 @@ pub unsafe extern "C" fn tyrus_string_is_cep(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_cpf(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_cpf(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -806,7 +814,7 @@ pub unsafe extern "C" fn tyrus_string_is_cpf(s: *const c_char) -> i64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_is_cnpj(s: *const c_char) -> i64 {
+pub unsafe extern "C" fn tyrus_string_is_cnpj(s: TyrusString) -> i64 {
     let Ok(text) = text(s) else {
         return 0;
     };
@@ -815,8 +823,8 @@ pub unsafe extern "C" fn tyrus_string_is_cnpj(s: *const c_char) -> i64 {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_index_of(
-    s: *const c_char,
-    search: *const c_char,
+    s: TyrusString,
+    search: TyrusString,
     from_index: i64,
 ) -> i64 {
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
@@ -827,8 +835,8 @@ pub unsafe extern "C" fn tyrus_string_index_of(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_last_index_of(
-    s: *const c_char,
-    search: *const c_char,
+    s: TyrusString,
+    search: TyrusString,
     from_index: i64,
 ) -> i64 {
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
@@ -838,124 +846,124 @@ pub unsafe extern "C" fn tyrus_string_last_index_of(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_slice(s: *const c_char, start: i64, end: i64) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_slice(s: TyrusString, start: i64, end: i64) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(core::slice(text, start, end))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_substring(
-    s: *const c_char,
+    s: TyrusString,
     start: i64,
     end: i64,
-) -> *mut c_char {
+) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(core::substring(text, start, end))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_trim(s: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_trim(s: TyrusString) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(text.trim())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_trim_start(s: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_trim_start(s: TyrusString) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(text.trim_start())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_trim_end(s: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_trim_end(s: TyrusString) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(text.trim_end())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_to_lower(s: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_to_lower(s: TyrusString) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&text.to_lowercase())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_to_upper(s: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_to_upper(s: TyrusString) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&text.to_uppercase())
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_replace(
-    s: *const c_char,
-    search: *const c_char,
-    replacement: *const c_char,
-) -> *mut c_char {
+    s: TyrusString,
+    search: TyrusString,
+    replacement: TyrusString,
+) -> TyrusString {
     let (Ok(text), Ok(search), Ok(replacement)) = (text(s), text(search), text(replacement)) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&core::replace_first(text, search, replacement))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_repeat(s: *const c_char, count: i64) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_string_repeat(s: TyrusString, count: i64) -> TyrusString {
     let Ok(text) = text(s) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&core::repeat(text, count))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_pad_start(
-    s: *const c_char,
+    s: TyrusString,
     target_length: i64,
-    pad_string: *const c_char,
-) -> *mut c_char {
+    pad_string: TyrusString,
+) -> TyrusString {
     let (Ok(text), Ok(pad)) = (text(s), text(pad_string)) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&core::pad_start(text, target_length, pad))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_pad_end(
-    s: *const c_char,
+    s: TyrusString,
     target_length: i64,
-    pad_string: *const c_char,
-) -> *mut c_char {
+    pad_string: TyrusString,
+) -> TyrusString {
     let (Ok(text), Ok(pad)) = (text(s), text(pad_string)) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&core::pad_end(text, target_length, pad))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_concat(
-    s: *const c_char,
-    other: *const c_char,
-) -> *mut c_char {
+    s: TyrusString,
+    other: TyrusString,
+) -> TyrusString {
     let (Ok(text), Ok(other)) = (text(s), text(other)) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&core::concat(text, other))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_split(
-    s: *const c_char,
-    separator: *const c_char,
+    s: TyrusString,
+    separator: TyrusString,
     out_array: *mut TyrusArray,
 ) {
     let set_empty = |arr: *mut TyrusArray| {
@@ -1048,7 +1056,7 @@ pub extern "C" fn tyrus_char_is_whitespace(value: u32) -> bool {
 /// # Safety
 /// `out_array` must point to a writable `TyrusArray`.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_chars(s: *const c_char, out_array: *mut TyrusArray) {
+pub unsafe extern "C" fn tyrus_string_chars(s: TyrusString, out_array: *mut TyrusArray) {
     let Ok(text) = text(s) else {
         unsafe {
             (*out_array).data = std::ptr::null_mut();
@@ -1438,7 +1446,7 @@ mod tests {
             // `alloc_raw` buffer) whose slots are owned `CString`s from
             // `alloc_string`'s `into_raw`.
             let reclaimed: Vec<*const c_char> =
-                Vec::from_raw_parts(out.data as *mut *const c_char, out.length, out.capacity);
+                Vec::from_raw_parts(out.data as *mut TyrusString, out.length, out.capacity);
             for slot in reclaimed {
                 drop(CString::from_raw(slot as *mut c_char));
             }

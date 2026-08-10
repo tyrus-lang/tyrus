@@ -9,6 +9,7 @@
 //! pointer belongs to a live allocation.
 
 use super::*;
+use tyrus_string::TyrusString;
 use futures_util::StreamExt;
 use sha2::Digest;
 use std::cell::Cell;
@@ -75,7 +76,7 @@ pub extern "C" fn tyrus_crypto_clear_error() {
 /// Consumes the current thread's error and returns immutable process-lifetime storage.
 /// The generated caller may retain the pointer as an `Error.message` but must not free it.
 #[no_mangle]
-pub extern "C" fn tyrus_crypto_take_error() -> *mut c_char {
+pub extern "C" fn tyrus_crypto_take_error() -> TyrusString {
     LAST_CRYPTO_ERROR.with(|slot| {
         slot.take()
             .map_or(ptr::null_mut(), |error| error.as_ptr().cast_mut())
@@ -89,7 +90,7 @@ pub extern "C" fn tyrus_crypto_set_invalid_jwt_claims_error() {
 
 // ─── Helpers ───
 
-unsafe fn cstr_to_string(ptr: *const c_char) -> Result<String, ()> {
+unsafe fn cstr_to_string(ptr: TyrusString) -> Result<String, ()> {
     if ptr.is_null() {
         return Err(());
     }
@@ -181,7 +182,7 @@ unsafe fn write_array(output: *mut TyrusArray, data: &[u8]) {
     };
 }
 
-fn string_to_cstr(s: String) -> *mut c_char {
+fn string_to_cstr(s: String) -> TyrusString {
     let value = match CString::new(s) {
         Ok(value) => value,
         Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_NUL", ptr::null_mut()),
@@ -260,7 +261,7 @@ pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_encode_utf8(str_ptr: *const c_char, output: *mut TyrusArray) {
+pub unsafe extern "C" fn tyrus_crypto_encode_utf8(str_ptr: TyrusString, output: *mut TyrusArray) {
     let Ok(value) = cstr_to_string(str_ptr) else {
         crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ());
     };
@@ -268,7 +269,7 @@ pub unsafe extern "C" fn tyrus_crypto_encode_utf8(str_ptr: *const c_char, output
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_decode_utf8(data: *const u8, length: usize) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_crypto_decode_utf8(data: *const u8, length: usize) -> TyrusString {
     let Ok(bytes) = bytes_from_raw(data, length) else {
         crypto_error!(c"ERR_CRYPTO_INVALID_INPUT", ptr::null_mut());
     };
@@ -433,17 +434,17 @@ fn validate_random_int_range(min: i64, max: i64) -> Result<(), &'static str> {
 }
 
 #[no_mangle]
-pub extern "C" fn tyrus_crypto_rand_uuidv7() -> *mut c_char {
+pub extern "C" fn tyrus_crypto_rand_uuidv7() -> TyrusString {
     string_to_cstr(uuid::Uuid::now_v7().to_string())
 }
 
 #[no_mangle]
-pub extern "C" fn tyrus_crypto_rand_uuidv4() -> *mut c_char {
+pub extern "C" fn tyrus_crypto_rand_uuidv4() -> TyrusString {
     string_to_cstr(uuid::Uuid::new_v4().to_string())
 }
 
 #[no_mangle]
-pub extern "C" fn tyrus_crypto_rand_ulid() -> *mut c_char {
+pub extern "C" fn tyrus_crypto_rand_ulid() -> TyrusString {
     static GENERATOR: OnceLock<Mutex<ulid::Generator>> = OnceLock::new();
     let Ok(mut generator) = GENERATOR
         .get_or_init(|| Mutex::new(ulid::Generator::new()))
@@ -669,7 +670,7 @@ pub unsafe extern "C" fn tyrus_crypto_cipher_aes_decrypt_str(
     key_len: usize,
     aad_ptr: *const u8,
     aad_len: usize,
-) -> *mut c_char {
+) -> TyrusString {
     let plaintext = match decrypt_aes(
         envelope_ptr,
         envelope_len,
@@ -964,7 +965,7 @@ fn start_argon2_verify(
     promise
 }
 
-unsafe fn read_argon2_hash(hash_ptr: *const c_char) -> Result<String, *mut promise::TyrusPromise> {
+unsafe fn read_argon2_hash(hash_ptr: TyrusString) -> Result<String, *mut promise::TyrusPromise> {
     let hash = match cstr_to_string(hash_ptr) {
         Ok(s) if s.len() <= MAX_PHC_BYTES => s,
         _ => {
@@ -978,7 +979,7 @@ unsafe fn read_argon2_hash(hash_ptr: *const c_char) -> Result<String, *mut promi
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_argon2_verify(
-    hash_ptr: *const c_char,
+    hash_ptr: TyrusString,
     password_ptr: *const u8,
     password_len: usize,
     options: *const TyrusArgon2VerifyOptions,
@@ -1039,7 +1040,7 @@ pub(crate) fn argon2_hash_needs_rehash(hash: &str) -> Result<bool, ()> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_argon2_needs_rehash(hash_ptr: *const c_char) -> bool {
+pub unsafe extern "C" fn tyrus_crypto_argon2_needs_rehash(hash_ptr: TyrusString) -> bool {
     let Some(hash) = cstr_to_string(hash_ptr)
         .ok()
         .filter(|hash| hash.len() <= MAX_PHC_BYTES)
@@ -1884,10 +1885,10 @@ fn decode_jwt_unverified(token: &str) -> Result<String, &'static CStr> {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_jwt_sign(
-    payload_ptr: *const c_char,
-    key_ptr: *const c_char,
+    payload_ptr: TyrusString,
+    key_ptr: TyrusString,
     options_ptr: *const TyrusJwtSignOptions,
-) -> *mut c_char {
+) -> TyrusString {
     let Ok(payload_str) = cstr_to_string(payload_ptr) else {
         crypto_error!(c"ERR_CRYPTO_JWT_INVALID_PAYLOAD", ptr::null_mut());
     };
@@ -1911,10 +1912,10 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_sign(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_jwt_verify(
-    token_ptr: *const c_char,
-    key_ptr: *const c_char,
+    token_ptr: TyrusString,
+    key_ptr: TyrusString,
     options_ptr: *const TyrusJwtVerifyOptions,
-) -> *mut c_char {
+) -> TyrusString {
     let Ok(token) = cstr_to_string(token_ptr) else {
         crypto_error!(c"ERR_CRYPTO_JWT_MALFORMED", ptr::null_mut());
     };
@@ -1935,10 +1936,10 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_verify(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_jwt_verify_with_jwks(
-    token_ptr: *const c_char,
-    jwks_ptr: *const c_char,
+    token_ptr: TyrusString,
+    jwks_ptr: TyrusString,
     options_ptr: *const TyrusJwtVerifyOptions,
-) -> *mut c_char {
+) -> TyrusString {
     let Ok(token) = cstr_to_string(token_ptr) else {
         crypto_error!(c"ERR_CRYPTO_JWT_MALFORMED", ptr::null_mut());
     };
@@ -1958,7 +1959,7 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_verify_with_jwks(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_jwt_fetch_jwks(
-    url_ptr: *const c_char,
+    url_ptr: TyrusString,
     options_ptr: *const TyrusJwksFetchOptions,
 ) -> *mut promise::TyrusPromise {
     let Ok(url) = cstr_to_string(url_ptr) else {
@@ -1977,8 +1978,8 @@ pub unsafe extern "C" fn tyrus_crypto_jwt_fetch_jwks(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_jwt_decode_unverified(
-    token_ptr: *const c_char,
-) -> *mut c_char {
+    token_ptr: TyrusString,
+) -> TyrusString {
     let Ok(token) = cstr_to_string(token_ptr) else {
         crypto_error!(c"ERR_CRYPTO_JWT_MALFORMED", ptr::null_mut());
     };
@@ -2003,7 +2004,7 @@ pub struct DigestStream {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_digest_create(
-    algorithm_ptr: *const c_char,
+    algorithm_ptr: TyrusString,
 ) -> *mut DigestStream {
     let Ok(alg) = cstr_to_string(algorithm_ptr) else {
         crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", ptr::null_mut());

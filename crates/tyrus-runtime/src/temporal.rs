@@ -4,6 +4,7 @@
 //! Tyrus programs through the C ABI.
 
 use super::strings::alloc_string;
+use tyrus_string::TyrusString;
 use jiff::{
     civil::{Date, DateDifference, DateTime, DateTimeDifference, Time, TimeDifference},
     tz::TimeZone,
@@ -109,7 +110,7 @@ pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut TemporalErrorTaken)
 }
 
 #[no_mangle]
-pub extern "C" fn tyrus_temporal_timezone_from(name: *const c_char) -> i32 {
+pub extern "C" fn tyrus_temporal_timezone_from(name: TyrusString) -> i32 {
     if name.is_null() {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_TIME_ZONE",
@@ -146,7 +147,7 @@ fn timezone_name(ordinal: i32) -> Option<&'static str> {
 /// or a null pointer if the ordinal is out of range.
 /// The caller owns the returned C string and must free it with `free`.
 #[no_mangle]
-pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> *mut c_char {
+pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> TyrusString {
     let Some(name) = timezone_name(ordinal) else {
         return std::ptr::null_mut();
     };
@@ -295,12 +296,12 @@ fn temporal_round_mode(value: &str) -> Option<RoundMode> {
 }
 
 fn difference_options(
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
 ) -> Result<(Option<Unit>, Option<Unit>, i64, RoundMode), ()> {
-    let read = |value: *const c_char| -> Result<Option<&str>, ()> {
+    let read = |value: TyrusString| -> Result<Option<&str>, ()> {
         if value.is_null() {
             return Ok(None);
         }
@@ -446,7 +447,7 @@ fn duration_from_nanoseconds(value: i128) -> Duration {
     }
 }
 
-pub extern "C" fn tyrus_temporal_zoned_date_time_from(input: *const c_char) -> ZonedDateTime {
+pub extern "C" fn tyrus_temporal_zoned_date_time_from(input: TyrusString) -> ZonedDateTime {
     let invalid = ZonedDateTime {
         seconds: 0,
         nanoseconds: 0,
@@ -508,7 +509,7 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_to_instant(value: ZonedDateTime
     }
 }
 
-pub extern "C" fn tyrus_temporal_zoned_date_time_to_string(value: ZonedDateTime) -> *mut c_char {
+pub extern "C" fn tyrus_temporal_zoned_date_time_to_string(value: ZonedDateTime) -> TyrusString {
     let Some(name) = timezone_name(value.time_zone) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_TIME_ZONE",
@@ -643,8 +644,8 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_until(
 
 pub extern "C" fn tyrus_temporal_zoned_date_time_format(
     value: ZonedDateTime,
-    pattern: *const c_char,
-) -> *mut c_char {
+    pattern: TyrusString,
+) -> TyrusString {
     let Some(pattern) = (unsafe { pattern.as_ref() })
         .and_then(|_| unsafe { CStr::from_ptr(pattern).to_str().ok() })
     else {
@@ -689,7 +690,7 @@ pub extern "C" fn tyrus_temporal_instant_now() -> Instant {
     instant_from_timestamp(Timestamp::now())
 }
 
-pub extern "C" fn tyrus_temporal_instant_from(input: *const c_char) -> Instant {
+pub extern "C" fn tyrus_temporal_instant_from(input: TyrusString) -> Instant {
     let Some(input) =
         (unsafe { input.as_ref() }).and_then(|_| unsafe { CStr::from_ptr(input).to_str().ok() })
     else {
@@ -741,7 +742,7 @@ pub extern "C" fn tyrus_temporal_instant_to_epoch_milliseconds(instant: Instant)
     timestamp.as_millisecond()
 }
 
-pub extern "C" fn tyrus_temporal_instant_to_string(instant: Instant) -> *mut c_char {
+pub extern "C" fn tyrus_temporal_instant_to_string(instant: Instant) -> TyrusString {
     let Ok(timestamp) = timestamp_from_instant(instant) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_INSTANT",
@@ -816,7 +817,7 @@ pub unsafe extern "C" fn tyrus_temporal_instant_now_ffi(out: *mut Instant) {
 }
 
 #[export_name = "tyrus_temporal_instant_from"]
-pub unsafe extern "C" fn tyrus_temporal_instant_from_ffi(input: *const c_char, out: *mut Instant) {
+pub unsafe extern "C" fn tyrus_temporal_instant_from_ffi(input: TyrusString, out: *mut Instant) {
     write_ffi_value(
         out,
         tyrus_temporal_instant_from(input),
@@ -855,7 +856,7 @@ pub unsafe extern "C" fn tyrus_temporal_instant_to_epoch_milliseconds_ffi(
 #[export_name = "tyrus_temporal_instant_to_string"]
 pub unsafe extern "C" fn tyrus_temporal_instant_to_string_ffi(
     instant: *const Instant,
-) -> *mut c_char {
+) -> TyrusString {
     let Some(instant) = read_ffi_value(
         instant,
         c"ERR_TEMPORAL_INVALID_INSTANT",
@@ -924,7 +925,7 @@ pub unsafe extern "C" fn tyrus_temporal_instant_subtract_duration_ffi(
 
 #[export_name = "tyrus_temporal_zoned_date_time_from"]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_from_ffi(
-    input: *const c_char,
+    input: TyrusString,
     out: *mut ZonedDateTime,
 ) {
     write_ffi_value(
@@ -958,7 +959,7 @@ pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_instant_ffi(
 #[export_name = "tyrus_temporal_zoned_date_time_to_string"]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_string_ffi(
     value: *const ZonedDateTime,
-) -> *mut c_char {
+) -> TyrusString {
     let Some(value) = read_ffi_value(
         value,
         c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
@@ -1071,8 +1072,8 @@ pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_until_ffi(
 #[export_name = "tyrus_temporal_zoned_date_time_format"]
 pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_format_ffi(
     value: *const ZonedDateTime,
-    pattern: *const c_char,
-) -> *mut c_char {
+    pattern: TyrusString,
+) -> TyrusString {
     let Some(value) = read_ffi_value(
         value,
         c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
@@ -1137,7 +1138,7 @@ fn jiff_from_plain_month_day(value: PlainMonthDay) -> Result<Date, ()> {
     .map_err(|_| ())
 }
 
-pub extern "C" fn tyrus_temporal_plain_date_from(input: *const c_char) -> PlainDate {
+pub extern "C" fn tyrus_temporal_plain_date_from(input: TyrusString) -> PlainDate {
     let Some(input) = (!input.is_null()).then(|| unsafe { CStr::from_ptr(input) }) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE", c"date must not be null");
         return PlainDate {
@@ -1167,7 +1168,7 @@ pub extern "C" fn tyrus_temporal_plain_date_from(input: *const c_char) -> PlainD
     }
 }
 
-pub extern "C" fn tyrus_temporal_plain_date_to_string(date: PlainDate) -> *mut c_char {
+pub extern "C" fn tyrus_temporal_plain_date_to_string(date: PlainDate) -> TyrusString {
     let Ok(date) = jiff_from_plain_date(date) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE", c"date fields are invalid");
         return std::ptr::null_mut();
@@ -1304,7 +1305,7 @@ pub extern "C" fn tyrus_temporal_plain_date_since(start: PlainDate, end: PlainDa
     tyrus_temporal_plain_date_until(end, start)
 }
 
-pub extern "C" fn tyrus_temporal_plain_time_from(input: *const c_char) -> PlainTime {
+pub extern "C" fn tyrus_temporal_plain_time_from(input: TyrusString) -> PlainTime {
     let Some(input) = (!input.is_null()).then(|| unsafe { CStr::from_ptr(input) }) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME", c"time must not be null");
         return PlainTime {
@@ -1337,7 +1338,7 @@ pub extern "C" fn tyrus_temporal_plain_time_from(input: *const c_char) -> PlainT
     }
 }
 
-pub extern "C" fn tyrus_temporal_plain_time_to_string(time: PlainTime) -> *mut c_char {
+pub extern "C" fn tyrus_temporal_plain_time_to_string(time: PlainTime) -> TyrusString {
     let Ok(time) = jiff_from_plain_time(time) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME", c"time fields are invalid");
         return std::ptr::null_mut();
@@ -1471,7 +1472,7 @@ pub extern "C" fn tyrus_temporal_plain_time_since(start: PlainTime, end: PlainTi
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from(
-    input: *const c_char,
+    input: TyrusString,
     out: *mut PlainDateTime,
 ) {
     let invalid = PlainDateTime {
@@ -1528,7 +1529,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from_fields(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_to_string(
     value: *const PlainDateTime,
-) -> *mut c_char {
+) -> TyrusString {
     let Some(value) = read_plain_date_time(value) else {
         return std::ptr::null_mut();
     };
@@ -1704,10 +1705,10 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_since(
 pub extern "C" fn tyrus_temporal_plain_date_until_with_options(
     start: PlainDate,
     end: PlainDate,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
 ) -> Duration {
     let (Ok(start), Ok(end)) = (jiff_from_plain_date(start), jiff_from_plain_date(end)) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE", c"date fields are invalid");
@@ -1744,10 +1745,10 @@ pub extern "C" fn tyrus_temporal_plain_date_until_with_options(
 pub extern "C" fn tyrus_temporal_plain_date_since_with_options(
     start: PlainDate,
     end: PlainDate,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
 ) -> Duration {
     tyrus_temporal_plain_date_until_with_options(end, start, largest, smallest, increment, mode)
 }
@@ -1755,10 +1756,10 @@ pub extern "C" fn tyrus_temporal_plain_date_since_with_options(
 pub extern "C" fn tyrus_temporal_plain_time_until_with_options(
     start: PlainTime,
     end: PlainTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
 ) -> Duration {
     let (Ok(start), Ok(end)) = (jiff_from_plain_time(start), jiff_from_plain_time(end)) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME", c"time fields are invalid");
@@ -1795,10 +1796,10 @@ pub extern "C" fn tyrus_temporal_plain_time_until_with_options(
 pub extern "C" fn tyrus_temporal_plain_time_since_with_options(
     start: PlainTime,
     end: PlainTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
 ) -> Duration {
     tyrus_temporal_plain_time_until_with_options(end, start, largest, smallest, increment, mode)
 }
@@ -1807,10 +1808,10 @@ pub extern "C" fn tyrus_temporal_plain_time_since_with_options(
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_until_with_options(
     start: *const PlainDateTime,
     end: *const PlainDateTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     out: *mut Duration,
 ) {
     let (Some(start), Some(end)) = (read_plain_date_time(start), read_plain_date_time(end)) else {
@@ -1829,10 +1830,10 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_until_with_options(
 fn plain_date_time_until_with_options_value(
     start: PlainDateTime,
     end: PlainDateTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
 ) -> Duration {
     let (Ok(start), Ok(end)) = (
         jiff_from_plain_date_time(start),
@@ -1876,10 +1877,10 @@ fn plain_date_time_until_with_options_value(
 pub unsafe extern "C" fn tyrus_temporal_plain_date_time_since_with_options(
     start: *const PlainDateTime,
     end: *const PlainDateTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     out: *mut Duration,
 ) {
     tyrus_temporal_plain_date_time_until_with_options(
@@ -1889,7 +1890,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_since_with_options(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from(
-    input: *const c_char,
+    input: TyrusString,
     out: *mut PlainYearMonth,
 ) {
     let invalid = PlainYearMonth { year: 0, month: 1 };
@@ -1961,7 +1962,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from_fields(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_plain_year_month_to_string(
     value: *const PlainYearMonth,
-) -> *mut c_char {
+) -> TyrusString {
     let Some(value) = read_ffi_value(
         value,
         c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
@@ -2041,7 +2042,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_year_month_add(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from(
-    input: *const c_char,
+    input: TyrusString,
     out: *mut PlainMonthDay,
 ) {
     let invalid = PlainMonthDay { month: 1, day: 1 };
@@ -2110,7 +2111,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from_fields(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_plain_month_day_to_string(
     value: *const PlainMonthDay,
-) -> *mut c_char {
+) -> TyrusString {
     let Some(value) = read_ffi_value(
         value,
         c"ERR_TEMPORAL_INVALID_MONTH_DAY",
@@ -2142,9 +2143,9 @@ pub extern "C" fn tyrus_temporal_plain_month_day_to_plain_date(
 
 pub extern "C" fn tyrus_temporal_duration_round(
     duration: Duration,
-    unit: *const c_char,
+    unit: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     relative_to: PlainDate,
 ) -> Duration {
     let Some(unit) = (!unit.is_null()).then(|| unsafe { CStr::from_ptr(unit) }) else {
@@ -2250,7 +2251,7 @@ pub unsafe extern "C" fn tyrus_temporal_duration_from_fields(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_temporal_duration_total(
     duration: *const Duration,
-    unit: *const c_char,
+    unit: TyrusString,
 ) -> i64 {
     let Some(duration) = read_ffi_value(
         duration,
@@ -2921,7 +2922,7 @@ mod tests {
 macro_rules! temporal_ffi_from_text {
     ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $label:expr) => {
         #[export_name = $symbol]
-        pub unsafe extern "C" fn $wrapper(input: *const c_char, out: *mut $ty) {
+        pub unsafe extern "C" fn $wrapper(input: TyrusString, out: *mut $ty) {
             write_ffi_value(out, $function(input), $code, $label);
         }
     };
@@ -2930,7 +2931,7 @@ macro_rules! temporal_ffi_from_text {
 macro_rules! temporal_ffi_to_string {
     ($wrapper:ident, $symbol:literal, $ty:ty, $function:ident, $code:expr, $input:expr) => {
         #[export_name = $symbol]
-        pub unsafe extern "C" fn $wrapper(value: *const $ty) -> *mut c_char {
+        pub unsafe extern "C" fn $wrapper(value: *const $ty) -> TyrusString {
             let Some(value) = read_ffi_value(value, $code, $input) else {
                 return std::ptr::null_mut();
             };
@@ -3334,10 +3335,10 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_with_ffi(
 pub unsafe extern "C" fn tyrus_temporal_plain_date_until_with_options_ffi(
     start: *const PlainDate,
     end: *const PlainDate,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     out: *mut Duration,
 ) {
     let (Some(start), Some(end)) = (
@@ -3368,10 +3369,10 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_until_with_options_ffi(
 pub unsafe extern "C" fn tyrus_temporal_plain_date_since_with_options_ffi(
     start: *const PlainDate,
     end: *const PlainDate,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     out: *mut Duration,
 ) {
     let (Some(start), Some(end)) = (
@@ -3402,10 +3403,10 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_since_with_options_ffi(
 pub unsafe extern "C" fn tyrus_temporal_plain_time_until_with_options_ffi(
     start: *const PlainTime,
     end: *const PlainTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     out: *mut Duration,
 ) {
     let (Some(start), Some(end)) = (
@@ -3436,10 +3437,10 @@ pub unsafe extern "C" fn tyrus_temporal_plain_time_until_with_options_ffi(
 pub unsafe extern "C" fn tyrus_temporal_plain_time_since_with_options_ffi(
     start: *const PlainTime,
     end: *const PlainTime,
-    largest: *const c_char,
-    smallest: *const c_char,
+    largest: TyrusString,
+    smallest: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     out: *mut Duration,
 ) {
     let (Some(start), Some(end)) = (
@@ -3490,9 +3491,9 @@ pub unsafe extern "C" fn tyrus_temporal_plain_month_day_to_plain_date_ffi(
 #[export_name = "tyrus_temporal_duration_round"]
 pub unsafe extern "C" fn tyrus_temporal_duration_round_ffi(
     duration: *const Duration,
-    unit: *const c_char,
+    unit: TyrusString,
     increment: i64,
-    mode: *const c_char,
+    mode: TyrusString,
     relative_to: *const PlainDate,
     out: *mut Duration,
 ) {

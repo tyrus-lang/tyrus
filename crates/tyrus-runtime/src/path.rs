@@ -14,6 +14,7 @@
 //! common case for `writeFileSync`.
 
 use super::*;
+use tyrus_string::TyrusString;
 
 fn resolve(raw: &str) -> String {
     let separators_fixed = if cfg!(windows) {
@@ -41,7 +42,7 @@ fn resolve(raw: &str) -> String {
     resolved.to_string_lossy().into_owned()
 }
 
-fn path_text(value: *const c_char) -> Result<String, ()> {
+fn path_text(value: TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());
     }
@@ -60,7 +61,7 @@ fn path_text(value: *const c_char) -> Result<String, ()> {
 ///
 /// `path` must be either null or a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_resolve_path(path: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_resolve_path(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(path) else {
         return std::ptr::null_mut();
     };

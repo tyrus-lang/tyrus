@@ -5,6 +5,7 @@
 //! to the user as `OsPlatform`/`OsArch` members.
 
 use super::types::TyrusArray;
+use tyrus_string::TyrusString;
 use std::ffi::{c_char, CStr};
 
 /// Returns the `OsPlatform` ordinal for the target this binary was compiled for.
@@ -33,7 +34,7 @@ pub extern "C" fn tyrus_os_arch() -> i32 {
 /// Returns the network hostname of this machine as a freshly allocated C
 /// string the caller owns, or `"unknown"` if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_hostname() -> *mut c_char {
+pub extern "C" fn tyrus_os_hostname() -> TyrusString {
     let name = hostname::get()
         .ok()
         .map(|value| value.to_string_lossy().into_owned())
@@ -45,7 +46,7 @@ pub extern "C" fn tyrus_os_hostname() -> *mut c_char {
 /// Returns the kernel release/build version as a freshly allocated C string
 /// the caller owns, or `"unknown"` if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_release() -> *mut c_char {
+pub extern "C" fn tyrus_os_release() -> TyrusString {
     let release = sysinfo::System::kernel_version().unwrap_or_else(|| "unknown".to_string());
     crate::strings::alloc_string(&release)
 }
@@ -55,7 +56,7 @@ pub extern "C" fn tyrus_os_release() -> *mut c_char {
 /// owns. Deliberately not `sysinfo::System::name()`, which reports the Linux
 /// distribution name (e.g. `"Linux Mint"`) rather than the kernel name.
 #[no_mangle]
-pub extern "C" fn tyrus_os_system_name() -> *mut c_char {
+pub extern "C" fn tyrus_os_system_name() -> TyrusString {
     let name = match std::env::consts::OS {
         "macos" => "Darwin",
         "windows" => "Windows",
@@ -69,7 +70,7 @@ pub extern "C" fn tyrus_os_system_name() -> *mut c_char {
 /// allocated C string the caller owns, or `"und"` (the standard "undetermined
 /// locale" subtag) if the OS-reported locale cannot be read.
 #[no_mangle]
-pub extern "C" fn tyrus_os_locale() -> *mut c_char {
+pub extern "C" fn tyrus_os_locale() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
     crate::strings::alloc_string(&locale)
 }
@@ -78,7 +79,7 @@ pub extern "C" fn tyrus_os_locale() -> *mut c_char {
 /// as a freshly allocated C string the caller owns, or `"und"` if it cannot
 /// be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_language() -> *mut c_char {
+pub extern "C" fn tyrus_os_language() -> TyrusString {
     let locale = sys_locale::get_locale().unwrap_or_else(|| "und".to_string());
     let language = locale
         .split(|separator| separator == '-' || separator == '_')
@@ -162,21 +163,21 @@ pub unsafe extern "C" fn tyrus_os_user_info(out: *mut UserInfo) {
 /// Returns the active user's username as a freshly allocated C string the
 /// caller owns, or `"unknown"` if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_user_name() -> *mut c_char {
+pub extern "C" fn tyrus_os_user_name() -> TyrusString {
     crate::strings::alloc_string(&env_username())
 }
 
 /// Returns the user's home directory as a freshly allocated C string the
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_home_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_home_dir() -> TyrusString {
     crate::strings::alloc_string(&base_dirs_home())
 }
 
 /// Returns the user's cache directory as a freshly allocated C string the
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_cache_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_cache_dir() -> TyrusString {
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::BaseDirs::new()
@@ -189,7 +190,7 @@ pub extern "C" fn tyrus_os_cache_dir() -> *mut c_char {
 /// Returns the user's config directory as a freshly allocated C string the
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_config_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_config_dir() -> TyrusString {
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::BaseDirs::new()
@@ -202,7 +203,7 @@ pub extern "C" fn tyrus_os_config_dir() -> *mut c_char {
 /// Returns the user's data directory as a freshly allocated C string the
 /// caller owns, or an empty string if it cannot be determined.
 #[no_mangle]
-pub extern "C" fn tyrus_os_data_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_data_dir() -> TyrusString {
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::BaseDirs::new()
@@ -215,7 +216,7 @@ pub extern "C" fn tyrus_os_data_dir() -> *mut c_char {
 /// Returns the system's temporary directory as a freshly allocated C string
 /// the caller owns.
 #[no_mangle]
-pub extern "C" fn tyrus_os_temp_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_temp_dir() -> TyrusString {
     let dir = std::env::temp_dir().to_string_lossy().into_owned();
     crate::strings::alloc_string(&dir)
 }
@@ -225,7 +226,7 @@ pub extern "C" fn tyrus_os_temp_dir() -> *mut c_char {
 /// holding a copy of `value`'s bytes. Absence is a null pointer, not an
 /// empty box — mirrors `tyrus_map_get` in `crates/tyrus-runtime/src/map.rs`,
 /// the existing precedent for a native `T?` return.
-fn box_optional_pointer(value: *mut c_char) -> *mut c_char {
+fn box_optional_pointer(value: *mut c_char) -> TyrusString {
     let storage = unsafe { libc::malloc(std::mem::size_of::<*mut c_char>()) } as *mut *mut c_char;
     if storage.is_null() {
         return std::ptr::null_mut();
@@ -237,7 +238,7 @@ fn box_optional_pointer(value: *mut c_char) -> *mut c_char {
 /// Returns the user's desktop directory, boxed as `string?`, or null if the
 /// platform has no such directory.
 #[no_mangle]
-pub extern "C" fn tyrus_os_desktop_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_desktop_dir() -> TyrusString {
     let found = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::UserDirs::new().and_then(|dirs| {
@@ -254,7 +255,7 @@ pub extern "C" fn tyrus_os_desktop_dir() -> *mut c_char {
 /// Returns the user's documents directory, boxed as `string?`, or null if
 /// the platform has no such directory.
 #[no_mangle]
-pub extern "C" fn tyrus_os_documents_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_documents_dir() -> TyrusString {
     let found = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::UserDirs::new().and_then(|dirs| {
@@ -276,7 +277,7 @@ pub extern "C" fn tyrus_os_documents_dir() -> *mut c_char {
 ///
 /// `app` must be either null or a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_app_data_dir(app: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString {
     if app.is_null() {
         return crate::strings::alloc_string("");
     }
@@ -296,7 +297,7 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: *const c_char) -> *mut c_cha
 /// `string?`, or null if the OS cannot report one — e.g. no GECOS field set,
 /// or a platform where a real name is not a distinct concept from the login.
 #[no_mangle]
-pub extern "C" fn tyrus_os_whoami() -> *mut c_char {
+pub extern "C" fn tyrus_os_whoami() -> TyrusString {
     let result = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         whoami::fallible::realname()
@@ -400,7 +401,7 @@ pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
 /// Allocates a `malloc`-backed copy of `bytes`, matching the compiler's
 /// boxed-`T?` layout for an arbitrary size — a generalization of
 /// `box_optional_pointer` for values larger than one pointer.
-fn box_bytes(bytes: &[u8]) -> *mut c_char {
+fn box_bytes(bytes: &[u8]) -> TyrusString {
     let storage = unsafe { libc::malloc(bytes.len().max(1)) } as *mut u8;
     if storage.is_null() {
         return std::ptr::null_mut();
@@ -409,7 +410,7 @@ fn box_bytes(bytes: &[u8]) -> *mut c_char {
     storage as *mut c_char
 }
 
-fn box_optional_u32(value: Option<u32>) -> *mut c_char {
+fn box_optional_u32(value: Option<u32>) -> TyrusString {
     match value {
         None => std::ptr::null_mut(),
         Some(value) => box_bytes(&value.to_ne_bytes()),
@@ -432,7 +433,7 @@ pub struct BatteryInfo {
 /// system has no battery (desktops, most servers) or the platform's battery
 /// API cannot be reached.
 #[no_mangle]
-pub extern "C" fn tyrus_os_battery() -> *mut c_char {
+pub extern "C" fn tyrus_os_battery() -> TyrusString {
     let Ok(manager) = starship_battery::Manager::new() else {
         return std::ptr::null_mut();
     };
@@ -486,7 +487,7 @@ fn invalid_cpu_temp_unit(unit: &str) -> ! {
 ///
 /// `unit` must be either null or a valid NUL-terminated C string pointer.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> TyrusString {
     let fahrenheit = if unit.is_null() {
         false
     } else {
@@ -645,7 +646,7 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
 ///
 /// `url` must be a valid NUL-terminated C string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_open_url(url: *const c_char) -> bool {
+pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     if url.is_null() {
         os_error!(c"ERR_OS_INVALID_ARGUMENT", c"url must not be null", false);
     }
@@ -670,7 +671,7 @@ pub unsafe extern "C" fn tyrus_os_open_url(url: *const c_char) -> bool {
 ///
 /// `path` must be a valid NUL-terminated C string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_trash(path: *const c_char) -> bool {
+pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     if path.is_null() {
         os_error!(c"ERR_OS_INVALID_ARGUMENT", c"path must not be null", false);
     }
@@ -712,7 +713,7 @@ pub extern "C" fn tyrus_os_request_attention(critical: bool) {
 ///
 /// `path` must be a valid NUL-terminated C string, or null (a no-op).
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: *const c_char) {
+pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     if path.is_null() {
         return;
     }
@@ -784,8 +785,8 @@ unsafe fn unbox_u32(boxed: *mut c_char) -> Option<u32> {
 /// not null) point at a `*mut c_char`/`i32`/`u32` respectively.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_notify(
-    title: *const c_char,
-    body: *const c_char,
+    title: TyrusString,
+    body: TyrusString,
     options: *const NotifyOptionsFfi,
 ) {
     if title.is_null() || body.is_null() {
@@ -826,7 +827,7 @@ pub unsafe extern "C" fn tyrus_os_notify(
 ///
 /// `text` must be a valid NUL-terminated C string, or null (a no-op).
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_clipboard_write(text: *const c_char) {
+pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     if text.is_null() {
         return;
     }
@@ -841,7 +842,7 @@ pub unsafe extern "C" fn tyrus_os_clipboard_write(text: *const c_char) {
 /// Reads the system clipboard's current text, boxed as `string?` — absent if
 /// the clipboard is empty, holds non-text content, or cannot be reached.
 #[no_mangle]
-pub extern "C" fn tyrus_os_clipboard_read() -> *mut c_char {
+pub extern "C" fn tyrus_os_clipboard_read() -> TyrusString {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return std::ptr::null_mut();
     };
@@ -865,7 +866,7 @@ pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
 /// represents a present `[u16, u16]?`, or null if stdout is not attached to
 /// a terminal (piped, redirected, or a headless process).
 #[no_mangle]
-pub extern "C" fn tyrus_os_terminal_size() -> *mut c_char {
+pub extern "C" fn tyrus_os_terminal_size() -> TyrusString {
     let Ok((columns, rows)) = crossterm::terminal::size() else {
         return std::ptr::null_mut();
     };

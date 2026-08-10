@@ -1,6 +1,7 @@
 //! Native capability backing `Promise.withResolvers`.
 
 use crate::promise::{TyrusPromise, TyrusPromiseDrop};
+use tyrus_string::TyrusString;
 use crate::{
     tyrus_promise_free, tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_reject_pending,
     tyrus_promise_retain,
@@ -55,7 +56,7 @@ pub unsafe extern "C" fn tyrus_promise_capability_resolve(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_promise_capability_reject(
     capability: *mut TyrusPromiseCapability,
-    message: *const c_char,
+    message: TyrusString,
 ) -> i32 {
     if capability.is_null() {
         return 0;

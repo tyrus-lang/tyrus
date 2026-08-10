@@ -8,6 +8,7 @@
 //! ownership transfers to generated code.
 
 use super::*;
+use tyrus_string::TyrusString;
 use serde_json::{Number, Value};
 
 const JSON_OK: i32 = 0;
@@ -15,7 +16,7 @@ const JSON_MISSING: i32 = 1;
 const JSON_TYPE_ERROR: i32 = 2;
 const JSON_INVALID: i32 = 3;
 
-fn parse_object(body: *const c_char) -> Result<serde_json::Map<String, Value>, i32> {
+fn parse_object(body: TyrusString) -> Result<serde_json::Map<String, Value>, i32> {
     let Ok(body) = text(body) else {
         return Err(JSON_INVALID);
     };
@@ -26,7 +27,7 @@ fn parse_object(body: *const c_char) -> Result<serde_json::Map<String, Value>, i
     }
 }
 
-fn field_value(body: *const c_char, key: *const c_char) -> Result<Option<Value>, i32> {
+fn field_value(body: TyrusString, key: TyrusString) -> Result<Option<Value>, i32> {
     let Ok(key) = text(key) else {
         return Err(JSON_INVALID);
     };
@@ -41,7 +42,7 @@ pub struct TyrusJsonDocument {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_parse(
-    body: *const c_char,
+    body: TyrusString,
     status: *mut i32,
 ) -> *mut TyrusJsonDocument {
     match parse_object(body) {
@@ -69,7 +70,7 @@ pub unsafe extern "C" fn tyrus_json_document_free(document: *mut TyrusJsonDocume
 
 unsafe fn document_field_value<'a>(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
 ) -> Result<Option<&'a Value>, i32> {
     // SAFETY: the generated caller keeps the document and key alive for this lookup; the returned
     // reference is consumed before the document can be freed.
@@ -85,8 +86,8 @@ unsafe fn document_field_value<'a>(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_string(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
-    out: *mut *const c_char,
+    key: TyrusString,
+    out: *mut TyrusString,
 ) -> i32 {
     match document_field_value(document, key) {
         Ok(Some(Value::String(value))) => {
@@ -108,7 +109,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_string(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_bool(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut bool,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -122,7 +123,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_bool(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_i64(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut i64,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -138,7 +139,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_i64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_i32(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut i32,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -155,7 +156,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_i32(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_u64(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut u64,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -171,7 +172,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_u64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_u32(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut u32,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -188,7 +189,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_u32(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_f64(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut f64,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -205,7 +206,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_f64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_document_get_f32(
     document: *const TyrusJsonDocument,
-    key: *const c_char,
+    key: TyrusString,
     out: *mut f32,
 ) -> i32 {
     match document_field_value(document, key) {
@@ -231,9 +232,9 @@ unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_get_string(
-    body: *const c_char,
-    key: *const c_char,
-    out: *mut *const c_char,
+    body: TyrusString,
+    key: TyrusString,
+    out: *mut TyrusString,
 ) -> i32 {
     match field_value(body, key) {
         Ok(Some(Value::String(value))) => {
@@ -252,8 +253,8 @@ pub unsafe extern "C" fn tyrus_json_get_string(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_get_bool(
-    body: *const c_char,
-    key: *const c_char,
+    body: TyrusString,
+    key: TyrusString,
     out: *mut bool,
 ) -> i32 {
     match field_value(body, key) {
@@ -266,8 +267,8 @@ pub unsafe extern "C" fn tyrus_json_get_bool(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_get_i64(
-    body: *const c_char,
-    key: *const c_char,
+    body: TyrusString,
+    key: TyrusString,
     out: *mut i64,
 ) -> i32 {
     match field_value(body, key) {
@@ -282,8 +283,8 @@ pub unsafe extern "C" fn tyrus_json_get_i64(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_get_u64(
-    body: *const c_char,
-    key: *const c_char,
+    body: TyrusString,
+    key: TyrusString,
     out: *mut u64,
 ) -> i32 {
     match field_value(body, key) {
@@ -298,8 +299,8 @@ pub unsafe extern "C" fn tyrus_json_get_u64(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_get_f64(
-    body: *const c_char,
-    key: *const c_char,
+    body: TyrusString,
+    key: TyrusString,
     out: *mut f64,
 ) -> i32 {
     match field_value(body, key) {
@@ -334,7 +335,7 @@ pub unsafe extern "C" fn tyrus_json_builder_free(builder: *mut TyrusJsonBuilder)
 
 unsafe fn builder_and_key<'a>(
     builder: *mut TyrusJsonBuilder,
-    key: *const c_char,
+    key: TyrusString,
 ) -> Option<(&'a mut TyrusJsonBuilder, String)> {
     Some((builder.as_mut()?, text(key).ok()?))
 }
@@ -342,8 +343,8 @@ unsafe fn builder_and_key<'a>(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_add_string(
     builder: *mut TyrusJsonBuilder,
-    key: *const c_char,
-    value: *const c_char,
+    key: TyrusString,
+    value: TyrusString,
 ) -> i32 {
     let Some((builder, key)) = builder_and_key(builder, key) else {
         return -1;
@@ -358,7 +359,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_string(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_add_bool(
     builder: *mut TyrusJsonBuilder,
-    key: *const c_char,
+    key: TyrusString,
     value: bool,
 ) -> i32 {
     let Some((builder, key)) = builder_and_key(builder, key) else {
@@ -371,7 +372,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_bool(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_add_i64(
     builder: *mut TyrusJsonBuilder,
-    key: *const c_char,
+    key: TyrusString,
     value: i64,
 ) -> i32 {
     let Some((builder, key)) = builder_and_key(builder, key) else {
@@ -384,7 +385,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_i64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_add_u64(
     builder: *mut TyrusJsonBuilder,
-    key: *const c_char,
+    key: TyrusString,
     value: u64,
 ) -> i32 {
     let Some((builder, key)) = builder_and_key(builder, key) else {
@@ -397,7 +398,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_u64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_add_f64(
     builder: *mut TyrusJsonBuilder,
-    key: *const c_char,
+    key: TyrusString,
     value: f64,
 ) -> i32 {
     let Some((builder, key)) = builder_and_key(builder, key) else {
@@ -413,7 +414,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_f64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_finish(
     builder: *mut TyrusJsonBuilder,
-) -> *const c_char {
+) -> TyrusString {
     let Some(builder) = builder.as_ref() else {
         return ptr::null();
     };

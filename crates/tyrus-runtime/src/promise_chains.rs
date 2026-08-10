@@ -1,6 +1,7 @@
 //! Scheduled Promise continuation primitives used by `then`, `catch`, and `finally`.
 
 use crate::executor::schedule_runtime_callback;
+use tyrus_string::TyrusString;
 use crate::promise::{
     promise_error_string, tyrus_promise_take_payload, tyrus_promise_value_ptr, TyrusPromise,
 };
@@ -274,7 +275,7 @@ mod tests {
     }
 
     unsafe extern "C" fn recover(
-        message: *const c_char,
+        message: TyrusString,
         context: *mut c_void,
     ) -> *mut TyrusPromise {
         assert_eq!(CStr::from_ptr(message).to_str().unwrap(), "boom");
