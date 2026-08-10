@@ -1418,21 +1418,12 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap(),
             Type::Str => {
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let strcmp = self.declare_libc_fn(
-                    "strcmp",
-                    &[pointer.into(), pointer.into()],
-                    Some(self.context.i32_type().into()),
+                // Ordering, not equality: the default sort needs the sign.
+                return self.emit_string_compare(
+                    left.into_pointer_value(),
+                    right.into_pointer_value(),
+                    "sort_compare",
                 );
-                let comparison = self
-                    .builder
-                    .build_call(strcmp, &[left.into(), right.into()], "sort_strcmp")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value();
-                return Ok(comparison);
             }
             _ => {
                 return Err(format!(

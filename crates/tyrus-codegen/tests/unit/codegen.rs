@@ -7484,7 +7484,10 @@ fn emits_runtime_validator_check_for_membership_decorators() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("validator.in_strcmp"));
+    // The string arm compares through the representation's equality helper
+    // rather than naming `strcmp` inline. The name moved with it; what the test
+    // is pinning is that the string candidate is compared at all.
+    assert!(ir.contains("validator.in_string"));
     assert!(ir.contains("validator.in_integer"));
     assert!(ir.contains("validator.in_bool"));
     assert!(ir.contains(

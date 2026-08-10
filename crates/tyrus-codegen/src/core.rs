@@ -7777,7 +7777,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let reject = self.declare_libc_fn(
                         "tyrus_promise_reject_pending",
-                        &[pointer.into(), pointer.into()],
+                        &[pointer.into(), self.string_abi_type()],
                         Some(self.context.i32_type().into()),
                     );
                     self.builder
@@ -13482,7 +13482,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                         let reject = self.declare_libc_fn(
                             "tyrus_promise_reject_pending",
-                            &[pointer.into(), pointer.into()],
+                            &[pointer.into(), self.string_abi_type()],
                             Some(self.context.i32_type().into()),
                         );
                         self.builder
@@ -14633,18 +14633,9 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap();
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Str) {
-            let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
             value = self
-                .builder
-                .build_call(
-                    strdup,
-                    &[value.into_pointer_value().into()],
-                    "async.frame.param.string.clone",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap();
+                .emit_string_clone(value.into_pointer_value(), "async.frame.param.string.clone")?
+                .into();
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
             // A rest parameter of Copy elements used to be adopted by pointer
@@ -15637,7 +15628,7 @@ impl<'ctx> Codegen<'ctx> {
         let error_message = self.declare_libc_fn(
             "tyrus_promise_error_message",
             &[pointer.into()],
-            Some(pointer.into()),
+            Some(self.string_abi_type()),
         );
         let message = self
             .builder
@@ -15647,15 +15638,7 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-        let owned_message = self
-            .builder
-            .build_call(strdup, &[message.into()], "async.error.message.clone")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
+        let owned_message = self.emit_string_clone(message, "async.error.message.clone")?;
         let value: BasicValueEnum<'ctx> = match &resolved {
             Type::Named(name) if name == "Error" => self
                 .builder
@@ -15830,19 +15813,9 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.build_store(destination, value).unwrap();
             }
             Type::Str => {
-                let strdup =
-                    self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                let cloned = self
-                    .builder
-                    .build_call(
-                        strdup,
-                        &[value.into_pointer_value().into()],
-                        "async.payload.string.clone",
-                    )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
+                let cloned: BasicValueEnum<'ctx> = self
+                    .emit_string_clone(value.into_pointer_value(), "async.payload.string.clone")?
+                    .into();
                 self.builder.build_store(destination, cloned).unwrap();
             }
             Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {

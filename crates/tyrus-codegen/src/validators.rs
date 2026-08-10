@@ -568,7 +568,6 @@ impl<'ctx> Codegen<'ctx> {
         value: PointerValue<'ctx>,
         decorator: &ValidatorDecorator,
     ) -> Result<Option<IntValue<'ctx>>, String> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
         let invalid = match decorator.name.as_str() {
             "minLength" => self.integer_arg(&decorator.args, 0).map(|min| {
@@ -702,54 +701,11 @@ impl<'ctx> Codegen<'ctx> {
                 .emit_string_predicate(value, "tyrus_string_is_cnpj")
                 .map(|valid| self.invert_runtime_predicate(valid)),
             "equal" => self.string_arg_pointer(&decorator.args, 0).map(|expected| {
-                let strcmp = self.declare_libc_fn(
-                    "strcmp",
-                    &[ptr_type.into(), ptr_type.into()],
-                    Some(self.context.i32_type().into()),
-                );
-                let result = self
-                    .builder
-                    .build_call(strcmp, &[value.into(), expected.into()], "validator.equal")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value();
-                self.builder
-                    .build_int_compare(
-                        IntPredicate::NE,
-                        result,
-                        self.context.i32_type().const_zero(),
-                        "validator.equal",
-                    )
-                    .unwrap()
+                let equal = self.emit_validator_string_equality(value, expected, "validator.equal");
+                self.builder.build_not(equal, "validator.equal").unwrap()
             }),
             "notEqual" => self.string_arg_pointer(&decorator.args, 0).map(|expected| {
-                let strcmp = self.declare_libc_fn(
-                    "strcmp",
-                    &[ptr_type.into(), ptr_type.into()],
-                    Some(self.context.i32_type().into()),
-                );
-                let result = self
-                    .builder
-                    .build_call(
-                        strcmp,
-                        &[value.into(), expected.into()],
-                        "validator.not_equal",
-                    )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value();
-                self.builder
-                    .build_int_compare(
-                        IntPredicate::EQ,
-                        result,
-                        self.context.i32_type().const_zero(),
-                        "validator.not_equal",
-                    )
-                    .unwrap()
+                self.emit_validator_string_equality(value, expected, "validator.not_equal")
             }),
             "regex" => {
                 let Some(pattern) = self.regex_arg_pointer(&decorator.args, 0) else {
@@ -875,39 +831,16 @@ impl<'ctx> Codegen<'ctx> {
             else {
                 return Ok(None);
             };
-            let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
             let expected = self
                 .builder
                 .build_global_string_ptr(expected, "validator.in_string")
                 .unwrap()
                 .as_pointer_value();
-            let strcmp = self.declare_libc_fn(
-                "strcmp",
-                &[ptr_type.into(), ptr_type.into()],
-                Some(self.context.i32_type().into()),
-            );
-            let result = self
-                .builder
-                .build_call(
-                    strcmp,
-                    &[value.into_pointer_value().into(), expected.into()],
-                    "validator.in_strcmp",
-                )
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_int_value();
-            return Ok(Some(
-                self.builder
-                    .build_int_compare(
-                        IntPredicate::EQ,
-                        result,
-                        self.context.i32_type().const_zero(),
-                        "validator.in_string",
-                    )
-                    .unwrap(),
-            ));
+            return Ok(Some(self.emit_string_equals(
+                value.into_pointer_value(),
+                expected,
+                "validator.in_string",
+            )?));
         }
         if matches!(ty, Type::Bool) && value.is_int_value() {
             let Expr {
@@ -2170,28 +2103,8 @@ impl<'ctx> Codegen<'ctx> {
         right: PointerValue<'ctx>,
         name: &str,
     ) -> IntValue<'ctx> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let strcmp = self.declare_libc_fn(
-            "strcmp",
-            &[ptr_type.into(), ptr_type.into()],
-            Some(self.context.i32_type().into()),
-        );
-        let result = self
-            .builder
-            .build_call(strcmp, &[left.into(), right.into()], name)
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_int_value();
-        self.builder
-            .build_int_compare(
-                IntPredicate::EQ,
-                result,
-                self.context.i32_type().const_zero(),
-                name,
-            )
-            .unwrap()
+        self.emit_string_equals(left, right, name)
+            .expect("string equality is always emittable")
     }
 
     fn int_less_than_predicate(&self, signed: bool) -> IntPredicate {

@@ -616,16 +616,9 @@ impl<'ctx> Codegen<'ctx> {
             let kept_value = if element.is_copy() {
                 element_value
             } else if matches!(transparent_codegen_type(&element), Type::Str) {
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let strdup =
-                    self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                let duplicated = self
-                    .builder
-                    .build_call(strdup, &[element_value.into()], "array_index.owned")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap();
+                let duplicated: BasicValueEnum<'ctx> = self
+                    .emit_string_clone(element_value.into_pointer_value(), "array_index.owned")?
+                    .into();
                 // This is a fresh allocation the caller now owns — the same
                 // as any other native call result — so it needs the same
                 // registration, or nothing downstream ever claims or frees

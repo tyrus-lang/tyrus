@@ -91,6 +91,188 @@ impl<'ctx> Codegen<'ctx> {
             .into()
     }
 
+    /// Whether two strings hold the same text, as an `i1`.
+    ///
+    /// Today this is `strcmp(a, b) == 0`, which is what the seven sites that
+    /// used to spell it inline all did. It is gathered here because `strcmp` is
+    /// one of the three libc calls that **cannot survive the flip**: its whole
+    /// contract is "read until the NUL", and a `string` will no longer have one.
+    ///
+    /// After the flip this compares the byte lengths first and only then the
+    /// bytes, which is both correct and faster — two strings of different
+    /// lengths are decided without touching the buffers at all, where `strcmp`
+    /// walks until they diverge.
+    pub(super) fn emit_string_equals(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+        name: &str,
+    ) -> Result<IntValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let ordering = self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], name)
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: `strcmp` returned no value")?
+            .into_int_value();
+        self.builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                ordering,
+                self.context.i32_type().const_zero(),
+                name,
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    /// Lexicographic ordering of two strings, as `strcmp`'s sign convention:
+    /// negative, zero or positive.
+    ///
+    /// Separate from [`emit_string_equals`](Self::emit_string_equals) because it
+    /// is a different question with a different answer after the flip. Equality
+    /// can settle on the lengths alone; ordering cannot — `"ab"` sorts before
+    /// `"b"` despite being longer — so it compares the common prefix with
+    /// `memcmp` and only falls back to the lengths when that ties.
+    ///
+    /// The default sort is the one caller, and it is the reason this could not
+    /// be folded into the equality helper: it needs the sign, not a boolean.
+    pub(super) fn emit_string_compare(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+        name: &str,
+    ) -> Result<IntValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strcmp = self.declare_libc_fn(
+            "strcmp",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        Ok(self
+            .builder
+            .build_call(strcmp, &[left.into(), right.into()], name)
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: `strcmp` returned no value")?
+            .into_int_value())
+    }
+
+    /// An owned copy of a string, for a value that has to outlive whatever it
+    /// was borrowed from — a parameter captured into an async frame, a message
+    /// stored on a promise.
+    ///
+    /// Today this is `strdup`, the third libc call whose contract is "read until
+    /// the NUL" and so the third that cannot survive the flip. Afterwards it
+    /// copies exactly the byte length the value already carries and rebuilds the
+    /// struct with the ownership bit set — which also means it stops recounting
+    /// characters, because the count is copied along with the text instead of
+    /// being rediscovered.
+    pub(super) fn emit_string_clone(
+        &self,
+        value: PointerValue<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
+        Ok(self
+            .builder
+            .build_call(strdup, &[value.into()], name)
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: `strdup` returned no value")?
+            .into_pointer_value())
+    }
+
+    /// A fresh string holding `left` followed by `right`, for the `+` operator.
+    ///
+    /// The fourth and last operation whose current shape depends on the NUL, and
+    /// the most wasteful of them: it calls `strlen` on **both** operands to
+    /// learn sizes the values will already be carrying, allocates one byte more
+    /// than the text for the terminator, then walks both buffers again through
+    /// `strcpy` and `strcat` — four traversals to copy two strings.
+    ///
+    /// After the flip it is two `memcpy`s of lengths already known, into a
+    /// buffer of exactly the text's size, with the character count being the sum
+    /// of the two counts rather than a fresh scan. It moved here from
+    /// `expressions.rs` so that every operation that has to change lives in the
+    /// module that owns the representation.
+    pub(super) fn emit_string_concat(
+        &self,
+        left: PointerValue<'ctx>,
+        right: PointerValue<'ctx>,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let i64_type = self.context.i64_type();
+        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let left_length = self
+            .builder
+            .build_call(strlen, &[left.into()], "left_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let right_length = self
+            .builder
+            .build_call(strlen, &[right.into()], "right_length")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let content_size = self
+            .builder
+            .build_int_add(left_length, right_length, "concat_length")
+            .unwrap();
+        let allocation_size = self
+            .builder
+            .build_int_add(content_size, i64_type.const_int(1, false), "concat_size")
+            .unwrap();
+        let calloc = self.declare_libc_fn(
+            "calloc",
+            &[i64_type.into(), i64_type.into()],
+            Some(ptr_type.into()),
+        );
+        let buffer = self
+            .builder
+            .build_call(
+                calloc,
+                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                "concat",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        let strcpy = self.declare_libc_fn(
+            "strcpy",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        let strcat = self.declare_libc_fn(
+            "strcat",
+            &[ptr_type.into(), ptr_type.into()],
+            Some(ptr_type.into()),
+        );
+        self.builder
+            .build_call(strcpy, &[buffer.into(), left.into()], "")
+            .unwrap();
+        self.builder
+            .build_call(strcat, &[buffer.into(), right.into()], "")
+            .unwrap();
+        Ok(buffer.into())
+    }
+
     /// Packs both lengths the way the representation stores them. `owned` is
     /// false for anything the compiler emits into `.rodata`.
     fn packed_lengths(bytes: usize, chars: usize, owned: bool) -> u64 {

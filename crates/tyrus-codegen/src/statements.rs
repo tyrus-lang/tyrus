@@ -694,19 +694,12 @@ impl<'ctx> Codegen<'ctx> {
                     && matches!(transparent_codegen_type(element), Type::Str)
                 {
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                    let strdup =
-                        self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
                     stored_value = self
-                        .builder
-                        .build_call(
-                            strdup,
-                            &[source_value.into_pointer_value().into()],
+                        .emit_string_clone(
+                            source_value.into_pointer_value(),
                             "async.string.array.element.clone",
-                        )
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap();
+                        )?
+                        .into();
                     let previous = self
                         .builder
                         .build_load(pointer, target, "async.string.array.element.previous")
@@ -3535,26 +3528,8 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: this thrown value cannot be preserved through a suspending `finally` yet".to_string());
                 }
             };
-            let strdup = self.declare_libc_fn(
-                "strdup",
-                &[self
-                    .context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .into()],
-                Some(
-                    self.context
-                        .ptr_type(inkwell::AddressSpace::default())
-                        .into(),
-                ),
-            );
-            let preserved = self
-                .builder
-                .build_call(strdup, &[message.into()], "async.finally.throw.clone")
-                .unwrap()
-                .try_as_basic_value()
-                .basic()
-                .unwrap()
-                .into_pointer_value();
+            let preserved =
+                self.emit_string_clone(message.into_pointer_value(), "async.finally.throw.clone")?;
             self.builder
                 .build_store(completion.throw_slot, preserved)
                 .unwrap();
