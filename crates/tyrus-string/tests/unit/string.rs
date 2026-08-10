@@ -106,3 +106,80 @@ fn occupies_exactly_two_registers() {
     assert_eq!(std::mem::size_of::<TyrusString>(), 16);
     assert_eq!(std::mem::align_of::<TyrusString>(), 8);
 }
+
+/// The generated code describes a string as `{ptr, i64}`, not as three fields,
+/// because that is what the C ABI coerces this struct to. This pins the two
+/// views against each other: reading the sixteen bytes as a pointer and one word
+/// must give back the same lengths the fields do.
+///
+/// Getting this wrong does not fail to compile and does not crash — it drops
+/// `chars` into a register nobody reads and makes `length` answer with garbage.
+#[test]
+fn the_lengths_pack_into_the_word_the_abi_passes() {
+    let value = TyrusString::from_static("héllo").unwrap();
+
+    let packed = value.packed_lengths();
+    assert_eq!(packed & 0xffff_ffff, 6, "the low half is the byte length");
+    assert_eq!(packed >> 32, 5, "the high half is the character count");
+
+    // The same word as the memory at offset eight actually holds, which is what
+    // the generated code will load.
+    let raw = unsafe { std::ptr::read((&value as *const TyrusString).cast::<[u64; 2]>()) };
+    assert_eq!(raw[1], packed);
+}
+
+/// The ownership bit rides in the packed word too, so code reading the byte
+/// length out of it has to mask — the same mask `byte_len` applies.
+#[test]
+fn the_packed_word_carries_the_ownership_bit() {
+    let value = TyrusString::from_str_owned("hi").expect("within the length limit");
+    assert!(value.is_owned());
+    assert_eq!(value.packed_lengths() & 0xffff_ffff, 2 | (1 << 31));
+    assert_eq!(value.byte_len(), 2);
+    unsafe { value.release() };
+}
+
+/// Allocating and releasing is the protocol the whole free path rests on, and
+/// the round trip has to preserve the text exactly, NUL included.
+#[test]
+fn owns_a_copy_it_can_release() {
+    let value = TyrusString::from_str_owned("a\u{0}b🚀").expect("within the length limit");
+    assert!(value.is_owned());
+    assert_eq!(value.char_len(), 4);
+    assert_eq!(value.byte_len(), 7);
+    assert_eq!(unsafe { value.as_str() }, "a\u{0}b🚀");
+    unsafe { value.release() };
+}
+
+/// An empty string allocates nothing: there is no zero-sized allocation to make
+/// and none to free, so it comes back borrowed even from the owning
+/// constructor.
+#[test]
+fn an_empty_string_owns_nothing() {
+    let value = TyrusString::from_str_owned("").expect("within the length limit");
+    assert!(!value.is_owned());
+    assert_eq!(value.byte_len(), 0);
+    assert!(!value.is_null(), "empty is a value, absence is not");
+    unsafe { value.release() };
+}
+
+/// Releasing a static string must be a no-op rather than a free, which is the
+/// one mistake in this area that corrupts instead of leaking.
+#[test]
+fn releasing_a_static_string_does_nothing() {
+    let value = TyrusString::from_static("literal").unwrap();
+    unsafe { value.release() };
+}
+
+/// Absence is a null pointer, as it was in the old representation, and it is
+/// distinguishable from the empty string rather than conflated with it.
+#[test]
+fn absence_is_null_and_is_not_the_empty_string() {
+    let absent = TyrusString::null();
+    assert!(absent.is_null());
+    assert_eq!(absent.byte_len(), 0);
+    assert_eq!(unsafe { absent.as_bytes() }, b"");
+
+    let empty = TyrusString::from_static("").unwrap();
+    assert!(!empty.is_null());
+}

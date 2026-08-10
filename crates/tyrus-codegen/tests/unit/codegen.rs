@@ -10395,3 +10395,73 @@ fn materializes_f128_literals_from_their_source_text() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
+
+// ── The string representation ─────────────────────────────────────────────────
+
+/// A literal's lengths are computed at compile time and land in the constant, so
+/// `"héllo".length` has nothing left to count at run time. Both are checked on
+/// text where they differ: five characters in six bytes.
+///
+/// The constant is one word holding both — the byte length low, the character
+/// count high — because that is the form the C ABI passes a sixteen-byte struct
+/// in. `(5 << 32) | 6` is `21474836486`.
+#[test]
+fn a_string_literal_carries_both_lengths_as_a_constant() {
+    let context = Context::create();
+    let codegen = Codegen::new(&context, "string_literal", false);
+
+    let value = codegen.const_string("héllo");
+
+    assert_eq!(value.get_type(), codegen.string_type());
+    let text = value.to_string();
+    assert!(
+        text.contains("21474836486"),
+        "the literal's lengths were not folded into the constant: {text}"
+    );
+}
+
+/// The ownership bit is clear on a literal. A `.rodata` buffer that reported
+/// itself as freeable would be freed, and freeing a literal is a crash rather
+/// than a leak — which is the whole reason the bit exists.
+#[test]
+fn a_string_literal_is_never_owned() {
+    let context = Context::create();
+    let codegen = Codegen::new(&context, "string_literal_ownership", false);
+
+    for text in ["", "hello", "a\u{0}b", "🚀"] {
+        let value = codegen.const_string(text);
+        let packed = value
+            .get_field_at_index(1)
+            .unwrap()
+            .into_int_value()
+            .get_zero_extended_constant()
+            .unwrap();
+        assert_eq!(packed & (1 << 31), 0, "`{text}` claimed to own .rodata");
+        assert_eq!(packed & 0xffff_ffff, text.len() as u64);
+        assert_eq!(packed >> 32, text.chars().count() as u64);
+    }
+}
+
+/// The value the generated code describes has to be the one the runtime reads:
+/// two fields, a pointer and a single word. Written as three fields it still
+/// verifies and still links, and silently drops the character count on every
+/// call — so the shape is pinned here rather than trusted.
+#[test]
+fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
+    let context = Context::create();
+    let codegen = Codegen::new(&context, "string_shape", false);
+
+    let string_type = codegen.string_type();
+    assert_eq!(string_type.count_fields(), 2);
+    assert!(string_type
+        .get_field_type_at_index(0)
+        .unwrap()
+        .is_pointer_type());
+    assert_eq!(
+        string_type
+            .get_field_type_at_index(1)
+            .unwrap()
+            .into_int_type(),
+        context.i64_type()
+    );
+}

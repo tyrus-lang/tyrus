@@ -41,6 +41,7 @@ mod process;
 mod repl_session;
 mod statements;
 use statements::ThrownValue;
+mod string_repr;
 mod strings;
 mod validators;
 

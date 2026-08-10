@@ -112,6 +112,34 @@ fn the_length_limit_leaves_the_ownership_bit_alone() {
     assert_eq!(len as u32 & OWNED, 0);
 }
 
+/// The word the C ABI packs both lengths into describes the same value the
+/// fields do, with the ownership bit landing where the byte length keeps it.
+///
+/// This is the invariant behind the whole ABI decision: the generated code sees
+/// `{ptr, i64}` and recovers `bytes` from the low half and `chars` from the
+/// high one. A packing that disagreed with the fields would not fail to compile
+/// and would not crash — it would make `length` answer with the wrong number,
+/// which is why it is proved rather than eyeballed.
+#[kani::proof]
+#[kani::unwind(11)]
+fn the_packed_word_and_the_fields_describe_the_same_value() {
+    let storage: [u8; MAX_MODELED] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_MODELED);
+    let owned: bool = kani::any();
+
+    let value = TyrusString::from_bytes(&storage[..len]).expect("within the limit");
+    let value = if owned { value.into_owned() } else { value };
+
+    let packed = value.packed_lengths();
+    assert_eq!(
+        (packed & 0xffff_ffff) as u32 & !OWNED,
+        value.byte_len() as u32
+    );
+    assert_eq!((packed >> 32) as u32, value.char_len() as u32);
+    assert_eq!(packed & u64::from(OWNED) != 0, value.is_owned());
+}
+
 /// Converting to a C string refuses exactly the buffers that hold a NUL, and
 /// accepts exactly the ones that do not.
 ///

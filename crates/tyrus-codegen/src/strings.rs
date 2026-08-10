@@ -13,6 +13,11 @@ impl<'ctx> Codegen<'ctx> {
         args: &[Expr],
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        // How a `string` is spelled in a native signature. Still a bare pointer
+        // today — see `string_abi_type` — so marking a site changes nothing yet
+        // and mistaking an out-parameter for a string shows up as a failing test
+        // now rather than as a corrupt argument after the flip.
+        let str_ty = self.string_abi_type();
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
 
@@ -30,8 +35,8 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_char_at",
-                    &[ptr_type.into(), i64_type.into()],
-                    Some(ptr_type.into()),
+                    &[str_ty, i64_type.into()],
+                    Some(str_ty),
                 );
                 let result = self
                     .builder
@@ -55,7 +60,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_char_code_at",
-                    &[ptr_type.into(), i64_type.into()],
+                    &[str_ty, i64_type.into()],
                     Some(i32_type.into()),
                 );
                 let result = self
@@ -74,7 +79,7 @@ impl<'ctx> Codegen<'ctx> {
                     let sub = self.emit_expr(sub)?.into_pointer_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_count_occurrences",
-                        &[ptr_type.into(), ptr_type.into()],
+                        &[str_ty, str_ty],
                         Some(i64_type.into()),
                     );
                     let result = self
@@ -88,11 +93,8 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     // Argument-less `count()` is the string's length, so it
                     // counts code points like `length` does, not UTF-8 bytes.
-                    let string_len = self.declare_libc_fn(
-                        "tyrus_string_len",
-                        &[ptr_type.into()],
-                        Some(i64_type.into()),
-                    );
+                    let string_len =
+                        self.declare_libc_fn("tyrus_string_len", &[str_ty], Some(i64_type.into()));
                     let result = self
                         .builder
                         .build_call(string_len, &[s.into()], "string_count_length")
@@ -112,11 +114,8 @@ impl<'ctx> Codegen<'ctx> {
                     "endsWith" => "tyrus_string_ends_with",
                     _ => unreachable!(),
                 };
-                let function = self.declare_libc_fn(
-                    runtime_name,
-                    &[ptr_type.into(), ptr_type.into()],
-                    Some(i64_type.into()),
-                );
+                let function =
+                    self.declare_libc_fn(runtime_name, &[str_ty, str_ty], Some(i64_type.into()));
                 let result = self
                     .builder
                     .build_call(function, &[s.into(), search.into()], method)
@@ -153,7 +152,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_index_of",
-                    &[ptr_type.into(), ptr_type.into(), i64_type.into()],
+                    &[str_ty, str_ty, i64_type.into()],
                     Some(i64_type.into()),
                 );
                 let result = self
@@ -187,7 +186,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_last_index_of",
-                    &[ptr_type.into(), ptr_type.into(), i64_type.into()],
+                    &[str_ty, str_ty, i64_type.into()],
                     Some(i64_type.into()),
                 );
                 let result = self
@@ -233,8 +232,8 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     runtime_name,
-                    &[ptr_type.into(), i64_type.into(), i64_type.into()],
-                    Some(ptr_type.into()),
+                    &[str_ty, i64_type.into(), i64_type.into()],
+                    Some(str_ty),
                 );
                 let result = self
                     .builder
@@ -254,8 +253,7 @@ impl<'ctx> Codegen<'ctx> {
                     "trimEnd" => "tyrus_string_trim_end",
                     _ => unreachable!(),
                 };
-                let function =
-                    self.declare_libc_fn(runtime_name, &[ptr_type.into()], Some(ptr_type.into()));
+                let function = self.declare_libc_fn(runtime_name, &[str_ty], Some(str_ty));
                 let result = self
                     .builder
                     .build_call(function, &[s.into()], method)
@@ -273,8 +271,7 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     "tyrus_string_to_upper"
                 };
-                let function =
-                    self.declare_libc_fn(runtime_name, &[ptr_type.into()], Some(ptr_type.into()));
+                let function = self.declare_libc_fn(runtime_name, &[str_ty], Some(str_ty));
                 let result = self
                     .builder
                     .build_call(function, &[s.into()], method)
@@ -295,7 +292,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec",
-                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    &[str_ty, str_ty, ptr_type.into()],
                     Some(i64_type.into()),
                 );
                 let matched = self
@@ -386,7 +383,7 @@ impl<'ctx> Codegen<'ctx> {
                 let pattern = self.emit_expr(&args[0])?.into_pointer_value();
                 let function = self.declare_libc_fn(
                     "tyrus_string_search_regex",
-                    &[ptr_type.into(), ptr_type.into()],
+                    &[str_ty, str_ty],
                     Some(i32_type.into()),
                 );
                 let result = self
@@ -407,8 +404,8 @@ impl<'ctx> Codegen<'ctx> {
                     let replacement = self.emit_expr(&args[1])?.into_pointer_value();
                     let function = self.declare_libc_fn(
                         "tyrus_regex_replace",
-                        &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
-                        Some(ptr_type.into()),
+                        &[str_ty, str_ty, str_ty],
+                        Some(str_ty),
                     );
                     let result = self
                         .builder
@@ -428,8 +425,8 @@ impl<'ctx> Codegen<'ctx> {
                     let replacement = self.emit_expr(&args[1])?.into_pointer_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_replace",
-                        &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
-                        Some(ptr_type.into()),
+                        &[str_ty, str_ty, str_ty],
+                        Some(str_ty),
                     );
                     let result = self
                         .builder
@@ -458,8 +455,8 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_string_repeat",
-                    &[ptr_type.into(), i64_type.into()],
-                    Some(ptr_type.into()),
+                    &[str_ty, i64_type.into()],
+                    Some(str_ty),
                 );
                 let result = self
                     .builder
@@ -497,8 +494,8 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     runtime_name,
-                    &[ptr_type.into(), i64_type.into(), ptr_type.into()],
-                    Some(ptr_type.into()),
+                    &[str_ty, i64_type.into(), str_ty],
+                    Some(str_ty),
                 );
                 let result = self
                     .builder
@@ -529,8 +526,8 @@ impl<'ctx> Codegen<'ctx> {
                     let other = self.emit_expr(arg)?.into_pointer_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_concat",
-                        &[ptr_type.into(), ptr_type.into()],
-                        Some(ptr_type.into()),
+                        &[str_ty, str_ty],
+                        Some(str_ty),
                     );
                     let call_result = self
                         .builder
@@ -560,7 +557,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec_all",
-                    &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                    &[str_ty, str_ty, ptr_type.into()],
                     Some(i64_type.into()),
                 );
                 self.builder
@@ -580,11 +577,8 @@ impl<'ctx> Codegen<'ctx> {
             "chars" => {
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Char)));
                 let out_slot = self.builder.build_alloca(array_type, "chars_out").unwrap();
-                let function = self.declare_libc_fn(
-                    "tyrus_string_chars",
-                    &[ptr_type.into(), ptr_type.into()],
-                    None,
-                );
+                let function =
+                    self.declare_libc_fn("tyrus_string_chars", &[str_ty, ptr_type.into()], None);
                 self.builder
                     .build_call(function, &[s.into(), out_slot.into()], "chars")
                     .unwrap();
@@ -603,7 +597,7 @@ impl<'ctx> Codegen<'ctx> {
                     let pattern = self.emit_expr(&args[0])?.into_pointer_value();
                     let function = self.declare_libc_fn(
                         "tyrus_regex_split",
-                        &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                        &[str_ty, str_ty, ptr_type.into()],
                         None,
                     );
                     self.builder
@@ -617,7 +611,7 @@ impl<'ctx> Codegen<'ctx> {
                     let separator = self.emit_expr(&args[0])?.into_pointer_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_split",
-                        &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                        &[str_ty, str_ty, ptr_type.into()],
                         None,
                     );
                     self.builder

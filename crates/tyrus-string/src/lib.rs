@@ -55,7 +55,29 @@
 //!
 //! The type is deliberately neither `Copy` nor `Clone`: two values that both
 //! believe they own one buffer is the shape of a double free.
+//!
+//! # How the value crosses the C ABI
+//!
+//! Sixteen bytes is under the System V threshold, so the value travels in two
+//! registers — but *which* two is a frontend decision, and LLVM IR does not make
+//! it for you. A declaration written as the literal struct, `@f({ptr, i32,
+//! i32})`, puts the three fields in three registers, while a `#[repr(C)]` Rust
+//! function expects two: the pointer, then both lengths packed into one word.
+//! The verifier accepts either, so the mismatch does not fail to compile or
+//! crash — it silently drops [`chars`](Self::char_len) and makes `length` return
+//! a wrong number.
+//!
+//! The generated code therefore describes a string as `{ptr, i64}`, which is
+//! what a C frontend emits for this struct and is bit-for-bit the same object:
+//! eight bytes of pointer, then the two `u32` fields contiguous. See
+//! [`packed_lengths`](Self::packed_lengths) for the one place that view is
+//! written down on this side, and the test that pins it.
+//!
+//! This assumes a little-endian target, where the low half of that word is
+//! `bytes` and the high half is `chars`. Both targets this language builds for
+//! are little-endian; a big-endian one would swap the halves.
 
+use std::alloc::Layout;
 use std::ffi::{c_char, CString};
 
 #[cfg(kani)]
@@ -108,6 +130,109 @@ impl TyrusString {
     /// carries every guarantee the representation needs.
     pub fn from_static(text: &'static str) -> Option<Self> {
         Self::from_bytes(text.as_bytes())
+    }
+
+    /// The absent string, which is how a fallible native function reports
+    /// failure across the ABI.
+    ///
+    /// A null pointer, as the old representation used for the same job: the
+    /// generated code already tests the pointer it gets back, and keeping that
+    /// convention means the failure paths do not have to be redesigned along
+    /// with everything else. It is not the empty string — `""` is a real value
+    /// with a non-null pointer and no bytes.
+    pub const fn null() -> Self {
+        Self {
+            ptr: std::ptr::null(),
+            bytes: 0,
+            chars: 0,
+        }
+    }
+
+    /// Whether this is [`null`](Self::null) rather than text.
+    #[inline]
+    pub fn is_null(&self) -> bool {
+        self.ptr.is_null()
+    }
+
+    /// Copies text into a fresh heap buffer this value owns.
+    ///
+    /// This is the single allocation point for strings the runtime produces,
+    /// the role `alloc_string` played for the C representation. Unlike it, this
+    /// cannot fail on an interior NUL — there is no terminator to collide with —
+    /// so the only rejection left is a buffer past [`MAX_BYTE_LEN`].
+    ///
+    /// The buffer is allocated with byte alignment and no terminator, so its
+    /// size is exactly the text's. The generated code releases it with libc
+    /// `free`, which is sound for the same reason it already was for
+    /// `CString::into_raw`: this crate allocates through Rust's global
+    /// allocator, and both the system allocator and the mimalloc override this
+    /// project links resolve that to the same heap as `free`.
+    pub fn from_str_owned(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        let (bytes_field, chars_field) = Self::length_fields(bytes)?;
+        if bytes.is_empty() {
+            // A zero-sized allocation is undefined, and an empty string has
+            // nothing to free anyway: hand back the borrowed empty value.
+            return Self::from_static("");
+        }
+        let layout = Self::buffer_layout(bytes.len());
+        // SAFETY: the layout is non-zero-sized, checked just above.
+        let buffer = unsafe { std::alloc::alloc(layout) };
+        if buffer.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        // SAFETY: `buffer` is a fresh allocation of exactly `bytes.len()` bytes
+        // and cannot overlap the source.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, bytes.len()) };
+        Some(Self {
+            ptr: buffer,
+            bytes: bytes_field | OWNED,
+            chars: chars_field,
+        })
+    }
+
+    /// Releases the buffer if this value owns it, and does nothing otherwise.
+    ///
+    /// The ownership bit is the whole decision. Freeing a `.rodata` literal is
+    /// not a leak but a crash, which is why the bit exists and why nothing here
+    /// tries to infer the answer from the pointer.
+    ///
+    /// # Safety
+    ///
+    /// The buffer must not have been released already, and nothing else may
+    /// hold it. Consuming `self` is what makes that checkable at a glance:
+    /// there is no second value left to release.
+    pub unsafe fn release(self) {
+        if !self.is_owned() {
+            return;
+        }
+        let bytes = self.byte_len();
+        if bytes == 0 {
+            return;
+        }
+        // SAFETY: an owned buffer came from `from_str_owned`, which allocated
+        // exactly this layout.
+        unsafe {
+            std::alloc::dealloc(self.ptr as *mut u8, Self::buffer_layout(bytes));
+        }
+    }
+
+    /// The layout every owned buffer is allocated and released with: exactly the
+    /// text's bytes, aligned to one. Written once so the two sides cannot drift.
+    #[inline]
+    fn buffer_layout(bytes: usize) -> Layout {
+        Layout::from_size_align(bytes, 1).expect("a byte-aligned layout of a checked length")
+    }
+
+    /// Both length fields as the single word the C ABI packs them into.
+    ///
+    /// The generated code sees a string as `{ptr, i64}` rather than as three
+    /// fields, for the reasons in the module documentation. This is that view,
+    /// written on this side so the two can be compared in a test instead of
+    /// only in a comment.
+    #[inline]
+    pub fn packed_lengths(&self) -> u64 {
+        u64::from(self.bytes) | (u64::from(self.chars) << 32)
     }
 
     /// A string over a heap buffer this value takes responsibility for freeing.
@@ -200,6 +325,11 @@ impl TyrusString {
     ///
     /// The buffer must still be live.
     pub unsafe fn as_bytes(&self) -> &[u8] {
+        // `from_raw_parts` requires a non-null pointer even for an empty slice,
+        // and [`null`](Self::null) is a value callers do read lengths off.
+        if self.ptr.is_null() {
+            return &[];
+        }
         unsafe { std::slice::from_raw_parts(self.ptr, self.byte_len()) }
     }
 
