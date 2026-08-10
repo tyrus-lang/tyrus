@@ -1187,7 +1187,7 @@ pub unsafe extern "C" fn tyrus_array_join(
         return std::ptr::null_mut();
     }
     if length == 0 {
-        return CString::new("").unwrap().into_raw();
+        return crate::strings::alloc_string("");
     }
     let values = std::slice::from_raw_parts(array.data.cast::<*const c_char>(), length);
     let mut joined = String::new();
@@ -1200,7 +1200,7 @@ pub unsafe extern "C" fn tyrus_array_join(
         };
         joined.push_str(&value);
     }
-    CString::new(joined).map_or(std::ptr::null_mut(), CString::into_raw)
+    crate::strings::alloc_string(&joined)
 }
 
 #[cfg(test)]

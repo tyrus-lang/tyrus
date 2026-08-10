@@ -475,10 +475,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
         "{{\"error\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
     );
     response.status = status;
-    response.body = CString::new(body)
-        .map(CString::into_raw)
-        .unwrap_or(ptr::null_mut())
-        .cast_const();
+    response.body = crate::strings::alloc_string(&body).cast_const();
 }
 
 #[no_mangle]
@@ -528,10 +525,7 @@ pub unsafe extern "C" fn tyrus_http_reply_error(
     };
     let body = http_error_json(status, &error, &message);
     response.status = status;
-    response.body = CString::new(body)
-        .map(CString::into_raw)
-        .unwrap_or(ptr::null_mut())
-        .cast_const();
+    response.body = crate::strings::alloc_string(&body).cast_const();
     0
 }
 
@@ -547,10 +541,7 @@ unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
     // overwrite below, unlike `response.body`, which codegen and native
     // handlers can also point at static memory.
     let previous = response.cookies;
-    response.cookies = CString::new(current)
-        .map(CString::into_raw)
-        .unwrap_or(ptr::null_mut())
-        .cast_const();
+    response.cookies = crate::strings::alloc_string(&current).cast_const();
     if !previous.is_null() {
         drop(CString::from_raw(previous.cast_mut()));
     }

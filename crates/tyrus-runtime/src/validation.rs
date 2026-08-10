@@ -63,7 +63,7 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
     issues: *const TyrusValidationIssue,
     issue_count: usize,
 ) -> *const c_char {
-    let fallback = || CString::new("ValidationError").unwrap().into_raw() as *const c_char;
+    let fallback = || crate::strings::alloc_string("ValidationError").cast_const();
     let read = |text: *const c_char| -> Option<String> {
         (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
     };
@@ -88,7 +88,14 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
         let plural = if rest == 1 { "issue" } else { "issues" };
         text.push_str(&format!(" (and {rest} more {plural})"));
     }
-    CString::new(text).map_or_else(|_| fallback(), |text| text.into_raw() as *const c_char)
+    // `alloc_string` returns null for the one case `CString::new` rejects,
+    // an interior NUL, which is where the fallback text belongs.
+    let allocated = crate::strings::alloc_string(&text).cast_const();
+    if allocated.is_null() {
+        fallback()
+    } else {
+        allocated
+    }
 }
 
 #[no_mangle]

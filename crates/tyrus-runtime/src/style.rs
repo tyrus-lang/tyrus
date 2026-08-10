@@ -5,7 +5,7 @@
 //! but only when color output is enabled — respecting `NO_COLOR`,
 //! `FORCE_COLOR`, and whether stdout is a terminal.
 
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, CStr};
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn tyrus_style(
     } else {
         text
     };
-    CString::new(result).map_or(std::ptr::null_mut(), CString::into_raw)
+    crate::strings::alloc_string(&result)
 }
 
 /// Whether `console.warn`/`console.error` should wrap their output in ANSI

@@ -18,7 +18,7 @@ pub unsafe extern "C" fn tyrus_figlet(text: *const c_char, font: *const c_char) 
     let text = text_of(text);
     let font = text_of(font);
     let banner = render(&text, &font).unwrap_or(text);
-    CString::new(banner).map_or(std::ptr::null_mut(), CString::into_raw)
+    crate::strings::alloc_string(&banner)
 }
 
 fn render(text: &str, font: &str) -> Option<String> {

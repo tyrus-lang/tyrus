@@ -274,7 +274,7 @@ fn parsed_value(name: *const c_char) -> Parsed {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_str(name: *const c_char) -> *mut c_char {
     let value = raw_value(name);
-    CString::new(value).map_or(std::ptr::null_mut(), CString::into_raw)
+    crate::strings::alloc_string(&value)
 }
 
 /// Return the signed integer value of `name` (also used for `i32`).

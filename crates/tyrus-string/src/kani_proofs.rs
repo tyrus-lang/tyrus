@@ -111,3 +111,31 @@ fn the_length_limit_leaves_the_ownership_bit_alone() {
 
     assert_eq!(len as u32 & OWNED, 0);
 }
+
+/// Converting to a C string refuses exactly the buffers that hold a NUL, and
+/// accepts exactly the ones that do not.
+///
+/// This is the invariant that replaced "the buffer always ends in NUL". The
+/// representation no longer promises a terminator, so the C ABI's restriction
+/// has to be enforced at the one place that needs it — and enforced totally,
+/// since a buffer wrongly accepted would be handed to C and read past its end.
+#[kani::proof]
+#[kani::unwind(11)]
+fn converting_to_a_c_string_refuses_exactly_the_buffers_holding_a_nul() {
+    let storage: [u8; MAX_MODELED] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_MODELED);
+    let bytes = &storage[..len];
+
+    let value = TyrusString::from_bytes(bytes).expect("within the limit");
+    let converted = unsafe { value.to_c_string() };
+
+    let holds_a_nul = bytes.iter().any(|byte| *byte == 0);
+    assert_eq!(converted.is_err(), holds_a_nul);
+    if let Err(error) = converted {
+        // The reported position is the first NUL, and it is inside the buffer.
+        assert!(error.position() < len);
+        assert_eq!(bytes[error.position()], 0);
+        assert!(bytes[..error.position()].iter().all(|byte| *byte != 0));
+    }
+}

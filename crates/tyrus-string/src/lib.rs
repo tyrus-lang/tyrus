@@ -1,35 +1,50 @@
 //! The native representation of a `string`.
 //!
-//! A `string` is a NUL-terminated UTF-8 buffer that carries its own byte length
-//! and character count, in sixteen bytes. Nothing here is wired into the
-//! compiler yet — see `../tyrus-roadmaps/string-representation.md` for the
-//! phases that do that.
+//! A `string` is a pointer plus a length — the same shape as Rust's `&str` —
+//! carrying its byte length and its character count in sixteen bytes. Nothing
+//! here is wired into the compiler yet; see
+//! `../tyrus-roadmaps/string-representation.md` for the phases that do that.
 //!
-//! # Why not the shape Rust uses
+//! # Why the buffer is not NUL-terminated
 //!
-//! Rust's `String` is twenty-four bytes: pointer, capacity, length. Two of
-//! those do not fit this language.
+//! The first version of this crate required a terminator, so that a `string`
+//! could be handed to `printf` and to the C ABI at no cost. That was the wrong
+//! trade, and it is worth recording why, because the reasoning generalizes.
+//!
+//! The saving was real but narrow — file paths for libc calls, and output —
+//! while the cost fell on everything:
+//!
+//! * **A `strlen` per call.** Finding a terminator is a scan of the whole
+//!   buffer. Every string function in the runtime paid one just to learn where
+//!   its input ended. A stored length removes that scan from all of them.
+//! * **Slices could never be free.** Returning `"ell"` as a window into
+//!   `"hello"` would need a NUL after the second `l`, in the middle of the
+//!   original buffer. So `slice` and `substring` were forced to allocate and
+//!   copy. Saving one copy at the C boundary cost a copy on every slice.
+//! * **U+0000 could never be held**, though it is an ordinary character
+//!   everywhere else: Rust, Python and JavaScript all store it without fuss.
+//!
+//! What remains is a genuine cost, paid where it belongs: code that needs a
+//! `char*` converts, and the conversion is the one operation that can fail on
+//! an interior NUL. That is exactly Rust's arrangement — `String` holds
+//! anything, `CString::new` refuses — and [`TyrusString::to_c_string`] is this
+//! crate's `CString::new`.
+//!
+//! # Why not the rest of Rust's layout
+//!
+//! Rust's `String` is twenty-four bytes: pointer, capacity, length.
 //!
 //! *Capacity* exists so a buffer can grow in place. Tyrus strings are
-//! immutable — every operation returns a new string — so nothing ever grows and
-//! there is no capacity to track. Dropping that field is what leaves room for a
-//! character count inside sixteen bytes, and sixteen is the System V threshold:
-//! at that size a struct travels in two registers, and at twenty-four it goes
-//! through memory.
+//! immutable — every operation returns a new string — so nothing grows and
+//! there is no capacity to track. Dropping that field is what leaves room for
+//! a character count inside sixteen bytes, and sixteen is the System V
+//! threshold: at that size the value travels in two registers, and at
+//! twenty-four it goes through memory.
 //!
-//! *Length in bytes* is all Rust records, because `String::len()` is defined as
-//! a byte count; `"héllo".len()` is `6` there, and Rust caches no character
-//! count at all, leaving `chars().count()` linear. Tyrus defines `length` as
-//! characters, so a byte count alone would answer the wrong question. Both are
-//! stored here, and the character count is what `length` reads.
-//!
-//! # Why the buffer stays NUL-terminated
-//!
-//! Rust has no reason to NUL-terminate and does not. Tyrus does: a `string` is
-//! handed straight to `printf` and to the C ABI of the native runtime, and a
-//! representation without a terminator would need a NUL-terminated copy at
-//! every one of those crossings — an allocation and a copy per call, on the
-//! path this representation exists to make cheaper.
+//! *A character count* is something Rust does not keep at all — `String::len()`
+//! is a byte count, and `chars().count()` stays linear. Tyrus defines `length`
+//! as characters, so it is stored, and the immutability that removed capacity
+//! is also what makes it cheap: written once at construction, never invalidated.
 //!
 //! # Ownership
 //!
@@ -41,7 +56,7 @@
 //! The type is deliberately neither `Copy` nor `Clone`: two values that both
 //! believe they own one buffer is the shape of a double free.
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, CString};
 
 #[cfg(kani)]
 mod kani_proofs;
@@ -57,6 +72,21 @@ const OWNED: u32 = 1 << 31;
 /// silently overwriting the ownership bit with a length.
 pub const MAX_BYTE_LEN: usize = (OWNED - 1) as usize;
 
+/// Why a `string` could not be handed to a C API: it holds a NUL, which would
+/// end the C string early. Carries the position, like Rust's `NulError`, so the
+/// caller can report *where* rather than only *that*.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InteriorNul {
+    position: usize,
+}
+
+impl InteriorNul {
+    /// Byte offset of the first NUL in the text.
+    pub fn position(&self) -> usize {
+        self.position
+    }
+}
+
 /// A `string` as the generated code sees it.
 ///
 /// `#[repr(C)]` because this is an ABI type: the field order is a contract with
@@ -64,39 +94,31 @@ pub const MAX_BYTE_LEN: usize = (OWNED - 1) as usize;
 #[repr(C)]
 #[derive(Debug)]
 pub struct TyrusString {
-    /// UTF-8 bytes, always NUL-terminated. The NUL is not counted in `bytes`.
+    /// UTF-8 bytes. Not NUL-terminated, and free to contain a NUL.
     ptr: *const u8,
-    /// Byte length without the NUL, with [`OWNED`] in the high bit.
+    /// Byte length, with [`OWNED`] in the high bit.
     bytes: u32,
     /// Character count — Unicode scalar values — which is what `length` reads.
     chars: u32,
 }
 
 impl TyrusString {
-    /// A string over a buffer that outlives the program and must never be
-    /// freed, such as a literal the compiler placed in `.rodata`.
-    pub fn from_static(text: &'static CStr) -> Option<Self> {
-        // Safety: a `&'static CStr` is NUL-terminated, valid for reads for the
-        // whole program, and never freed — exactly the borrowed contract.
-        unsafe { Self::borrowed(text.as_ptr()) }
+    /// A string over text that outlives the program, such as a literal the
+    /// compiler placed in `.rodata`. Safe, because a `&'static str` already
+    /// carries every guarantee the representation needs.
+    pub fn from_static(text: &'static str) -> Option<Self> {
+        Self::from_bytes(text.as_bytes())
     }
 
     /// A string over a heap buffer this value takes responsibility for freeing.
     ///
     /// # Safety
     ///
-    /// `ptr` must be non-null, NUL-terminated, hold valid UTF-8, and be a live
-    /// allocation that nothing else will free. Ownership moves into the return
-    /// value.
-    pub unsafe fn from_owned(ptr: *mut c_char) -> Option<Self> {
-        Some(unsafe { Self::borrowed(ptr) }?.into_owned())
-    }
-
-    /// Marks the buffer as this value's to free. Consuming rather than mutating
-    /// in place, so the borrowed value cannot outlive the claim.
-    fn into_owned(mut self) -> Self {
-        self.bytes |= OWNED;
-        self
+    /// `ptr` must be non-null and valid for reads of `bytes` bytes holding
+    /// valid UTF-8, and must be a live allocation nothing else will free.
+    /// Ownership moves into the return value.
+    pub unsafe fn from_owned(ptr: *mut u8, bytes: usize) -> Option<Self> {
+        Some(unsafe { Self::borrowed(ptr, bytes) }?.into_owned())
     }
 
     /// A string over a buffer owned by someone else, which this value will
@@ -104,22 +126,19 @@ impl TyrusString {
     ///
     /// # Safety
     ///
-    /// `ptr` must be non-null, NUL-terminated and hold valid UTF-8, and the
-    /// buffer must outlive the returned value.
-    pub unsafe fn borrowed(ptr: *const c_char) -> Option<Self> {
+    /// `ptr` must be non-null and valid for reads of `bytes` bytes holding
+    /// valid UTF-8, and the buffer must outlive the returned value.
+    pub unsafe fn borrowed(ptr: *const u8, bytes: usize) -> Option<Self> {
         if ptr.is_null() {
             return None;
         }
-        let bytes = unsafe { CStr::from_ptr(ptr) }.to_bytes();
-        Self::from_bytes(bytes)
+        Self::from_bytes(unsafe { std::slice::from_raw_parts(ptr, bytes) })
     }
 
-    /// Builds the value from the buffer's bytes, excluding the terminator.
+    /// Builds the value from the buffer's bytes.
     ///
-    /// Split out from the constructors deliberately. What they do besides this
-    /// is find the NUL, which is `strlen` — a foreign C function, unmodelable by
-    /// the verifier and not this crate's logic anyway. Everything that *is* this
-    /// crate's logic lives here, over a plain slice, where it can be proved.
+    /// The whole of this crate's logic lives here, over a plain slice, where
+    /// the verifier can reach it.
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let (bytes_field, chars_field) = Self::length_fields(bytes)?;
         Some(Self {
@@ -141,13 +160,20 @@ impl TyrusString {
         ))
     }
 
+    /// Marks the buffer as this value's to free. Consuming rather than mutating
+    /// in place, so the borrowed value cannot outlive the claim.
+    fn into_owned(mut self) -> Self {
+        self.bytes |= OWNED;
+        self
+    }
+
     /// The number of characters, in constant time. This is what `length`
     /// returns, and reading it is the point of the whole representation.
     pub fn char_len(&self) -> usize {
         self.chars as usize
     }
 
-    /// The number of UTF-8 bytes, without the terminator, in constant time.
+    /// The number of UTF-8 bytes, in constant time.
     pub fn byte_len(&self) -> usize {
         (self.bytes & !OWNED) as usize
     }
@@ -157,10 +183,19 @@ impl TyrusString {
         self.bytes & OWNED != 0
     }
 
-    /// The buffer as a C string pointer, at no cost: the terminator is always
-    /// there, which is the reason it is maintained.
-    pub fn as_ptr(&self) -> *const c_char {
-        self.ptr.cast::<c_char>()
+    /// The raw pointer, for code that already knows the length. This is *not* a
+    /// C string: use [`to_c_string`](Self::to_c_string) for that.
+    pub fn as_raw_ptr(&self) -> *const u8 {
+        self.ptr
+    }
+
+    /// The bytes.
+    ///
+    /// # Safety
+    ///
+    /// The buffer must still be live.
+    pub unsafe fn as_bytes(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.ptr, self.byte_len()) }
     }
 
     /// The text as a `&str`.
@@ -170,8 +205,37 @@ impl TyrusString {
     /// The buffer must still be live, and must hold the valid UTF-8 the
     /// constructors require.
     pub unsafe fn as_str(&self) -> &str {
-        let bytes = unsafe { std::slice::from_raw_parts(self.ptr, self.byte_len()) };
-        unsafe { std::str::from_utf8_unchecked(bytes) }
+        unsafe { std::str::from_utf8_unchecked(self.as_bytes()) }
+    }
+
+    /// A NUL-terminated copy, for handing to a C API.
+    ///
+    /// This is the boundary the representation pushes the C ABI's restriction
+    /// out to, and the only operation that can fail because of a NUL — the same
+    /// role `CString::new` plays in Rust. It allocates, because a terminator
+    /// cannot be added to a buffer this value does not own the end of.
+    ///
+    /// # Safety
+    ///
+    /// The buffer must still be live.
+    pub unsafe fn to_c_string(&self) -> Result<CString, InteriorNul> {
+        let bytes = unsafe { self.as_bytes() };
+        match bytes.iter().position(|byte| *byte == 0) {
+            Some(position) => Err(InteriorNul { position }),
+            None => Ok(CString::new(bytes).expect("no NUL is present")),
+        }
+    }
+}
+
+/// Convenience for the FFI side, which speaks `*const c_char`.
+impl TyrusString {
+    /// A string over a C-owned buffer, given its length.
+    ///
+    /// # Safety
+    ///
+    /// As [`borrowed`](Self::borrowed).
+    pub unsafe fn borrowed_c(ptr: *const c_char, bytes: usize) -> Option<Self> {
+        unsafe { Self::borrowed(ptr.cast::<u8>(), bytes) }
     }
 }
 

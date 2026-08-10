@@ -1,52 +1,45 @@
 use super::*;
-use std::ffi::CString;
 
+/// Builds an owned value over a leaked buffer, so the pointer stays live for
+/// the test without the test having to model the free protocol.
 fn owned(text: &str) -> TyrusString {
-    let raw = CString::new(text).unwrap().into_raw();
-    unsafe { TyrusString::from_owned(raw) }.expect("text is within the length limit")
-}
-
-fn release(value: TyrusString) {
-    assert!(value.is_owned(), "only an owned buffer may be freed");
-    drop(unsafe { CString::from_raw(value.as_ptr().cast_mut()) });
+    let leaked: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
+    let len = leaked.len();
+    unsafe { TyrusString::from_owned(leaked.as_mut_ptr(), len) }.expect("within the length limit")
 }
 
 /// The whole point: both lengths are read, not computed, and they answer
 /// different questions on text that is not ASCII.
 #[test]
 fn reports_both_lengths_without_walking_the_buffer() {
-    let value = owned("héllo");
+    let value = TyrusString::from_static("héllo").unwrap();
     assert_eq!(value.char_len(), 5);
     assert_eq!(value.byte_len(), 6);
-    release(value);
 }
 
 /// An astral character is four bytes and one character, the widest gap the
 /// encoding produces.
 #[test]
 fn counts_an_astral_character_as_one() {
-    let value = owned("a🚀b");
+    let value = TyrusString::from_static("a🚀b").unwrap();
     assert_eq!(value.char_len(), 3);
     assert_eq!(value.byte_len(), 6);
-    release(value);
 }
 
 #[test]
 fn handles_the_empty_string() {
-    let value = owned("");
+    let value = TyrusString::from_static("").unwrap();
     assert_eq!(value.char_len(), 0);
     assert_eq!(value.byte_len(), 0);
     assert_eq!(unsafe { value.as_str() }, "");
-    release(value);
 }
 
 /// ASCII is the case where the two lengths agree, and agreeing is not the same
 /// as being one field.
 #[test]
 fn both_lengths_agree_on_ascii() {
-    let value = owned("hello");
+    let value = TyrusString::from_static("hello").unwrap();
     assert_eq!(value.char_len(), value.byte_len());
-    release(value);
 }
 
 /// The ownership bit lives in the high bit of the byte length, so the length
@@ -56,10 +49,9 @@ fn the_ownership_bit_does_not_disturb_the_length() {
     let value = owned("héllo");
     assert!(value.is_owned());
     assert_eq!(value.byte_len(), 6);
-    release(value);
+    assert_eq!(value.char_len(), 5);
 
-    let text = c"héllo";
-    let borrowed = TyrusString::from_static(text).unwrap();
+    let borrowed = TyrusString::from_static("héllo").unwrap();
     assert!(!borrowed.is_owned());
     assert_eq!(borrowed.byte_len(), 6);
     assert_eq!(borrowed.char_len(), 5);
@@ -69,25 +61,41 @@ fn the_ownership_bit_does_not_disturb_the_length() {
 /// heap buffer is a crash, not a leak.
 #[test]
 fn a_static_string_is_never_owned() {
-    let value = TyrusString::from_static(c"literal").unwrap();
+    let value = TyrusString::from_static("literal").unwrap();
     assert!(!value.is_owned());
     assert_eq!(value.char_len(), 7);
 }
 
-/// The terminator is maintained precisely so this costs nothing, so it is worth
-/// a test that the pointer really is a usable C string.
+/// U+0000 is an ordinary character here, exactly as it is in Rust, Python and
+/// JavaScript. The buffer carries its length, so nothing about a NUL is
+/// special until someone asks for a C string.
 #[test]
-fn hands_out_a_nul_terminated_pointer() {
-    let value = owned("héllo");
-    let recovered = unsafe { CStr::from_ptr(value.as_ptr()) };
-    assert_eq!(recovered.to_bytes(), "héllo".as_bytes());
-    assert_eq!(recovered.to_str().unwrap(), unsafe { value.as_str() });
-    release(value);
+fn holds_a_nul_like_any_other_character() {
+    let value = TyrusString::from_static("a\u{0}b").unwrap();
+    assert_eq!(value.char_len(), 3);
+    assert_eq!(value.byte_len(), 3);
+    assert_eq!(unsafe { value.as_str() }, "a\u{0}b");
+}
+
+/// Converting to a C string is where the terminator is finally required, and
+/// so is the only place a NUL can be refused — the role `CString::new` plays
+/// in Rust.
+#[test]
+fn converts_to_a_c_string_and_refuses_an_interior_nul() {
+    let value = TyrusString::from_static("héllo").unwrap();
+    let c_string = unsafe { value.to_c_string() }.expect("no NUL is present");
+    assert_eq!(c_string.to_bytes(), "héllo".as_bytes());
+    assert_eq!(c_string.to_str().unwrap(), unsafe { value.as_str() });
+
+    let with_nul = TyrusString::from_static("a\u{0}b").unwrap();
+    let error = unsafe { with_nul.to_c_string() }.expect_err("a NUL must be refused");
+    // The position is reported, not just the fact, so a caller can say where.
+    assert_eq!(error.position(), 1);
 }
 
 #[test]
 fn rejects_a_null_pointer() {
-    assert!(unsafe { TyrusString::borrowed(std::ptr::null()) }.is_none());
+    assert!(unsafe { TyrusString::borrowed(std::ptr::null(), 0) }.is_none());
 }
 
 /// Sixteen bytes is not decoration: it is the System V threshold that keeps the
