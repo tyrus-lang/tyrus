@@ -2804,6 +2804,8 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "keys"
             | "entries"
             | "at"
+            | "first"
+            | "last"
             | "pop"
             | "shift"
             | "find"

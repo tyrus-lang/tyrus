@@ -6388,6 +6388,17 @@ impl TypeChecker {
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
+                "first" | "last" => (0, 0, Type::Optional(Box::new(element.clone())), false),
+                "sum" | "product" => {
+                    if !is_numeric_type(element) {
+                        self.error(
+                            "E0277",
+                            format!("array method `{method}` requires a numeric element type, found `{element}`"),
+                            Some(method),
+                        );
+                    }
+                    (0, 0, element.clone(), false)
+                }
                 "splice" => (1, usize::MAX, Type::Array(Box::new(element.clone())), true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),

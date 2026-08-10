@@ -6483,6 +6483,14 @@ fn emits_native_typescript_array_methods() {
     let source = r#"
         const main = (): void => {
             let values: i32[] = [1, 2, 3];
+            const first: i32? = values.first();
+            const last: i32? = values.last();
+            const total: i32 = values.sum();
+            const multiplied: i32 = values.product();
+            console.log(first ?? -1);
+            console.log(last ?? -1);
+            console.log(total);
+            console.log(multiplied);
             console.log(Array.isArray(values));
             console.log(Array.isArray("values"));
             values.push(4);
@@ -6543,6 +6551,11 @@ fn emits_native_typescript_array_methods() {
     ] {
         assert!(ir.contains(symbol), "missing native call `{symbol}`");
     }
+    assert!(ir.contains("array_extreme.present"));
+    assert!(ir.contains("array_extreme.done"));
+    assert!(ir.contains("array_numeric.condition"));
+    assert!(ir.contains("array_sum_next"));
+    assert!(ir.contains("array_product_next"));
     std::fs::remove_file(ir_path).unwrap();
 }
 

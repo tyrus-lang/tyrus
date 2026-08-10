@@ -30,7 +30,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | Fatiamento | [`slice()`](#slice), [`splitAt()`](#splitat) |
 | Agregação | [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutação | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
-| Acesso & Iteração | [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
+| Acesso & Iteração | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
 | Cópia Imutável | [`with()`](#with) |
 
 ### Iteração & Transformação
@@ -79,7 +79,7 @@ Executa um callback para cada elemento. O valor de retorno é descartado.
 
 #### `find()`
 
-Retorna o primeiro elemento que satisfaz um predicado, ou `undefined` se nenhum satisfizer.
+Retorna o primeiro elemento que satisfaz um predicado, ou ausência se nenhum satisfizer.
 
 <SignatureBlock>find(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
 
@@ -87,7 +87,7 @@ Retorna o primeiro elemento que satisfaz um predicado, ou `undefined` se nenhum 
 
 #### `findLast()`
 
-Retorna o último elemento que satisfaz um predicado, ou `undefined` se nenhum satisfizer.
+Retorna o último elemento que satisfaz um predicado, ou ausência se nenhum satisfizer.
 
 <SignatureBlock>findLast(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
 
@@ -280,6 +280,50 @@ Copia uma seção contígua do array para outra posição no mesmo array.
 <!-- @include: ../../.fragments/language/collections/functional-copyWithin.md -->
 
 ### Acesso & Iteração
+
+#### `first()`
+
+Retorna o primeiro elemento como `T?`. Um array vazio produz ausência. A anotação de tipo é opcional: quando `values` é `i32[]`, o tyrus infere `i32?` automaticamente. `Optional<i32>` é a forma explícita equivalente.
+
+<SignatureBlock>first(): T?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [10, 20, 30];
+const firstValue = values.first(); // inferred as i32?
+const explicitFirst: Optional<i32> = values.first();
+
+if (firstValue) {
+    console.log(firstValue + 1); // 11
+}
+
+const firstOrDefault: i32 = firstValue ?? 0;
+console.log(firstOrDefault);
+
+const empty: i32[] = [];
+console.log(empty.first() ?? -1); // -1
+```
+
+`T?` é intencional: `first()` retorna um valor, não uma coleção, e continua `O(1)` sem alocar um array vazio como resultado. O uso direto como `i32` é rejeitado até que um `if`, `??`, ternário, optional chaining ou outra operação válida de narrowing trate a ausência.
+
+#### `last()`
+
+Retorna o último elemento como `T?`. Um array vazio produz ausência, e o tyrus infere automaticamente o tipo opcional do elemento quando a anotação é omitida.
+
+<SignatureBlock>last(): T?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [10, 20, 30];
+const lastValue = values.last(); // inferred as i32?
+const explicitLast: Optional<i32> = values.last();
+
+const lastOrDefault: i32 = lastValue ? lastValue : 0;
+console.log(lastOrDefault);
+
+const empty: i32[] = [];
+console.log(empty.last() ?? -1); // -1
+```
+
+`last()` segue as mesmas regras de ausência e narrowing de `first()`, lendo o elemento final em `O(1)` sem alocar um array de resultado.
 
 #### `at()`
 
