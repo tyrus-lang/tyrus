@@ -1277,7 +1277,7 @@ impl<'ctx> Codegen<'ctx> {
                             "tyrus_array_fill_owned_string",
                             &[
                                 pointer.into(),
-                                pointer.into(),
+                                self.string_abi_type(),
                                 i64_type.into(),
                                 i64_type.into(),
                             ],
@@ -1645,8 +1645,8 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_array_join",
-                    &[pointer.into(), pointer.into()],
-                    Some(pointer.into()),
+                    &[pointer.into(), self.string_abi_type()],
+                    Some(self.string_abi_type()),
                 );
                 Ok(self
                     .builder

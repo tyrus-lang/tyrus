@@ -20,15 +20,8 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_pointer_value();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_read_file_sync",
-            &[self
-                .context
-                .ptr_type(inkwell::AddressSpace::default())
-                .into()],
-            Some(
-                self.context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .into(),
-            ),
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
         );
         let result = self
             .builder
@@ -64,14 +57,7 @@ impl<'ctx> Codegen<'ctx> {
         let data = data_value.into_pointer_value();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_write_file_sync",
-            &[
-                self.context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .into(),
-                self.context
-                    .ptr_type(inkwell::AddressSpace::default())
-                    .into(),
-            ],
+            &[self.string_abi_type(), self.string_abi_type()],
             Some(self.context.i32_type().into()),
         );
         self.builder
@@ -95,10 +81,7 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_pointer_value();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_exists",
-            &[self
-                .context
-                .ptr_type(inkwell::AddressSpace::default())
-                .into()],
+            &[self.string_abi_type()],
             Some(self.context.bool_type().into()),
         );
         Ok(self
@@ -128,7 +111,7 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_read_file",
-            &[ptr_type.into()],
+            &[self.string_abi_type()],
             Some(ptr_type.into()),
         );
         let promise = self
@@ -172,7 +155,7 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_write_file",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             Some(ptr_type.into()),
         );
         let promise = self
@@ -216,7 +199,7 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_append_file",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             Some(ptr_type.into()),
         );
         let promise = self
@@ -275,7 +258,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_readdir",
-            &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into(), ptr_type.into()],
             None,
         );
         let options_arg = match &options_ptr {
@@ -313,8 +296,7 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.mkdir` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_val = self.declare_libc_fn("tyrus_fs_mkdir", &[ptr_type.into()], None);
+        let fn_val = self.declare_libc_fn("tyrus_fs_mkdir", &[self.string_abi_type()], None);
         self.builder.build_call(fn_val, &[path.into()], "").unwrap();
         self.guard_fs_runtime_error()?;
         Ok(self.context.bool_type().const_zero().into())
@@ -351,7 +333,11 @@ impl<'ctx> Codegen<'ctx> {
             Some(slot) => (*slot).into(),
             None => ptr_type.const_null().into(),
         };
-        let fn_val = self.declare_libc_fn("tyrus_fs_rm", &[ptr_type.into(), ptr_type.into()], None);
+        let fn_val = self.declare_libc_fn(
+            "tyrus_fs_rm",
+            &[self.string_abi_type(), ptr_type.into()],
+            None,
+        );
         self.builder
             .build_call(fn_val, &[path.into(), options_arg], "")
             .unwrap();
@@ -397,7 +383,11 @@ impl<'ctx> Codegen<'ctx> {
         };
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_cp",
-            &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                ptr_type.into(),
+            ],
             None,
         );
         self.builder
@@ -424,8 +414,11 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.mv` dest must be a string".to_string());
         }
         let dest = dest_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_val = self.declare_libc_fn("tyrus_fs_mv", &[ptr_type.into(), ptr_type.into()], None);
+        let fn_val = self.declare_libc_fn(
+            "tyrus_fs_mv",
+            &[self.string_abi_type(), self.string_abi_type()],
+            None,
+        );
         self.builder
             .build_call(fn_val, &[src.into(), dest.into()], "")
             .unwrap();
@@ -448,8 +441,7 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.removeAll` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_val = self.declare_libc_fn("tyrus_fs_remove_all", &[ptr_type.into()], None);
+        let fn_val = self.declare_libc_fn("tyrus_fs_remove_all", &[self.string_abi_type()], None);
         self.builder.build_call(fn_val, &[path.into()], "").unwrap();
         self.guard_fs_runtime_error()?;
         Ok(self.context.bool_type().const_zero().into())
@@ -470,8 +462,11 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let stats_ty = self.llvm_type(&Type::Named("FileStats".to_string()));
         let out_slot = self.builder.build_alloca(stats_ty, "fs.stat.out").unwrap();
-        let fn_val =
-            self.declare_libc_fn("tyrus_fs_stat", &[ptr_type.into(), ptr_type.into()], None);
+        let fn_val = self.declare_libc_fn(
+            "tyrus_fs_stat",
+            &[self.string_abi_type(), ptr_type.into()],
+            None,
+        );
         self.builder
             .build_call(fn_val, &[path.into(), out_slot.into()], "")
             .unwrap();
@@ -505,7 +500,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_metadata",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into()],
             None,
         );
         self.builder
@@ -543,7 +538,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_disk_usage",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into()],
             None,
         );
         self.builder
@@ -570,9 +565,11 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.mime` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_val =
-            self.declare_libc_fn("tyrus_fs_mime", &[ptr_type.into()], Some(ptr_type.into()));
+        let fn_val = self.declare_libc_fn(
+            "tyrus_fs_mime",
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
         let result = self
             .builder
             .build_call(fn_val, &[path.into()], "fs.mime.result")
@@ -602,10 +599,9 @@ impl<'ctx> Codegen<'ctx> {
         let path = path_value.into_pointer_value();
         let mode_value = self.emit_expr_as(&args[1], &Type::Named("FileMode".to_string()))?;
         let mode = mode_value.into_int_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_chmod",
-            &[ptr_type.into(), self.context.i32_type().into()],
+            &[self.string_abi_type(), self.context.i32_type().into()],
             None,
         );
         self.builder
@@ -631,11 +627,10 @@ impl<'ctx> Codegen<'ctx> {
         let uid = uid_value.into_int_value();
         let gid_value = self.emit_expr_as(&args[2], &Type::U32)?;
         let gid = gid_value.into_int_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_chown",
             &[
-                ptr_type.into(),
+                self.string_abi_type(),
                 self.context.i32_type().into(),
                 self.context.i32_type().into(),
             ],
@@ -663,11 +658,10 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.readlink` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_readlink",
-            &[ptr_type.into()],
-            Some(ptr_type.into()),
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
         );
         let result = self
             .builder
@@ -697,10 +691,9 @@ impl<'ctx> Codegen<'ctx> {
         let link = self
             .emit_expr_as(&args[1], &Type::Str)?
             .into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_symlink",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             None,
         );
         self.builder
@@ -726,10 +719,9 @@ impl<'ctx> Codegen<'ctx> {
         let link = self
             .emit_expr_as(&args[1], &Type::Str)?
             .into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_hard_link",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             None,
         );
         self.builder
@@ -754,11 +746,10 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.canonicalize` path must be a string".to_string());
         }
         let path = path_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_canonicalize",
-            &[ptr_type.into()],
-            Some(ptr_type.into()),
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
         );
         let result = self
             .builder
@@ -795,8 +786,11 @@ impl<'ctx> Codegen<'ctx> {
             false,
         );
         let out_slot = self.builder.build_alloca(array_ty, "fs.glob.out").unwrap();
-        let fn_val =
-            self.declare_libc_fn("tyrus_fs_glob", &[ptr_type.into(), ptr_type.into()], None);
+        let fn_val = self.declare_libc_fn(
+            "tyrus_fs_glob",
+            &[self.string_abi_type(), ptr_type.into()],
+            None,
+        );
         self.builder
             .build_call(fn_val, &[pattern.into(), out_slot.into()], "")
             .unwrap();
@@ -853,7 +847,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_search",
-            &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into(), ptr_type.into()],
             None,
         );
         self.builder
@@ -886,7 +880,11 @@ impl<'ctx> Codegen<'ctx> {
         let out_slot = self.builder.build_alloca(diff_ty, "fs.diff.out").unwrap();
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_diff",
-            &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+            &[
+                self.string_abi_type(),
+                self.string_abi_type(),
+                ptr_type.into(),
+            ],
             None,
         );
         self.builder
@@ -925,10 +923,9 @@ impl<'ctx> Codegen<'ctx> {
             return Err("error: `fs.atomicWrite` data must be a string".to_string());
         }
         let data = data_value.into_pointer_value();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_atomic_write",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), self.string_abi_type()],
             None,
         );
         self.builder
@@ -976,8 +973,7 @@ impl<'ctx> Codegen<'ctx> {
                 args.len()
             ));
         }
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let fn_val = self.declare_libc_fn("tyrus_fs_temp_file", &[], Some(ptr_type.into()));
+        let fn_val = self.declare_libc_fn("tyrus_fs_temp_file", &[], Some(self.string_abi_type()));
         let result = self
             .builder
             .build_call(fn_val, &[], "fs.tempFile.result")
@@ -1006,7 +1002,7 @@ impl<'ctx> Codegen<'ctx> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let fn_val = self.declare_libc_fn(
             "tyrus_fs_watch",
-            &[ptr_type.into(), ptr_type.into()],
+            &[self.string_abi_type(), ptr_type.into()],
             Some(ptr_type.into()),
         );
         let result = self

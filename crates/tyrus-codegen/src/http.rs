@@ -277,7 +277,11 @@ impl<'ctx> Codegen<'ctx> {
         let i32_type = self.context.i32_type();
         let function = self.declare_libc_fn(
             "tyrus_http_reply_set_cookie",
-            &[pointer.into(), pointer.into(), pointer.into()],
+            &[
+                pointer.into(),
+                self.string_abi_type(),
+                self.string_abi_type(),
+            ],
             Some(i32_type.into()),
         );
         self.builder
@@ -307,7 +311,7 @@ impl<'ctx> Codegen<'ctx> {
         let i32_type = self.context.i32_type();
         let function = self.declare_libc_fn(
             "tyrus_http_reply_clear_cookie",
-            &[pointer.into(), pointer.into()],
+            &[pointer.into(), self.string_abi_type()],
             Some(i32_type.into()),
         );
         self.builder
@@ -357,8 +361,8 @@ impl<'ctx> Codegen<'ctx> {
             &[
                 pointer.into(),
                 i32_type.into(),
-                pointer.into(),
-                pointer.into(),
+                self.string_abi_type(),
+                self.string_abi_type(),
             ],
             Some(i32_type.into()),
         );
@@ -1185,7 +1189,7 @@ impl<'ctx> Codegen<'ctx> {
             &[
                 pointer.into(),
                 self.context.i32_type().into(),
-                pointer.into(),
+                self.string_abi_type(),
             ],
             None,
         );
@@ -1531,7 +1535,7 @@ impl<'ctx> Codegen<'ctx> {
             &[
                 pointer.into(),
                 self.context.i32_type().into(),
-                pointer.into(),
+                self.string_abi_type(),
             ],
             None,
         );
@@ -1594,7 +1598,7 @@ impl<'ctx> Codegen<'ctx> {
         let finish = self.declare_libc_fn(
             "tyrus_json_builder_finish",
             &[pointer.into()],
-            Some(pointer.into()),
+            Some(self.string_abi_type()),
         );
         let body = self
             .builder
@@ -1695,7 +1699,7 @@ impl<'ctx> Codegen<'ctx> {
             };
         let i32_type = self.context.i32_type();
         let value_type = match transparent_codegen_type(ty) {
-            Type::Str => pointer.into(),
+            Type::Str => self.string_abi_type(),
             Type::Bool => self.context.bool_type().into(),
             Type::F32 | Type::F64 => self.context.f64_type().into(),
             Type::I32 | Type::I64 | Type::Isize | Type::U32 | Type::U64 | Type::Usize => {
@@ -1705,7 +1709,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let function = self.declare_libc_fn(
             runtime,
-            &[pointer.into(), pointer.into(), value_type],
+            &[pointer.into(), self.string_abi_type(), value_type],
             Some(i32_type.into()),
         );
         self.builder
