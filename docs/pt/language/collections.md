@@ -26,7 +26,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 | --- | --- |
 | Iteração & Transformação | [`map()`](#map), [`filter()`](#filter), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
 | Busca & Teste | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
-| Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`toReversed()`](#toreversed) |
+| Flatten & Reordenação | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
 | Fatiamento | [`slice()`](#slice), [`splitAt()`](#splitat) |
 | Agregação | [`sum()`](#sum), [`product()`](#product), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
 | Mutação | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
@@ -190,6 +190,20 @@ Inverte a ordem dos elementos in place.
 <SignatureBlock>reverse(): this</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/collections/functional-reverse.md -->
+
+#### `rotate()`
+
+Rotaciona o array in place. Valores positivos rotacionam para a esquerda; valores negativos rotacionam para a direita. O valor é normalizado pelo comprimento do array, e arrays vazios ou com um único elemento não mudam.
+
+<SignatureBlock>rotate(amount: i64): this</SignatureBlock>
+
+```tyrus
+let values: i32[] = [1, 2, 3, 4, 5];
+values.rotate(2); // [3, 4, 5, 1, 2]
+values.rotate(-1); // [2, 3, 4, 5, 1]
+```
+
+`rotate()` exige um receiver mutável em `let` e executa em `O(n)` com espaço auxiliar `O(1)`, sem alocar um segundo array.
 
 #### `toReversed()`
 

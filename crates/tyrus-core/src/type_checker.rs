@@ -2044,6 +2044,7 @@ impl TypeChecker {
                         | "pop"
                         | "shift"
                         | "reverse"
+                        | "rotate"
                         | "fill"
                         | "copyWithin"
                         | "sort"
@@ -2354,6 +2355,7 @@ impl TypeChecker {
                         | "pop"
                         | "shift"
                         | "reverse"
+                        | "rotate"
                         | "fill"
                         | "copyWithin"
                         | "sort"
@@ -6399,6 +6401,7 @@ impl TypeChecker {
                     }
                     (0, 0, element.clone(), false)
                 }
+                "rotate" => (1, 1, Type::Array(Box::new(element.clone())), true),
                 "splice" => (1, usize::MAX, Type::Array(Box::new(element.clone())), true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),
@@ -6487,7 +6490,7 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
-                    "at" | "copyWithin" => Some(Type::I64),
+                    "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
                     "join" => Some(Type::Str),
@@ -13896,6 +13899,7 @@ const ARRAY_MUTATING_METHODS: &[&str] = &[
     "splice",
     "sort",
     "reverse",
+    "rotate",
     "fill",
     "copyWithin",
 ];
@@ -13928,7 +13932,7 @@ fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
             }
         }
         "pop" | "shift" => Some(-1),
-        "sort" | "reverse" | "fill" | "copyWithin" => Some(0),
+        "sort" | "reverse" | "rotate" | "fill" | "copyWithin" => Some(0),
         _ => None,
     }
 }

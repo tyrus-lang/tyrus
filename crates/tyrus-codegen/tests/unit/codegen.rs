@@ -6487,6 +6487,9 @@ fn emits_native_typescript_array_methods() {
             const last: i32? = values.last();
             const total: i32 = values.sum();
             const multiplied: i32 = values.product();
+            let rotated: i32[] = [1, 2, 3, 4];
+            rotated.rotate(1);
+            rotated.rotate(-1);
             console.log(first ?? -1);
             console.log(last ?? -1);
             console.log(total);
@@ -6556,6 +6559,8 @@ fn emits_native_typescript_array_methods() {
     assert!(ir.contains("array_numeric.condition"));
     assert!(ir.contains("array_sum_next"));
     assert!(ir.contains("array_product_next"));
+    assert!(ir.contains("array_rotate.reverse.condition"));
+    assert!(ir.contains("array_rotate.done"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
