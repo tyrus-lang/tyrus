@@ -2790,6 +2790,7 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
         method,
         "map"
             | "filter"
+            | "partition"
             | "slice"
             | "concat"
             | "flat"

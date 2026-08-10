@@ -50,6 +50,7 @@ impl<'ctx> Codegen<'ctx> {
         match method {
             "map" => self.emit_map(&view, args, expected),
             "filter" => self.emit_filter(&view, args),
+            "partition" => self.emit_partition(&view, args),
             "some" => self.emit_predicate_terminal(&view, args, false, true, "some"),
             "every" => self.emit_predicate_terminal(&view, args, true, false, "every"),
             "find" => self.emit_find_variant(&view, args, false, false),
@@ -368,6 +369,22 @@ impl<'ctx> Codegen<'ctx> {
         element_type: &Type,
         value: BasicValueEnum<'ctx>,
     ) -> Result<(), String> {
+        if matches!(transparent_codegen_type(element_type), Type::Str) {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let push = self.declare_libc_fn(
+                "tyrus_array_push_owned_string",
+                &[pointer.into(), pointer.into()],
+                Some(self.context.i64_type().into()),
+            );
+            self.builder
+                .build_call(
+                    push,
+                    &[array.into(), value.into()],
+                    "functional_array_push_string",
+                )
+                .unwrap();
+            return Ok(());
+        }
         let value_slot = self
             .builder
             .build_alloca(
@@ -550,6 +567,84 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_load(output_type, output, "filter_result")
             .map_err(|error| error.to_string())
+    }
+
+    fn emit_partition(
+        &mut self,
+        view: &ArrayView<'ctx>,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let available = [
+            view.element_type.clone(),
+            Type::Usize,
+            view.array_type.clone(),
+        ];
+        let predicate = self
+            .count_free_variable(&args[0])
+            .map(|name| implicit_count_condition(&name, args[0].clone()))
+            .unwrap_or_else(|| args[0].clone());
+        let (callback, callback_params) =
+            self.emit_callback(&predicate, &available, &Type::Bool)?;
+        let (accepted, accepted_type) = self.empty_array_slot(&view.element_type, "partition_true");
+        let (rejected, rejected_type) =
+            self.empty_array_slot(&view.element_type, "partition_false");
+        self.emit_forward_loop(view.length, "array.partition", |this, index| {
+            let element = this.load_array_element(view, index);
+            let arguments =
+                this.callback_arguments(callback_params.len(), element, index, view.value);
+            let keep = this
+                .emit_closure_call(callback, &callback_params, &Type::Bool, &arguments)?
+                .unwrap()
+                .into_int_value();
+            let function = this
+                .builder
+                .get_insert_block()
+                .unwrap()
+                .get_parent()
+                .unwrap();
+            let accepted_block = this
+                .context
+                .append_basic_block(function, "partition.accepted");
+            let rejected_block = this
+                .context
+                .append_basic_block(function, "partition.rejected");
+            let resume = this
+                .context
+                .append_basic_block(function, "partition.resume");
+            this.builder
+                .build_conditional_branch(keep, accepted_block, rejected_block)
+                .unwrap();
+            this.builder.position_at_end(accepted_block);
+            this.push_array_value(accepted, &view.element_type, element)?;
+            this.builder.build_unconditional_branch(resume).unwrap();
+            this.builder.position_at_end(rejected_block);
+            this.push_array_value(rejected, &view.element_type, element)?;
+            this.builder.build_unconditional_branch(resume).unwrap();
+            this.builder.position_at_end(resume);
+            Ok(())
+        })?;
+        self.release_synchronous_closure(callback, false)?;
+        let accepted_value = self
+            .builder
+            .build_load(accepted_type, accepted, "partition_true_result")
+            .map_err(|error| error.to_string())?;
+        let rejected_value = self
+            .builder
+            .build_load(rejected_type, rejected, "partition_false_result")
+            .map_err(|error| error.to_string())?;
+        let array_type = Type::Array(Box::new(view.element_type.clone()));
+        let tuple_type = Type::Tuple(vec![array_type.clone(), array_type]);
+        let tuple_llvm = self.llvm_type(&tuple_type).into_struct_type();
+        let tuple = tuple_llvm.get_undef();
+        let tuple = self
+            .builder
+            .build_insert_value(tuple, accepted_value, 0, "partition_tuple")
+            .map_err(|error| error.to_string())?;
+        let tuple = self
+            .builder
+            .build_insert_value(tuple, rejected_value, 1, "partition_tuple")
+            .map_err(|error| error.to_string())?;
+        Ok(tuple.into_struct_value().into())
     }
 
     fn emit_for_each(

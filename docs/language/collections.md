@@ -24,7 +24,7 @@ A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other
 
 | Category | Methods |
 | --- | --- |
-| Iteration & Transformation | [`map()`](#map), [`filter()`](#filter), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
+| Iteration & Transformation | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
 | Search & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
 | Flatten & Reorder | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortby()`](#sortby), [`sortedby()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
 | Slicing | [`slice()`](#slice), [`splitAt()`](#splitat) |
@@ -50,6 +50,34 @@ Selects elements that satisfy a predicate.
 <SignatureBlock>filter(predicate: (element: T) =&gt; boolean): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-filter.md -->
+
+#### `partition()`
+
+Splits the elements into two stable arrays according to a predicate. The first array contains matching elements; the second contains the remaining elements. The receiver is not mutated.
+
+<SignatureBlock>partition(predicate: (element: T) =&gt; boolean): [T[], T[]]</SignatureBlock>
+
+```tyrus
+const values: i32[] = [1, 2, 3, 4];
+const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
+console.log(partitioned[0]); // [2, 4]
+console.log(partitioned[1]); // [1, 3]
+console.log(values); // [1, 2, 3, 4]
+```
+
+For more complex predicates, use an explicit arrow function. It can receive the element, its index, and the original array:
+
+```tyrus
+const readings: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
+const selected: [i32[], i32[]] = readings.partition((reading, index) => {
+    return reading > 1 && index < 3;
+});
+console.log(selected[0]); // [2, 3]
+console.log(selected[1]); // [1, 4, 5, 6, 7, 8]
+console.log(readings); // [1, 2, 3, 4, 5, 6, 7, 8]
+```
+
+`partition()` evaluates the predicate once per element and preserves the original order inside both output arrays. As with `count()`, a plain expression with exactly one free identifier is treated as an implicit per-element predicate; an explicit arrow function remains available for more complex cases. For memory safety, `T` must be `Copy` or `string`; arbitrary owned structures are rejected until a general deep-clone operation is available.
 
 #### `reduce()`
 

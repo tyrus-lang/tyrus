@@ -331,6 +331,7 @@ pub(super) fn is_functional_array_method(method: &str) -> bool {
         method,
         "map"
             | "filter"
+            | "partition"
             | "some"
             | "every"
             | "find"

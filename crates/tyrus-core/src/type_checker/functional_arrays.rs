@@ -121,6 +121,31 @@ impl TypeChecker {
                 }
                 ValueType::Known(array)
             }
+            "partition" => {
+                self.require_method_arity(method, args, 1, 1);
+                if let Some(callback) = args.first() {
+                    let implicit_callback = self
+                        .implicit_array_predicate(callback)
+                        .unwrap_or_else(|| callback.clone());
+                    self.check_array_callback(
+                        &implicit_callback,
+                        &callback_parameters,
+                        &Type::Bool,
+                        method,
+                    );
+                }
+                let resolved_element = self.resolve_type_annotation(element);
+                if !resolved_element.is_copy()
+                    && !matches!(transparent_type(&resolved_element), Type::Str)
+                {
+                    self.error(
+                        "E0277",
+                        "`partition` currently requires Copy elements or `string` so both output arrays can own their values safely".to_string(),
+                        Some(method),
+                    );
+                }
+                ValueType::Known(Type::Tuple(vec![array.clone(), array]))
+            }
             "some" | "every" => {
                 self.require_method_arity(method, args, 1, 1);
                 if let Some(callback) = args.first() {
@@ -268,6 +293,15 @@ impl TypeChecker {
         Some(*ret)
     }
 
+    fn implicit_array_predicate(&self, expression: &Expr) -> Option<Expr> {
+        let mut free: Vec<String> = crate::ast::expr_referenced_identifiers(expression)
+            .into_iter()
+            .filter(|name| self.lookup(name).is_none())
+            .collect();
+        free.sort();
+        (free.len() == 1).then(|| implicit_array_predicate(&free[0], expression.clone()))
+    }
+
     pub(super) fn require_method_arity(
         &mut self,
         method: &str,
@@ -299,11 +333,33 @@ fn callback_parameter_subject(method: &str, callback: &Expr, index: usize) -> St
     format!("callback-param:{method}:{index}:{name}")
 }
 
+fn implicit_array_predicate(free_name: &str, body: Expr) -> Expr {
+    let param = Param {
+        decorators: Vec::new(),
+        pattern: ParamPattern::Name(free_name.to_string()),
+        ty: Type::Infer,
+        mutable: false,
+        optional: false,
+        default_value: None,
+        rest: false,
+        span: Span::DUMMY,
+    };
+    Expr::synthetic(ExprKind::ArrowFn {
+        is_async: false,
+        type_params: Vec::new(),
+        params: vec![param],
+        ret_type: Type::Infer,
+        throws: Vec::new(),
+        body: vec![Stmt::synthetic(StmtKind::Return(Some(body)))],
+    })
+}
+
 pub(super) fn is_functional_array_method(method: &str) -> bool {
     matches!(
         method,
         "map"
             | "filter"
+            | "partition"
             | "some"
             | "every"
             | "find"

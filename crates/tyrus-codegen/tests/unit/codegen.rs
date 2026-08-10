@@ -6584,6 +6584,7 @@ fn emits_contextual_synchronous_functional_array_methods() {
     let source = r#"
         const main = (): void => {
             const values: i32[] = [1, 2, 3, 4];
+            const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
             const mapped: i32[] = values.map(value => value * 2);
             const filtered: i32[] = mapped.filter(value => value > 2);
             const found: i32? = filtered.findLast(value => value === 8);
@@ -6602,6 +6603,7 @@ fn emits_contextual_synchronous_functional_array_methods() {
             console.log(sorted[0]);
             console.log(flat[0]);
             console.log(expanded[0]);
+            console.log(partitioned[0][0]);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -6625,6 +6627,9 @@ fn emits_contextual_synchronous_functional_array_methods() {
     for marker in [
         "array.map.condition",
         "array.filter.condition",
+        "array.partition.condition",
+        "partition.accepted",
+        "partition.rejected",
         "array.find.done",
         "reduce.condition",
         "sort.outer.condition",
