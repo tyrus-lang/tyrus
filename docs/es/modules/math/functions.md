@@ -82,7 +82,7 @@ Todas las funciones de `tyrus:math` operan en `f64` salvo indicación contraria 
 | `gcd` | `(a: u32, b: u32) => u32` | Máximo divisor común |
 | `lcm` | `(a: u32, b: u32) => u32` | Mínimo múltiplo común |
 | `randomRange` | `(min: f64, max: f64) => f64` | Float aleatorio en el intervalo semiabierto |
-| `precise` | `(a: f64, b: f64) => f64` | Suma decimal exacta (evita artefactos de punto flotante binario) |
+| `precise` | `(expression: f64) => f64` | Aritmética decimal para una expresión (evita artefactos de punto flotante binario) |
 
 ## [Estadística y combinatoria](./statistics-and-combinatorics.md)
 

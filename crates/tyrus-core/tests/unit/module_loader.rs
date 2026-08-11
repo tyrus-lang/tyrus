@@ -1362,7 +1362,7 @@ fn exposes_math_functions() {
         (
             "precise",
             Type::Function {
-                params: vec![Type::F64, Type::F64],
+                params: vec![Type::F64],
                 ret: Box::new(Type::F64),
             },
         ),

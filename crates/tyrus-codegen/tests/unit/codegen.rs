@@ -6097,6 +6097,51 @@ fn emits_lazy_logical_and_nullish_expressions() {
 }
 
 #[test]
+fn lowers_precise_arithmetic_expression_to_decimal_runtime_helpers() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-precise-expression-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+        import { precise } from "tyrus:math";
+        const main = (): void => {
+            const a: f64 = 0.1;
+            const b: f64 = 0.2;
+            console.log(precise((a + b) * 3.0 / 2.0 ** 2.0));
+        };
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-precise-expression-{}", std::process::id()));
+    compile(
+        &program,
+        "precise_expression",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("@tyrus_math_precise_add"));
+    assert!(ir.contains("@tyrus_math_precise_mul"));
+    assert!(ir.contains("@tyrus_math_precise_div"));
+    assert!(ir.contains("@tyrus_math_precise_pow"));
+    assert!(
+        !ir.contains("fadd"),
+        "precise arithmetic must not emit binary float addition: {ir}"
+    );
+    let _ = std::fs::remove_file(ir_path);
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn runtime_safety_aborts_route_through_runtime_panic() {
     // Compiler-inserted safety checks (here: integer division by zero) must
     // abort via the runtime panic helper (stderr + exit), never printing the

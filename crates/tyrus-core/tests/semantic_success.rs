@@ -2538,7 +2538,7 @@ fn accepts_math_advanced_function_imports_and_usage() {
                 console.log(powi(2.0, 3));
                 console.log(toPolar(3.0, 4.0));
                 console.log(toCartesian(5.0, 0.9272952180016122));
-                console.log(precise(0.1, 0.2));
+                console.log(precise(0.1 + 0.2));
             };
         "#,
     );

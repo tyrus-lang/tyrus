@@ -15,7 +15,7 @@ description: Funções utilitárias avançadas exportadas por tyrus:math.
 | `gcd` | `(a: u32, b: u32) => u32` | Máximo divisor comum |
 | `lcm` | `(a: u32, b: u32) => u32` | Mínimo múltiplo comum |
 | `randomRange` | `(min: f64, max: f64) => f64` | Float aleatório no intervalo semiaberto |
-| `precise` | `(a: f64, b: f64) => f64` | Soma decimal exata (evita artefatos de ponto flutuante binário) |
+| `precise` | `(expression: f64) => f64` | Aritmética decimal para uma expressão (evita artefatos de ponto flutuante binário) |
 
 #### `approxEqual()`
 
@@ -83,8 +83,8 @@ Retorna um número floating-point aleatório no intervalo semiaberto `[min, max)
 
 #### `precise()`
 
-Realiza soma decimal exata para evitar artefatos de ponto flutuante binário.
+Realiza aritmética decimal para uma expressão com `+`, `-`, `*`, `/` e `**`, evitando artefatos de ponto flutuante binário. Expoentes devem ser inteiros não negativos.
 
-<SignatureBlock>precise(a: f64, b: f64): f64</SignatureBlock>
+<SignatureBlock>precise(expression: f64): f64</SignatureBlock>
 
 <!-- @include: ../../../.fragments/modules/math/advanced-precise.md -->

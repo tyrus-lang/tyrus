@@ -45,6 +45,47 @@ fn fs_error_codes(body: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn math_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!(
+        "import {{ precise }} from \"tyrus:math\";\nconst main = (): void => {{ {body} }};"
+    );
+    let tokens = tyrus_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let imports = std::collections::HashMap::from([(
+        "precise".to_string(),
+        tyrus_core::ast::Type::Function {
+            params: vec![tyrus_core::ast::Type::F64],
+            ret: Box::new(tyrus_core::ast::Type::F64),
+        },
+    )]);
+    let mut checker = TypeChecker::new();
+    checker.set_import_targets(std::collections::HashMap::from([(
+        "precise".to_string(),
+        "tyrus_math_precise".to_string(),
+    )]));
+    checker
+        .check_program_with_imports(&program, &imports)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn rejects_legacy_two_argument_precise_call() {
+    let codes = math_error_codes("console.log(precise(0.1, 0.2));");
+    assert!(codes.contains(&"E0061"), "got {codes:?}");
+}
+
+#[test]
+fn rejects_unsupported_precise_operator() {
+    let codes = math_error_codes("console.log(precise(2.0 % 3.0));");
+    assert!(
+        codes.contains(&"precise-unsupported-operator"),
+        "got {codes:?}"
+    );
+}
+
 fn cli_error_codes(body: &str) -> Vec<&'static str> {
     let source = format!(
         "import {{ input, password, confirm, select, multiselect, number }} from \"tyrus:cli\";\n{body}"

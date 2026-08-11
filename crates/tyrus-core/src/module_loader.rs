@@ -1640,7 +1640,7 @@ fn math_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "tyrus_math_precise".to_string(),
                 ty: Type::Function {
-                    params: vec![Type::F64, Type::F64],
+                    params: vec![Type::F64],
                     ret: Box::new(Type::F64),
                 },
                 interface_fields: None,
