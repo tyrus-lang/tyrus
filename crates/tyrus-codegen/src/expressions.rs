@@ -9314,6 +9314,13 @@ impl<'ctx> Codegen<'ctx> {
         let hint = self
             .expr_type_hint(left)
             .or_else(|| self.expr_type_hint(right));
+        if matches!(
+            hint.as_ref().map(transparent_codegen_type),
+            Some(Type::Decimal)
+        ) && matches!(op, BinOp::Add | BinOp::Sub)
+        {
+            return self.emit_decimal_add_sub(op, left, right);
+        }
         let lv = if let Some(expected) = &hint {
             self.emit_expr_as(left, expected)?
         } else {
@@ -9670,6 +9677,46 @@ impl<'ctx> Codegen<'ctx> {
                 unreachable!("lazy operators are emitted before eager operands")
             }
         }
+    }
+
+    fn emit_decimal_add_sub(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let decimal = self.llvm_type(&Type::Decimal);
+        let left_value = self.emit_expr_as(left, &Type::Decimal)?;
+        let right_value = self.emit_expr_as(right, &Type::Decimal)?;
+        let left_slot = self.builder.build_alloca(decimal, "decimal.left").unwrap();
+        let right_slot = self.builder.build_alloca(decimal, "decimal.right").unwrap();
+        let result_slot = self
+            .builder
+            .build_alloca(decimal, "decimal.result")
+            .unwrap();
+        self.builder.build_store(left_slot, left_value).unwrap();
+        self.builder.build_store(right_slot, right_value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            match op {
+                BinOp::Add => "tyrus_decimal_add",
+                BinOp::Sub => "tyrus_decimal_sub",
+                _ => unreachable!("decimal add/sub codegen received a different operator"),
+            },
+            &[pointer.into(), pointer.into(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(
+                function,
+                &[result_slot.into(), left_slot.into(), right_slot.into()],
+                "",
+            )
+            .unwrap();
+        Ok(self
+            .builder
+            .build_load(decimal, result_slot, "decimal.value")
+            .unwrap())
     }
 
     fn emit_short_circuit_boolean(

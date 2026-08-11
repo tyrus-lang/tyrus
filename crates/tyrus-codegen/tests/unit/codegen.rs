@@ -47,6 +47,33 @@ fn emits_behavior_methods_and_shorthand_bindings() {
     assert!(ir.contains("@ageText"));
 }
 
+#[test]
+fn emits_decimal_addition_through_the_native_runtime_abi() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 0.1d + 0.2d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-decimal-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_addition",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_add"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
 // An extension method call carried no type of its own, so printing one
 // directly picked the integer renderer and a `boolean` result came out as `1`
 // while `const x: boolean = a.isActive()` printed `true`. Both the inline-body

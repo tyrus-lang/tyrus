@@ -75,6 +75,140 @@ fn decimal_overflow() -> ! {
     unsafe { crate::tyrus_panic(c"precise: decimal result is out of range".as_ptr()) }
 }
 
+fn decimal_value_overflow() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal result is out of range".as_ptr()) }
+}
+
+/// The by-value storage of the language `decimal` type. Arithmetic crosses the
+/// native ABI through pointers, avoiding platform-dependent struct-return ABI.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TyrusDecimal {
+    pub coefficient: i128,
+    pub exponent: i32,
+}
+
+impl TyrusDecimal {
+    const MAX_SIGNIFICANT_DIGITS: u32 = 34;
+
+    fn normalized(mut self) -> Self {
+        if self.coefficient == 0 {
+            return Self {
+                coefficient: 0,
+                exponent: 0,
+            };
+        }
+        while self.coefficient % 10 == 0 {
+            self.coefficient /= 10;
+            self.exponent = self
+                .exponent
+                .checked_add(1)
+                .unwrap_or_else(|| decimal_value_overflow());
+        }
+        self
+    }
+
+    fn rounded_to_precision(mut self) -> Self {
+        if self.coefficient == 0 {
+            return Self {
+                coefficient: 0,
+                exponent: 0,
+            };
+        }
+        let mut digits = self.coefficient.unsigned_abs().ilog10() + 1;
+        while digits > Self::MAX_SIGNIFICANT_DIGITS {
+            let remainder = self.coefficient % 10;
+            self.coefficient /= 10;
+            let should_round = remainder.unsigned_abs() > 5
+                || (remainder.unsigned_abs() == 5 && self.coefficient % 2 != 0);
+            if should_round {
+                self.coefficient = self
+                    .coefficient
+                    .checked_add(if remainder.is_negative() { -1 } else { 1 })
+                    .unwrap_or_else(|| decimal_value_overflow());
+            }
+            self.exponent = self
+                .exponent
+                .checked_add(1)
+                .unwrap_or_else(|| decimal_value_overflow());
+            digits = self.coefficient.unsigned_abs().ilog10() + 1;
+        }
+        self.normalized()
+    }
+
+    fn scale_by_power_of_ten(coefficient: i128, power: u32) -> i128 {
+        if power > 38 {
+            decimal_value_overflow();
+        }
+        coefficient
+            .checked_mul(10_i128.pow(power))
+            .unwrap_or_else(|| decimal_value_overflow())
+    }
+
+    fn add(self, other: Self) -> Self {
+        let exponent = self.exponent.min(other.exponent);
+        let left_power = self
+            .exponent
+            .checked_sub(exponent)
+            .unwrap_or_else(|| decimal_value_overflow());
+        let right_power = other
+            .exponent
+            .checked_sub(exponent)
+            .unwrap_or_else(|| decimal_value_overflow());
+        let left = Self::scale_by_power_of_ten(self.coefficient, left_power as u32);
+        let right = Self::scale_by_power_of_ten(other.coefficient, right_power as u32);
+        Self {
+            coefficient: left
+                .checked_add(right)
+                .unwrap_or_else(|| decimal_value_overflow()),
+            exponent,
+        }
+        .rounded_to_precision()
+    }
+
+    fn sub(self, other: Self) -> Self {
+        self.add(Self {
+            coefficient: other
+                .coefficient
+                .checked_neg()
+                .unwrap_or_else(|| decimal_value_overflow()),
+            exponent: other.exponent,
+        })
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_add(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) {
+    let (Some(left), Some(right), Some(out)) = (
+        unsafe { left.as_ref() },
+        unsafe { right.as_ref() },
+        unsafe { out.as_mut() },
+    ) else {
+        decimal_value_overflow();
+    };
+    *out = left.add(*right);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_sub(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) {
+    let (Some(left), Some(right), Some(out)) = (
+        unsafe { left.as_ref() },
+        unsafe { right.as_ref() },
+        unsafe { out.as_mut() },
+    ) else {
+        decimal_value_overflow();
+    };
+    *out = left.sub(*right);
+}
+
 fn invalid_decimal_input() -> ! {
     unsafe { crate::tyrus_panic(c"precise: decimal input must be finite".as_ptr()) }
 }
@@ -257,5 +391,45 @@ mod tests {
         assert_eq!(rendered_decimal(1, -3), "0.001");
         assert_eq!(rendered_decimal(-1230, -2), "-12.3");
         assert_eq!(rendered_decimal(12, 3), "12000");
+    }
+
+    #[test]
+    fn decimal_add_and_sub_preserve_the_base_ten_value() {
+        let left = TyrusDecimal {
+            coefficient: 1,
+            exponent: -1,
+        };
+        let right = TyrusDecimal {
+            coefficient: 2,
+            exponent: -1,
+        };
+        assert_eq!(
+            left.add(right),
+            TyrusDecimal {
+                coefficient: 3,
+                exponent: -1
+            }
+        );
+        assert_eq!(
+            left.sub(right),
+            TyrusDecimal {
+                coefficient: -1,
+                exponent: -1
+            }
+        );
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 100,
+                exponent: -2,
+            }
+            .add(TyrusDecimal {
+                coefficient: 2,
+                exponent: -1,
+            }),
+            TyrusDecimal {
+                coefficient: 12,
+                exponent: -1,
+            }
+        );
     }
 }
