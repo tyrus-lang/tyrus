@@ -2576,23 +2576,26 @@ mod tests {
         assert_eq!((wrapped.hour, wrapped.minute, wrapped.second), (0, 30, 15));
         let earlier = tyrus_temporal_plain_time_add_seconds(time, -60);
         assert_eq!(tyrus_temporal_plain_time_seconds_until(earlier, time), 60);
-        let precise = tyrus_temporal_plain_time_add_nanoseconds(time, 750_000_000);
-        assert_eq!((precise.second, precise.nanosecond), (16, 250_000_000));
+        let shifted_time = tyrus_temporal_plain_time_add_nanoseconds(time, 750_000_000);
         assert_eq!(
-            tyrus_temporal_plain_time_nanoseconds_until(time, precise),
+            (shifted_time.second, shifted_time.nanosecond),
+            (16, 250_000_000)
+        );
+        assert_eq!(
+            tyrus_temporal_plain_time_nanoseconds_until(time, shifted_time),
             750_000_000
         );
         assert_eq!(tyrus_temporal_plain_time_from_fields(time), time);
         assert_eq!(
-            tyrus_temporal_plain_time_subtract_duration(precise, one_day),
-            precise
+            tyrus_temporal_plain_time_subtract_duration(shifted_time, one_day),
+            shifted_time
         );
         assert_eq!(
-            tyrus_temporal_plain_time_until(time, precise).nanoseconds,
+            tyrus_temporal_plain_time_until(time, shifted_time).nanoseconds,
             750_000_000
         );
         assert_eq!(
-            tyrus_temporal_plain_time_since(precise, time).nanoseconds,
+            tyrus_temporal_plain_time_since(shifted_time, time).nanoseconds,
             750_000_000
         );
         let duration_fields = Duration {

@@ -617,8 +617,8 @@ fn emits_plain_date_temporal_calls() {
                 console.log(plainTimeEquals(time, time));
                 const later: PlainTime = plainTimeAddSeconds(time, 60);
                 console.log(plainTimeSecondsUntil(time, later));
-                const precise: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
-                console.log(plainTimeNanosecondsUntil(time, precise));
+                const shiftedTime: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
+                console.log(plainTimeNanosecondsUntil(time, shiftedTime));
                 const duration: Duration = durationFromFields({ years: 0, months: 0, weeks: 0, days: 0, hours: 1, minutes: 30, seconds: 0, milliseconds: 0, microseconds: 0, nanoseconds: 0 });
                 console.log(durationTotal(duration, "minutes"));
                 console.log(plainDateToString(plainDateAddDuration(date, duration)));

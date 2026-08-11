@@ -2521,7 +2521,7 @@ fn accepts_math_function_imports_and_usage() {
 fn accepts_math_advanced_function_imports_and_usage() {
     assert_well_typed(
         r#"
-            import { approxEqual, clamp, clampMin, clampMax, lerp, inverseLerp, remap, degToRad, radToDeg, gcd, lcm, randomRange, smoothstep, roundTo, mean, median, mode, variance, stdDev, percentile, factorial, permutation, combination, isPrime, nextPrime, primeFactors, fibonacci, hypot, copysign, fmod, logBase, powi, toPolar, toCartesian, precise } from "tyrus:math";
+            import { approxEqual, clamp, clampMin, clampMax, lerp, inverseLerp, remap, degToRad, radToDeg, gcd, lcm, randomRange, smoothstep, roundTo, mean, median, mode, variance, stdDev, percentile, factorial, permutation, combination, isPrime, nextPrime, primeFactors, fibonacci, hypot, copysign, fmod, logBase, powi, toPolar, toCartesian } from "tyrus:math";
             const main = (): void => {
                 console.log(approxEqual(0.1 + 0.2, 0.3));
                 console.log(clamp(15.0, 0.0, 10.0));
