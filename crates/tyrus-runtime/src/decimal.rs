@@ -176,6 +176,20 @@ impl TyrusDecimal {
         })
     }
 
+    fn mul(self, other: Self) -> Self {
+        Self {
+            coefficient: self
+                .coefficient
+                .checked_mul(other.coefficient)
+                .unwrap_or_else(|| decimal_value_overflow()),
+            exponent: self
+                .exponent
+                .checked_add(other.exponent)
+                .unwrap_or_else(|| decimal_value_overflow()),
+        }
+        .rounded_to_precision()
+    }
+
     fn compare(self, other: Self) -> std::cmp::Ordering {
         let left = self.normalized();
         let right = other.normalized();
@@ -250,6 +264,22 @@ pub unsafe extern "C" fn tyrus_decimal_sub(
         decimal_value_overflow();
     };
     *out = left.sub(*right);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_mul(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) {
+    let (Some(left), Some(right), Some(out)) = (
+        unsafe { left.as_ref() },
+        unsafe { right.as_ref() },
+        unsafe { out.as_mut() },
+    ) else {
+        decimal_value_overflow();
+    };
+    *out = left.mul(*right);
 }
 
 #[no_mangle]
@@ -487,6 +517,24 @@ mod tests {
             TyrusDecimal {
                 coefficient: 12,
                 exponent: -1,
+            }
+        );
+    }
+
+    #[test]
+    fn decimal_multiplication_preserves_the_base_ten_value() {
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 1,
+                exponent: -1,
+            }
+            .mul(TyrusDecimal {
+                coefficient: 2,
+                exponent: -1,
+            }),
+            TyrusDecimal {
+                coefficient: 2,
+                exponent: -2,
             }
         );
     }
