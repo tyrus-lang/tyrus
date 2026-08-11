@@ -1091,26 +1091,39 @@ Function values may capture `Copy` values from an outer scope. See [Closures](#c
 `comptime(expression)` evaluates a deterministic expression during compilation and materializes its result as an ordinary scalar or structural literal. A called function must be declared explicitly with `comptime function`, or as a `comptime const` arrow; qualified functions remain callable at runtime, and only calls wrapped in `comptime(...)` are removed from runtime execution.
 
 ```tyrus
-interface BuildInfo {
-    label: string;
-    values: i32[];
+interface RetryPolicy {
+    service: string;
+    delaysMs: i32[];
 }
 
-comptime function build(): BuildInfo {
+const serviceName: string = "payments-api";
+
+comptime function buildRetryDelays(initialDelayMs: i32, maximumDelayMs: i32): i32[] {
+    let delays: i32[] = [initialDelayMs, 0, 0, 0, 0, 0];
+
+    for (let attempt: i32 = 1; attempt < 6; attempt++) {
+        let nextDelayMs: i32 = delays[attempt - 1] * 2;
+        if (nextDelayMs > maximumDelayMs) {
+            nextDelayMs = maximumDelayMs;
+        }
+        delays[attempt] = nextDelayMs;
+    }
+
+    return delays;
+}
+
+comptime const buildRetryPolicy = (): RetryPolicy => {
     return {
-        label: `ready`,
-        values: [20, 22],
+        service: serviceName,
+        delaysMs: buildRetryDelays(250, 8_000),
     };
-}
+};
 
-comptime const offset = (): i32 => 2;
-
-const info: BuildInfo = comptime(build());
-const answer: i32 = comptime(info.values[0] + info.values[1] + offset());
+const retryPolicy: RetryPolicy = comptime(buildRetryPolicy());
 
 const main = (): void => {
-    console.log(answer); // 44, with no runtime call to build or offset
-    console.log(build().label); // an ordinary runtime call remains valid
+    console.log(retryPolicy.service);
+    console.log(retryPolicy.delaysMs[3]); // 2000, with no runtime policy construction
 };
 ```
 
