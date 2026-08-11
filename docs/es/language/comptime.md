@@ -7,13 +7,13 @@ description: Evalúa expresiones deterministas y construye constantes durante la
 
 `comptime(expresión)` evalúa una expresión determinista durante la compilación y reemplaza el wrapper por un literal común en el programa generado. Puede evaluar literals directamente o llamar una `comptime function` o arrow `comptime const` explícitamente elegible. La misma función cualificada sigue pudiendo llamarse normalmente en runtime.
 
-## Precalcula una Política de Retry
+## Precalcula Fibonacci
 
-Un servicio puede preparar su secuencia de retry durante la compilación en vez de reconstruirla al iniciar o después de cada solicitud fallida. Este ejemplo genera retrasos de backoff exponencial con límite, captura el nombre constante del servicio en una arrow de compilación y materializa la política completa como un record común en el programa.
+Este ejemplo calcula el número de Fibonacci en la posición 50 durante la compilación. La implementación iterativa termina en 50 pasos, mientras que una versión recursiva ingenua repetiría trabajo exponencialmente y podría superar el presupuesto determinista de evaluación. El resultado usa `i64` porque no cabe en `i32`.
 
-<!-- @include: ../../.fragments/language/comptime/retry-policy.md -->
+<!-- @include: ../../.fragments/language/comptime/fibonacci.md -->
 
-El loop y las mutaciones intermedias se ejecutan solo en el compilador. En runtime, `retryPolicy` ya equivale a `{ service: "payments-api", delaysMs: [250, 500, 1000, 2000, 4000, 8000] }`. Llamar `buildRetryDelays(...)` fuera de `comptime(...)` sigue siendo válido y se ejecuta normalmente en runtime.
+El loop y las mutaciones intermedias se ejecutan solo en el compilador. En runtime, `fibonacci50` ya es el literal `12586269025`. Llamar `fibonacci(...)` fuera de `comptime(...)` sigue siendo válido y se ejecuta normalmente en runtime.
 
 ## Funciones Elegibles
 

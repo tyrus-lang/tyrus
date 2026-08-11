@@ -1091,39 +1091,23 @@ Function values may capture `Copy` values from an outer scope. See [Closures](#c
 `comptime(expression)` evaluates a deterministic expression during compilation and materializes its result as an ordinary scalar or structural literal. A called function must be declared explicitly with `comptime function`, or as a `comptime const` arrow; qualified functions remain callable at runtime, and only calls wrapped in `comptime(...)` are removed from runtime execution.
 
 ```tyrus
-interface RetryPolicy {
-    service: string;
-    delaysMs: i32[];
-}
+comptime function fibonacci(index: i32): i64 {
+    let previous: i64 = 0;
+    let current: i64 = 1;
 
-const serviceName: string = "payments-api";
-
-comptime function buildRetryDelays(initialDelayMs: i32, maximumDelayMs: i32): i32[] {
-    let delays: i32[] = [initialDelayMs, 0, 0, 0, 0, 0];
-
-    for (let attempt: i32 = 1; attempt < 6; attempt++) {
-        let nextDelayMs: i32 = delays[attempt - 1] * 2;
-        if (nextDelayMs > maximumDelayMs) {
-            nextDelayMs = maximumDelayMs;
-        }
-        delays[attempt] = nextDelayMs;
+    for (let position: i32 = 0; position < index; position++) {
+        const next: i64 = previous + current;
+        previous = current;
+        current = next;
     }
 
-    return delays;
+    return previous;
 }
 
-comptime const buildRetryPolicy = (): RetryPolicy => {
-    return {
-        service: serviceName,
-        delaysMs: buildRetryDelays(250, 8_000),
-    };
-};
-
-const retryPolicy: RetryPolicy = comptime(buildRetryPolicy());
+const fibonacci50: i64 = comptime(fibonacci(50));
 
 const main = (): void => {
-    console.log(retryPolicy.service);
-    console.log(retryPolicy.delaysMs[3]); // 2000, with no runtime policy construction
+    console.log(fibonacci50); // 12586269025, with no runtime Fibonacci calculation
 };
 ```
 

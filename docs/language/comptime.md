@@ -7,13 +7,13 @@ description: Evaluate deterministic expressions and build constants during compi
 
 `comptime(expression)` evaluates a deterministic expression while compiling and replaces the wrapper with an ordinary literal in the generated program. It can evaluate literals directly or call an explicitly eligible `comptime function` or `comptime const` arrow. The same qualified function remains callable normally at runtime.
 
-## Precompute a Retry Policy
+## Precompute Fibonacci
 
-A service can prepare its retry schedule during compilation instead of rebuilding it at startup or on every failed request. This example generates capped exponential backoff delays, captures a constant service name in a compile-time arrow and materializes the complete policy as an ordinary record in the program.
+This example calculates the Fibonacci number at position 50 during compilation. The iterative implementation completes in 50 steps, while a naive recursive version would repeat work exponentially and could exceed the deterministic evaluation budget. The result uses `i64` because it does not fit in `i32`.
 
-<!-- @include: ../.fragments/language/comptime/retry-policy.md -->
+<!-- @include: ../.fragments/language/comptime/fibonacci.md -->
 
-The loop and intermediate mutations run only in the compiler. At runtime, `retryPolicy` is already equivalent to `{ service: "payments-api", delaysMs: [250, 500, 1000, 2000, 4000, 8000] }`. Calling `buildRetryDelays(...)` outside `comptime(...)` remains valid and executes normally at runtime.
+The loop and intermediate mutations run only in the compiler. At runtime, `fibonacci50` is already the literal `12586269025`. Calling `fibonacci(...)` outside `comptime(...)` remains valid and executes normally at runtime.
 
 ## Eligible Functions
 
