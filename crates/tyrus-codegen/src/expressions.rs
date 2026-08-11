@@ -9321,6 +9321,15 @@ impl<'ctx> Codegen<'ctx> {
         {
             return self.emit_decimal_add_sub(op, left, right);
         }
+        if matches!(
+            hint.as_ref().map(transparent_codegen_type),
+            Some(Type::Decimal)
+        ) && matches!(
+            op,
+            BinOp::Eq | BinOp::Neq | BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte
+        ) {
+            return self.emit_decimal_comparison(op, left, right);
+        }
         let lv = if let Some(expected) = &hint {
             self.emit_expr_as(left, expected)?
         } else {
@@ -9717,6 +9726,64 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(decimal, result_slot, "decimal.value")
             .unwrap())
+    }
+
+    fn emit_decimal_comparison(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let decimal = self.llvm_type(&Type::Decimal);
+        let left_value = self.emit_expr_as(left, &Type::Decimal)?;
+        let right_value = self.emit_expr_as(right, &Type::Decimal)?;
+        let left_slot = self
+            .builder
+            .build_alloca(decimal, "decimal.compare.left")
+            .unwrap();
+        let right_slot = self
+            .builder
+            .build_alloca(decimal, "decimal.compare.right")
+            .unwrap();
+        self.builder.build_store(left_slot, left_value).unwrap();
+        self.builder.build_store(right_slot, right_value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let compare = self.declare_libc_fn(
+            "tyrus_decimal_compare",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let result = self
+            .builder
+            .build_call(
+                compare,
+                &[left_slot.into(), right_slot.into()],
+                "decimal.compare",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let predicate = match op {
+            BinOp::Eq => IntPredicate::EQ,
+            BinOp::Neq => IntPredicate::NE,
+            BinOp::Gt => IntPredicate::SGT,
+            BinOp::Lt => IntPredicate::SLT,
+            BinOp::Gte => IntPredicate::SGE,
+            BinOp::Lte => IntPredicate::SLE,
+            _ => unreachable!("decimal comparison codegen received a different operator"),
+        };
+        Ok(self
+            .builder
+            .build_int_compare(
+                predicate,
+                result,
+                self.context.i32_type().const_zero(),
+                "decimal.comparison",
+            )
+            .unwrap()
+            .into())
     }
 
     fn emit_short_circuit_boolean(

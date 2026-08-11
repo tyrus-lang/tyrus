@@ -175,6 +175,49 @@ impl TyrusDecimal {
             exponent: other.exponent,
         })
     }
+
+    fn compare(self, other: Self) -> std::cmp::Ordering {
+        let left = self.normalized();
+        let right = other.normalized();
+        if left.coefficient < 0 && right.coefficient >= 0 {
+            return std::cmp::Ordering::Less;
+        }
+        if left.coefficient >= 0 && right.coefficient < 0 {
+            return std::cmp::Ordering::Greater;
+        }
+        let left_digits = if left.coefficient == 0 {
+            1
+        } else {
+            left.coefficient.unsigned_abs().ilog10() + 1
+        };
+        let right_digits = if right.coefficient == 0 {
+            1
+        } else {
+            right.coefficient.unsigned_abs().ilog10() + 1
+        };
+        let left_magnitude = i64::from(left.exponent) + i64::from(left_digits);
+        let right_magnitude = i64::from(right.exponent) + i64::from(right_digits);
+        if left_magnitude != right_magnitude {
+            let ordering = left_magnitude.cmp(&right_magnitude);
+            return if left.coefficient < 0 {
+                ordering.reverse()
+            } else {
+                ordering
+            };
+        }
+        let exponent = left.exponent.min(right.exponent);
+        let left_power = left
+            .exponent
+            .checked_sub(exponent)
+            .unwrap_or_else(|| decimal_value_overflow());
+        let right_power = right
+            .exponent
+            .checked_sub(exponent)
+            .unwrap_or_else(|| decimal_value_overflow());
+        let left_coefficient = Self::scale_by_power_of_ten(left.coefficient, left_power as u32);
+        let right_coefficient = Self::scale_by_power_of_ten(right.coefficient, right_power as u32);
+        left_coefficient.cmp(&right_coefficient)
+    }
 }
 
 #[no_mangle]
@@ -207,6 +250,21 @@ pub unsafe extern "C" fn tyrus_decimal_sub(
         decimal_value_overflow();
     };
     *out = left.sub(*right);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_compare(
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) -> i32 {
+    let (Some(left), Some(right)) = (unsafe { left.as_ref() }, unsafe { right.as_ref() }) else {
+        decimal_value_overflow();
+    };
+    match left.compare(*right) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
 }
 
 fn invalid_decimal_input() -> ! {
@@ -430,6 +488,32 @@ mod tests {
                 coefficient: 12,
                 exponent: -1,
             }
+        );
+    }
+
+    #[test]
+    fn decimal_comparison_is_numeric_not_representation_based() {
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 10,
+                exponent: -1,
+            }
+            .compare(TyrusDecimal {
+                coefficient: 1,
+                exponent: 0,
+            }),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: -1,
+                exponent: 0,
+            }
+            .compare(TyrusDecimal {
+                coefficient: -9,
+                exponent: -1,
+            }),
+            std::cmp::Ordering::Less
         );
     }
 }
