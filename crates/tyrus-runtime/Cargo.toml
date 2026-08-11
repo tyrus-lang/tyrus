@@ -86,3 +86,8 @@ required-features = ["benchmarking"]
 name = "array_utils"
 harness = false
 required-features = ["benchmarking"]
+
+[[bench]]
+name = "decimal"
+harness = false
+required-features = ["benchmarking"]

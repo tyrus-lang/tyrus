@@ -4789,6 +4789,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "tyrus-decimal"
+version = "0.1.0"
+
+[[package]]
 name = "tyrus-fmt"
 version = "0.1.0"
 dependencies = [
