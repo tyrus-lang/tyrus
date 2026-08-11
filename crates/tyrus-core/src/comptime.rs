@@ -5,7 +5,8 @@
 //! then validates every explicitly compile-time entity and expression.
 
 use crate::ast::{
-    Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind, TemplatePart,
+    place_root_ident, Expr, ExprKind, Item, MatchArm, MatchPattern, Program, Stmt, StmtKind,
+    TemplatePart,
 };
 use crate::span::Span;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -1258,27 +1259,35 @@ impl EntityScanner<'_> {
                     );
                 }
             }
-            StmtKind::IndexAssign { index, value, .. } => {
+            StmtKind::IndexAssign {
+                name, index, value, ..
+            } => {
                 self.expr(index);
                 self.expr(value);
-                self.forbidden(
-                    statement.span,
-                    format!(
-                        "comptime entity `{}` cannot mutate an indexed value",
-                        self.entity_name
-                    ),
-                );
+                if !self.locals.contains(name) {
+                    self.forbidden(
+                        statement.span,
+                        format!(
+                            "comptime entity `{}` cannot mutate external indexed value `{name}`",
+                            self.entity_name
+                        ),
+                    );
+                }
             }
             StmtKind::FieldAssign { object, value, .. } => {
                 self.expr(object);
                 self.expr(value);
-                self.forbidden(
-                    statement.span,
-                    format!(
-                        "comptime entity `{}` cannot mutate an object field",
-                        self.entity_name
-                    ),
-                );
+                let local_root =
+                    place_root_ident(object).is_some_and(|name| self.locals.contains(name));
+                if !local_root {
+                    self.forbidden(
+                        statement.span,
+                        format!(
+                            "comptime entity `{}` cannot mutate an external object field",
+                            self.entity_name
+                        ),
+                    );
+                }
             }
             StmtKind::Return(value) => {
                 if let Some(value) = value {

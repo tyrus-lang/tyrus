@@ -93,6 +93,44 @@ fn projects_comptime_results_before_codegen_receives_the_program() {
 }
 
 #[test]
+fn projects_structured_comptime_results_before_codegen_receives_the_program() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-structured-comptime-projection-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        "enum Mode { Fast = 1 } interface Config { name: string; values: i32[]; mode: Mode; } comptime function build(): Config { return { name: `ready`, values: [20, 22], mode: Mode.Fast }; } const config: Config = comptime(build());",
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[3]
+    else {
+        panic!("expected projected structured comptime binding");
+    };
+    let ExprKind::ObjectLit(fields) = value.kind() else {
+        panic!("expected projected object literal");
+    };
+    assert!(fields.iter().any(|(name, value)| {
+        name == "mode"
+            && matches!(
+                value.kind(),
+                ExprKind::FieldAccess { object, field }
+                    if field == "Fast" && matches!(object.kind(), ExprKind::Ident(name) if name == "Mode")
+            )
+    }));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_the_removed_source_extension() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-removed-extension-test-{}",

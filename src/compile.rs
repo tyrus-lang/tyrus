@@ -242,6 +242,27 @@ const main = (): void => {
     }
 
     #[test]
+    fn jit_comptime_loop_result_matches_the_same_runtime_call() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "\
+comptime function sum(limit: i32): i32 {
+    let total: i32 = 0;
+    for (let value: i32 = 0; value < limit; value++) { total += value; }
+    return total;
+}
+const main = (): void => {
+    console.log(comptime(sum(10)));
+    console.log(sum(10));
+};
+";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "45\n45");
+    }
+
+    #[test]
     fn jit_compile_error_propagates() {
         let _guard = acquire_jit_lock();
         let compiler = ReplCompiler::new();

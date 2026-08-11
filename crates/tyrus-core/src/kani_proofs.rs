@@ -45,3 +45,19 @@ fn leaving_a_ctfe_call_restores_zero_depth() {
 
     assert_eq!(budget.call_depth(), 0);
 }
+
+#[kani::proof]
+fn accepted_ctfe_temporary_allocation_never_exceeds_the_budget() {
+    let limit: usize = kani::any();
+    let requested: usize = kani::any();
+    let mut budget = EvaluationBudget::new(EvaluationLimits {
+        steps: 1,
+        call_depth: 1,
+        value_elements: 1,
+        value_bytes: limit,
+    });
+
+    let accepted = budget.reserve_temporary(requested);
+
+    assert!(!accepted || budget.temporary_bytes() <= limit);
+}

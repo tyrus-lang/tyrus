@@ -60,6 +60,27 @@ fn comptime_arrow_mutable_capture_points_to_use_and_declaration() {
 }
 
 #[test]
+fn comptime_effect_analysis_allows_local_structured_mutation_only() {
+    let source = "let external: i32[] = [1];\ncomptime function local(): i32 { let values: i32[] = [1]; values[0] = 2; let record = { value: values[0] }; record.value += 1; return record.value; }\ncomptime function observable(): void { external[0] = 2; }\nconst result: i32 = comptime(local());\n";
+    let analysis = analyze(source);
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("`local`")));
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == crate::comptime::FORBIDDEN_EFFECT
+                && diagnostic
+                    .message
+                    .contains("external indexed value `external`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "external[0] = 2;");
+}
+
+#[test]
 fn ambiguous_behavior_method_points_to_call_and_both_origins() {
     let source = r#"
 interface User { age: u32; }
