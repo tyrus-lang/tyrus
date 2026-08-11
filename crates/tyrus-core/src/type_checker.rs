@@ -4379,6 +4379,7 @@ impl TypeChecker {
             ExprKind::IntLit(_) => ValueType::IntegerLiteral,
             ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
             ExprKind::FloatLit(_) => ValueType::FloatLiteral,
+            ExprKind::DecimalLit(_) => ValueType::Known(Type::Decimal),
             ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
             ExprKind::Null => {
                 self.error(
@@ -11668,6 +11669,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)
@@ -11751,6 +11753,7 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)
@@ -12088,6 +12091,7 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null => true,
         ExprKind::ArrayLit(values) => values.iter().all(|value| match value {
@@ -12112,6 +12116,7 @@ pub fn const_assertion_type(expr: &Expr) -> Type {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null => Type::Lit(Box::new(expr.clone())),
         // `as const` on an array literal produces a fixed-length tuple: each
@@ -12882,7 +12887,8 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         }
         ValueType::FloatLiteral => {
             !matches!(literal_target_type(expected), Type::Lit(_))
-                && is_float_type(literal_target_type(expected))
+                && (is_float_type(literal_target_type(expected))
+                    || matches!(literal_target_type(expected), Type::Decimal))
         }
         ValueType::Null => {
             matches!(expected, Type::Optional(_))
@@ -14348,6 +14354,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Topic

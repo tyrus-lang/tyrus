@@ -17242,6 +17242,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::BoolLit(_)
@@ -17490,6 +17491,7 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)

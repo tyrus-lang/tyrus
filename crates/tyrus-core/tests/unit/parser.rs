@@ -79,6 +79,23 @@ fn parses_decimal_as_a_primitive_type() {
 }
 
 #[test]
+fn parses_decimal_literals_without_a_float_approximation() {
+    let program = parse("const a = 0.1d; const b = 12D;");
+    for item in &program.items {
+        let Item::Stmt(Stmt {
+            kind: StmtKind::VarDecl {
+                value: Some(value), ..
+            },
+            ..
+        }) = item
+        else {
+            panic!("expected decimal declaration");
+        };
+        assert!(matches!(value.kind(), ExprKind::DecimalLit(_)));
+    }
+}
+
+#[test]
 fn parses_behavior_interfaces_and_extension_methods() {
     let program = parse(
         "interface User { age: u32; }\n\

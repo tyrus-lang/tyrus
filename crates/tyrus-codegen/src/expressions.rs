@@ -20,6 +20,29 @@ fn codegen_const_int(expr: &Expr) -> Option<i128> {
     }
 }
 
+/// Parse a decimal literal without routing through a binary float. The pair is
+/// the temporary ABI representation `coefficient × 10^exponent`; runtime
+/// arithmetic will apply the language precision and rounding contract.
+fn codegen_decimal_literal(text: &str) -> Result<(i128, i32), String> {
+    let (significand, exponent) = match text.find(['e', 'E']) {
+        Some(index) => (
+            &text[..index],
+            text[index + 1..]
+                .parse::<i32>()
+                .map_err(|_| "invalid decimal exponent")?,
+        ),
+        None => (text, 0),
+    };
+    let (whole, fractional) = significand.split_once('.').unwrap_or((significand, ""));
+    let digits = format!("{whole}{fractional}");
+    let coefficient = digits
+        .parse::<i128>()
+        .map_err(|_| "decimal literal exceeds the supported coefficient range")?;
+    let scale = i32::try_from(fractional.len())
+        .map_err(|_| "decimal literal has too many fractional digits")?;
+    Ok((coefficient, exponent - scale))
+}
+
 fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty)
 }
@@ -1611,6 +1634,22 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::FloatLit(f),
                 ..
             } => Ok(const_float_literal(self.context.f64_type(), f).into()),
+            Expr {
+                kind: ExprKind::DecimalLit(value),
+                ..
+            } => {
+                let (coefficient, exponent) = codegen_decimal_literal(value.text())?;
+                let ty = self.llvm_type(&Type::Decimal).into_struct_type();
+                Ok(ty
+                    .const_named_struct(&[
+                        self.const_i128_value(coefficient).into(),
+                        self.context
+                            .i32_type()
+                            .const_int(exponent as u64, true)
+                            .into(),
+                    ])
+                    .into())
+            }
             Expr {
                 kind: ExprKind::BoolLit(b),
                 ..
@@ -7075,6 +7114,25 @@ impl<'ctx> Codegen<'ctx> {
                     kind: ExprKind::FloatLit(value),
                     ..
                 },
+                Type::Decimal,
+            ) => {
+                let (coefficient, exponent) = codegen_decimal_literal(value.text())?;
+                let ty = self.llvm_type(&Type::Decimal).into_struct_type();
+                Ok(ty
+                    .const_named_struct(&[
+                        self.const_i128_value(coefficient).into(),
+                        self.context
+                            .i32_type()
+                            .const_int(exponent as u64, true)
+                            .into(),
+                    ])
+                    .into())
+            }
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
                 Type::F32,
             ) => Ok(const_float_literal(self.context.f32_type(), value).into()),
             (
@@ -10438,6 +10496,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::IntLit(value) => Some(int_literal_type(*value)),
             ExprKind::UIntLit(_) => Some(Type::U128),
             ExprKind::FloatLit(_) => Some(Type::F64),
+            ExprKind::DecimalLit(_) => Some(Type::Decimal),
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
             ExprKind::RegexLit { .. } => Some(Type::Regex),
             ExprKind::NewRegex { .. } => Some(Type::Regex),

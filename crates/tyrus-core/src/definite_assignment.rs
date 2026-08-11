@@ -516,6 +516,7 @@ impl Analyzer {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
             | ExprKind::Topic => {}

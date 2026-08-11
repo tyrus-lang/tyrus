@@ -494,6 +494,7 @@ impl BorrowChecker {
             ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
             | ExprKind::BoolLit(_)
@@ -1615,6 +1616,7 @@ impl BorrowChecker {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
             | ExprKind::Topic => {}
@@ -1887,6 +1889,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
             | ExprKind::Topic => {}

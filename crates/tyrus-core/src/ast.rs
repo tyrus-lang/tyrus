@@ -61,6 +61,24 @@ impl FloatLiteral {
     }
 }
 
+/// A base-ten decimal literal whose source text is preserved exactly until the
+/// compiler materializes the bounded decimal value. Unlike [`FloatLiteral`],
+/// it deliberately has no binary floating-point approximation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecimalLiteral {
+    text: Box<str>,
+}
+
+impl DecimalLiteral {
+    pub fn new(text: impl Into<Box<str>>) -> Self {
+        Self { text: text.into() }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// All types available in tyrus v1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -306,6 +324,7 @@ pub fn expr_display(expr: &Expr) -> String {
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => n.text().to_string(),
+        ExprKind::DecimalLit(n) => format!("{}d", n.text()),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
@@ -403,6 +422,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)
@@ -578,6 +598,7 @@ pub fn lit_display(expr: &Expr) -> String {
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => float_literal_source(n),
+        ExprKind::DecimalLit(n) => format!("{}d", n.text()),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
@@ -799,6 +820,7 @@ pub enum ExprKind {
     IntLit(i128),
     UIntLit(u128),
     FloatLit(FloatLiteral),
+    DecimalLit(DecimalLiteral),
     BoolLit(bool),
     Null,
     ObjectLit(Vec<(String, Expr)>),
@@ -1845,6 +1867,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Topic => {}

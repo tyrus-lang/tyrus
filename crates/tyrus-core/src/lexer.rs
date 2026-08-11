@@ -1,4 +1,4 @@
-use crate::ast::{FloatLiteral, Type};
+use crate::ast::{DecimalLiteral, FloatLiteral, Type};
 use logos::Logos;
 use std::ops::Range;
 
@@ -144,6 +144,14 @@ fn decode_float(s: &str) -> Result<FloatLiteral, ()> {
     // The source text travels with the value so an `f128` literal keeps the
     // precision `f64` cannot hold; see `FloatLiteral`.
     Ok(FloatLiteral::new(value, s))
+}
+
+fn decode_decimal(s: &str) -> Result<DecimalLiteral, ()> {
+    let text = s.strip_suffix(['d', 'D']).ok_or(())?;
+    if text.is_empty() {
+        return Err(());
+    }
+    Ok(DecimalLiteral::new(text))
 }
 
 fn numeric_suffix(s: &str) -> Option<(&str, Type)> {
@@ -507,6 +515,9 @@ pub enum Token {
     New,
 
     // ── Literals ─────────────────────────────────────────────────────────────
+    #[regex(r"(?:[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+|[0-9]+)[dD]", |lex| decode_decimal(lex.slice()))]
+    DecimalLit(DecimalLiteral),
+
     #[regex(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)u(?:8|16|32|64|128|size)", |lex| decode_typed_uint(lex.slice()))]
     TypedUIntLit((u128, Type)),
 

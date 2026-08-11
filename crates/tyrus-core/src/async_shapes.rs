@@ -119,6 +119,7 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)
@@ -196,6 +197,7 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)
@@ -333,6 +335,7 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)

@@ -1552,6 +1552,10 @@ impl Printer {
                 let s = format(n);
                 self.push(&s);
             }
+            ExprKind::DecimalLit(n) => {
+                self.push(n.text());
+                self.push("d");
+            }
             ExprKind::BoolLit(true) => self.push("true"),
             ExprKind::BoolLit(false) => self.push("false"),
             ExprKind::Null => self.push("null"),
@@ -2495,6 +2499,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         ExprKind::UIntLit(n) => n.to_string().len(),
         ExprKind::FloatLit(n) => format(n).len(),
+        ExprKind::DecimalLit(n) => n.text().len() + 1,
         ExprKind::BoolLit(true) => 4,
         ExprKind::BoolLit(false) => 5,
         ExprKind::Null => 4,

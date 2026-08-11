@@ -3020,6 +3020,13 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::DecimalLit(_)) => {
+                if let Some(Token::DecimalLit(value)) = self.advance().cloned() {
+                    Ok(ExprKind::DecimalLit(value).spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::TypedFloatLit(_)) => {
                 if let Some(Token::TypedFloatLit((value, ty))) = self.advance().cloned() {
                     Ok(ExprKind::TypeAssert {

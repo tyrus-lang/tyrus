@@ -530,6 +530,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Topic => {}

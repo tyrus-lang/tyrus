@@ -1448,6 +1448,10 @@ impl<'a> NodeSpanCollector<'a> {
                 });
                 start = self.last_start();
             }
+            ExprKind::DecimalLit(value) => {
+                self.seek(|token| matches!(token, Token::DecimalLit(text) if text == value));
+                start = self.last_start();
+            }
             ExprKind::NewRegex { pattern, flags } => {
                 self.seek(|token| matches!(token, Token::New));
                 start = self.last_start();
@@ -1877,6 +1881,7 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
             | ExprKind::Ident(_)
@@ -4419,6 +4424,7 @@ fn collect_expr(
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
         | ExprKind::Ident(_)

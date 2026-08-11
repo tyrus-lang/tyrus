@@ -1022,6 +1022,16 @@ fn accepts_decimal_as_a_primitive_type() {
 }
 
 #[test]
+fn accepts_explicit_and_contextual_decimal_literals() {
+    assert_well_typed(
+        r#"
+            const explicit = 0.1d;
+            const contextual: decimal = 0.2;
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typeof_narrowing() {
     assert_well_typed(
         r#"
