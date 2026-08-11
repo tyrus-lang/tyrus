@@ -35,7 +35,7 @@ pub struct HttpError {
 
 #[repr(C)]
 pub struct TyrusStringArray {
-    pub data: *const *const c_char,
+    pub data: *const TyrusString,
     pub length: usize,
     pub capacity: usize,
 }
@@ -72,12 +72,9 @@ pub struct HttpRouter {
     pub(super) cors: Option<CorsLayer>,
 }
 
-pub(super) fn text(value: TyrusString) -> Result<String, ()> {
+pub(super) fn text(value: &TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());
     }
-    unsafe { CStr::from_ptr(value) }
-        .to_str()
-        .map(str::to_owned)
-        .map_err(|_| ())
+    Ok(unsafe { value.as_str() }.to_owned()).map_err(|_| ())
 }

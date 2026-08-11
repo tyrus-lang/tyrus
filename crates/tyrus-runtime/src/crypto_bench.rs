@@ -160,7 +160,7 @@ pub fn jwt_hs256_round_trip(payload: &str) -> String {
         assert!(!token.is_null());
         let verified = crate::crypto::tyrus_crypto_jwt_verify(token, secret.as_ptr(), ptr::null());
         assert!(!verified.is_null());
-        let result = CStr::from_ptr(verified).to_string_lossy().into_owned();
+        let result = unsafe { verified.as_str() }.to_owned();
         free(token.cast());
         free(verified.cast());
         result

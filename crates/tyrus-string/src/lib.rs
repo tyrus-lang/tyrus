@@ -235,6 +235,51 @@ impl TyrusString {
         u64::from(self.bytes) | (u64::from(self.chars) << 32)
     }
 
+    /// A compiler-known literal, for the fixed messages the runtime hands back.
+    ///
+    /// [`from_static`](Self::from_static) is fallible only because a buffer can
+    /// exceed [`MAX_BYTE_LEN`], which no literal in this codebase comes near.
+    /// Spelling that out at every call site buried the message in ceremony, so
+    /// the impossible case is named once, here.
+    ///
+    /// # Panics
+    ///
+    /// If the text is longer than two gibibytes, which no literal is.
+    pub fn literal(text: &'static str) -> Self {
+        Self::from_static(text).expect("a literal is far below the length limit")
+    }
+
+    /// The same text, as a value that can never free it.
+    ///
+    /// This is how a string is lent across the ABI. The C boundary passes
+    /// sixteen bytes by value and cannot express `&`, so "the callee is only
+    /// reading this" would otherwise be a comment — and a comment is what a
+    /// double free is made of.
+    ///
+    /// Instead the lending is a value with the ownership bit cleared. The
+    /// duplicate describes the same buffer and is *incapable* of releasing it,
+    /// so the rule the whole FFI runs on needs no exceptions:
+    ///
+    /// > The callee never releases. If it needs to keep the text, it copies.
+    /// > The caller owns, and the caller releases.
+    ///
+    /// That single rule is what makes a two-hundred-function boundary
+    /// auditable: no per-function ownership contract to remember, and no
+    /// signature that means one thing here and another there. It is the
+    /// distinction Rust draws between `T` and `&T`, moved into the one place the
+    /// language cannot enforce it.
+    ///
+    /// Taking `&self` is deliberate: the lender keeps its value, so the
+    /// borrow cannot outlive a move it did not make.
+    #[inline]
+    pub fn borrow(&self) -> Self {
+        Self {
+            ptr: self.ptr,
+            bytes: self.bytes & !OWNED,
+            chars: self.chars,
+        }
+    }
+
     /// A string over a heap buffer this value takes responsibility for freeing.
     ///
     /// # Safety

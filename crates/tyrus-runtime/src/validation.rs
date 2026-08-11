@@ -1,10 +1,10 @@
 //! Validation-failure handling exposed to generated tyrus programs.
 
 use super::panic::abort_with;
-use tyrus_string::TyrusString;
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr};
 use std::ptr;
+use tyrus_string::TyrusString;
 
 thread_local! {
     static VALIDATION_ISSUES: RefCell<Vec<TyrusValidationIssue>> = const { RefCell::new(Vec::new()) };
@@ -15,7 +15,7 @@ thread_local! {
 /// Generated code collects these values during one validation operation and
 /// transfers the resulting allocation to the caught `ValidationError`.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct TyrusValidationIssue {
     pub target: TyrusString,
     pub validator: TyrusString,
@@ -24,7 +24,7 @@ pub struct TyrusValidationIssue {
 
 /// A structured validation error exposed to generated programs.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct TyrusValidationError {
     pub message: TyrusString,
     pub issues: *const TyrusValidationIssue,
@@ -66,7 +66,7 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
 ) -> TyrusString {
     let fallback = || crate::strings::alloc_string("ValidationError").cast_const();
     let read = |text: TyrusString| -> Option<String> {
-        (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
+        (!text.is_null()).then(|| unsafe { text.as_str() }.to_owned())
     };
     let issues = if issues.is_null() {
         &[][..]

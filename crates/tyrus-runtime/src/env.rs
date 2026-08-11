@@ -8,7 +8,6 @@
 //! validation panic path (stderr + non-zero exit status).
 
 use super::panic::abort_with;
-use tyrus_string::TyrusString;
 use directories::BaseDirs;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -17,6 +16,7 @@ use std::io::Read;
 use std::iter;
 use std::str::FromStr;
 use std::sync::{Mutex, OnceLock};
+use tyrus_string::TyrusString;
 use zeroize::Zeroize;
 
 const SEALED_HEADER: &str = "TYRUS_ENV_SEALED_V1";
@@ -137,7 +137,7 @@ unsafe fn text_or_abort(value: TyrusString, what: &str) -> String {
             &format!("tyrus runtime error: null {what}"),
         );
     }
-    CStr::from_ptr(value).to_string_lossy().into_owned()
+    unsafe { value.as_str() }.to_owned()
 }
 
 fn abort_runtime(message: impl AsRef<str>) -> ! {

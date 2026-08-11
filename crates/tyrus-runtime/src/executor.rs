@@ -198,7 +198,7 @@ pub unsafe extern "C" fn tyrus_async_block_on(promise: *mut TyrusPromise) -> i32
         if message.is_null() {
             eprintln!("tyrus asynchronous operation failed with state {state}");
         } else {
-            eprintln!("{}", std::ffi::CStr::from_ptr(message).to_string_lossy());
+            eprintln!("{}", unsafe { message.as_str() });
         }
         state
     }

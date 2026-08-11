@@ -8,8 +8,8 @@
 //! ownership transfers to generated code.
 
 use super::*;
-use tyrus_string::TyrusString;
 use serde_json::{Number, Value};
+use tyrus_string::TyrusString;
 
 const JSON_OK: i32 = 0;
 const JSON_MISSING: i32 = 1;
@@ -17,7 +17,7 @@ const JSON_TYPE_ERROR: i32 = 2;
 const JSON_INVALID: i32 = 3;
 
 fn parse_object(body: TyrusString) -> Result<serde_json::Map<String, Value>, i32> {
-    let Ok(body) = text(body) else {
+    let Ok(body) = text(&body) else {
         return Err(JSON_INVALID);
     };
     match serde_json::from_str::<Value>(&body) {
@@ -28,7 +28,7 @@ fn parse_object(body: TyrusString) -> Result<serde_json::Map<String, Value>, i32
 }
 
 fn field_value(body: TyrusString, key: TyrusString) -> Result<Option<Value>, i32> {
-    let Ok(key) = text(key) else {
+    let Ok(key) = text(&key) else {
         return Err(JSON_INVALID);
     };
     let object = parse_object(body)?;
@@ -77,7 +77,7 @@ unsafe fn document_field_value<'a>(
     let Some(document) = document.as_ref() else {
         return Err(JSON_INVALID);
     };
-    let Ok(key) = text(key) else {
+    let Ok(key) = text(&key) else {
         return Err(JSON_INVALID);
     };
     Ok(document.object.get(&key))
@@ -337,7 +337,7 @@ unsafe fn builder_and_key<'a>(
     builder: *mut TyrusJsonBuilder,
     key: TyrusString,
 ) -> Option<(&'a mut TyrusJsonBuilder, String)> {
-    Some((builder.as_mut()?, text(key).ok()?))
+    Some((builder.as_mut()?, text(&key).ok()?))
 }
 
 #[no_mangle]
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_string(
     let Some((builder, key)) = builder_and_key(builder, key) else {
         return -1;
     };
-    let Ok(value) = text(value) else {
+    let Ok(value) = text(&value) else {
         return -1;
     };
     builder.object.insert(key, Value::String(value));
@@ -412,9 +412,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_f64(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_json_builder_finish(
-    builder: *mut TyrusJsonBuilder,
-) -> TyrusString {
+pub unsafe extern "C" fn tyrus_json_builder_finish(builder: *mut TyrusJsonBuilder) -> TyrusString {
     let Some(builder) = builder.as_ref() else {
         return ptr::null();
     };
@@ -445,7 +443,7 @@ mod tests {
                 tyrus_json_get_string(body.as_ptr(), name_key.as_ptr(), &mut name),
                 0
             );
-            assert_eq!(text(name).unwrap(), "Ada");
+            assert_eq!(text(&name).unwrap(), "Ada");
             drop(CString::from_raw(name as *mut c_char));
             assert_eq!(
                 tyrus_json_get_i64(body.as_ptr(), age_key.as_ptr(), &mut age),
@@ -477,7 +475,7 @@ mod tests {
                 0
             );
             let output = tyrus_json_builder_finish(builder);
-            let output_text = text(output).unwrap();
+            let output_text = text(&output).unwrap();
             assert!(output_text.contains("\"id\":\"user-1\""));
             assert!(output_text.contains("\"active\":true"));
             drop(CString::from_raw(output as *mut c_char));
@@ -526,7 +524,7 @@ mod tests {
                 tyrus_json_document_get_f32(document, ratio_key.as_ptr(), &mut ratio),
                 JSON_OK
             );
-            assert_eq!(text(name).unwrap(), "Ada");
+            assert_eq!(text(&name).unwrap(), "Ada");
             assert!(active);
             assert_eq!(attempts, i32::MAX);
             assert_eq!(subject_id, u64::MAX);

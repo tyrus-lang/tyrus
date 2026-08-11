@@ -32,7 +32,7 @@ impl TyrusMap {
         }
         if self.key_kind == 1 {
             let pointer = *(key.cast::<*const c_char>());
-            text(pointer).ok().map(String::into_bytes)
+            text(&pointer).ok().map(String::into_bytes)
         } else {
             Some(std::slice::from_raw_parts(key, self.key_size).to_vec())
         }
@@ -226,7 +226,7 @@ mod tests {
     /// `malloc` buffer itself.
     unsafe fn free_collected(array: &TyrusArray, owns_strings: bool) {
         if owns_strings {
-            let slots = array.data as *mut *mut c_char;
+            let slots = array.data as *mut TyrusString;
             for index in 0..array.length {
                 drop(CString::from_raw(*slots.add(index)));
             }
@@ -241,7 +241,7 @@ mod tests {
         let key_ptr = key.as_ptr();
         tyrus_map_insert(
             map,
-            (&key_ptr as *const *const c_char).cast(),
+            (&key_ptr as *const TyrusString).cast(),
             (&value as *const i32).cast(),
         );
     }
@@ -264,17 +264,17 @@ mod tests {
 
             let present = CString::new("a").unwrap();
             let present_ptr = present.as_ptr();
-            let value = tyrus_map_get(map, (&present_ptr as *const *const c_char).cast());
+            let value = tyrus_map_get(map, (&present_ptr as *const TyrusString).cast());
             assert!(!value.is_null());
             assert_eq!(*value.cast::<i32>(), 1);
             free_value(value);
 
             let absent = CString::new("z").unwrap();
             let absent_ptr = absent.as_ptr();
-            assert!(tyrus_map_get(map, (&absent_ptr as *const *const c_char).cast()).is_null());
+            assert!(tyrus_map_get(map, (&absent_ptr as *const TyrusString).cast()).is_null());
             assert!(tyrus_map_has(
                 map,
-                (&present_ptr as *const *const c_char).cast()
+                (&present_ptr as *const TyrusString).cast()
             ));
             tyrus_map_free(map);
         }
@@ -291,16 +291,16 @@ mod tests {
 
             let key = CString::new("a").unwrap();
             let key_ptr = key.as_ptr();
-            let value = tyrus_map_get(map, (&key_ptr as *const *const c_char).cast());
+            let value = tyrus_map_get(map, (&key_ptr as *const TyrusString).cast());
             assert_eq!(*value.cast::<i32>(), 9);
             free_value(value);
             assert!(tyrus_map_delete(
                 map,
-                (&key_ptr as *const *const c_char).cast()
+                (&key_ptr as *const TyrusString).cast()
             ));
             assert!(!tyrus_map_delete(
                 map,
-                (&key_ptr as *const *const c_char).cast()
+                (&key_ptr as *const TyrusString).cast()
             ));
             assert_eq!(tyrus_map_size(map), 1);
             tyrus_map_free(map);

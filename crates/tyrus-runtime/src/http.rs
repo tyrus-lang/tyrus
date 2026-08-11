@@ -163,8 +163,8 @@ async fn invoke(
     };
     let mut response = Box::new(HttpResponse {
         status: 500,
-        body: ptr::null(),
-        cookies: ptr::null(),
+        body: TyrusString::null(),
+        cookies: TyrusString::null(),
     });
     // Keep all request-side raw pointers in a scope that ends before the await.
     // Generated async handlers clone their request argument into the owned frame
@@ -191,8 +191,8 @@ async fn invoke(
         for pre_handler in &pre_handlers {
             let mut pre_response = HttpResponse {
                 status: 500,
-                body: ptr::null(),
-                cookies: ptr::null(),
+                body: TyrusString::null(),
+                cookies: TyrusString::null(),
             };
             let produced = unsafe { pre_handler(&request, &mut pre_response) };
             if produced != 0 {
@@ -222,7 +222,7 @@ async fn invoke(
                 if message.is_null() {
                     format!("async handler failed with state {state}")
                 } else {
-                    CStr::from_ptr(message).to_string_lossy().into_owned()
+                    unsafe { message.as_str() }.to_owned()
                 }
             };
             unsafe { tyrus_promise_free(promise) };
@@ -236,11 +236,11 @@ async fn invoke(
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and appending any `set-cookie` metadata.
 fn finalize_response(response: HttpResponse) -> Response<Body> {
-    let body = match text(response.body) {
+    let body = match text(&response.body) {
         Ok(body) => body,
         Err(_) => return internal_server_error_response("handler returned an invalid body"),
     };
-    let cookies = text(response.cookies).unwrap_or_default();
+    let cookies = text(&response.cookies).unwrap_or_default();
     // Unlike `response.body`, which codegen and native handlers may also
     // point at static memory, `response.cookies` is only ever produced by
     // `append_cookie` (`into_raw`) or left null — always safe to reclaim
@@ -304,7 +304,7 @@ unsafe fn add_route(
     pre_handlers_len: usize,
     method: Method,
 ) -> i32 {
-    let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(path)) else {
+    let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(&path)) else {
         return -1;
     };
     if !path.starts_with('/') {
@@ -382,7 +382,7 @@ pub unsafe extern "C" fn tyrus_http_router_all(
     pre_handlers: *const HttpPreHandler,
     pre_handlers_len: usize,
 ) -> i32 {
-    let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(path)) else {
+    let (Some(router), Some(handler), Ok(path)) = (router.as_mut(), handler, text(&path)) else {
         return -1;
     };
     if !path.starts_with('/') {
@@ -469,14 +469,14 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
     let Some(response) = response.as_mut() else {
         return;
     };
-    let message = text(message).unwrap_or_else(|_| "validation failed".to_string());
+    let message = text(&message).unwrap_or_else(|_| "validation failed".to_string());
     let escaped =
         serde_json::to_string(&message).unwrap_or_else(|_| "\"validation failed\"".to_string());
     let body = format!(
         "{{\"error\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
     );
     response.status = status;
-    response.body = crate::strings::alloc_string(&body).cast_const();
+    response.body = crate::strings::alloc_string(&body);
 }
 
 #[no_mangle]
@@ -485,7 +485,8 @@ pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
     name: TyrusString,
     value: TyrusString,
 ) -> i32 {
-    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(name), text(value)) else {
+    let (Some(response), Ok(name), Ok(value)) = (response.as_mut(), text(&name), text(&value))
+    else {
         return -1;
     };
     if !valid_cookie_name(&name) || invalid_cookie_value(&value) {
@@ -500,7 +501,7 @@ pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(
     response: *mut HttpResponse,
     name: TyrusString,
 ) -> i32 {
-    let (Some(response), Ok(name)) = (response.as_mut(), text(name)) else {
+    let (Some(response), Ok(name)) = (response.as_mut(), text(&name)) else {
         return -1;
     };
     if !valid_cookie_name(&name) {
@@ -520,18 +521,19 @@ pub unsafe extern "C" fn tyrus_http_reply_error(
     error: TyrusString,
     message: TyrusString,
 ) -> i32 {
-    let (Some(response), Ok(error), Ok(message)) = (response.as_mut(), text(error), text(message))
+    let (Some(response), Ok(error), Ok(message)) =
+        (response.as_mut(), text(&error), text(&message))
     else {
         return -1;
     };
     let body = http_error_json(status, &error, &message);
     response.status = status;
-    response.body = crate::strings::alloc_string(&body).cast_const();
+    response.body = crate::strings::alloc_string(&body);
     0
 }
 
 unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
-    let mut current = text(response.cookies).unwrap_or_default();
+    let mut current = text(&response.cookies).unwrap_or_default();
     if !current.is_empty() {
         current.push('\n');
     }

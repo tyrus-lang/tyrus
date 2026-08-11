@@ -1,7 +1,6 @@
 //! Scheduled Promise continuation primitives used by `then`, `catch`, and `finally`.
 
 use crate::executor::schedule_runtime_callback;
-use tyrus_string::TyrusString;
 use crate::promise::{
     promise_error_string, tyrus_promise_take_payload, tyrus_promise_value_ptr, TyrusPromise,
 };
@@ -12,6 +11,7 @@ use crate::{
 };
 use std::ffi::{c_char, c_void, CString};
 use std::sync::Arc;
+use tyrus_string::TyrusString;
 
 pub type TyrusThenCallback =
     Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut TyrusPromise>;
@@ -115,7 +115,7 @@ unsafe fn adopt(chain: Arc<ChainState>, returned: *mut TyrusPromise, preserve_so
     if returned.is_null() {
         tyrus_promise_reject_pending(
             chain.output,
-            c"Promise callback returned an invalid Promise".as_ptr(),
+            TyrusString::literal("Promise callback returned an invalid Promise"),
         );
         return;
     }
@@ -274,10 +274,7 @@ mod tests {
         tyrus_promise_resolve(Box::into_raw(Box::new(value * 2)).cast(), Some(drop_i32))
     }
 
-    unsafe extern "C" fn recover(
-        message: TyrusString,
-        context: *mut c_void,
-    ) -> *mut TyrusPromise {
+    unsafe extern "C" fn recover(message: TyrusString, context: *mut c_void) -> *mut TyrusPromise {
         assert_eq!(CStr::from_ptr(message).to_str().unwrap(), "boom");
         let calls = &*context.cast::<AtomicUsize>();
         calls.fetch_add(1, Ordering::SeqCst);

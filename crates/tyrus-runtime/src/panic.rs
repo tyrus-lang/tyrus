@@ -13,7 +13,7 @@ pub(crate) unsafe fn abort_with(message: *const c_char, fallback: &str) -> ! {
     let text = if message.is_null() {
         fallback.to_string()
     } else {
-        CStr::from_ptr(message).to_string_lossy().into_owned()
+        unsafe { message.as_str() }.to_owned()
     };
     eprintln!("{text}");
     std::process::exit(1);

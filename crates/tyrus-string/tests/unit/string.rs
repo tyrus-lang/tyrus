@@ -171,6 +171,42 @@ fn releasing_a_static_string_does_nothing() {
     unsafe { value.release() };
 }
 
+/// Lending is how a string crosses the ABI without transferring ownership. The
+/// lent value reads the same text and cannot free it, so the one rule the whole
+/// boundary runs on — the callee never releases — needs no exceptions.
+#[test]
+fn a_lent_string_reads_the_same_text_and_cannot_free_it() {
+    let owner = TyrusString::from_str_owned("héllo").expect("within the length limit");
+    assert!(owner.is_owned());
+
+    let lent = owner.borrow();
+    assert!(
+        !lent.is_owned(),
+        "a lent string must never claim the buffer"
+    );
+    assert_eq!(unsafe { lent.as_str() }, "héllo");
+    assert_eq!(lent.char_len(), 5);
+    assert_eq!(lent.byte_len(), 6);
+
+    // Releasing the lent value is a no-op, so a callee that releases what it was
+    // lent does not corrupt the owner's buffer.
+    unsafe { lent.release() };
+    assert_eq!(unsafe { owner.as_str() }, "héllo");
+
+    // The owner kept its claim and is still the one that frees.
+    assert!(owner.is_owned());
+    unsafe { owner.release() };
+}
+
+/// Lending a static string changes nothing: it had no claim to give up.
+#[test]
+fn lending_a_static_string_is_the_same_string() {
+    let value = TyrusString::from_static("literal").unwrap();
+    let lent = value.borrow();
+    assert!(!lent.is_owned());
+    assert_eq!(unsafe { lent.as_str() }, "literal");
+}
+
 /// Absence is a null pointer, as it was in the old representation, and it is
 /// distinguishable from the empty string rather than conflated with it.
 #[test]

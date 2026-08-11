@@ -42,14 +42,11 @@ fn resolve(raw: &str) -> String {
     resolved.to_string_lossy().into_owned()
 }
 
-fn path_text(value: TyrusString) -> Result<String, ()> {
+fn path_text(value: &TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());
     }
-    unsafe { CStr::from_ptr(value) }
-        .to_str()
-        .map(str::to_owned)
-        .map_err(|_| ())
+    Ok(unsafe { value.as_str() }.to_owned())
 }
 
 /// Normalizes and resolves `path` for a native filesystem call. Returns a
@@ -62,8 +59,8 @@ fn path_text(value: TyrusString) -> Result<String, ()> {
 /// `path` must be either null or a valid NUL-terminated C string pointer.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_resolve_path(path: TyrusString) -> TyrusString {
-    let Ok(text) = path_text(path) else {
-        return std::ptr::null_mut();
+    let Ok(text) = path_text(&path) else {
+        return TyrusString::null();
     };
     crate::strings::alloc_string(&resolve(&text))
 }

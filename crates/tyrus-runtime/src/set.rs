@@ -30,7 +30,7 @@ impl TyrusSet {
         }
         if self.kind == 1 {
             let pointer = *(value.cast::<*const c_char>());
-            text(pointer).ok().map(String::into_bytes)
+            text(&pointer).ok().map(String::into_bytes)
         } else {
             Some(std::slice::from_raw_parts(value, self.elem_size).to_vec())
         }
@@ -194,9 +194,9 @@ mod tests {
             let a_ptr = a.as_ptr();
             let a2_ptr = a_again.as_ptr();
             let b_ptr = b.as_ptr();
-            tyrus_set_add(set, (&a_ptr as *const *const c_char).cast());
-            tyrus_set_add(set, (&a2_ptr as *const *const c_char).cast());
-            tyrus_set_add(set, (&b_ptr as *const *const c_char).cast());
+            tyrus_set_add(set, (&a_ptr as *const TyrusString).cast());
+            tyrus_set_add(set, (&a2_ptr as *const TyrusString).cast());
+            tyrus_set_add(set, (&b_ptr as *const TyrusString).cast());
             assert_eq!(tyrus_set_size(set), 2);
 
             let mut array = TyrusArray {

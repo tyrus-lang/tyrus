@@ -1,8 +1,8 @@
 //! Native array storage and C ABI operations.
 
 use super::*;
-use tyrus_string::TyrusString;
 use std::collections::HashSet;
+use tyrus_string::TyrusString;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -934,7 +934,7 @@ pub unsafe extern "C" fn tyrus_array_splice_owned_strings(
     array: *mut TyrusArray,
     start: i64,
     delete_count: i64,
-    inserted: *const *const c_char,
+    inserted: *const TyrusString,
     insert_count: usize,
     removed: *mut TyrusArray,
 ) -> i32 {
@@ -1178,14 +1178,14 @@ pub unsafe extern "C" fn tyrus_array_join(
     separator: TyrusString,
 ) -> TyrusString {
     let Some(array) = array.as_ref() else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let length = array.length;
-    let Ok(separator) = text(separator) else {
-        return std::ptr::null_mut();
+    let Ok(separator) = text(&separator) else {
+        return TyrusString::null();
     };
     if validate_array(array, std::mem::size_of::<*const c_char>()).is_err() {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     }
     if length == 0 {
         return crate::strings::alloc_string("");
@@ -1197,7 +1197,7 @@ pub unsafe extern "C" fn tyrus_array_join(
             joined.push_str(&separator);
         }
         let Ok(value) = text(*value) else {
-            return std::ptr::null_mut();
+            return TyrusString::null();
         };
         joined.push_str(&value);
     }
@@ -1734,7 +1734,7 @@ mod tests {
             assert_eq!(
                 tyrus_array_count_equal(
                     &string_array,
-                    (&needle_ptr as *const *const c_char).cast(),
+                    (&needle_ptr as *const TyrusString).cast(),
                     string_size,
                     STRING_ELEMENT
                 ),

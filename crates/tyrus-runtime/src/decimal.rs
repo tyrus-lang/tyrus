@@ -4,8 +4,8 @@
 //! avoiding binary floating-point artifacts like `0.1 + 0.2 = 0.30000000000000004`.
 
 use std::ffi::c_char;
-use tyrus_string::TyrusString;
 use std::ffi::CStr;
+use tyrus_string::TyrusString;
 
 /// 128-bit signed decimal value: value = mantissa / 10^18
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +104,7 @@ pub unsafe extern "C" fn tyrus_math_precise_parse(literal: TyrusString) -> f64 {
     if literal.is_null() {
         return 0.0;
     }
-    let s = unsafe { CStr::from_ptr(literal).to_string_lossy() };
+    let s = unsafe { literal.as_str() };
     match s.parse::<f64>() {
         Ok(v) => Decimal::from_f64(v).to_f64(),
         Err(_) => 0.0,

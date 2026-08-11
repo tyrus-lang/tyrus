@@ -6,9 +6,9 @@
 //! `FORCE_COLOR`, and whether stdout is a terminal.
 
 use std::ffi::{c_char, CStr};
-use tyrus_string::TyrusString;
 use std::io::IsTerminal;
 use std::sync::OnceLock;
+use tyrus_string::TyrusString;
 
 /// Shared precedence for every color decision in this module: `NO_COLOR`
 /// (non-empty) wins, then `FORCE_COLOR`, else the given stream's own TTY
@@ -40,11 +40,11 @@ fn stderr_color_enabled() -> bool {
     *ENABLED.get_or_init(|| resolve_color_enabled(std::io::stderr().is_terminal()))
 }
 
-unsafe fn text_of(value: TyrusString) -> String {
+unsafe fn text_of(value: &TyrusString) -> String {
     if value.is_null() {
         String::new()
     } else {
-        CStr::from_ptr(value).to_string_lossy().into_owned()
+        unsafe { value.as_str() }.to_owned()
     }
 }
 
@@ -61,9 +61,9 @@ pub unsafe extern "C" fn tyrus_style(
     text: TyrusString,
     close: TyrusString,
 ) -> TyrusString {
-    let text = text_of(text);
+    let text = text_of(&text);
     let result = if color_enabled() {
-        format!("{}{text}{}", text_of(open), text_of(close))
+        format!("{}{text}{}", text_of(&open), text_of(&close))
     } else {
         text
     };

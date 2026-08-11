@@ -11,16 +11,16 @@
 //! `tyrus-core/src/cli.rs`). Optional fields are pointers: null means absent.
 
 use super::*;
-use tyrus_string::TyrusString;
 use inquire::validator::Validation;
 use inquire::{CustomType, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
 use std::io::IsTerminal;
+use tyrus_string::TyrusString;
 
 // Field-layout note: a required `string` is a single `*const c_char`, but an
 // optional `string?` is *boxed* by the code generator — `Optional(Str)` wraps an
 // already-pointer `Str`, yielding a pointer-to-pointer (`OptStr`). Optional
 // scalars box a value, so they stay single pointers (`*const i32`, etc.).
-type OptStr = *const *const c_char;
+type OptStr = *const TyrusString;
 
 #[repr(C)]
 pub struct InputOpts {
@@ -120,7 +120,7 @@ fn finish<T>(result: Result<T, InquireError>, prompt: &str) -> T {
 }
 
 fn required_text(value: TyrusString, prompt: &str) -> String {
-    text(value).unwrap_or_else(|_| cli_panic(format!("error: `{prompt}` requires a `message`")))
+    text(&value).unwrap_or_else(|_| cli_panic(format!("error: `{prompt}` requires a `message`")))
 }
 
 /// Reads an optional `string?` field. It is boxed (pointer-to-pointer): null at
@@ -150,7 +150,7 @@ fn choices(array: &TyrusStringArray) -> Vec<String> {
     let slice = unsafe { std::slice::from_raw_parts(array.data, length) };
     slice
         .iter()
-        .map(|&pointer| text(pointer).unwrap_or_default())
+        .map(|&pointer| text(&pointer).unwrap_or_default())
         .collect()
 }
 
@@ -188,7 +188,7 @@ unsafe fn pattern_validator(
 pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> TyrusString {
     require_tty("input");
     let options = &*options;
-    let message = required_text(options.message, "input");
+    let message = required_text(options.message.borrow(), "input");
     let default = optional_text(options.default);
     let placeholder = optional_text(options.placeholder);
     let help = optional_text(options.help);
@@ -239,7 +239,7 @@ pub unsafe extern "C" fn __tyrus_cli_input(options: *const InputOpts) -> TyrusSt
 pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> TyrusString {
     require_tty("password");
     let options = &*options;
-    let message = required_text(options.message, "password");
+    let message = required_text(options.message.borrow(), "password");
     let help = optional_text(options.help);
     let confirm = read_opt(options.confirm).unwrap_or(false);
     let confirm_message = optional_text(options.confirm_message);
@@ -273,7 +273,7 @@ pub unsafe extern "C" fn __tyrus_cli_password(options: *const PasswordOpts) -> T
 pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> bool {
     require_tty("confirm");
     let options = &*options;
-    let message = required_text(options.message, "confirm");
+    let message = required_text(options.message.borrow(), "confirm");
     let default = read_opt(options.default).unwrap_or(true);
     let help = optional_text(options.help);
     let yes = optional_text(options.yes).unwrap_or_else(|| "Yes".to_string());
@@ -296,7 +296,7 @@ pub unsafe extern "C" fn __tyrus_cli_confirm(options: *const ConfirmOpts) -> boo
 pub unsafe extern "C" fn __tyrus_cli_select(options: *const SelectOpts) -> TyrusString {
     require_tty("select");
     let options = &*options;
-    let message = required_text(options.message, "select");
+    let message = required_text(options.message.borrow(), "select");
     let items = choices(&options.choices);
     let default = optional_text(options.default);
     let help = optional_text(options.help);
@@ -372,7 +372,7 @@ pub unsafe extern "C" fn __tyrus_cli_multiselect(
 pub unsafe extern "C" fn __tyrus_cli_number(options: *const NumberOpts) -> f64 {
     require_tty("number");
     let options = &*options;
-    let message = required_text(options.message, "number");
+    let message = required_text(options.message.borrow(), "number");
     let default = read_opt(options.default);
     let min = read_opt(options.min);
     let max = read_opt(options.max);
@@ -412,7 +412,7 @@ pub unsafe extern "C" fn __tyrus_cli_number(options: *const NumberOpts) -> f64 {
 pub unsafe extern "C" fn __tyrus_cli_integer(options: *const IntegerOpts) -> i64 {
     require_tty("integer");
     let options = &*options;
-    let message = required_text(options.message, "integer");
+    let message = required_text(options.message.borrow(), "integer");
     let default = read_opt(options.default);
     let min = read_opt(options.min);
     let max = read_opt(options.max);
@@ -457,7 +457,7 @@ mod tests {
         // would treat the address bytes as text and drop the value.
         let owned = CString::new("Confirm password").unwrap();
         let inner: TyrusString = owned.as_ptr();
-        let boxed: OptStr = &inner as *const *const c_char;
+        let boxed: OptStr = &inner as *const TyrusString;
         assert_eq!(
             unsafe { optional_text(boxed) },
             Some("Confirm password".to_string())

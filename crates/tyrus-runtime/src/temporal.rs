@@ -4,13 +4,13 @@
 //! Tyrus programs through the C ABI.
 
 use super::strings::alloc_string;
-use tyrus_string::TyrusString;
 use jiff::{
     civil::{Date, DateDifference, DateTime, DateTimeDifference, Time, TimeDifference},
     tz::TimeZone,
     RoundMode, Span, SpanRound, Timestamp, Unit, Zoned,
 };
 use std::ffi::{c_char, CStr};
+use tyrus_string::TyrusString;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,8 +91,8 @@ fn set_temporal_error(code: &'static CStr, message: &'static CStr) {
 
 #[repr(C)]
 pub struct TemporalErrorTaken {
-    pub code: *mut c_char,
-    pub message: *mut c_char,
+    pub code: TyrusString,
+    pub message: TyrusString,
 }
 
 #[no_mangle]
@@ -101,8 +101,12 @@ pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut TemporalErrorTaken)
         if let Some((code, message)) = slot.take() {
             if !out.is_null() {
                 unsafe {
-                    (*out).code = code.as_ptr().cast_mut();
-                    (*out).message = message.as_ptr().cast_mut();
+                    (*out).code = TyrusString::literal(
+                        code.to_str().expect("a static error literal is UTF-8"),
+                    );
+                    (*out).message = TyrusString::literal(
+                        message.to_str().expect("a static error literal is UTF-8"),
+                    );
                 }
             }
         }
@@ -149,7 +153,7 @@ fn timezone_name(ordinal: i32) -> Option<&'static str> {
 #[no_mangle]
 pub extern "C" fn tyrus_temporal_timezone_name(ordinal: i32) -> TyrusString {
     let Some(name) = timezone_name(ordinal) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(name)
 }
@@ -453,9 +457,7 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_from(input: TyrusString) -> Zon
         nanoseconds: 0,
         time_zone: 0,
     };
-    let Some(text) =
-        (unsafe { input.as_ref() }).and_then(|_| unsafe { CStr::from_ptr(input).to_str().ok() })
-    else {
+    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
             c"zoned date-time must be valid UTF-8",
@@ -515,21 +517,21 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_to_string(value: ZonedDateTime)
             c"ERR_TEMPORAL_INVALID_TIME_ZONE",
             c"invalid IANA time zone ordinal",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Ok(time_zone) = TimeZone::get(name) else {
         set_temporal_error(
             c"ERR_TEMPORAL_UNAVAILABLE_TIME_ZONE",
             c"IANA time zone is unavailable",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Ok(timestamp) = timestamp_from_zoned(value) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
             c"invalid zoned date-time value",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let _ = name;
     alloc_string(&timestamp.to_zoned(time_zone).to_string())
@@ -653,28 +655,28 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_format(
             c"ERR_TEMPORAL_INVALID_FORMAT",
             c"format pattern must be valid UTF-8",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Some(name) = timezone_name(value.time_zone) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_TIME_ZONE",
             c"invalid IANA time zone ordinal",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Ok(zone) = TimeZone::get(name) else {
         set_temporal_error(
             c"ERR_TEMPORAL_UNAVAILABLE_TIME_ZONE",
             c"IANA time zone is unavailable",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Ok(timestamp) = timestamp_from_zoned(value) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
             c"invalid zoned date-time value",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let translated = pattern
         .replace("yyyy", "%Y")
@@ -691,9 +693,7 @@ pub extern "C" fn tyrus_temporal_instant_now() -> Instant {
 }
 
 pub extern "C" fn tyrus_temporal_instant_from(input: TyrusString) -> Instant {
-    let Some(input) =
-        (unsafe { input.as_ref() }).and_then(|_| unsafe { CStr::from_ptr(input).to_str().ok() })
-    else {
+    let Some(input) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_INSTANT",
             c"instant must be valid UTF-8",
@@ -748,7 +748,7 @@ pub extern "C" fn tyrus_temporal_instant_to_string(instant: Instant) -> TyrusStr
             c"ERR_TEMPORAL_INVALID_INSTANT",
             c"instant fields are outside the supported range",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&timestamp.to_string())
 }
@@ -862,7 +862,7 @@ pub unsafe extern "C" fn tyrus_temporal_instant_to_string_ffi(
         c"ERR_TEMPORAL_INVALID_INSTANT",
         c"instant pointer must not be null",
     ) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     tyrus_temporal_instant_to_string(instant)
 }
@@ -965,7 +965,7 @@ pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_to_string_ffi(
         c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
         c"zoned date-time pointer must not be null",
     ) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     tyrus_temporal_zoned_date_time_to_string(value)
 }
@@ -1079,7 +1079,7 @@ pub unsafe extern "C" fn tyrus_temporal_zoned_date_time_format_ffi(
         c"ERR_TEMPORAL_INVALID_ZONED_DATE_TIME",
         c"zoned date-time pointer must not be null",
     ) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     tyrus_temporal_zoned_date_time_format(value, pattern)
 }
@@ -1139,16 +1139,8 @@ fn jiff_from_plain_month_day(value: PlainMonthDay) -> Result<Date, ()> {
 }
 
 pub extern "C" fn tyrus_temporal_plain_date_from(input: TyrusString) -> PlainDate {
-    let Some(input) = (!input.is_null()).then(|| unsafe { CStr::from_ptr(input) }) else {
+    let Some(input) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE", c"date must not be null");
-        return PlainDate {
-            year: 0,
-            month: 1,
-            day: 1,
-        };
-    };
-    let Ok(input) = input.to_str() else {
-        set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE", c"date must be valid UTF-8");
         return PlainDate {
             year: 0,
             month: 1,
@@ -1171,7 +1163,7 @@ pub extern "C" fn tyrus_temporal_plain_date_from(input: TyrusString) -> PlainDat
 pub extern "C" fn tyrus_temporal_plain_date_to_string(date: PlainDate) -> TyrusString {
     let Ok(date) = jiff_from_plain_date(date) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_DATE", c"date fields are invalid");
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&date.to_string())
 }
@@ -1306,17 +1298,8 @@ pub extern "C" fn tyrus_temporal_plain_date_since(start: PlainDate, end: PlainDa
 }
 
 pub extern "C" fn tyrus_temporal_plain_time_from(input: TyrusString) -> PlainTime {
-    let Some(input) = (!input.is_null()).then(|| unsafe { CStr::from_ptr(input) }) else {
+    let Some(input) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME", c"time must not be null");
-        return PlainTime {
-            hour: 0,
-            minute: 0,
-            second: 0,
-            nanosecond: 0,
-        };
-    };
-    let Ok(input) = input.to_str() else {
-        set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME", c"time must be valid UTF-8");
         return PlainTime {
             hour: 0,
             minute: 0,
@@ -1341,7 +1324,7 @@ pub extern "C" fn tyrus_temporal_plain_time_from(input: TyrusString) -> PlainTim
 pub extern "C" fn tyrus_temporal_plain_time_to_string(time: PlainTime) -> TyrusString {
     let Ok(time) = jiff_from_plain_time(time) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME", c"time fields are invalid");
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     alloc_string(&time.to_string())
 }
@@ -1488,9 +1471,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_from(
             nanosecond: 0,
         },
     };
-    let Some(text) =
-        (unsafe { input.as_ref() }).and_then(|_| unsafe { CStr::from_ptr(input).to_str().ok() })
-    else {
+    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_DATE_TIME",
             c"date-time must be valid UTF-8",
@@ -1531,14 +1512,14 @@ pub unsafe extern "C" fn tyrus_temporal_plain_date_time_to_string(
     value: *const PlainDateTime,
 ) -> TyrusString {
     let Some(value) = read_plain_date_time(value) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let Ok(value) = jiff_from_plain_date_time(value) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_DATE_TIME",
             c"date-time fields are invalid",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     let text = value.to_string().replace(' ', "T");
     alloc_string(&text)
@@ -1894,9 +1875,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_year_month_from(
     out: *mut PlainYearMonth,
 ) {
     let invalid = PlainYearMonth { year: 0, month: 1 };
-    let Some(text) =
-        (unsafe { input.as_ref() }).and_then(|_| unsafe { CStr::from_ptr(input).to_str().ok() })
-    else {
+    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
             c"year-month must be valid UTF-8",
@@ -1968,14 +1947,14 @@ pub unsafe extern "C" fn tyrus_temporal_plain_year_month_to_string(
         c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
         c"year-month pointer must not be null",
     ) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     if jiff_from_plain_year_month(value).is_err() {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_YEAR_MONTH",
             c"year-month fields are invalid",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     }
     alloc_string(&format!("{:04}-{:02}", value.year, value.month))
 }
@@ -2046,9 +2025,7 @@ pub unsafe extern "C" fn tyrus_temporal_plain_month_day_from(
     out: *mut PlainMonthDay,
 ) {
     let invalid = PlainMonthDay { month: 1, day: 1 };
-    let Some(text) =
-        (unsafe { input.as_ref() }).and_then(|_| unsafe { CStr::from_ptr(input).to_str().ok() })
-    else {
+    let Some(text) = (!input.is_null()).then(|| unsafe { input.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_MONTH_DAY",
             c"month-day must be valid UTF-8",
@@ -2117,14 +2094,14 @@ pub unsafe extern "C" fn tyrus_temporal_plain_month_day_to_string(
         c"ERR_TEMPORAL_INVALID_MONTH_DAY",
         c"month-day pointer must not be null",
     ) else {
-        return std::ptr::null_mut();
+        return TyrusString::null();
     };
     if jiff_from_plain_month_day(value).is_err() {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_MONTH_DAY",
             c"month-day fields are invalid",
         );
-        return std::ptr::null_mut();
+        return TyrusString::null();
     }
     alloc_string(&format!("{:02}-{:02}", value.month, value.day))
 }
@@ -2148,7 +2125,7 @@ pub extern "C" fn tyrus_temporal_duration_round(
     mode: TyrusString,
     relative_to: PlainDate,
 ) -> Duration {
-    let Some(unit) = (!unit.is_null()).then(|| unsafe { CStr::from_ptr(unit) }) else {
+    let Some(unit) = (!unit.is_null()).then(|| unsafe { unit.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
             c"duration unit must not be null",
@@ -2260,7 +2237,7 @@ pub unsafe extern "C" fn tyrus_temporal_duration_total(
     ) else {
         return 0;
     };
-    let Some(unit) = (!unit.is_null()).then(|| unsafe { CStr::from_ptr(unit) }) else {
+    let Some(unit) = (!unit.is_null()).then(|| unsafe { unit.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
             c"duration unit must not be null",
@@ -2933,7 +2910,7 @@ macro_rules! temporal_ffi_to_string {
         #[export_name = $symbol]
         pub unsafe extern "C" fn $wrapper(value: *const $ty) -> TyrusString {
             let Some(value) = read_ffi_value(value, $code, $input) else {
-                return std::ptr::null_mut();
+                return TyrusString::null();
             };
             $function(value)
         }

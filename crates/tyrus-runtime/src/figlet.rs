@@ -4,8 +4,8 @@
 //! fonts bundled with the `figlet-rs` crate.
 
 use super::*;
-use tyrus_string::TyrusString;
 use figlet_rs::FIGlet;
+use tyrus_string::TyrusString;
 
 /// Renders `text` as a FIGlet banner using `font`, returning a heap C string
 /// owned by the caller. Unknown fonts (rejected at compile time) and render
@@ -16,8 +16,8 @@ use figlet_rs::FIGlet;
 /// `text` and `font` must be null or valid NUL-terminated C strings.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_figlet(text: TyrusString, font: TyrusString) -> TyrusString {
-    let text = text_of(text);
-    let font = text_of(font);
+    let text = text_of(&text);
+    let font = text_of(&font);
     let banner = render(&text, &font).unwrap_or(text);
     crate::strings::alloc_string(&banner)
 }
@@ -33,11 +33,11 @@ fn render(text: &str, font: &str) -> Option<String> {
     figlet.convert(text).map(|figure| figure.to_string())
 }
 
-unsafe fn text_of(value: TyrusString) -> String {
+unsafe fn text_of(value: &TyrusString) -> String {
     if value.is_null() {
         String::new()
     } else {
-        CStr::from_ptr(value).to_string_lossy().into_owned()
+        unsafe { value.as_str() }.to_owned()
     }
 }
 

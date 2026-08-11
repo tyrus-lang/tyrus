@@ -11,9 +11,9 @@
 //! path and the user's arguments start at index 1 — the C and Rust convention.
 
 use super::strings::alloc_string;
-use tyrus_string::TyrusString;
 use super::types::TyrusArray;
 use std::ffi::c_char;
+use tyrus_string::TyrusString;
 
 /// Fills `out_array` with the process arguments as a tyrus `string[]`.
 ///

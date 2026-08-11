@@ -1,9 +1,9 @@
 //! Native Promise handle ABI used by async lowering.
 
 use super::*;
-use tyrus_string::TyrusString;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use tyrus_string::TyrusString;
 
 pub const TYRUS_PROMISE_PENDING: i32 = 0;
 pub const TYRUS_PROMISE_FULFILLED: i32 = 1;
@@ -148,7 +148,7 @@ unsafe fn message_from_ptr(message: TyrusString, fallback: &str) -> String {
     if message.is_null() {
         fallback.to_string()
     } else {
-        CStr::from_ptr(message).to_string_lossy().into_owned()
+        unsafe { message.as_str() }.to_owned()
     }
 }
 
@@ -451,9 +451,7 @@ pub(crate) unsafe fn promise_error_parts(promise: *const TyrusPromise) -> (Strin
 ///
 /// `promise` must be a valid Promise handle returned by this runtime.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_error_message(
-    promise: *const TyrusPromise,
-) -> TyrusString {
+pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromise) -> TyrusString {
     promise_data(promise_ref(promise))
         .error
         .as_ref()

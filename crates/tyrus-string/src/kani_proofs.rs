@@ -140,6 +140,40 @@ fn the_packed_word_and_the_fields_describe_the_same_value() {
     assert_eq!(packed & u64::from(OWNED) != 0, value.is_owned());
 }
 
+/// A lent string describes the same text and can never free it, whatever the
+/// lender's own ownership was.
+///
+/// This is the invariant the whole FFI boundary rests on. The C ABI cannot
+/// express `&`, so "the callee is only reading this" is enforced by the bit
+/// being clear rather than by a contract someone has to remember — and a
+/// borrowed value that could report ownership would be a double free waiting for
+/// the callee to act on it.
+#[kani::proof]
+#[kani::unwind(11)]
+fn a_borrowed_string_describes_the_same_text_and_never_owns_it() {
+    let storage: [u8; MAX_MODELED] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_MODELED);
+    let owned: bool = kani::any();
+
+    let lender = TyrusString::from_bytes(&storage[..len]).expect("within the limit");
+    let lender = if owned { lender.into_owned() } else { lender };
+
+    let borrowed = lender.borrow();
+
+    assert!(
+        !borrowed.is_owned(),
+        "a lent string can never free the buffer"
+    );
+    assert_eq!(borrowed.byte_len(), lender.byte_len());
+    assert_eq!(borrowed.char_len(), lender.char_len());
+    assert_eq!(borrowed.as_raw_ptr(), lender.as_raw_ptr());
+    // Lending does not disturb the lender: it still owns what it owned.
+    assert_eq!(lender.is_owned(), owned);
+    // Lending a lent string is idempotent rather than a second transfer.
+    assert!(!borrowed.borrow().is_owned());
+}
+
 /// Converting to a C string refuses exactly the buffers that hold a NUL, and
 /// accepts exactly the ones that do not.
 ///
