@@ -87,6 +87,10 @@ fn decimal_exponent_must_be_a_non_negative_integer() -> ! {
     unsafe { crate::tyrus_panic(c"decimal exponent must be a non-negative integer".as_ptr()) }
 }
 
+fn decimal_has_fractional_component() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal value has a fractional component".as_ptr()) }
+}
+
 /// The by-value storage of the language `decimal` type. Arithmetic crosses the
 /// native ABI through pointers, avoiding platform-dependent struct-return ABI.
 #[repr(C)]
@@ -408,6 +412,32 @@ impl TyrusDecimal {
         result
     }
 
+    fn to_i128_exact(self) -> i128 {
+        let value = self.normalized();
+        if value.coefficient == 0 {
+            return 0;
+        }
+        if value.exponent >= 0 {
+            let power = u32::try_from(value.exponent).unwrap_or_else(|_| decimal_value_overflow());
+            if power > 38 {
+                decimal_value_overflow();
+            }
+            return value
+                .coefficient
+                .checked_mul(10_i128.pow(power))
+                .unwrap_or_else(|| decimal_value_overflow());
+        }
+        let power = value.exponent.unsigned_abs();
+        if power > 38 {
+            decimal_has_fractional_component();
+        }
+        let divisor = 10_i128.pow(power);
+        if value.coefficient % divisor != 0 {
+            decimal_has_fractional_component();
+        }
+        value.coefficient / divisor
+    }
+
     fn compare(self, other: Self) -> std::cmp::Ordering {
         let left = self.normalized();
         let right = other.normalized();
@@ -570,6 +600,14 @@ pub unsafe extern "C" fn tyrus_decimal_pow(
         decimal_value_overflow();
     };
     *out = left.pow(*right);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_to_i128(value: *const TyrusDecimal) -> i128 {
+    let Some(value) = (unsafe { value.as_ref() }) else {
+        decimal_value_overflow();
+    };
+    value.to_i128_exact()
 }
 
 /// Parses a whole decimal string into a boxed optional `decimal` payload. It
@@ -951,6 +989,26 @@ mod tests {
         assert_eq!(TyrusDecimal::parse("1__2"), None);
         assert_eq!(TyrusDecimal::parse(".1"), None);
         assert_eq!(TyrusDecimal::parse("1."), None);
+    }
+
+    #[test]
+    fn decimal_to_integer_requires_an_exact_integral_value() {
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 1200,
+                exponent: -2,
+            }
+            .to_i128_exact(),
+            12
+        );
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: -12,
+                exponent: 2,
+            }
+            .to_i128_exact(),
+            -1200
+        );
     }
 
     #[test]

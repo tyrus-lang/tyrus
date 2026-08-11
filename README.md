@@ -694,7 +694,7 @@ const largestFloat: f128 = f128.MAX;
 const largestDecimal: decimal = decimal.MAX;
 ```
 
-`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`; invalid text, a `d`/`D` suffix, malformed separators, or a value outside the decimal range yield absence.
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`; invalid text, a `d`/`D` suffix, malformed separators, or a value outside the decimal range yield absence. Integer-to-decimal casts are exact, and a decimal cast to an integer requires an integral value that fits the destination.
 
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
 

@@ -2003,6 +2003,14 @@ fn accepts_parse_decimal_as_an_optional_decimal() {
 }
 
 #[test]
+fn rejects_implicit_decimal_mixing_with_integers_and_floats() {
+    assert_error("const value: decimal = 1d + 2;", "E0369");
+    assert_error("const value: decimal = 1d + 2.0;", "E0369");
+    assert_error("const equal: boolean = 1d === 1;", "E0308");
+    assert_error("const ordered: boolean = 1d < 1.0;", "E0369");
+}
+
+#[test]
 fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     assert_error("const byte: u8 = 300;", "E0706");
     assert_error("const small: i16 = 40000;", "E0706");

@@ -64,7 +64,7 @@ Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propi
 
 ## Análisis decimal
 
-`parseDecimal(text)` analiza una cadena decimal completa de base diez y devuelve `decimal?`. Texto no válido, un sufijo `d` o `D`, valores fuera del rango decimal y separadores malformados producen ausencia en lugar de una aproximación de punto flotante binario.
+`parseDecimal(text)` analiza una cadena decimal completa de base diez y devuelve `decimal?`. Texto no válido, un sufijo `d` o `D`, valores fuera del rango decimal y separadores malformados producen ausencia en lugar de una aproximación de punto flotante binario. Los casts de entero a decimal son exactos; un cast de decimal a entero exige un valor integral y rango suficiente en el destino.
 
 <!-- @include: ../../.fragments/language/types/decimal-parsing.md -->
 

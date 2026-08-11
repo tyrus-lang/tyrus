@@ -5284,7 +5284,20 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
             BinOp::Eq | BinOp::Neq => {
-                if !types_overlap(&left_ty, &right_ty) {
+                if value_type_is_decimal(&left_ty) != value_type_is_decimal(&right_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "cannot compare `decimal` with `{}` without an explicit conversion",
+                            if value_type_is_decimal(&left_ty) {
+                                right_ty.display()
+                            } else {
+                                left_ty.display()
+                            }
+                        ),
+                        expression_subject(right),
+                    );
+                } else if !types_overlap(&left_ty, &right_ty) {
                     self.error(
                         "E0308",
                         format!(
@@ -13333,6 +13346,10 @@ fn binop_display_name(op: &BinOp) -> &'static str {
 
 fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Decimal)
+}
+
+fn value_type_is_decimal(value: &ValueType) -> bool {
+    matches!(value, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Decimal))
 }
 
 /// Named types the compiler provides rather than the program declaring them.

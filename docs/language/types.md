@@ -64,7 +64,7 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 
 ## Decimal parsing
 
-`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`. Invalid text, a `d` or `D` suffix, values outside the decimal range, and malformed separators produce absence instead of a binary floating-point approximation.
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`. Invalid text, a `d` or `D` suffix, values outside the decimal range, and malformed separators produce absence instead of a binary floating-point approximation. Integer-to-decimal casts are exact; a decimal cast to an integer requires an integral value and a destination range that can hold it.
 
 <!-- @include: ../.fragments/language/types/decimal-parsing.md -->
 

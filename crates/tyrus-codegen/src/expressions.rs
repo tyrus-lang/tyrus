@@ -7761,6 +7761,38 @@ impl<'ctx> Codegen<'ctx> {
             .into()
     }
 
+    fn emit_decimal_to_integer(
+        &mut self,
+        value: StructValue<'ctx>,
+        target: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let decimal = self.llvm_type(&Type::Decimal);
+        let slot = self
+            .builder
+            .build_alloca(decimal, "decimal.to_int.value")
+            .unwrap();
+        self.builder.build_store(slot, value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let convert = self.declare_libc_fn(
+            "tyrus_decimal_to_i128",
+            &[pointer.into()],
+            Some(self.context.i128_type().into()),
+        );
+        let integer = self
+            .builder
+            .build_call(convert, &[slot.into()], "decimal.to_int")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        self.coerce_value_with_source(
+            &Expr::synthetic(ExprKind::Null),
+            integer,
+            Some(&Type::I128),
+            target,
+        )
+    }
+
     pub(super) fn coerce_value_with_source(
         &mut self,
         _expr: &Expr,
@@ -7777,6 +7809,12 @@ impl<'ctx> Codegen<'ctx> {
                 && is_integer_type(source_ty)
             {
                 return Ok(self.emit_integer_to_decimal(value.into_int_value(), source_ty));
+            }
+            if is_integer_type(expected)
+                && value.is_struct_value()
+                && matches!(transparent_codegen_type(source_ty), Type::Decimal)
+            {
+                return self.emit_decimal_to_integer(value.into_struct_value(), expected);
             }
             let source_is_char = matches!(transparent_codegen_type(source_ty), Type::Char);
             if source_is_char && value.is_int_value() {

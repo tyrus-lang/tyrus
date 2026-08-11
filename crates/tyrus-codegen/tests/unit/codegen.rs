@@ -125,6 +125,31 @@ fn converts_integers_to_decimal_without_a_float_intermediate() {
 }
 
 #[test]
+fn converts_integral_decimal_to_an_integer_without_float_parsing() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 12.0d;
+            const integer: i32 = value as i32;
+            console.log(integer);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-to-int-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_to_int", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_to_i128"));
+    assert!(!ir.contains("fptosi"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn parses_decimal_text_to_an_optional_decimal_without_float_parsing() {
     let source = r#"
         const main = (): void => {

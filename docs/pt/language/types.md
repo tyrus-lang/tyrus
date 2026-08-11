@@ -64,7 +64,7 @@ Tipos numéricos expõem constantes `MIN` e `MAX` por sintaxe de propriedade no 
 
 ## Parsing decimal
 
-`parseDecimal(text)` interpreta uma string decimal completa de base dez e retorna `decimal?`. Texto inválido, sufixo `d` ou `D`, valores fora da faixa decimal e separadores malformados produzem ausência em vez de uma aproximação de ponto flutuante binário.
+`parseDecimal(text)` interpreta uma string decimal completa de base dez e retorna `decimal?`. Texto inválido, sufixo `d` ou `D`, valores fora da faixa decimal e separadores malformados produzem ausência em vez de uma aproximação de ponto flutuante binário. Casts de inteiro para decimal são exatos; um cast de decimal para inteiro exige valor integral e faixa suficiente no destino.
 
 <!-- @include: ../../.fragments/language/types/decimal-parsing.md -->
 
