@@ -903,6 +903,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::Graph(_, _) => {
+                let free = self.declare_libc_fn("tyrus_graph_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "graph.drop")
+                    .unwrap();
+                return;
+            }
             Type::SegmentTreeLazy => {
                 let free =
                     self.declare_libc_fn("tyrus_segment_tree_lazy_free", &[pointer.into()], None);
@@ -2452,7 +2459,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Treap(_)
             | Type::SortedSet(_)
             | Type::SkipList(_)
-            | Type::SortedMap(_, _) => self
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2569,7 +2577,8 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Treap(_)
             | Type::SortedSet(_)
             | Type::SkipList(_)
-            | Type::SortedMap(_, _) => (8, 8),
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -15672,6 +15681,10 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         Type::SortedMap(key, value) => {
             validate_codegen_type(key)?;
             validate_codegen_type(value)
+        }
+        Type::Graph(node, weight) => {
+            validate_codegen_type(node)?;
+            validate_codegen_type(weight)
         }
         Type::FenwickTree
         | Type::SegmentTree

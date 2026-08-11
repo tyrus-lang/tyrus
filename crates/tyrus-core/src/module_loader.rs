@@ -1413,6 +1413,10 @@ impl Renamer {
                 self.rename_type(key);
                 self.rename_type(value);
             }
+            Type::Graph(node, weight) => {
+                self.rename_type(node);
+                self.rename_type(weight);
+            }
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
                     self.rename_type(element);

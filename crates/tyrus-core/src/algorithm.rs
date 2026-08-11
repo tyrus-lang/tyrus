@@ -183,6 +183,37 @@ pub const SORTED_MAP_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_sorted_map_is_em
 pub const SORTED_MAP_CLEAR_TARGET: &str = "__tyrus_algorithm_sorted_map_clear";
 pub const SORTED_MAP_FREE_TARGET: &str = "__tyrus_algorithm_sorted_map_free";
 
+pub const GRAPH_NEW_TARGET: &str = "__tyrus_algorithm_graph_new";
+pub const GRAPH_FREE_TARGET: &str = "__tyrus_algorithm_graph_free";
+pub const GRAPH_ADD_NODE_TARGET: &str = "__tyrus_algorithm_graph_add_node";
+pub const GRAPH_ADD_EDGE_TARGET: &str = "__tyrus_algorithm_graph_add_edge";
+pub const GRAPH_REMOVE_NODE_TARGET: &str = "__tyrus_algorithm_graph_remove_node";
+pub const GRAPH_REMOVE_EDGE_TARGET: &str = "__tyrus_algorithm_graph_remove_edge";
+pub const GRAPH_HAS_NODE_TARGET: &str = "__tyrus_algorithm_graph_has_node";
+pub const GRAPH_HAS_EDGE_TARGET: &str = "__tyrus_algorithm_graph_has_edge";
+pub const GRAPH_EDGE_TARGET: &str = "__tyrus_algorithm_graph_edge";
+pub const GRAPH_NEIGHBORS_TARGET: &str = "__tyrus_algorithm_graph_neighbors";
+pub const GRAPH_DEGREE_TARGET: &str = "__tyrus_algorithm_graph_degree";
+pub const GRAPH_NODE_COUNT_TARGET: &str = "__tyrus_algorithm_graph_node_count";
+pub const GRAPH_EDGE_COUNT_TARGET: &str = "__tyrus_algorithm_graph_edge_count";
+pub const GRAPH_IS_EMPTY_TARGET: &str = "__tyrus_algorithm_graph_is_empty";
+pub const GRAPH_NODES_TARGET: &str = "__tyrus_algorithm_graph_nodes";
+pub const GRAPH_EDGES_SOURCES_TARGET: &str = "__tyrus_algorithm_graph_edges_sources";
+pub const GRAPH_EDGES_TARGETS_TARGET: &str = "__tyrus_algorithm_graph_edges_targets";
+pub const GRAPH_EDGES_WEIGHTS_TARGET: &str = "__tyrus_algorithm_graph_edges_weights";
+pub const GRAPH_REVERSE_TARGET: &str = "__tyrus_algorithm_graph_reverse";
+pub const GRAPH_TO_DOT_TARGET: &str = "__tyrus_algorithm_graph_to_dot";
+pub const GRAPH_TO_STRING_TARGET: &str = "__tyrus_algorithm_graph_to_string";
+
+/// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
+/// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
+/// ABI boundary; the tags drive identity and rendering of the raw bytes.
+pub const GRAPH_TAG_SIGNED: u64 = 1;
+pub const GRAPH_TAG_UNSIGNED: u64 = 2;
+pub const GRAPH_TAG_FLOAT: u64 = 3;
+pub const GRAPH_TAG_BOOL: u64 = 4;
+pub const GRAPH_TAG_STRING: u64 = 5;
+
 pub const TRIE_NEW_TARGET: &str = "__tyrus_algorithm_trie_new";
 pub const TRIE_INSERT_TARGET: &str = "__tyrus_algorithm_trie_insert";
 pub const TRIE_SEARCH_TARGET: &str = "__tyrus_algorithm_trie_search";
@@ -1208,6 +1239,149 @@ pub fn sorted_map_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── Graph interface fields ───
+//
+// Graph<N, W> is a directed, weighted graph. The node and weight types are
+// erased at the C ABI boundary; the type parameters N and W are tracked only
+// at the type-checker level. Type-parameterized returns are `Unknown`.
+
+pub fn graph_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "addEdge",
+            Type::Function {
+                params: vec![Type::Unknown, Type::Unknown, Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "addNode",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Void),
+            },
+        ),
+        algorithm_field(
+            "removeNode",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "removeEdge",
+            Type::Function {
+                params: vec![Type::Unknown, Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "hasNode",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "hasEdge",
+            Type::Function {
+                params: vec![Type::Unknown, Type::Unknown],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "edge",
+            Type::Function {
+                params: vec![Type::Unknown, Type::Unknown],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "neighbors",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "degree",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "nodeCount",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "edgeCount",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "isEmpty",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "nodes",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "edges",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "reverse",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "mapEdges",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "mapNodes",
+            Type::Function {
+                params: vec![Type::Unknown],
+                ret: Box::new(Type::Unknown),
+            },
+        ),
+        algorithm_field(
+            "toDot",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Str),
+            },
+        ),
+        algorithm_field(
+            "toString",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Str),
+            },
+        ),
+    ]
+}
 // ─── Trie interface fields ───
 //
 // `Trie` stores strings: `insert`/`search`/`startsWith` operate on the string
@@ -1717,6 +1891,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             SORTED_MAP_NEW_TARGET,
             sorted_map_interface_fields(),
         ),
+        ("Graph", GRAPH_NEW_TARGET, graph_interface_fields()),
         ("Trie", TRIE_NEW_TARGET, trie_interface_fields()),
     ] {
         builtins.insert(
@@ -1768,6 +1943,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("SortedSet".to_string(), sorted_set_interface_fields()),
         ("SkipList".to_string(), skip_list_interface_fields()),
         ("SortedMap".to_string(), sorted_map_interface_fields()),
+        ("Graph".to_string(), graph_interface_fields()),
         ("Trie".to_string(), trie_interface_fields()),
         ("SuffixTree".to_string(), suffix_tree_interface_fields()),
         ("Lca".to_string(), lca_interface_fields()),
@@ -1899,6 +2075,25 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("SortedMap", "len") => Some(SORTED_MAP_LEN_TARGET),
         ("SortedMap", "isEmpty") => Some(SORTED_MAP_IS_EMPTY_TARGET),
         ("SortedMap", "clear") => Some(SORTED_MAP_CLEAR_TARGET),
+        ("Graph", "addEdge") => Some(GRAPH_ADD_EDGE_TARGET),
+        ("Graph", "addNode") => Some(GRAPH_ADD_NODE_TARGET),
+        ("Graph", "removeNode") => Some(GRAPH_REMOVE_NODE_TARGET),
+        ("Graph", "removeEdge") => Some(GRAPH_REMOVE_EDGE_TARGET),
+        ("Graph", "hasNode") => Some(GRAPH_HAS_NODE_TARGET),
+        ("Graph", "hasEdge") => Some(GRAPH_HAS_EDGE_TARGET),
+        ("Graph", "edge") => Some(GRAPH_EDGE_TARGET),
+        ("Graph", "neighbors") => Some(GRAPH_NEIGHBORS_TARGET),
+        ("Graph", "degree") => Some(GRAPH_DEGREE_TARGET),
+        ("Graph", "nodeCount") => Some(GRAPH_NODE_COUNT_TARGET),
+        ("Graph", "edgeCount") => Some(GRAPH_EDGE_COUNT_TARGET),
+        ("Graph", "isEmpty") => Some(GRAPH_IS_EMPTY_TARGET),
+        ("Graph", "nodes") => Some(GRAPH_NODES_TARGET),
+        ("Graph", "edgesSources") => Some(GRAPH_EDGES_SOURCES_TARGET),
+        ("Graph", "edgesTargets") => Some(GRAPH_EDGES_TARGETS_TARGET),
+        ("Graph", "edgesWeights") => Some(GRAPH_EDGES_WEIGHTS_TARGET),
+        ("Graph", "reverse") => Some(GRAPH_REVERSE_TARGET),
+        ("Graph", "toDot") => Some(GRAPH_TO_DOT_TARGET),
+        ("Graph", "toString") => Some(GRAPH_TO_STRING_TARGET),
         ("Trie", "insert") => Some(TRIE_INSERT_TARGET),
         ("Trie", "search") => Some(TRIE_SEARCH_TARGET),
         ("Trie", "startsWith") => Some(TRIE_STARTS_WITH_TARGET),
@@ -2048,6 +2243,25 @@ pub fn algorithm_method_parameter_names(
         ("SortedMap", "len") => Some(&[]),
         ("SortedMap", "isEmpty") => Some(&[]),
         ("SortedMap", "clear") => Some(&[]),
+        ("Graph", "addEdge") => Some(&["source", "target", "weight"]),
+        ("Graph", "addNode") => Some(&["node"]),
+        ("Graph", "removeNode") => Some(&["node"]),
+        ("Graph", "removeEdge") => Some(&["source", "target"]),
+        ("Graph", "hasNode") => Some(&["node"]),
+        ("Graph", "hasEdge") => Some(&["source", "target"]),
+        ("Graph", "edge") => Some(&["source", "target"]),
+        ("Graph", "neighbors") => Some(&["node"]),
+        ("Graph", "degree") => Some(&["node"]),
+        ("Graph", "nodeCount") => Some(&[]),
+        ("Graph", "edgeCount") => Some(&[]),
+        ("Graph", "isEmpty") => Some(&[]),
+        ("Graph", "nodes") => Some(&[]),
+        ("Graph", "edges") => Some(&[]),
+        ("Graph", "reverse") => Some(&[]),
+        ("Graph", "mapEdges") => Some(&["callback"]),
+        ("Graph", "mapNodes") => Some(&["callback"]),
+        ("Graph", "toDot") => Some(&[]),
+        ("Graph", "toString") => Some(&[]),
         ("Trie", "insert") => Some(&["word"]),
         ("Trie", "search") => Some(&["word"]),
         ("Trie", "startsWith") => Some(&["prefix"]),
@@ -2095,6 +2309,7 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "SortedSet"
             | "SkipList"
             | "SortedMap"
+            | "Graph"
             | "Trie"
             | "BloomFilter"
             | "SuffixTree"

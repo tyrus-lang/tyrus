@@ -896,6 +896,13 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::Graph(node, weight) => {
+                self.push("Graph<");
+                self.print_type(node);
+                self.push(", ");
+                self.print_type(weight);
+                self.push(">");
+            }
             Type::Range(element) => {
                 self.push("Range<");
                 self.print_type(element);
@@ -2756,6 +2763,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::SortedSet(value) => 12 + type_inline_len(value),
         Type::SkipList(value) => 11 + type_inline_len(value),
         Type::SortedMap(key, value) => 12 + type_inline_len(key) + 2 + type_inline_len(value),
+        Type::Graph(node, weight) => 7 + type_inline_len(node) + 2 + type_inline_len(weight),
         Type::Range(element) => 8 + type_inline_len(element),
     }
 }

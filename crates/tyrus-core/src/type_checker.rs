@@ -3615,6 +3615,10 @@ impl TypeChecker {
                 self.mark_type_names_used(key);
                 self.mark_type_names_used(value);
             }
+            Type::Graph(node, weight) => {
+                self.mark_type_names_used(node);
+                self.mark_type_names_used(weight);
+            }
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
                     self.mark_type_names_used(ty);
@@ -6227,6 +6231,48 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::SortedMap(Box::new(key), Box::new(value)));
         }
+        // Graph<N, W> is a generic directed, weighted graph: thread the node and
+        // weight types through the return type.
+        if callee_short == "Graph" {
+            if type_args.len() < 2 {
+                self.error(
+                    "E0107",
+                    "`Graph` requires exactly two explicit type arguments, like `Graph<string, i32>()`"
+                        .to_string(),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            let node = type_args[0].clone();
+            let weight = type_args[1].clone();
+            if !ordered_tree_element_allowed(&node) {
+                self.error(
+                    "E0277",
+                    format!("`Graph` node type must be an ordered type (numeric, boolean, or string), found `{node}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !is_numeric_type(&weight) {
+                self.error(
+                    "E0277",
+                    format!("`Graph` weight type must be a numeric type, found `{weight}`"),
+                    Some(callee),
+                );
+                return ValueType::Error;
+            }
+            if !args.is_empty() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`Graph` expects 0 arguments, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            return ValueType::Known(Type::Graph(Box::new(node), Box::new(weight)));
+        }
         ValueType::Known(*ret)
     }
 
@@ -7477,6 +7523,153 @@ impl TypeChecker {
         ValueType::Known(return_type)
     }
 
+    fn check_graph_method(
+        &mut self,
+        _object: &Expr,
+        node: &Type,
+        weight: &Type,
+        method: &str,
+        args: &[Expr],
+    ) -> ValueType {
+        let (minimum, maximum, return_type) = match method {
+            "addEdge" => (3, 3, Type::Void),
+            "addNode" => (1, 1, Type::Void),
+            "removeNode" | "hasNode" => (1, 1, Type::Bool),
+            "removeEdge" | "hasEdge" => (2, 2, Type::Bool),
+            "edge" => (2, 2, Type::Optional(Box::new(weight.clone()))),
+            "neighbors" => (1, 1, Type::Array(Box::new(node.clone()))),
+            "degree" => (1, 1, Type::Usize),
+            "nodeCount" | "edgeCount" => (0, 0, Type::Usize),
+            "isEmpty" => (0, 0, Type::Bool),
+            "nodes" => (0, 0, Type::Array(Box::new(node.clone()))),
+            "edges" => (
+                0,
+                0,
+                Type::Array(Box::new(Type::Tuple(vec![
+                    node.clone(),
+                    node.clone(),
+                    weight.clone(),
+                ]))),
+            ),
+            "reverse" => (
+                0,
+                0,
+                Type::Graph(Box::new(node.clone()), Box::new(weight.clone())),
+            ),
+            "toDot" | "toString" => (0, 0, Type::Str),
+            "mapEdges" => {
+                let callback = match args.first() {
+                    Some(callback) => callback,
+                    None => {
+                        self.error(
+                            "E0061",
+                            format!(
+                                "`{method}` expects 1 argument, but {} were provided",
+                                args.len()
+                            ),
+                            Some(method),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                let new_weight = self
+                    .check_array_callback(callback, &[weight.clone()], &Type::Infer, method)
+                    .unwrap_or(weight.clone());
+                if !is_numeric_type(&new_weight) {
+                    self.error(
+                        "E0277",
+                        format!("`{method}` callback must return a numeric weight type, found `{new_weight}`"),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                }
+                (
+                    1,
+                    1,
+                    Type::Graph(Box::new(node.clone()), Box::new(new_weight)),
+                )
+            }
+            "mapNodes" => {
+                let callback = match args.first() {
+                    Some(callback) => callback,
+                    None => {
+                        self.error(
+                            "E0061",
+                            format!(
+                                "`{method}` expects 1 argument, but {} were provided",
+                                args.len()
+                            ),
+                            Some(method),
+                        );
+                        return ValueType::Error;
+                    }
+                };
+                let new_node = self
+                    .check_array_callback(callback, &[node.clone()], &Type::Infer, method)
+                    .unwrap_or(node.clone());
+                if !ordered_tree_element_allowed(&new_node) {
+                    self.error(
+                        "E0277",
+                        format!("`{method}` callback must return an ordered node type, found `{new_node}`"),
+                        Some(method),
+                    );
+                    return ValueType::Error;
+                }
+                (
+                    1,
+                    1,
+                    Type::Graph(Box::new(new_node), Box::new(weight.clone())),
+                )
+            }
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `Graph<{node}, {weight}>`; use `addEdge`, `addNode`, `removeNode`, `removeEdge`, `hasNode`, `hasEdge`, `edge`, `neighbors`, `degree`, `nodeCount`, `edgeCount`, `isEmpty`, `nodes`, `edges`, `reverse`, `mapEdges`, `mapNodes`, `toDot`, or `toString`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if args.len() < minimum || args.len() > maximum {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects {minimum} argument(s), but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+        }
+        match method {
+            "addEdge" => {
+                for (index, arg) in args.iter().enumerate() {
+                    let expected = if index < 2 { node } else { weight };
+                    let actual = self.check_expr_as(arg, expected);
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            "addNode" | "removeNode" | "hasNode" | "neighbors" | "degree" => {
+                if let Some(arg) = args.first() {
+                    let actual = self.check_expr_as(arg, node);
+                    self.require_assignable(node, &actual, method, "E0308");
+                }
+            }
+            "removeEdge" | "hasEdge" | "edge" => {
+                for arg in args.iter().take(2) {
+                    let actual = self.check_expr_as(arg, node);
+                    self.require_assignable(node, &actual, method, "E0308");
+                }
+            }
+            _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
     fn check_algorithm_static_method(
         &mut self,
         type_name: &str,
@@ -8126,6 +8319,12 @@ impl TypeChecker {
             let key = key.as_ref().clone();
             let value = value.as_ref().clone();
             let result = self.check_sorted_map_method(object, &key, &value, method, args);
+            return optional_value_type(result, optional_receiver);
+        }
+        if let ValueType::Known(Type::Graph(node, weight)) = &object_ty {
+            let node = node.as_ref().clone();
+            let weight = weight.as_ref().clone();
+            let result = self.check_graph_method(object, &node, &weight, method, args);
             return optional_value_type(result, optional_receiver);
         }
         if let ValueType::Known(Type::Range(element)) = &object_ty {
@@ -10607,6 +10806,7 @@ impl TypeChecker {
             | Type::SortedSet(_)
             | Type::SkipList(_)
             | Type::SortedMap(_, _)
+            | Type::Graph(_, _)
             | Type::FenwickTree
             | Type::SegmentTree
             | Type::SegmentTreeLazy
@@ -13783,6 +13983,7 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::SortedSet(_)
         | Type::SkipList(_)
         | Type::SortedMap(_, _)
+        | Type::Graph(_, _)
         | Type::FenwickTree
         | Type::SegmentTree
         | Type::SegmentTreeLazy

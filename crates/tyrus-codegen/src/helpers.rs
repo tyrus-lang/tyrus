@@ -307,6 +307,7 @@ pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
             | Type::SortedSet(_)
             | Type::SkipList(_)
             | Type::SortedMap(_, _)
+            | Type::Graph(_, _)
     )
 }
 
@@ -349,6 +350,10 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
         Type::SortedMap(key, value) => Type::SortedMap(
             Box::new(substitute_type(key, substitutions)),
             Box::new(substitute_type(value, substitutions)),
+        ),
+        Type::Graph(node, weight) => Type::Graph(
+            Box::new(substitute_type(node, substitutions)),
+            Box::new(substitute_type(weight, substitutions)),
         ),
         Type::Tuple(elements) => Type::Tuple(
             elements
@@ -491,6 +496,9 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::SkipList(value) => format!("skip_list_{}", mangle_type(value)),
         Type::SortedMap(key, value) => {
             format!("sorted_map_{}_{}", mangle_type(key), mangle_type(value))
+        }
+        Type::Graph(node, weight) => {
+            format!("graph_{}_{}", mangle_type(node), mangle_type(weight))
         }
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(

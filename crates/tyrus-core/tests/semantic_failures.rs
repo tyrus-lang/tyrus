@@ -1510,3 +1510,57 @@ fn rejects_trie_constructor_and_method_errors() {
         );
     }
 }
+
+/// Type-checks a body against the `tyrus:algorithm` `Graph` surface, wiring up
+/// the native module target the way the module loader does.
+fn graph_error_codes(body: &str) -> Vec<&'static str> {
+    let source = format!(
+        "import {{ Graph }} from \"tyrus:algorithm\";\nconst main = (): void => {{ {body} }};"
+    );
+    let tokens = tyrus_core::lexer::lex(&source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let import_types = std::collections::HashMap::from([(
+        "Graph".to_string(),
+        tyrus_core::ast::Type::Function {
+            params: vec![],
+            ret: Box::new(tyrus_core::ast::Type::Named("Graph".to_string())),
+        },
+    )]);
+    TypeChecker::new()
+        .check_program_with_imports(&program, &import_types)
+        .into_iter()
+        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn rejects_graph_constructor_edges_and_map_method_errors() {
+    let cases: Vec<(&str, &str)> = vec![
+        ("const g = Graph<string, i32>(4);", "E0061"),
+        ("const g = Graph<boolean[], i32>();", "E0277"),
+        ("const g = Graph<string, string>();", "E0277"),
+        (
+            "const g = Graph<string, i32>(); const e = g.edges(3);",
+            "E0061",
+        ),
+        ("const g = Graph<string, i32>(); g.mapEdges();", "E0061"),
+        ("const g = Graph<string, i32>(); g.mapNodes();", "E0061"),
+        (
+            "const g = Graph<string, i32>(); g.mapEdges((w: string): string => w);",
+            "E0277",
+        ),
+        (
+            "const g = Graph<string, i32>(); g.mapNodes((n: string): i32[] => [1]);",
+            "E0277",
+        ),
+        ("const g = Graph<string, i32>(); g.frobnicate(1);", "E0599"),
+    ];
+    for (body, expected) in cases {
+        let codes = graph_error_codes(body);
+        assert!(
+            codes.contains(&expected),
+            "expected {expected} for `{body}`, got {codes:?}"
+        );
+    }
+}

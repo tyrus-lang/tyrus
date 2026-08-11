@@ -122,6 +122,9 @@ pub enum Type {
     SkipList(Box<Type>),
     /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
     SortedMap(Box<Type>, Box<Type>),
+    /// `Graph<N, W>` — a runtime directed, weighted graph. Nodes are ordered
+    /// values (numeric, boolean, or string) and weights are numeric values.
+    Graph(Box<Type>, Box<Type>),
     /// `Trie` — a runtime prefix tree storing strings.
     Trie,
     /// `BloomFilter` — a runtime probabilistic set membership filter over strings.
@@ -283,6 +286,7 @@ impl std::fmt::Display for Type {
             Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
             Type::SkipList(value) => write!(f, "SkipList<{value}>"),
             Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
+            Type::Graph(node, weight) => write!(f, "Graph<{node}, {weight}>"),
             Type::Trie => write!(f, "Trie"),
             Type::BloomFilter => write!(f, "BloomFilter"),
             Type::SuffixTree => write!(f, "SuffixTree"),

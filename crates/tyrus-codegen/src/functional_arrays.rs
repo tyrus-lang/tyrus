@@ -266,7 +266,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_callback(
+    pub(super) fn emit_callback(
         &mut self,
         callback: &Expr,
         available_params: &[Type],
@@ -389,7 +389,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    fn emit_forward_loop<F>(
+    pub(super) fn emit_forward_loop<F>(
         &mut self,
         length: IntValue<'ctx>,
         label: &str,

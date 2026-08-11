@@ -2614,6 +2614,24 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::GRAPH_NEW_TARGET => {
+                        let node_ty = type_args.first().cloned();
+                        let weight_ty = type_args.get(1).cloned();
+                        let result = self.emit_algorithm_runtime_call(
+                            callee,
+                            args,
+                            node_ty.as_ref(),
+                            weight_ty.as_ref(),
+                        )?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::Graph(
+                                Box::new(node_ty.unwrap_or(Type::Unknown)),
+                                Box::new(weight_ty.unwrap_or(Type::Unknown)),
+                            ),
+                        );
+                        return Ok(result);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -7003,6 +7021,56 @@ impl<'ctx> Codegen<'ctx> {
                     (Type::SortedMap(_, _), "clear") => {
                         return Some(Type::Void);
                     }
+                    (Type::Graph(_, _), "addEdge" | "addNode") => {
+                        return Some(Type::Void);
+                    }
+                    (Type::Graph(_, _), "removeNode" | "removeEdge" | "hasNode" | "hasEdge") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::Graph(_, weight), "edge") => {
+                        return Some(Type::Optional(Box::new((**weight).clone())));
+                    }
+                    (Type::Graph(node, _), "neighbors" | "nodes") => {
+                        return Some(Type::Array(Box::new((**node).clone())));
+                    }
+                    (Type::Graph(_, _), "degree" | "nodeCount" | "edgeCount") => {
+                        return Some(Type::Usize);
+                    }
+                    (Type::Graph(_, _), "isEmpty") => {
+                        return Some(Type::Bool);
+                    }
+                    (Type::Graph(node, weight), "edges") => {
+                        return Some(Type::Array(Box::new(Type::Tuple(vec![
+                            (**node).clone(),
+                            (**node).clone(),
+                            (**weight).clone(),
+                        ]))));
+                    }
+                    (Type::Graph(node, weight), "reverse") => {
+                        return Some(Type::Graph(
+                            Box::new((**node).clone()),
+                            Box::new((**weight).clone()),
+                        ));
+                    }
+                    (Type::Graph(node, weight), "mapEdges") => {
+                        let new_weight =
+                            self.infer_callback_return_type(args.first()?, &[(**weight).clone()])?;
+                        return Some(Type::Graph(
+                            Box::new((**node).clone()),
+                            Box::new(new_weight),
+                        ));
+                    }
+                    (Type::Graph(node, weight), "mapNodes") => {
+                        let new_node =
+                            self.infer_callback_return_type(args.first()?, &[(**node).clone()])?;
+                        return Some(Type::Graph(
+                            Box::new(new_node),
+                            Box::new((**weight).clone()),
+                        ));
+                    }
+                    (Type::Graph(_, _), "toDot" | "toString") => {
+                        return Some(Type::Str);
+                    }
                     (Type::FenwickTree, "add") => {
                         return Some(Type::Void);
                     }
@@ -7366,6 +7434,10 @@ impl<'ctx> Codegen<'ctx> {
                             Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
                             Box::new(type_args.get(1).cloned().unwrap_or(Type::Unknown)),
                         )),
+                        tyrus_core::algorithm::GRAPH_NEW_TARGET => Some(Type::Graph(
+                            Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
+                            Box::new(type_args.get(1).cloned().unwrap_or(Type::Unknown)),
+                        )),
                         _ => None,
                     }
                 }),
@@ -7624,6 +7696,27 @@ impl<'ctx> Codegen<'ctx> {
                         "len" => Some(Type::Usize),
                         "isEmpty" => Some(Type::Bool),
                         "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::Graph(node, weight) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "addEdge" | "addNode" => Some(Type::Void),
+                        "removeNode" | "removeEdge" | "hasNode" | "hasEdge" => Some(Type::Bool),
+                        "edge" => Some(Type::Optional(Box::new((**weight).clone()))),
+                        "neighbors" | "nodes" => Some(Type::Array(Box::new((**node).clone()))),
+                        "degree" | "nodeCount" | "edgeCount" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "edges" => Some(Type::Array(Box::new(Type::Tuple(vec![
+                            (**node).clone(),
+                            (**node).clone(),
+                            (**weight).clone(),
+                        ])))),
+                        "reverse" => Some(Type::Graph(
+                            Box::new((**node).clone()),
+                            Box::new((**weight).clone()),
+                        )),
+                        "toDot" | "toString" => Some(Type::Str),
                         _ => None,
                     };
                 }

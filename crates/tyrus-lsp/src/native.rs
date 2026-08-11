@@ -584,6 +584,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 | Type::SortedSet(_)
                 | Type::SkipList(_)
                 | Type::SortedMap(_, _)
+                | Type::Graph(_, _)
                 | Type::Range(_) => param_name,
             }
         })

@@ -32,6 +32,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::SortedSet(element) => ("SortedSet".to_string(), Some(element.as_ref().clone())),
             Type::SkipList(element) => ("SkipList".to_string(), Some(element.as_ref().clone())),
             Type::SortedMap(key, _) => ("SortedMap".to_string(), Some(key.as_ref().clone())),
+            Type::Graph(node, _) => ("Graph".to_string(), Some(node.as_ref().clone())),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
             Type::SegmentTree => ("SegmentTree".to_string(), None),
             Type::SparseTable => ("SparseTable".to_string(), None),
@@ -75,11 +76,52 @@ impl<'ctx> Codegen<'ctx> {
             _ => return None,
         };
 
+        // `edges`, `mapEdges`, and `mapNodes` have no single runtime entry
+        // point: `edges` zips three fillers and the two `map*` methods walk the
+        // graph from codegen so the closure can be called per element. This is
+        // dispatched before the target lookup because these three names have no
+        // `algorithm_method_target` entry (only `edgesSources`/`edgesTargets`/
+        // `edgesWeights` are table entries).
+        if let Type::Graph(node, weight) = &obj_ty {
+            if method == "edges" {
+                return Some((|| {
+                    let handle = self.emit_expr(object)?.into_pointer_value();
+                    self.emit_graph_edges(handle, node, weight)
+                })());
+            }
+            if method == "mapEdges" {
+                if let Some(callback) = args.first() {
+                    return Some((|| {
+                        let handle = self.emit_expr(object)?.into_pointer_value();
+                        let new_weight = self
+                            .infer_callback_return_type(callback, &[(**weight).clone()])
+                            .ok_or_else(|| {
+                                "error: cannot infer `mapEdges` callback return type".to_string()
+                            })?;
+                        self.emit_graph_map_edges(handle, node, weight, &new_weight, callback)
+                    })());
+                }
+            }
+            if method == "mapNodes" {
+                if let Some(callback) = args.first() {
+                    return Some((|| {
+                        let handle = self.emit_expr(object)?.into_pointer_value();
+                        let new_node = self
+                            .infer_callback_return_type(callback, &[(**node).clone()])
+                            .ok_or_else(|| {
+                                "error: cannot infer `mapNodes` callback return type".to_string()
+                            })?;
+                        self.emit_graph_map_nodes(handle, node, weight, &new_node, callback)
+                    })());
+                }
+            }
+        }
         if let Some(target) = tyrus_core::algorithm::algorithm_method_target(&ty_name, method) {
             let mut full_args = vec![object.clone()];
             full_args.extend(args.iter().cloned());
             let map_value_ty = match &obj_ty {
                 Type::SortedMap(_, value) => Some(value.as_ref()),
+                Type::Graph(_, weight) => Some(weight.as_ref()),
                 _ => None,
             };
             let result = self.emit_algorithm_runtime_call(
@@ -137,6 +179,11 @@ impl<'ctx> Codegen<'ctx> {
             } else if matches!(target, tyrus_core::algorithm::SORTED_MAP_GET_TARGET) {
                 match &obj_ty {
                     Type::SortedMap(_, value) => Some(Type::Optional(Box::new((**value).clone()))),
+                    _ => None,
+                }
+            } else if matches!(target, tyrus_core::algorithm::GRAPH_EDGE_TARGET) {
+                match &obj_ty {
+                    Type::Graph(_, weight) => Some(Type::Optional(Box::new((**weight).clone()))),
                     _ => None,
                 }
             } else {
@@ -1875,6 +1922,461 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|e| e.to_string())?;
                 self.context.i32_type().const_int(0, false).into()
             }
+            // Graph.new() -> *mut TyrusGraph
+            tyrus_core::algorithm::GRAPH_NEW_TARGET => {
+                if !args.is_empty() {
+                    return Err("error: `Graph` expects 0 arguments".into());
+                }
+                let node_ty = element_type.ok_or_else(|| {
+                    "error: `Graph` requires type arguments like `Graph<string, number>()`"
+                        .to_string()
+                })?;
+                let weight_ty = value_type.ok_or_else(|| {
+                    "error: `Graph` requires a weight type argument like `Graph<string, number>()`"
+                        .to_string()
+                })?;
+                let node_size = self.type_size(node_ty)?;
+                let weight_size = self.type_size(weight_ty)?;
+                let node_tag = self
+                    .context
+                    .i8_type()
+                    .const_int(graph_type_tag(node_ty), false);
+                let weight_tag = self
+                    .context
+                    .i8_type()
+                    .const_int(graph_type_tag(weight_ty), false);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_new",
+                    &[
+                        self.context.i64_type().into(),
+                        self.context.i64_type().into(),
+                        self.context.i8_type().into(),
+                        self.context.i8_type().into(),
+                    ],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            node_size.into(),
+                            weight_size.into(),
+                            node_tag.into(),
+                            weight_tag.into(),
+                        ],
+                        "graph.new",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.addNode(node) -> void
+            tyrus_core::algorithm::GRAPH_ADD_NODE_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `addNode` expects 1 argument".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `addNode`".to_string())?;
+                let node = self.emit_expr_as(&args[1], node_ty)?;
+                let slot = self.emit_value_slot(node, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_add_node",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(fn_val, &[graph.into(), slot.into()], "graph.add_node")
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // Graph.addEdge(source, target, weight) -> void
+            tyrus_core::algorithm::GRAPH_ADD_EDGE_TARGET => {
+                if args.len() != 4 {
+                    return Err("error: `addEdge` expects 3 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `addEdge`".to_string())?;
+                let weight_ty = value_type
+                    .ok_or_else(|| "error: cannot infer weight type for `addEdge`".to_string())?;
+                let source = self.emit_expr_as(&args[1], node_ty)?;
+                let source_slot = self.emit_value_slot(source, node_ty);
+                let target = self.emit_expr_as(&args[2], node_ty)?;
+                let target_slot = self.emit_value_slot(target, node_ty);
+                let weight = self.emit_expr_as(&args[3], weight_ty)?;
+                let weight_slot = self.emit_value_slot(weight, weight_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_add_edge",
+                    &[
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                        pointer.into(),
+                    ],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[
+                            graph.into(),
+                            source_slot.into(),
+                            target_slot.into(),
+                            weight_slot.into(),
+                        ],
+                        "graph.add_edge",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.context.i32_type().const_int(0, false).into()
+            }
+            // Graph.removeNode(node) -> bool
+            tyrus_core::algorithm::GRAPH_REMOVE_NODE_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `removeNode` expects 1 argument".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `removeNode`".to_string())?;
+                let node = self.emit_expr_as(&args[1], node_ty)?;
+                let slot = self.emit_value_slot(node, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_remove_node",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[graph.into(), slot.into()], "graph.remove_node")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.removeEdge(source, target) -> bool
+            tyrus_core::algorithm::GRAPH_REMOVE_EDGE_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `removeEdge` expects 2 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `removeEdge`".to_string())?;
+                let source = self.emit_expr_as(&args[1], node_ty)?;
+                let source_slot = self.emit_value_slot(source, node_ty);
+                let target = self.emit_expr_as(&args[2], node_ty)?;
+                let target_slot = self.emit_value_slot(target, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_remove_edge",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[graph.into(), source_slot.into(), target_slot.into()],
+                        "graph.remove_edge",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.hasNode(node) -> bool
+            tyrus_core::algorithm::GRAPH_HAS_NODE_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `hasNode` expects 1 argument".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `hasNode`".to_string())?;
+                let node = self.emit_expr_as(&args[1], node_ty)?;
+                let slot = self.emit_value_slot(node, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_has_node",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[graph.into(), slot.into()], "graph.has_node")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.hasEdge(source, target) -> bool
+            tyrus_core::algorithm::GRAPH_HAS_EDGE_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `hasEdge` expects 2 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `hasEdge`".to_string())?;
+                let source = self.emit_expr_as(&args[1], node_ty)?;
+                let source_slot = self.emit_value_slot(source, node_ty);
+                let target = self.emit_expr_as(&args[2], node_ty)?;
+                let target_slot = self.emit_value_slot(target, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_has_edge",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[graph.into(), source_slot.into(), target_slot.into()],
+                        "graph.has_edge",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.edge(source, target) -> W? (freshly allocated box)
+            tyrus_core::algorithm::GRAPH_EDGE_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `edge` expects 2 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `edge`".to_string())?;
+                let source = self.emit_expr_as(&args[1], node_ty)?;
+                let source_slot = self.emit_value_slot(source, node_ty);
+                let target = self.emit_expr_as(&args[2], node_ty)?;
+                let target_slot = self.emit_value_slot(target, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_edge",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[graph.into(), source_slot.into(), target_slot.into()],
+                        "graph.edge",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.neighbors(node) -> N[] (freshly allocated, including strings)
+            tyrus_core::algorithm::GRAPH_NEIGHBORS_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `neighbors` expects 1 argument".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `neighbors`".to_string())?;
+                let node = self.emit_expr_as(&args[1], node_ty)?;
+                let slot = self.emit_value_slot(node, node_ty);
+                let array_ty = Type::Array(Box::new(node_ty.clone()));
+                let output = self
+                    .builder
+                    .build_alloca(self.llvm_type(&array_ty), "graph.neighbors.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_neighbors",
+                    &[pointer.into(), pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[graph.into(), slot.into(), output.into()],
+                        "graph.neighbors",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let result = self
+                    .builder
+                    .build_load(self.llvm_type(&array_ty), output, "graph.neighbors.result")
+                    .map_err(|e| e.to_string())?;
+                self.record_owned_native_result(result, array_ty);
+                result
+            }
+            // Graph.degree(node) -> usize
+            tyrus_core::algorithm::GRAPH_DEGREE_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `degree` expects 1 argument".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `degree`".to_string())?;
+                let node = self.emit_expr_as(&args[1], node_ty)?;
+                let slot = self.emit_value_slot(node, node_ty);
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_degree",
+                    &[pointer.into(), pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[graph.into(), slot.into()], "graph.degree")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.nodeCount()/edgeCount() -> usize
+            tyrus_core::algorithm::GRAPH_NODE_COUNT_TARGET
+            | tyrus_core::algorithm::GRAPH_EDGE_COUNT_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `nodeCount`/`edgeCount` expect 0 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::GRAPH_NODE_COUNT_TARGET => {
+                        ("tyrus_graph_node_count", "graph.node_count")
+                    }
+                    _ => ("tyrus_graph_edge_count", "graph.edge_count"),
+                };
+                let fn_val = self.declare_libc_fn(
+                    runtime_name,
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[graph.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.isEmpty() -> bool
+            tyrus_core::algorithm::GRAPH_IS_EMPTY_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `isEmpty` expects 0 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_is_empty",
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(fn_val, &[graph.into()], "graph.is_empty")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+            }
+            // Graph.nodes() -> N[] (freshly allocated, including strings)
+            tyrus_core::algorithm::GRAPH_NODES_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `nodes` expects 0 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `nodes`".to_string())?;
+                let result =
+                    self.emit_graph_fill_nodes(graph, node_ty, "tyrus_graph_nodes", "graph.nodes")?;
+                self.record_owned_native_result(result, Type::Array(Box::new(node_ty.clone())));
+                result
+            }
+            // Graph edgesSources()/edgesTargets() -> N[] (internal: `edges()`).
+            // These deliberately do *not* register ownership: `edges()` frees
+            // the buffers itself and moves the elements into its tuples.
+            tyrus_core::algorithm::GRAPH_EDGES_SOURCES_TARGET
+            | tyrus_core::algorithm::GRAPH_EDGES_TARGETS_TARGET => {
+                if args.len() != 1 {
+                    return Err(
+                        "error: internal `edgesSources`/`edgesTargets` take the graph".into(),
+                    );
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let node_ty = element_type
+                    .ok_or_else(|| "error: cannot infer node type for `edges`".to_string())?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::GRAPH_EDGES_SOURCES_TARGET => {
+                        ("tyrus_graph_edges_sources", "graph.edges.sources")
+                    }
+                    _ => ("tyrus_graph_edges_targets", "graph.edges.targets"),
+                };
+                self.emit_graph_fill_nodes(graph, node_ty, runtime_name, label)?
+            }
+            // Graph edgesWeights() -> W[] (internal: `edges()`).
+            tyrus_core::algorithm::GRAPH_EDGES_WEIGHTS_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: internal `edgesWeights` takes the graph".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let weight_ty = value_type
+                    .ok_or_else(|| "error: cannot infer weight type for `edges`".to_string())?;
+                let array_ty = Type::Array(Box::new(weight_ty.clone()));
+                let output = self
+                    .builder
+                    .build_alloca(self.llvm_type(&array_ty), "graph.edges.weights.output")
+                    .map_err(|e| e.to_string())?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_edges_weights",
+                    &[pointer.into(), pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(
+                        fn_val,
+                        &[graph.into(), output.into()],
+                        "graph.edges.weights",
+                    )
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_load(
+                        self.llvm_type(&array_ty),
+                        output,
+                        "graph.edges.weights.result",
+                    )
+                    .map_err(|e| e.to_string())?
+            }
+            // Graph.reverse() -> Graph<N, W> (fresh handle the caller owns)
+            tyrus_core::algorithm::GRAPH_REVERSE_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `reverse` expects 0 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let fn_val = self.declare_libc_fn(
+                    "tyrus_graph_reverse",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[graph.into()], "graph.reverse")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.record_owned_native_result(
+                    result,
+                    Type::Graph(
+                        Box::new(element_type.cloned().unwrap_or(Type::Unknown)),
+                        Box::new(value_type.cloned().unwrap_or(Type::Unknown)),
+                    ),
+                );
+                result
+            }
+            // Graph.toDot()/toString() -> string (freshly allocated C string)
+            tyrus_core::algorithm::GRAPH_TO_DOT_TARGET
+            | tyrus_core::algorithm::GRAPH_TO_STRING_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `toDot`/`toString` expect 0 arguments".into());
+                }
+                let graph = self.emit_expr(&args[0])?;
+                let (runtime_name, label) = match target {
+                    tyrus_core::algorithm::GRAPH_TO_DOT_TARGET => {
+                        ("tyrus_graph_to_dot", "graph.to_dot")
+                    }
+                    _ => ("tyrus_graph_to_string", "graph.to_string"),
+                };
+                let fn_val =
+                    self.declare_libc_fn(runtime_name, &[pointer.into()], Some(pointer.into()));
+                let result = self
+                    .builder
+                    .build_call(fn_val, &[graph.into()], label)
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap();
+                self.record_owned_native_result(result, Type::Str);
+                result
+            }
             tyrus_core::algorithm::SEGMENT_TREE_LAZY_UPDATE_RANGE_TARGET => {
                 if args.len() != 4 {
                     return Err("error: `updateRange` expects 3 arguments".into());
@@ -3400,5 +3902,596 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| e.to_string())?;
 
         Ok(function.as_global_value().as_pointer_value().into())
+    }
+
+    /// Fills a freshly allocated array buffer from a graph filler and returns
+    /// the array struct value. The array owns the buffer (and, for string
+    /// elements, its own copies of the strings).
+    fn emit_graph_fill_nodes(
+        &mut self,
+        graph: BasicValueEnum<'ctx>,
+        node_ty: &Type,
+        runtime_name: &str,
+        label: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let array_ty = Type::Array(Box::new(node_ty.clone()));
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&array_ty), "graph.fill.output")
+            .map_err(|e| e.to_string())?;
+        let fn_val = self.declare_libc_fn(runtime_name, &[pointer.into(), pointer.into()], None);
+        self.builder
+            .build_call(fn_val, &[graph.into(), output.into()], label)
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_load(self.llvm_type(&array_ty), output, "graph.fill.result")
+            .map_err(|e| e.to_string())
+    }
+
+    fn emit_graph_fill_weights(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        weight_ty: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let array_ty = Type::Array(Box::new(weight_ty.clone()));
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&array_ty), "graph.edges.weights.output")
+            .map_err(|e| e.to_string())?;
+        let fn_val = self.declare_libc_fn(
+            "tyrus_graph_edges_weights",
+            &[pointer.into(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(
+                fn_val,
+                &[handle.into(), output.into()],
+                "graph.edges.weights",
+            )
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_load(
+                self.llvm_type(&array_ty),
+                output,
+                "graph.edges.weights.result",
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    fn emit_graph_new_handle(
+        &mut self,
+        node_ty: &Type,
+        weight_ty: &Type,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let node_size = self.type_size(node_ty)?;
+        let weight_size = self.type_size(weight_ty)?;
+        let node_tag = self
+            .context
+            .i8_type()
+            .const_int(graph_type_tag(node_ty), false);
+        let weight_tag = self
+            .context
+            .i8_type()
+            .const_int(graph_type_tag(weight_ty), false);
+        let fn_val = self.declare_libc_fn(
+            "tyrus_graph_new",
+            &[
+                self.context.i64_type().into(),
+                self.context.i64_type().into(),
+                self.context.i8_type().into(),
+                self.context.i8_type().into(),
+            ],
+            Some(pointer.into()),
+        );
+        let result = self
+            .builder
+            .build_call(
+                fn_val,
+                &[
+                    node_size.into(),
+                    weight_size.into(),
+                    node_tag.into(),
+                    weight_tag.into(),
+                ],
+                "graph.map.new",
+            )
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        Ok(result)
+    }
+
+    fn emit_graph_array_element(
+        &self,
+        data: PointerValue<'ctx>,
+        element_ty: &Type,
+        index: IntValue<'ctx>,
+        name: &str,
+    ) -> BasicValueEnum<'ctx> {
+        let llvm_element = self.llvm_type(element_ty);
+        let slot = unsafe {
+            self.builder
+                .build_gep(llvm_element, data, &[index], name)
+                .unwrap()
+        };
+        self.builder.build_load(llvm_element, slot, name).unwrap()
+    }
+
+    /// Frees an intermediate array produced by a graph filler. String elements
+    /// are released through the runtime drop; anything else is a raw buffer
+    /// whose elements were already copied (never moved) out of it.
+    fn emit_graph_free_collection_array(&mut self, value: BasicValueEnum<'ctx>, element_ty: &Type) {
+        if matches!(transparent_codegen_type(element_ty), Type::Str) {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let array_ty = Type::Array(Box::new(element_ty.clone()));
+            let slot = self
+                .builder
+                .build_alloca(self.llvm_type(&array_ty), "graph.intermediate.array")
+                .unwrap();
+            self.builder.build_store(slot, value).unwrap();
+            let drop_contents =
+                self.declare_libc_fn("tyrus_array_drop_string_contents", &[pointer.into()], None);
+            self.builder
+                .build_call(drop_contents, &[slot.into()], "")
+                .unwrap();
+        } else {
+            self.emit_owned_native_buffer_free(value);
+        }
+    }
+
+    /// `Graph.edges()` — returns `(source, target, weight)[]` by zipping the
+    /// three graph fillers into tuples. The element strings (if any) move from
+    /// the intermediate arrays into the tuples, so only the buffers are freed.
+    fn emit_graph_edges(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        node_ty: &Type,
+        weight_ty: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let sources = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_edges_sources",
+            "graph.edges.sources",
+        )?;
+        let targets = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_edges_targets",
+            "graph.edges.targets",
+        )?;
+        let weights = self.emit_graph_fill_weights(handle, weight_ty)?;
+        let sources_struct = sources.into_struct_value();
+        let length = self
+            .builder
+            .build_extract_value(sources_struct, 1, "graph.edges.length")
+            .unwrap()
+            .into_int_value();
+        let source_data = self
+            .builder
+            .build_extract_value(sources_struct, 0, "graph.edges.source_data")
+            .unwrap()
+            .into_pointer_value();
+        let target_data = self
+            .builder
+            .build_extract_value(targets.into_struct_value(), 0, "graph.edges.target_data")
+            .unwrap()
+            .into_pointer_value();
+        let weight_data = self
+            .builder
+            .build_extract_value(weights.into_struct_value(), 0, "graph.edges.weight_data")
+            .unwrap()
+            .into_pointer_value();
+        let tuple_ty = Type::Tuple(vec![node_ty.clone(), node_ty.clone(), weight_ty.clone()]);
+        let tuple_llvm = self.llvm_type(&tuple_ty);
+        let entry_size = tuple_llvm
+            .size_of()
+            .ok_or_else(|| "error: graph edge tuple type has no native size".to_string())?;
+        let bytes = self
+            .builder
+            .build_int_mul(entry_size, length, "graph.edges.bytes")
+            .unwrap();
+        let malloc =
+            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        let data = self
+            .builder
+            .build_call(malloc, &[bytes.into()], "graph.edges.data")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_forward_loop(length, "graph.edges", |this, index| {
+            let source =
+                this.emit_graph_array_element(source_data, node_ty, index, "graph.edges.source");
+            let target =
+                this.emit_graph_array_element(target_data, node_ty, index, "graph.edges.target");
+            let weight =
+                this.emit_graph_array_element(weight_data, weight_ty, index, "graph.edges.weight");
+            let mut tuple = tuple_llvm.into_struct_type().get_undef();
+            tuple = this
+                .builder
+                .build_insert_value(tuple, source, 0, "graph.edges.tuple.s")
+                .unwrap()
+                .into_struct_value();
+            tuple = this
+                .builder
+                .build_insert_value(tuple, target, 1, "graph.edges.tuple.t")
+                .unwrap()
+                .into_struct_value();
+            tuple = this
+                .builder
+                .build_insert_value(tuple, weight, 2, "graph.edges.tuple.w")
+                .unwrap()
+                .into_struct_value();
+            let dest = unsafe {
+                this.builder
+                    .build_gep(tuple_llvm, data, &[index], "graph.edges.dest")
+                    .unwrap()
+            };
+            this.builder.build_store(dest, tuple).unwrap();
+            Ok(())
+        })?;
+        self.emit_owned_native_buffer_free(sources);
+        self.emit_owned_native_buffer_free(targets);
+        self.emit_owned_native_buffer_free(weights);
+        let array_ty = self.llvm_type(&Type::Array(Box::new(tuple_ty.clone())));
+        let mut result = array_ty.into_struct_type().get_undef();
+        result = self
+            .builder
+            .build_insert_value(result, data, 0, "graph.edges.arr_data")
+            .unwrap()
+            .into_struct_value();
+        result = self
+            .builder
+            .build_insert_value(result, length, 1, "graph.edges.arr_len")
+            .unwrap()
+            .into_struct_value();
+        result = self
+            .builder
+            .build_insert_value(result, length, 2, "graph.edges.arr_cap")
+            .unwrap()
+            .into_struct_value();
+        let result = result.into();
+        self.record_owned_native_result(result, Type::Array(Box::new(tuple_ty)));
+        Ok(result)
+    }
+
+    /// `Graph.mapEdges(callback)` — copies the nodes, then maps each edge weight
+    /// through the callback and adds the mapped edges to a new graph.
+    fn emit_graph_map_edges(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        node_ty: &Type,
+        weight_ty: &Type,
+        new_weight_ty: &Type,
+        callback: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let new_graph = self.emit_graph_new_handle(node_ty, new_weight_ty)?;
+        let new_graph_ty = Type::Graph(Box::new(node_ty.clone()), Box::new(new_weight_ty.clone()));
+        self.record_owned_native_result(new_graph.into(), new_graph_ty);
+        let nodes = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_nodes",
+            "graph.map_edges.nodes",
+        )?;
+        let nodes_struct = nodes.into_struct_value();
+        let node_count = self
+            .builder
+            .build_extract_value(nodes_struct, 1, "graph.map_edges.node_count")
+            .unwrap()
+            .into_int_value();
+        let node_data = self
+            .builder
+            .build_extract_value(nodes_struct, 0, "graph.map_edges.node_data")
+            .unwrap()
+            .into_pointer_value();
+        self.emit_forward_loop(node_count, "graph.map_edges.copy_nodes", |this, index| {
+            let node =
+                this.emit_graph_array_element(node_data, node_ty, index, "graph.map_edges.node");
+            let slot = this.emit_value_slot(node, node_ty);
+            let add_node = this.declare_libc_fn(
+                "tyrus_graph_add_node",
+                &[pointer.into(), pointer.into()],
+                None,
+            );
+            this.builder
+                .build_call(
+                    add_node,
+                    &[new_graph.into(), slot.into()],
+                    "graph.map_edges.copy_node",
+                )
+                .unwrap();
+            Ok(())
+        })?;
+        let sources = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_edges_sources",
+            "graph.map_edges.sources",
+        )?;
+        let targets = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_edges_targets",
+            "graph.map_edges.targets",
+        )?;
+        let weights = self.emit_graph_fill_weights(handle, weight_ty)?;
+        let sources_struct = sources.into_struct_value();
+        let edge_count = self
+            .builder
+            .build_extract_value(sources_struct, 1, "graph.map_edges.edge_count")
+            .unwrap()
+            .into_int_value();
+        let source_data = self
+            .builder
+            .build_extract_value(sources_struct, 0, "graph.map_edges.source_data")
+            .unwrap()
+            .into_pointer_value();
+        let target_data = self
+            .builder
+            .build_extract_value(
+                targets.into_struct_value(),
+                0,
+                "graph.map_edges.target_data",
+            )
+            .unwrap()
+            .into_pointer_value();
+        let weight_data = self
+            .builder
+            .build_extract_value(
+                weights.into_struct_value(),
+                0,
+                "graph.map_edges.weight_data",
+            )
+            .unwrap()
+            .into_pointer_value();
+        let (closure, closure_params) =
+            self.emit_callback(callback, &[weight_ty.clone()], new_weight_ty)?;
+        self.emit_forward_loop(edge_count, "graph.map_edges", |this, index| {
+            let source = this.emit_graph_array_element(
+                source_data,
+                node_ty,
+                index,
+                "graph.map_edges.source",
+            );
+            let target = this.emit_graph_array_element(
+                target_data,
+                node_ty,
+                index,
+                "graph.map_edges.target",
+            );
+            let weight = this.emit_graph_array_element(
+                weight_data,
+                weight_ty,
+                index,
+                "graph.map_edges.weight",
+            );
+            let mapped = this
+                .emit_closure_call(closure, &closure_params, new_weight_ty, &[weight])?
+                .ok_or("internal: mapEdges callback returned void")?;
+            let source_slot = this.emit_value_slot(source, node_ty);
+            let target_slot = this.emit_value_slot(target, node_ty);
+            let mapped_slot = this.emit_value_slot(mapped, new_weight_ty);
+            let add_edge = this.declare_libc_fn(
+                "tyrus_graph_add_edge",
+                &[
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                None,
+            );
+            this.builder
+                .build_call(
+                    add_edge,
+                    &[
+                        new_graph.into(),
+                        source_slot.into(),
+                        target_slot.into(),
+                        mapped_slot.into(),
+                    ],
+                    "graph.map_edges.add_edge",
+                )
+                .unwrap();
+            Ok(())
+        })?;
+        self.release_synchronous_closure(closure, false)?;
+        self.emit_graph_free_collection_array(nodes, node_ty);
+        self.emit_graph_free_collection_array(sources, node_ty);
+        self.emit_graph_free_collection_array(targets, node_ty);
+        self.emit_graph_free_collection_array(weights, weight_ty);
+        Ok(new_graph.into())
+    }
+
+    /// `Graph.mapNodes(callback)` — maps every node through the callback, adds
+    /// the mapped nodes, then re-adds each edge between the mapped endpoints
+    /// with its original weight.
+    fn emit_graph_map_nodes(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        node_ty: &Type,
+        weight_ty: &Type,
+        new_node_ty: &Type,
+        callback: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let new_graph = self.emit_graph_new_handle(new_node_ty, weight_ty)?;
+        let new_graph_ty = Type::Graph(Box::new(new_node_ty.clone()), Box::new(weight_ty.clone()));
+        self.record_owned_native_result(new_graph.into(), new_graph_ty);
+        let nodes = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_nodes",
+            "graph.map_nodes.nodes",
+        )?;
+        let nodes_struct = nodes.into_struct_value();
+        let node_count = self
+            .builder
+            .build_extract_value(nodes_struct, 1, "graph.map_nodes.node_count")
+            .unwrap()
+            .into_int_value();
+        let node_data = self
+            .builder
+            .build_extract_value(nodes_struct, 0, "graph.map_nodes.node_data")
+            .unwrap()
+            .into_pointer_value();
+        let (closure, closure_params) =
+            self.emit_callback(callback, &[node_ty.clone()], new_node_ty)?;
+        self.emit_forward_loop(node_count, "graph.map_nodes.add", |this, index| {
+            let node =
+                this.emit_graph_array_element(node_data, node_ty, index, "graph.map_nodes.node");
+            let mapped = this
+                .emit_closure_call(closure, &closure_params, new_node_ty, &[node])?
+                .ok_or("internal: mapNodes callback returned void")?;
+            let slot = this.emit_value_slot(mapped, new_node_ty);
+            let add_node = this.declare_libc_fn(
+                "tyrus_graph_add_node",
+                &[pointer.into(), pointer.into()],
+                None,
+            );
+            this.builder
+                .build_call(
+                    add_node,
+                    &[new_graph.into(), slot.into()],
+                    "graph.map_nodes.add_node",
+                )
+                .unwrap();
+            if matches!(transparent_codegen_type(new_node_ty), Type::Str) {
+                this.emit_pointer_free(mapped.into_pointer_value());
+            }
+            Ok(())
+        })?;
+        let sources = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_edges_sources",
+            "graph.map_nodes.sources",
+        )?;
+        let targets = self.emit_graph_fill_nodes(
+            handle.into(),
+            node_ty,
+            "tyrus_graph_edges_targets",
+            "graph.map_nodes.targets",
+        )?;
+        let weights = self.emit_graph_fill_weights(handle, weight_ty)?;
+        let sources_struct = sources.into_struct_value();
+        let edge_count = self
+            .builder
+            .build_extract_value(sources_struct, 1, "graph.map_nodes.edge_count")
+            .unwrap()
+            .into_int_value();
+        let source_data = self
+            .builder
+            .build_extract_value(sources_struct, 0, "graph.map_nodes.source_data")
+            .unwrap()
+            .into_pointer_value();
+        let target_data = self
+            .builder
+            .build_extract_value(
+                targets.into_struct_value(),
+                0,
+                "graph.map_nodes.target_data",
+            )
+            .unwrap()
+            .into_pointer_value();
+        let weight_data = self
+            .builder
+            .build_extract_value(
+                weights.into_struct_value(),
+                0,
+                "graph.map_nodes.weight_data",
+            )
+            .unwrap()
+            .into_pointer_value();
+        self.emit_forward_loop(edge_count, "graph.map_nodes.edges", |this, index| {
+            let source = this.emit_graph_array_element(
+                source_data,
+                node_ty,
+                index,
+                "graph.map_nodes.source",
+            );
+            let target = this.emit_graph_array_element(
+                target_data,
+                node_ty,
+                index,
+                "graph.map_nodes.target",
+            );
+            let weight = this.emit_graph_array_element(
+                weight_data,
+                weight_ty,
+                index,
+                "graph.map_nodes.weight",
+            );
+            let mapped_source = this
+                .emit_closure_call(closure, &closure_params, new_node_ty, &[source])?
+                .ok_or("internal: mapNodes callback returned void")?;
+            let mapped_target = this
+                .emit_closure_call(closure, &closure_params, new_node_ty, &[target])?
+                .ok_or("internal: mapNodes callback returned void")?;
+            let source_slot = this.emit_value_slot(mapped_source, new_node_ty);
+            let target_slot = this.emit_value_slot(mapped_target, new_node_ty);
+            let weight_slot = this.emit_value_slot(weight, weight_ty);
+            let add_edge = this.declare_libc_fn(
+                "tyrus_graph_add_edge",
+                &[
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                None,
+            );
+            this.builder
+                .build_call(
+                    add_edge,
+                    &[
+                        new_graph.into(),
+                        source_slot.into(),
+                        target_slot.into(),
+                        weight_slot.into(),
+                    ],
+                    "graph.map_nodes.add_edge",
+                )
+                .unwrap();
+            if matches!(transparent_codegen_type(new_node_ty), Type::Str) {
+                this.emit_pointer_free(mapped_source.into_pointer_value());
+                this.emit_pointer_free(mapped_target.into_pointer_value());
+            }
+            Ok(())
+        })?;
+        self.release_synchronous_closure(closure, false)?;
+        self.emit_graph_free_collection_array(nodes, node_ty);
+        self.emit_graph_free_collection_array(sources, node_ty);
+        self.emit_graph_free_collection_array(targets, node_ty);
+        self.emit_graph_free_collection_array(weights, weight_ty);
+        Ok(new_graph.into())
+    }
+}
+
+/// Runtime graph element tag: what the byte representation of an element is.
+/// Strings hash and compare by content, everything else by raw bytes.
+fn graph_type_tag(ty: &Type) -> u64 {
+    let ty = transparent_codegen_type(ty);
+    if matches!(ty, Type::Str) {
+        tyrus_core::algorithm::GRAPH_TAG_STRING
+    } else if matches!(ty, Type::Bool) {
+        tyrus_core::algorithm::GRAPH_TAG_BOOL
+    } else if is_unsigned_int_type(ty) {
+        tyrus_core::algorithm::GRAPH_TAG_UNSIGNED
+    } else if is_float_type(ty) {
+        tyrus_core::algorithm::GRAPH_TAG_FLOAT
+    } else {
+        tyrus_core::algorithm::GRAPH_TAG_SIGNED
     }
 }

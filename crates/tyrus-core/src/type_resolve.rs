@@ -304,6 +304,13 @@ impl GenericDefs {
                     Box::new(args.next().unwrap()),
                 );
             }
+            "Graph" if args.len() == 2 => {
+                let mut args = args.into_iter();
+                return Type::Graph(
+                    Box::new(args.next().unwrap()),
+                    Box::new(args.next().unwrap()),
+                );
+            }
             "LinkedList" if args.len() == 1 => {
                 return Type::LinkedList(Box::new(args.into_iter().next().unwrap()))
             }

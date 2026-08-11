@@ -776,6 +776,7 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::SortedSet(_)
                     | Type::SkipList(_)
                     | Type::SortedMap(_, _)
+                    | Type::Graph(_, _)
             );
             if is_algorithm {
                 if let Some(result) = self.emit_algorithm_method_call(object, method, args) {

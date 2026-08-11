@@ -118,7 +118,8 @@ impl TyrusGraph {
         for (index, id) in ids.iter().enumerate() {
             let slot = data.add(index * stride);
             if self.node_tag == GRAPH_TAG_STRING {
-                let owned = CString::new(self.nodes[*id].as_slice()).unwrap_or_else(|_| allocation_failed());
+                let owned = CString::new(self.nodes[*id].as_slice())
+                    .unwrap_or_else(|_| allocation_failed());
                 *(slot.cast::<*mut c_char>()) = owned.into_raw();
             } else {
                 ptr::copy_nonoverlapping(self.nodes[*id].as_ptr(), slot, self.node_size);
@@ -375,8 +376,12 @@ pub unsafe extern "C" fn tyrus_graph_has_edge(
 ) -> bool {
     let graph = &*graph;
     let (Some(source_id), Some(target_id)) = (
-        graph.canonical_node_key(source).and_then(|key| graph.node_id(&key)),
-        graph.canonical_node_key(target).and_then(|key| graph.node_id(&key)),
+        graph
+            .canonical_node_key(source)
+            .and_then(|key| graph.node_id(&key)),
+        graph
+            .canonical_node_key(target)
+            .and_then(|key| graph.node_id(&key)),
     ) else {
         return false;
     };
@@ -395,8 +400,12 @@ pub unsafe extern "C" fn tyrus_graph_edge(
 ) -> *mut u8 {
     let graph = &*graph;
     let (Some(source_id), Some(target_id)) = (
-        graph.canonical_node_key(source).and_then(|key| graph.node_id(&key)),
-        graph.canonical_node_key(target).and_then(|key| graph.node_id(&key)),
+        graph
+            .canonical_node_key(source)
+            .and_then(|key| graph.node_id(&key)),
+        graph
+            .canonical_node_key(target)
+            .and_then(|key| graph.node_id(&key)),
     ) else {
         return ptr::null_mut();
     };
@@ -436,7 +445,10 @@ pub unsafe extern "C" fn tyrus_graph_neighbors(
         }
         return;
     };
-    let targets: Vec<usize> = graph.adjacency[node_id].iter().map(|edge| edge.to).collect();
+    let targets: Vec<usize> = graph.adjacency[node_id]
+        .iter()
+        .map(|edge| edge.to)
+        .collect();
     graph.collect_nodes(output, targets);
 }
 
@@ -592,7 +604,9 @@ pub unsafe extern "C" fn tyrus_graph_to_dot(graph: *const TyrusGraph) -> *mut c_
         }
     }
     out.push_str("}\n");
-    CString::new(out).unwrap_or_else(|_| allocation_failed()).into_raw()
+    CString::new(out)
+        .unwrap_or_else(|_| allocation_failed())
+        .into_raw()
 }
 
 /// Renders a compact one-line representation: `Graph { "A" -> "B" [label="10"], ... }`.
@@ -621,7 +635,9 @@ pub unsafe extern "C" fn tyrus_graph_to_string(graph: *const TyrusGraph) -> *mut
         out.push(' ');
     }
     out.push('}');
-    CString::new(out).unwrap_or_else(|_| allocation_failed()).into_raw()
+    CString::new(out)
+        .unwrap_or_else(|_| allocation_failed())
+        .into_raw()
 }
 
 #[cfg(test)]
@@ -648,7 +664,12 @@ mod tests {
         let mut b = 2i32;
         let mut w = 10i32;
         unsafe {
-            tyrus_graph_add_edge(graph, node_ptr(&mut a), node_ptr(&mut b), weight_ptr(&mut w));
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b),
+                weight_ptr(&mut w),
+            );
             assert!(tyrus_graph_has_node(graph, node_ptr(&mut a)));
             assert!(tyrus_graph_has_node(graph, node_ptr(&mut b)));
             assert_eq!(tyrus_graph_node_count(graph), 2);
@@ -661,15 +682,32 @@ mod tests {
             free(edge.cast());
 
             let mut w2 = 99i32;
-            tyrus_graph_add_edge(graph, node_ptr(&mut a), node_ptr(&mut b), weight_ptr(&mut w2));
-            assert_eq!(tyrus_graph_edge_count(graph), 1, "one edge per ordered pair");
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b),
+                weight_ptr(&mut w2),
+            );
+            assert_eq!(
+                tyrus_graph_edge_count(graph),
+                1,
+                "one edge per ordered pair"
+            );
             let edge = tyrus_graph_edge(graph, node_ptr(&mut a), node_ptr(&mut b));
             assert_eq!(*(edge.cast::<i32>()), 99);
             free(edge.cast());
 
-            assert!(tyrus_graph_remove_edge(graph, node_ptr(&mut a), node_ptr(&mut b)));
+            assert!(tyrus_graph_remove_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b)
+            ));
             assert_eq!(tyrus_graph_edge_count(graph), 0);
-            assert!(!tyrus_graph_has_edge(graph, node_ptr(&mut a), node_ptr(&mut b)));
+            assert!(!tyrus_graph_has_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b)
+            ));
 
             let empty = tyrus_graph_edge(graph, node_ptr(&mut a), node_ptr(&mut b));
             assert!(empty.is_null(), "absent edge returns null `W?`");
@@ -686,20 +724,57 @@ mod tests {
         let mut c = 3i32;
         let mut w = 5i32;
         unsafe {
-            tyrus_graph_add_edge(graph, node_ptr(&mut a), node_ptr(&mut b), weight_ptr(&mut w));
-            tyrus_graph_add_edge(graph, node_ptr(&mut b), node_ptr(&mut a), weight_ptr(&mut w));
-            tyrus_graph_add_edge(graph, node_ptr(&mut b), node_ptr(&mut c), weight_ptr(&mut w));
-            tyrus_graph_add_edge(graph, node_ptr(&mut c), node_ptr(&mut b), weight_ptr(&mut w));
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b),
+                weight_ptr(&mut w),
+            );
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut b),
+                node_ptr(&mut a),
+                weight_ptr(&mut w),
+            );
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut b),
+                node_ptr(&mut c),
+                weight_ptr(&mut w),
+            );
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut c),
+                node_ptr(&mut b),
+                weight_ptr(&mut w),
+            );
             assert_eq!(tyrus_graph_edge_count(graph), 4);
 
             tyrus_graph_remove_node(graph, node_ptr(&mut b));
             assert_eq!(tyrus_graph_node_count(graph), 2);
-            assert_eq!(tyrus_graph_edge_count(graph), 0, "all incident edges removed");
-            assert!(!tyrus_graph_has_edge(graph, node_ptr(&mut a), node_ptr(&mut c)));
+            assert_eq!(
+                tyrus_graph_edge_count(graph),
+                0,
+                "all incident edges removed"
+            );
+            assert!(!tyrus_graph_has_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut c)
+            ));
 
             // Renumbering keeps later queries consistent.
-            tyrus_graph_add_edge(graph, node_ptr(&mut c), node_ptr(&mut a), weight_ptr(&mut w));
-            assert!(tyrus_graph_has_edge(graph, node_ptr(&mut c), node_ptr(&mut a)));
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut c),
+                node_ptr(&mut a),
+                weight_ptr(&mut w),
+            );
+            assert!(tyrus_graph_has_edge(
+                graph,
+                node_ptr(&mut c),
+                node_ptr(&mut a)
+            ));
             assert_eq!(tyrus_graph_degree(graph, node_ptr(&mut c)), 1);
 
             tyrus_graph_free(graph);
@@ -724,7 +799,10 @@ mod tests {
                 rio_slot as *const *const c_char as *const u8,
                 weight_ptr(&mut w),
             );
-            assert!(tyrus_graph_has_node(graph, sp_b_slot as *const *const c_char as *const u8));
+            assert!(tyrus_graph_has_node(
+                graph,
+                sp_b_slot as *const *const c_char as *const u8
+            ));
             assert_eq!(tyrus_graph_node_count(graph), 2);
             assert!(tyrus_graph_has_edge(
                 graph,
@@ -753,10 +831,23 @@ mod tests {
         let mut b = 2i32;
         let mut w = 7i32;
         unsafe {
-            tyrus_graph_add_edge(graph, node_ptr(&mut a), node_ptr(&mut b), weight_ptr(&mut w));
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b),
+                weight_ptr(&mut w),
+            );
             let reversed = tyrus_graph_reverse(graph);
-            assert!(tyrus_graph_has_edge(reversed, node_ptr(&mut b), node_ptr(&mut a)));
-            assert!(!tyrus_graph_has_edge(reversed, node_ptr(&mut a), node_ptr(&mut b)));
+            assert!(tyrus_graph_has_edge(
+                reversed,
+                node_ptr(&mut b),
+                node_ptr(&mut a)
+            ));
+            assert!(!tyrus_graph_has_edge(
+                reversed,
+                node_ptr(&mut a),
+                node_ptr(&mut b)
+            ));
             assert_eq!(tyrus_graph_node_count(reversed), 2);
             tyrus_graph_free(reversed);
             tyrus_graph_free(graph);
@@ -772,8 +863,18 @@ mod tests {
         let mut w1 = 10i32;
         let mut w2 = 20i32;
         unsafe {
-            tyrus_graph_add_edge(graph, node_ptr(&mut a), node_ptr(&mut b), weight_ptr(&mut w1));
-            tyrus_graph_add_edge(graph, node_ptr(&mut a), node_ptr(&mut c), weight_ptr(&mut w2));
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut b),
+                weight_ptr(&mut w1),
+            );
+            tyrus_graph_add_edge(
+                graph,
+                node_ptr(&mut a),
+                node_ptr(&mut c),
+                weight_ptr(&mut w2),
+            );
 
             let mut output = TyrusArray {
                 data: ptr::null_mut(),
@@ -808,7 +909,8 @@ mod tests {
             assert_eq!(targets_out.length, 2);
             assert_eq!(weights.length, 2);
             let src = std::slice::from_raw_parts(sources.data.cast::<i32>(), sources.length);
-            let dst = std::slice::from_raw_parts(targets_out.data.cast::<i32>(), targets_out.length);
+            let dst =
+                std::slice::from_raw_parts(targets_out.data.cast::<i32>(), targets_out.length);
             let wts = std::slice::from_raw_parts(weights.data.cast::<i32>(), weights.length);
             assert_eq!(src, &[1, 1]);
             assert_eq!(dst, &[2, 3]);

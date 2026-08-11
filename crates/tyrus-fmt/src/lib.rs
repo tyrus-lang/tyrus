@@ -556,6 +556,10 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             collect_type_names(key, used);
             collect_type_names(value, used);
         }
+        Type::Graph(node, weight) => {
+            collect_type_names(node, used);
+            collect_type_names(weight, used);
+        }
         Type::Range(value) => collect_type_names(value, used),
         Type::Conditional {
             check,

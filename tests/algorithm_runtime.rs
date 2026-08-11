@@ -5696,3 +5696,159 @@ const main = (): void => {
         "missing method argument type error:\n{stderr}"
     );
 }
+
+#[test]
+fn graph_edges_map_edges_map_nodes_string_nodes() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const g = Graph<string, i32>();
+    g.addNode("a");
+    g.addNode("b");
+    g.addNode("c");
+    g.addEdge("a", "b", 1);
+    g.addEdge("b", "c", 2);
+    g.addEdge("a", "c", 3);
+
+    const edges = g.edges();
+    console.log(edges.length);
+    console.log("assert:", 3);
+    console.log(edges[0][0], edges[0][1], edges[0][2]);
+    console.log("assert:", "a b 1");
+    console.log(edges[1][0], edges[1][1], edges[1][2]);
+    console.log("assert:", "a c 3");
+    console.log(edges[2][0], edges[2][1], edges[2][2]);
+    console.log("assert:", "b c 2");
+    console.log(g.edges().length);
+    console.log("assert:", 3);
+
+    const doubled = g.mapEdges((w: i32): i32 => w * 2);
+    console.log(doubled.nodeCount(), doubled.edgeCount());
+    console.log("assert:", 3, 3);
+    console.log(doubled.edge("a", "b") ?? 0);
+    console.log("assert:", 2);
+    console.log(doubled.edge("b", "c") ?? 0);
+    console.log("assert:", 4);
+    console.log(doubled.edge("a", "c") ?? 0);
+    console.log("assert:", 6);
+    console.log(doubled.edge("x", "y") ?? 0);
+    console.log("assert:", 0);
+
+    const upper = g.mapNodes((n: string): string => n.toUpperCase());
+    console.log(upper.nodeCount(), upper.edgeCount());
+    console.log("assert:", 3, 3);
+    console.log(upper.hasNode("A"), upper.hasNode("B"), upper.hasNode("C"));
+    console.log("assert:", true, true, true);
+    console.log(upper.edge("A", "B") ?? 0);
+    console.log("assert:", 1);
+    console.log(upper.edge("B", "C") ?? 0);
+    console.log("assert:", 2);
+    console.log(upper.edge("A", "C") ?? 0);
+    console.log("assert:", 3);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\n\
+         a b 1\nassert: a b 1\n\
+         a c 3\nassert: a c 3\n\
+         b c 2\nassert: b c 2\n\
+         3\nassert: 3\n\
+         3 3\nassert: 3 3\n\
+         2\nassert: 2\n4\nassert: 4\n6\nassert: 6\n0\nassert: 0\n\
+         3 3\nassert: 3 3\n\
+         true true true\nassert: true true true\n\
+         1\nassert: 1\n2\nassert: 2\n3\nassert: 3\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn graph_edges_map_edges_map_nodes_numeric_nodes() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const g = Graph<i32, f64>();
+    g.addEdge(1, 2, 1.5);
+    g.addEdge(2, 3, 2.5);
+    g.addEdge(1, 3, 3.5);
+
+    const edges = g.edges();
+    console.log(edges.length);
+    console.log("assert:", 3);
+    console.log(edges[0][0], edges[0][1], edges[0][2]);
+    console.log("assert:", "1 2 1.5");
+    console.log(edges[1][0], edges[1][1], edges[1][2]);
+    console.log("assert:", "1 3 3.5");
+    console.log(edges[2][0], edges[2][1], edges[2][2]);
+    console.log("assert:", "2 3 2.5");
+
+    const scaled = g.mapEdges((w: f64): f64 => w * 10.0);
+    console.log(scaled.edge(1, 2) ?? 0.0);
+    console.log("assert:", 15.0);
+    console.log(scaled.edge(2, 3) ?? 0.0);
+    console.log("assert:", 25.0);
+    console.log(scaled.edge(1, 3) ?? 0.0);
+    console.log("assert:", 35.0);
+
+    const halved = g.mapNodes((n: i32): i32 => n / 2);
+    console.log(halved.hasNode(0), halved.hasNode(1));
+    console.log("assert:", true, true);
+    console.log(halved.edge(0, 1) ?? 0.0);
+    console.log("assert:", 3.5);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\nassert: 3\n\
+         1 2 1.5\nassert: 1 2 1.5\n\
+         1 3 3.5\nassert: 1 3 3.5\n\
+         2 3 2.5\nassert: 2 3 2.5\n\
+         15.0\nassert: 15.0\n25.0\nassert: 25.0\n35.0\nassert: 35.0\n\
+         true true\nassert: true true\n\
+         3.5\nassert: 3.5\n"
+    );
+    assert!(output.stderr.is_empty());
+}
