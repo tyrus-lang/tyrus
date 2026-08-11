@@ -151,7 +151,7 @@ fn decode_decimal(s: &str) -> Result<DecimalLiteral, ()> {
     if text.is_empty() {
         return Err(());
     }
-    Ok(DecimalLiteral::new(text))
+    Ok(DecimalLiteral::new(text.replace('_', "")))
 }
 
 fn numeric_suffix(s: &str) -> Option<(&str, Type)> {
@@ -515,7 +515,7 @@ pub enum Token {
     New,
 
     // ── Literals ─────────────────────────────────────────────────────────────
-    #[regex(r"(?:[0-9]+\.[0-9]+(?:[eE][+-]?[0-9]+)?|[0-9]+[eE][+-]?[0-9]+|[0-9]+)[dD]", |lex| decode_decimal(lex.slice()))]
+    #[regex(r"(?:[0-9](?:_?[0-9])*\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?|[0-9](?:_?[0-9])*[eE][+-]?[0-9](?:_?[0-9])*|[0-9](?:_?[0-9])*)[dD]", |lex| decode_decimal(lex.slice()))]
     DecimalLit(DecimalLiteral),
 
     #[regex(r"(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)u(?:8|16|32|64|128|size)", |lex| decode_typed_uint(lex.slice()))]

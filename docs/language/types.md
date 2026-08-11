@@ -62,6 +62,12 @@ Numeric types expose `MIN` and `MAX` constants through type-name property syntax
 
 <!-- @include: ../.fragments/language/types/numeric-constants.md -->
 
+## Decimal parsing
+
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`. Invalid text, a `d` or `D` suffix, values outside the decimal range, and malformed separators produce absence instead of a binary floating-point approximation.
+
+<!-- @include: ../.fragments/language/types/decimal-parsing.md -->
+
 Unsigned integer `MIN` is always zero. `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language: they expose no `MIN` or `MAX`, and a fixed-width type should be used when the limit itself matters.
 
 

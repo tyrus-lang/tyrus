@@ -1995,6 +1995,14 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
 }
 
 #[test]
+fn accepts_parse_decimal_as_an_optional_decimal() {
+    assert_eq!(
+        diagnostics("const value: decimal? = parseDecimal(\"19.3\");"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
 fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     assert_error("const byte: u8 = 300;", "E0706");
     assert_error("const small: i16 = 40000;", "E0706");

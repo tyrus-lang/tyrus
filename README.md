@@ -694,6 +694,8 @@ const largestFloat: f128 = f128.MAX;
 const largestDecimal: decimal = decimal.MAX;
 ```
 
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`; invalid text, a `d`/`D` suffix, malformed separators, or a value outside the decimal range yield absence.
+
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
 
 A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.

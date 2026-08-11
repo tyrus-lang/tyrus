@@ -125,6 +125,31 @@ fn converts_integers_to_decimal_without_a_float_intermediate() {
 }
 
 #[test]
+fn parses_decimal_text_to_an_optional_decimal_without_float_parsing() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal? = parseDecimal("19.3");
+            console.log(value ?? 0d);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-parse-decimal-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "parse_decimal", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_parse_decimal"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    assert!(!ir.contains("tyrus_parse_f64"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_decimal_literals_outside_the_finite_range() {
     let source = r#"
         const main = (): void => {

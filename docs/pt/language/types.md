@@ -62,6 +62,12 @@ Tipos numéricos expõem constantes `MIN` e `MAX` por sintaxe de propriedade no 
 
 <!-- @include: ../../.fragments/language/types/numeric-constants.md -->
 
+## Parsing decimal
+
+`parseDecimal(text)` interpreta uma string decimal completa de base dez e retorna `decimal?`. Texto inválido, sufixo `d` ou `D`, valores fora da faixa decimal e separadores malformados produzem ausência em vez de uma aproximação de ponto flutuante binário.
+
+<!-- @include: ../../.fragments/language/types/decimal-parsing.md -->
+
 `MIN` de inteiro unsigned é sempre zero. `isize` e `usize` têm a largura de um ponteiro na máquina para a qual o programa é compilado, então seus limites não são fixados pela linguagem: eles não expõem `MIN` nem `MAX`, e um tipo de largura fixa deve ser usado quando o limite emsi importa.
 
 

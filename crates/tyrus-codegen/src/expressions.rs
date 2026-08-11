@@ -8134,13 +8134,14 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 Ok(Some(result.into()))
             }
-            "parseInt" | "parseFloat" | "Number" => {
+            "parseInt" | "parseFloat" | "Number" | "parseDecimal" => {
                 let text = self
                     .emit_expr_as(&args[0], &Type::Str)?
                     .into_pointer_value();
                 let function = match callee {
                     "parseInt" => "tyrus_parse_i64",
                     "parseFloat" => "tyrus_parse_f64_leading",
+                    "parseDecimal" => "tyrus_parse_decimal",
                     _ => "tyrus_parse_f64_whole",
                 };
                 let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
@@ -8155,10 +8156,10 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
-                let target = if callee == "parseInt" {
-                    Type::I64
-                } else {
-                    Type::F64
+                let target = match callee {
+                    "parseInt" => Type::I64,
+                    "parseDecimal" => Type::Decimal,
+                    _ => Type::F64,
                 };
                 self.record_owned_native_result_with(
                     result,
@@ -10764,6 +10765,7 @@ impl<'ctx> Codegen<'ctx> {
                     match callee.as_str() {
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
+                        "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
                         "__tyrus_fs_readdir" => {
@@ -12292,6 +12294,7 @@ fn parse_runtime_fn(callee: &str, target: &Type) -> Option<&'static str> {
         ("parseFloat", Type::F64) => "tyrus_parse_f64_leading",
         ("Number", Type::F32) => "tyrus_parse_f32_whole",
         ("Number", Type::F64) => "tyrus_parse_f64_whole",
+        ("parseDecimal", Type::Decimal) => "tyrus_parse_decimal",
         _ => return None,
     })
 }

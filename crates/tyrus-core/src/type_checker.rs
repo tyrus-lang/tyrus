@@ -3968,6 +3968,7 @@ impl TypeChecker {
             "parseInt" => is_integer_type(target),
             // `f128` has no native parse, so it falls back to the default path.
             "parseFloat" | "Number" => matches!(target, Type::F32 | Type::F64),
+            "parseDecimal" => matches!(target, Type::Decimal),
             _ => false,
         };
         // A wrong arity is reported by the default path, which owns that error.
@@ -7313,13 +7314,15 @@ impl TypeChecker {
     }
 
     /// Built-in conversion helpers: `String(x)` renders any primitive to a
-    /// string; `Number`/`parseFloat` parse to `f64?` and `parseInt` to `i64?`
+    /// string; `Number`/`parseFloat` parse to `f64?`, `parseInt` to `i64?`, and
+    /// `parseDecimal` to `decimal?`
     /// (`null` when the text does not parse).
     fn check_conversion_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
         let (arity, arg_ty, ret): (usize, Option<Type>, Type) = match callee {
             "String" => (1, None, Type::Str),
             "Number" | "parseFloat" => (1, Some(Type::Str), Type::Optional(Box::new(Type::F64))),
             "parseInt" => (1, Some(Type::Str), Type::Optional(Box::new(Type::I64))),
+            "parseDecimal" => (1, Some(Type::Str), Type::Optional(Box::new(Type::Decimal))),
             _ => return None,
         };
         if args.len() != arity {

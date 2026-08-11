@@ -80,7 +80,7 @@ fn parses_decimal_as_a_primitive_type() {
 
 #[test]
 fn parses_decimal_literals_without_a_float_approximation() {
-    let program = parse("const a = 0.1d; const b = 12D;");
+    let program = parse("const a = 0.1d; const b = 12D; const c = 1_000.25_0e-2d;");
     for item in &program.items {
         let Item::Stmt(Stmt {
             kind: StmtKind::VarDecl {

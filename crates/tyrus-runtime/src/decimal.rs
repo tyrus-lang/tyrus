@@ -119,21 +119,130 @@ impl TyrusDecimal {
     }
 
     fn validate_range(self) -> Self {
-        if self.coefficient == 0 {
-            return self;
-        }
-        let digits = self.coefficient.unsigned_abs().ilog10() + 1;
-        let adjusted_exponent = self
-            .exponent
-            .checked_add(digits as i32 - 1)
-            .unwrap_or_else(|| decimal_value_overflow());
-        if digits > Self::MAX_SIGNIFICANT_DIGITS
-            || self.exponent < Self::MIN_EXPONENT
-            || adjusted_exponent > Self::MAX_ADJUSTED_EXPONENT
-        {
+        if !self.is_in_range() {
             decimal_value_overflow();
         }
         self
+    }
+
+    fn is_in_range(self) -> bool {
+        if self.coefficient == 0 {
+            return true;
+        }
+        let digits = self.coefficient.unsigned_abs().ilog10() + 1;
+        self.exponent >= Self::MIN_EXPONENT
+            && digits <= Self::MAX_SIGNIFICANT_DIGITS
+            && self
+                .exponent
+                .checked_add(digits as i32 - 1)
+                .is_some_and(|exponent| exponent <= Self::MAX_ADJUSTED_EXPONENT)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let bytes = text.as_bytes();
+        if bytes.is_empty() {
+            return None;
+        }
+        let (negative, significand) = match bytes[0] {
+            b'+' => (false, &text[1..]),
+            b'-' => (true, &text[1..]),
+            _ => (false, text),
+        };
+        if significand.is_empty() {
+            return None;
+        }
+        let exponent_index = significand
+            .as_bytes()
+            .iter()
+            .position(|byte| matches!(byte, b'e' | b'E'));
+        let (significand, exponent) = match exponent_index {
+            Some(index) => (
+                &significand[..index],
+                parse_decimal_exponent(&significand[index + 1..])?,
+            ),
+            None => (significand, 0),
+        };
+        if significand.is_empty()
+            || significand
+                .as_bytes()
+                .iter()
+                .filter(|byte| matches!(byte, b'e' | b'E'))
+                .count()
+                != 0
+        {
+            return None;
+        }
+
+        let bytes = significand.as_bytes();
+        let mut coefficient = 0i128;
+        let mut pending_zeros = 0i32;
+        let mut significant_digits = 0u32;
+        let mut fractional_digits = 0i32;
+        let mut seen_digit = false;
+        let mut seen_point = false;
+        let mut seen_nonzero = false;
+        let mut digits_before_point = 0u32;
+        let mut digits_after_point = 0u32;
+
+        for (index, byte) in bytes.iter().copied().enumerate() {
+            match byte {
+                b'.' if !seen_point => seen_point = true,
+                b'0'..=b'9' => {
+                    seen_digit = true;
+                    if seen_point {
+                        fractional_digits = fractional_digits.checked_add(1)?;
+                        digits_after_point = digits_after_point.checked_add(1)?;
+                    } else {
+                        digits_before_point = digits_before_point.checked_add(1)?;
+                    }
+                    let digit = i128::from(byte - b'0');
+                    if !seen_nonzero && digit == 0 {
+                        continue;
+                    }
+                    if digit == 0 {
+                        pending_zeros = pending_zeros.checked_add(1)?;
+                        continue;
+                    }
+                    for _ in 0..pending_zeros {
+                        significant_digits = significant_digits.checked_add(1)?;
+                        if significant_digits > Self::MAX_SIGNIFICANT_DIGITS {
+                            return None;
+                        }
+                        coefficient = coefficient.checked_mul(10)?;
+                    }
+                    pending_zeros = 0;
+                    significant_digits = significant_digits.checked_add(1)?;
+                    if significant_digits > Self::MAX_SIGNIFICANT_DIGITS {
+                        return None;
+                    }
+                    coefficient = coefficient.checked_mul(10)?.checked_add(digit)?;
+                    seen_nonzero = true;
+                }
+                b'_' if index > 0
+                    && index + 1 < bytes.len()
+                    && bytes[index - 1].is_ascii_digit()
+                    && bytes[index + 1].is_ascii_digit() => {}
+                _ => return None,
+            }
+        }
+        if !seen_digit || (seen_point && (digits_before_point == 0 || digits_after_point == 0)) {
+            return None;
+        }
+        if !seen_nonzero {
+            return Some(Self {
+                coefficient: 0,
+                exponent: 0,
+            });
+        }
+        let exponent = exponent
+            .checked_sub(fractional_digits)?
+            .checked_add(pending_zeros)?;
+        let coefficient = if negative { -coefficient } else { coefficient };
+        let value = Self {
+            coefficient,
+            exponent,
+        };
+        value.is_in_range().then_some(value)
     }
 
     fn rounded_to_precision(mut self) -> Self {
@@ -343,6 +452,38 @@ impl TyrusDecimal {
     }
 }
 
+fn parse_decimal_exponent(text: &str) -> Option<i32> {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return None;
+    }
+    let (negative, digits) = match bytes[0] {
+        b'+' => (false, &text[1..]),
+        b'-' => (true, &text[1..]),
+        _ => (false, text),
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let bytes = digits.as_bytes();
+    let mut value = 0i32;
+    for (index, byte) in bytes.iter().copied().enumerate() {
+        match byte {
+            b'0'..=b'9' => value = value.checked_mul(10)?.checked_add(i32::from(byte - b'0'))?,
+            b'_' if index > 0
+                && index + 1 < bytes.len()
+                && bytes[index - 1].is_ascii_digit()
+                && bytes[index + 1].is_ascii_digit() => {}
+            _ => return None,
+        }
+    }
+    if negative {
+        value.checked_neg()
+    } else {
+        Some(value)
+    }
+}
+
 fn decimal_digits(value: u128) -> u32 {
     if value == 0 {
         0
@@ -429,6 +570,22 @@ pub unsafe extern "C" fn tyrus_decimal_pow(
         decimal_value_overflow();
     };
     *out = left.pow(*right);
+}
+
+/// Parses a whole decimal string into a boxed optional `decimal` payload. It
+/// deliberately accepts no `d`/`D` suffix because the suffix belongs to source
+/// code, not user data.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_parse_decimal(text: *const c_char) -> *mut TyrusDecimal {
+    if text.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(text) = unsafe { CStr::from_ptr(text) }.to_str() else {
+        return std::ptr::null_mut();
+    };
+    TyrusDecimal::parse(text)
+        .map(|value| Box::into_raw(Box::new(value)))
+        .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
@@ -764,6 +921,36 @@ mod tests {
                 exponent: 0,
             }
         );
+    }
+
+    #[test]
+    fn decimal_parser_accepts_the_decimal_grammar_without_a_suffix() {
+        assert_eq!(
+            TyrusDecimal::parse("19.3"),
+            Some(TyrusDecimal {
+                coefficient: 193,
+                exponent: -1,
+            })
+        );
+        assert_eq!(
+            TyrusDecimal::parse("-1_250.00e-2"),
+            Some(TyrusDecimal {
+                coefficient: -125,
+                exponent: -1,
+            })
+        );
+        assert_eq!(
+            TyrusDecimal::parse("0.000"),
+            Some(TyrusDecimal {
+                coefficient: 0,
+                exponent: 0
+            })
+        );
+        assert_eq!(TyrusDecimal::parse("19.3d"), None);
+        assert_eq!(TyrusDecimal::parse("1e6145"), None);
+        assert_eq!(TyrusDecimal::parse("1__2"), None);
+        assert_eq!(TyrusDecimal::parse(".1"), None);
+        assert_eq!(TyrusDecimal::parse("1."), None);
     }
 
     #[test]
