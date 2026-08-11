@@ -96,6 +96,40 @@ fn parses_decimal_literals_without_a_float_approximation() {
 }
 
 #[test]
+fn decimal_arithmetic_keeps_operator_precedence_and_parentheses() {
+    let program = parse("const first = 1d + 2d * 3d; const second = (1d + 2d) * 3d;");
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(first), ..
+        },
+        ..
+    }) = &program.items[0]
+    else {
+        panic!("expected first decimal declaration");
+    };
+    assert!(matches!(
+        first.kind(),
+        ExprKind::BinOp { op: BinOp::Add, right, .. }
+            if matches!(right.kind(), ExprKind::BinOp { op: BinOp::Mul, .. })
+    ));
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(second),
+            ..
+        },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected second decimal declaration");
+    };
+    assert!(matches!(
+        second.kind(),
+        ExprKind::BinOp { op: BinOp::Mul, left, .. }
+            if matches!(left.kind(), ExprKind::BinOp { op: BinOp::Add, .. })
+    ));
+}
+
+#[test]
 fn parses_behavior_interfaces_and_extension_methods() {
     let program = parse(
         "interface User { age: u32; }\n\
