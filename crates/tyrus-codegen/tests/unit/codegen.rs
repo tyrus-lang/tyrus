@@ -100,6 +100,31 @@ fn emits_decimal_min_and_max_constants() {
 }
 
 #[test]
+fn converts_integers_to_decimal_without_a_float_intermediate() {
+    let source = r#"
+        const main = (): void => {
+            const signed: decimal = 12i32 as decimal;
+            const unsigned: decimal = 34u64 as decimal;
+            console.log(signed, unsigned);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-cast-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_cast", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("store { i128, i32 } { i128 12, i32 0 }"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    assert!(!ir.contains("sitofp"));
+    assert!(!ir.contains("uitofp"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn rejects_decimal_literals_outside_the_finite_range() {
     let source = r#"
         const main = (): void => {

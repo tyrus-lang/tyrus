@@ -7699,6 +7699,68 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    fn emit_integer_to_decimal(
+        &mut self,
+        value: IntValue<'ctx>,
+        source: &Type,
+    ) -> BasicValueEnum<'ctx> {
+        const MAX_COEFFICIENT: i128 = 9_999_999_999_999_999_999_999_999_999_999_999;
+        self.emit_integer_cast_range_check(value, Some(source), &Type::I128);
+        let coefficient = self
+            .numeric_cast_convert(value.into(), source, &Type::I128)
+            .expect("integer-to-decimal conversion must lower to i128")
+            .into_int_value();
+        let max = self.const_i128_value(MAX_COEFFICIENT);
+        let min = self.const_i128_value(-MAX_COEFFICIENT);
+        let below = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, coefficient, min, "decimal.cast.below")
+            .unwrap();
+        let above = self
+            .builder
+            .build_int_compare(IntPredicate::SGT, coefficient, max, "decimal.cast.above")
+            .unwrap();
+        let out_of_range = self
+            .builder
+            .build_or(below, above, "decimal.cast.range")
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: decimal cast outside function");
+        let error_block = self
+            .context
+            .append_basic_block(function, "decimal.cast.error");
+        let ok_block = self.context.append_basic_block(function, "decimal.cast.ok");
+        self.builder
+            .build_conditional_branch(out_of_range, error_block, ok_block)
+            .unwrap();
+        self.builder.position_at_end(error_block);
+        self.emit_runtime_panic("tyrus runtime error: value out of range for `decimal`");
+        self.builder.position_at_end(ok_block);
+        let decimal = self.llvm_type(&Type::Decimal).into_struct_type();
+        let value = self
+            .builder
+            .build_insert_value(
+                decimal.get_undef(),
+                coefficient,
+                0,
+                "decimal.cast.coefficient",
+            )
+            .unwrap();
+        self.builder
+            .build_insert_value(
+                value.into_struct_value(),
+                self.context.i32_type().const_zero(),
+                1,
+                "decimal.cast.exponent",
+            )
+            .unwrap()
+            .into_struct_value()
+            .into()
+    }
+
     pub(super) fn coerce_value_with_source(
         &mut self,
         _expr: &Expr,
@@ -7710,6 +7772,12 @@ impl<'ctx> Codegen<'ctx> {
         // is already valid, and it renders as text or widens as an integer. Into
         // a `char` they are checked, because not every integer is a code point.
         if let Some(source_ty) = source {
+            if matches!(transparent_codegen_type(expected), Type::Decimal)
+                && value.is_int_value()
+                && is_integer_type(source_ty)
+            {
+                return Ok(self.emit_integer_to_decimal(value.into_int_value(), source_ty));
+            }
             let source_is_char = matches!(transparent_codegen_type(source_ty), Type::Char);
             if source_is_char && value.is_int_value() {
                 if matches!(transparent_codegen_type(expected), Type::Str) {
