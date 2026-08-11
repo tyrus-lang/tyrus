@@ -1061,6 +1061,18 @@ fn type_assertion_rejects_unrelated_types() {
     assert_eq!(error_codes(r#"const wrong = 1 as boolean;"#), vec!["E0605"]);
 }
 
+#[test]
+fn type_assertion_rejects_decimal_and_binary_float_conversions() {
+    assert_eq!(
+        error_codes(r#"const value: decimal = 1d; const wrong = value as f64;"#),
+        vec!["E0605"]
+    );
+    assert_eq!(
+        error_codes(r#"const value: f64 = 1.5; const wrong = value as decimal;"#),
+        vec!["E0605"]
+    );
+}
+
 /// An interface is nominal, so a plain assignment between two interfaces with
 /// the same fields is already an error. `as` used to permit exactly what that
 /// rule forbids — and when the target's fields carry validators, the value it

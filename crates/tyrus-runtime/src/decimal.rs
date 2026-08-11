@@ -100,6 +100,85 @@ pub struct TyrusDecimal {
     pub exponent: i32,
 }
 
+/// Fixed four-limb unsigned integer used only while multiplying two decimal
+/// coefficients. A valid coefficient has at most 34 decimal digits, so its
+/// product has at most 68 digits and always fits in 256 bits.
+#[derive(Clone, Copy)]
+struct U256 {
+    limbs: [u64; 4],
+}
+
+impl U256 {
+    fn multiply(left: u128, right: u128) -> Self {
+        let left = [left as u64, (left >> 64) as u64];
+        let right = [right as u64, (right >> 64) as u64];
+        let mut result = Self { limbs: [0; 4] };
+        for (left_index, left_limb) in left.into_iter().enumerate() {
+            let mut carry = 0_u128;
+            for (right_index, right_limb) in right.into_iter().enumerate() {
+                let index = left_index + right_index;
+                let product = u128::from(result.limbs[index])
+                    + u128::from(left_limb) * u128::from(right_limb)
+                    + carry;
+                result.limbs[index] = product as u64;
+                carry = product >> 64;
+            }
+            let mut index = left_index + 2;
+            while carry != 0 {
+                let sum = u128::from(result.limbs[index]) + carry;
+                result.limbs[index] = sum as u64;
+                carry = sum >> 64;
+                index += 1;
+            }
+        }
+        result
+    }
+
+    fn divide_by_ten(&mut self) -> u8 {
+        let mut remainder = 0_u128;
+        for limb in self.limbs.iter_mut().rev() {
+            let dividend = (remainder << 64) | u128::from(*limb);
+            *limb = (dividend / 10) as u64;
+            remainder = dividend % 10;
+        }
+        remainder as u8
+    }
+
+    fn increment(&mut self) {
+        for limb in &mut self.limbs {
+            let (next, overflow) = limb.overflowing_add(1);
+            *limb = next;
+            if !overflow {
+                return;
+            }
+        }
+        decimal_value_overflow();
+    }
+
+    fn decimal_digits(self) -> u32 {
+        let mut value = self;
+        let mut digits = 1;
+        while value.limbs != [0, 0, 0, 0] {
+            value.divide_by_ten();
+            if value.limbs != [0, 0, 0, 0] {
+                digits += 1;
+            }
+        }
+        digits
+    }
+
+    fn is_odd(self) -> bool {
+        self.limbs[0] & 1 != 0
+    }
+
+    fn to_u128(self) -> u128 {
+        if self.limbs[2] != 0 || self.limbs[3] != 0 {
+            decimal_value_overflow();
+        }
+        u128::from(self.limbs[0]) | (u128::from(self.limbs[1]) << 64)
+    }
+}
+
 impl TyrusDecimal {
     const MAX_SIGNIFICANT_DIGITS: u32 = 34;
     const MIN_EXPONENT: i32 = -6_176;
@@ -142,7 +221,18 @@ impl TyrusDecimal {
                 .is_some_and(|exponent| exponent <= Self::MAX_ADJUSTED_EXPONENT)
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub(crate) fn json_number_text(self) -> String {
+        let value = self.normalized();
+        if value.coefficient == 0 {
+            return "0".to_string();
+        }
+        if value.exponent == 0 {
+            return value.coefficient.to_string();
+        }
+        format!("{}e{}", value.coefficient, value.exponent)
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
         let bytes = text.as_bytes();
         if bytes.is_empty() {
             return None;
@@ -318,17 +408,49 @@ impl TyrusDecimal {
     }
 
     fn mul(self, other: Self) -> Self {
-        Self {
-            coefficient: self
-                .coefficient
-                .checked_mul(other.coefficient)
-                .unwrap_or_else(|| decimal_value_overflow()),
-            exponent: self
-                .exponent
-                .checked_add(other.exponent)
-                .unwrap_or_else(|| decimal_value_overflow()),
+        if self.coefficient == 0 || other.coefficient == 0 {
+            return Self {
+                coefficient: 0,
+                exponent: 0,
+            };
         }
-        .rounded_to_precision()
+        let negative = (self.coefficient < 0) != (other.coefficient < 0);
+        let mut coefficient = U256::multiply(
+            self.coefficient.unsigned_abs(),
+            other.coefficient.unsigned_abs(),
+        );
+        let mut exponent = self
+            .exponent
+            .checked_add(other.exponent)
+            .unwrap_or_else(|| decimal_value_overflow());
+        let mut discarded_nonzero = false;
+        let mut leading_discarded = 0;
+        while coefficient.decimal_digits() > Self::MAX_SIGNIFICANT_DIGITS {
+            let discarded = coefficient.divide_by_ten();
+            discarded_nonzero |= leading_discarded != 0;
+            leading_discarded = discarded;
+            exponent = exponent
+                .checked_add(1)
+                .unwrap_or_else(|| decimal_value_overflow());
+        }
+        if leading_discarded > 5
+            || (leading_discarded == 5 && (discarded_nonzero || coefficient.is_odd()))
+        {
+            coefficient.increment();
+            if coefficient.decimal_digits() > Self::MAX_SIGNIFICANT_DIGITS {
+                debug_assert_eq!(coefficient.divide_by_ten(), 0);
+                exponent = exponent
+                    .checked_add(1)
+                    .unwrap_or_else(|| decimal_value_overflow());
+            }
+        }
+        let coefficient =
+            i128::try_from(coefficient.to_u128()).unwrap_or_else(|_| decimal_value_overflow());
+        Self {
+            coefficient: if negative { -coefficient } else { coefficient },
+            exponent,
+        }
+        .normalized()
     }
 
     fn div(self, other: Self) -> Self {
@@ -879,6 +1001,21 @@ mod tests {
             TyrusDecimal {
                 coefficient: 2,
                 exponent: -2,
+            }
+        );
+    }
+
+    #[test]
+    fn decimal_multiplication_rounds_products_larger_than_i128_to_34_digits() {
+        let maximum = TyrusDecimal {
+            coefficient: 9_999_999_999_999_999_999_999_999_999_999_999,
+            exponent: 0,
+        };
+        assert_eq!(
+            maximum.mul(maximum),
+            TyrusDecimal {
+                coefficient: 9_999_999_999_999_999_999_999_999_999_999_998,
+                exponent: 34,
             }
         );
     }

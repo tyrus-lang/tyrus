@@ -203,6 +203,35 @@ fn rejects_decimal_literals_outside_the_finite_range() {
 }
 
 #[test]
+fn normalizes_trailing_zeroes_before_validating_decimal_literal_precision() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1.0000000000000000000000000000000000000000d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-trailing-zeroes-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_trailing_zeroes",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("i128 1"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_decimal_division_through_the_native_runtime_abi() {
     let source = r#"
         const main = (): void => {
@@ -700,12 +729,13 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
 
         interface SessionClaims {
             sub: string;
+            amount: decimal;
         }
 
         function tokenFlow(): void {
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
-                const payload: SessionClaims = { sub: "user-42" };
+                const payload: SessionClaims = { sub: "user-42", amount: 0.1d };
                 const token: string = jwt.sign(payload, secret, {
                     algorithm: "HS384",
                     audience: "tyrus-api",
@@ -756,6 +786,8 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
         "tyrus_crypto_jwt_fetch_jwks",
         "tyrus_crypto_clear_error",
         "tyrus_crypto_take_error",
+        "tyrus_json_builder_add_decimal",
+        "tyrus_json_document_get_decimal",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }
@@ -6499,19 +6531,21 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             name: string;
             @min(18)
             age: i32;
+            amount: decimal;
         }
         interface UserResponse {
             @notEmpty()
             id: string;
             name: string;
             adult: boolean;
+            amount: decimal;
         }
         type CreateUserRouteRequest = {
             body: CreateUserRequest;
         };
         enum HttpStatus { Created = 201 }
         const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
-            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount });
         };
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
@@ -6537,9 +6571,11 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@__tyrus_http_callback_createUser"));
     assert!(ir.contains("@tyrus_json_get_string"));
     assert!(ir.contains("@tyrus_json_get_i64"));
+    assert!(ir.contains("@tyrus_json_get_decimal"));
     assert!(ir.contains("@tyrus_validate_CreateUserRequest_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("@tyrus_json_builder_add_string"));
+    assert!(ir.contains("@tyrus_json_builder_add_decimal"));
     assert!(ir.contains("@tyrus_http_set_validation_error"));
     std::fs::remove_file(ir_path).unwrap();
 }

@@ -7190,7 +7190,7 @@ impl TypeChecker {
                 self.error(
                     "crypto-jwt-claim-field-unsupported",
                     format!(
-                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
+                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, `decimal`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
                         field.name, field_type
                     ),
                     Some(method),
@@ -8515,6 +8515,35 @@ impl TypeChecker {
             },
             _ => false,
         };
+        let decimal_source = matches!(
+            &converted,
+            ValueType::Known(ty) if matches!(transparent_type(ty), Type::Decimal)
+        );
+        let float_source = matches!(
+            &converted,
+            ValueType::Known(ty) if is_float_type(transparent_type(ty))
+        );
+        let decimal_target = match transparent_type(target) {
+            Type::Decimal => true,
+            Type::Optional(inner) => matches!(transparent_type(inner), Type::Decimal),
+            _ => false,
+        };
+        let float_target = match transparent_type(target) {
+            Type::Optional(inner) => is_float_type(transparent_type(inner)),
+            ty => is_float_type(ty),
+        };
+        if (decimal_source && float_target) || (float_source && decimal_target) {
+            self.error_at(
+                "E0605",
+                format!(
+                    "cannot convert `{}` to `{}` with `as`: conversions between `decimal` and binary floating-point types are not supported",
+                    source.display(),
+                    target
+                ),
+                value.span,
+            );
+            return;
+        }
         // A `char` is a code point, so it converts to and from integers, and it
         // renders as a one-character `string`. Going *into* a `char` is checked:
         // not every integer is a Unicode scalar value, so `u32 as char` aborts on
@@ -13198,6 +13227,7 @@ fn jwt_claim_field_type_supported(ty: &Type) -> bool {
             | Type::Bool
             | Type::F32
             | Type::F64
+            | Type::Decimal
             | Type::I32
             | Type::I64
             | Type::U32

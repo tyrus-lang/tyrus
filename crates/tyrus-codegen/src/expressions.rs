@@ -39,17 +39,20 @@ fn codegen_decimal_literal(text: &str) -> Result<(i128, i32), String> {
     };
     let (whole, fractional) = significand.split_once('.').unwrap_or((significand, ""));
     let digits = format!("{whole}{fractional}");
-    let coefficient = digits
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Ok((0, 0));
+    }
+    let trailing_zeros = significant.len() - significant.trim_end_matches('0').len();
+    let coefficient = significant[..significant.len() - trailing_zeros]
         .parse::<i128>()
         .map_err(|_| "decimal literal exceeds the supported coefficient range")?;
     let scale = i32::try_from(fractional.len())
         .map_err(|_| "decimal literal has too many fractional digits")?;
     let exponent = exponent
         .checked_sub(scale)
+        .and_then(|value| value.checked_add(trailing_zeros as i32))
         .ok_or("decimal literal exponent is out of range")?;
-    if coefficient == 0 {
-        return Ok((0, 0));
-    }
     let digits = coefficient.unsigned_abs().ilog10() + 1;
     let adjusted_exponent = exponent
         .checked_add(digits as i32 - 1)

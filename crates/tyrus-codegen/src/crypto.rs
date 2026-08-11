@@ -280,6 +280,20 @@ impl<'ctx> Codegen<'ctx> {
                 value.into_float_value().into(),
                 self.context.f64_type().into(),
             ),
+            Type::Decimal => {
+                let decimal = self
+                    .builder
+                    .build_alloca(self.llvm_type(&Type::Decimal), "crypto.jwt.json.decimal")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_store(decimal, value)
+                    .map_err(|error| error.to_string())?;
+                (
+                    "tyrus_json_builder_add_decimal",
+                    decimal.into(),
+                    pointer.into(),
+                )
+            }
             Type::I32 => {
                 let widened = self
                     .builder
@@ -435,6 +449,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Bool => "tyrus_json_document_get_bool",
             Type::F32 => "tyrus_json_document_get_f32",
             Type::F64 => "tyrus_json_document_get_f64",
+            Type::Decimal => "tyrus_json_document_get_decimal",
             Type::I32 => "tyrus_json_document_get_i32",
             Type::I64 => "tyrus_json_document_get_i64",
             Type::U32 => "tyrus_json_document_get_u32",
