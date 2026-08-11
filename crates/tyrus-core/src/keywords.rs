@@ -128,6 +128,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "abstract",
     "asserts",
     "class",
+    "comptime",
     "constructor",
     "debugger",
     "declare",
