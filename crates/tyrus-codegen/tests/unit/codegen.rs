@@ -75,6 +75,56 @@ fn emits_decimal_addition_through_the_native_runtime_abi() {
 }
 
 #[test]
+fn emits_decimal_division_through_the_native_runtime_abi() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1d / 3d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-div-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_division",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_div"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_decimal_power_through_the_native_runtime_abi() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 2.5d ** 2d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-pow-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_power", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_pow"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_decimal_comparison_through_the_native_runtime_abi() {
     let source = r#"
         const main = (): void => {

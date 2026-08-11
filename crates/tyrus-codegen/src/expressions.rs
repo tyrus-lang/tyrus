@@ -9317,8 +9317,10 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(
             hint.as_ref().map(transparent_codegen_type),
             Some(Type::Decimal)
-        ) && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
-        {
+        ) && matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow
+        ) {
             return self.emit_decimal_arithmetic(op, left, right);
         }
         if matches!(
@@ -9711,6 +9713,8 @@ impl<'ctx> Codegen<'ctx> {
                 BinOp::Add => "tyrus_decimal_add",
                 BinOp::Sub => "tyrus_decimal_sub",
                 BinOp::Mul => "tyrus_decimal_mul",
+                BinOp::Div => "tyrus_decimal_div",
+                BinOp::Pow => "tyrus_decimal_pow",
                 _ => unreachable!("decimal arithmetic codegen received a different operator"),
             },
             &[pointer.into(), pointer.into(), pointer.into()],

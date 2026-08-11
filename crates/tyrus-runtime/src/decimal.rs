@@ -79,6 +79,14 @@ fn decimal_value_overflow() -> ! {
     unsafe { crate::tyrus_panic(c"decimal result is out of range".as_ptr()) }
 }
 
+fn decimal_division_by_zero() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal division by zero".as_ptr()) }
+}
+
+fn decimal_exponent_must_be_a_non_negative_integer() -> ! {
+    unsafe { crate::tyrus_panic(c"decimal exponent must be a non-negative integer".as_ptr()) }
+}
+
 /// The by-value storage of the language `decimal` type. Arithmetic crosses the
 /// native ABI through pointers, avoiding platform-dependent struct-return ABI.
 #[repr(C)]
@@ -190,6 +198,87 @@ impl TyrusDecimal {
         .rounded_to_precision()
     }
 
+    fn div(self, other: Self) -> Self {
+        if other.coefficient == 0 {
+            decimal_division_by_zero();
+        }
+
+        let negative = (self.coefficient < 0) != (other.coefficient < 0);
+        let numerator = self.coefficient.unsigned_abs();
+        let denominator = other.coefficient.unsigned_abs();
+        let mut coefficient = numerator / denominator;
+        let mut remainder = numerator % denominator;
+        let mut fractional_digits = 0u32;
+
+        while remainder != 0 && decimal_digits(coefficient) < Self::MAX_SIGNIFICANT_DIGITS + 1 {
+            remainder = remainder
+                .checked_mul(10)
+                .unwrap_or_else(|| decimal_value_overflow());
+            let digit = remainder / denominator;
+            remainder %= denominator;
+            coefficient = coefficient
+                .checked_mul(10)
+                .and_then(|value| value.checked_add(digit))
+                .unwrap_or_else(|| decimal_value_overflow());
+            fractional_digits += 1;
+        }
+
+        let mut exponent = self
+            .exponent
+            .checked_sub(other.exponent)
+            .and_then(|value| value.checked_sub(fractional_digits as i32))
+            .unwrap_or_else(|| decimal_value_overflow());
+
+        if decimal_digits(coefficient) > Self::MAX_SIGNIFICANT_DIGITS {
+            let discarded = coefficient % 10;
+            coefficient /= 10;
+            if discarded > 5 || (discarded == 5 && (remainder != 0 || coefficient % 2 != 0)) {
+                coefficient = coefficient
+                    .checked_add(1)
+                    .unwrap_or_else(|| decimal_value_overflow());
+            }
+            exponent = exponent
+                .checked_add(1)
+                .unwrap_or_else(|| decimal_value_overflow());
+        }
+
+        let coefficient = i128::try_from(coefficient).unwrap_or_else(|_| decimal_value_overflow());
+        Self {
+            coefficient: if negative { -coefficient } else { coefficient },
+            exponent,
+        }
+        .normalized()
+    }
+
+    fn pow(self, exponent: Self) -> Self {
+        let exponent = exponent.normalized();
+        if exponent.coefficient < 0 || exponent.exponent < 0 || exponent.exponent > 38 {
+            decimal_exponent_must_be_a_non_negative_integer();
+        }
+        let power = exponent
+            .coefficient
+            .checked_mul(10_i128.pow(exponent.exponent as u32))
+            .unwrap_or_else(|| decimal_exponent_must_be_a_non_negative_integer());
+        let mut power = u32::try_from(power)
+            .unwrap_or_else(|_| decimal_exponent_must_be_a_non_negative_integer());
+        let mut result = Self {
+            coefficient: 1,
+            exponent: 0,
+        };
+        let mut base = self;
+
+        while power != 0 {
+            if power & 1 == 1 {
+                result = result.mul(base);
+            }
+            power >>= 1;
+            if power != 0 {
+                base = base.mul(base);
+            }
+        }
+        result
+    }
+
     fn compare(self, other: Self) -> std::cmp::Ordering {
         let left = self.normalized();
         let right = other.normalized();
@@ -231,6 +320,14 @@ impl TyrusDecimal {
         let left_coefficient = Self::scale_by_power_of_ten(left.coefficient, left_power as u32);
         let right_coefficient = Self::scale_by_power_of_ten(right.coefficient, right_power as u32);
         left_coefficient.cmp(&right_coefficient)
+    }
+}
+
+fn decimal_digits(value: u128) -> u32 {
+    if value == 0 {
+        0
+    } else {
+        value.ilog10() + 1
     }
 }
 
@@ -280,6 +377,38 @@ pub unsafe extern "C" fn tyrus_decimal_mul(
         decimal_value_overflow();
     };
     *out = left.mul(*right);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_div(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) {
+    let (Some(left), Some(right), Some(out)) = (
+        unsafe { left.as_ref() },
+        unsafe { right.as_ref() },
+        unsafe { out.as_mut() },
+    ) else {
+        decimal_value_overflow();
+    };
+    *out = left.div(*right);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_decimal_pow(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) {
+    let (Some(left), Some(right), Some(out)) = (
+        unsafe { left.as_ref() },
+        unsafe { right.as_ref() },
+        unsafe { out.as_mut() },
+    ) else {
+        decimal_value_overflow();
+    };
+    *out = left.pow(*right);
 }
 
 #[no_mangle]
@@ -535,6 +664,84 @@ mod tests {
             TyrusDecimal {
                 coefficient: 2,
                 exponent: -2,
+            }
+        );
+    }
+
+    #[test]
+    fn decimal_division_uses_34_digits_and_half_even_rounding() {
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 1,
+                exponent: 0,
+            }
+            .div(TyrusDecimal {
+                coefficient: 2,
+                exponent: 0,
+            }),
+            TyrusDecimal {
+                coefficient: 5,
+                exponent: -1,
+            }
+        );
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 1,
+                exponent: 0,
+            }
+            .div(TyrusDecimal {
+                coefficient: 3,
+                exponent: 0,
+            }),
+            TyrusDecimal {
+                coefficient: 3_333_333_333_333_333_333_333_333_333_333_333,
+                exponent: -34,
+            }
+        );
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 1,
+                exponent: 0,
+            }
+            .div(TyrusDecimal {
+                coefficient: 6,
+                exponent: 0,
+            }),
+            TyrusDecimal {
+                coefficient: 1_666_666_666_666_666_666_666_666_666_666_667,
+                exponent: -34,
+            }
+        );
+    }
+
+    #[test]
+    fn decimal_power_uses_integer_exponents_without_float_operations() {
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 25,
+                exponent: -1,
+            }
+            .pow(TyrusDecimal {
+                coefficient: 2,
+                exponent: 0,
+            }),
+            TyrusDecimal {
+                coefficient: 625,
+                exponent: -2,
+            }
+        );
+        assert_eq!(
+            TyrusDecimal {
+                coefficient: 5,
+                exponent: 0,
+            }
+            .pow(TyrusDecimal {
+                coefficient: 0,
+                exponent: 0,
+            }),
+            TyrusDecimal {
+                coefficient: 1,
+                exponent: 0,
             }
         );
     }
