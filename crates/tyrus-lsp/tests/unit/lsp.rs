@@ -1422,6 +1422,64 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
 }
 
 #[test]
+fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
+    let source = "let dynamic: i32 = 21;\nconst result: i32 = comptime(dynamic + 1);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == tyrus_core::comptime::NON_CONSTANT)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let dynamic_use = source.rfind("dynamic").unwrap();
+    assert_eq!(diagnostic.range, dynamic_use..dynamic_use + "dynamic".len());
+    assert!(!diagnostic.related.is_empty());
+    assert!(!diagnostic.help.is_empty());
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, diagnostic.range.clone())
+    );
+    assert!(lsp_diagnostic
+        .related_information
+        .as_ref()
+        .is_some_and(|related| !related.is_empty()));
+    let mut actions = Vec::new();
+    crate::server::push_remove_comptime_wrapper_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one comptime code action");
+    };
+    assert_eq!(action.title, "Evaluate this expression at runtime");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("expected wrapper edits");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        edits[0].range,
+        byte_range_to_lsp(
+            source,
+            source.find("comptime(").unwrap()
+                ..source.find("comptime(").unwrap() + "comptime(".len()
+        )
+    );
+    let closing = source.rfind(')').unwrap();
+    assert_eq!(
+        edits[1].range,
+        byte_range_to_lsp(source, closing..closing + 1)
+    );
+    assert!(edits.iter().all(|edit| edit.new_text.is_empty()));
+}
+
+#[test]
 fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
     let source = "const accept = (@min(18) age: i32): void => {};\nconst run = (age: i32): void => {\n    accept(age);\n};\n";
     let analysis = analyze(source);

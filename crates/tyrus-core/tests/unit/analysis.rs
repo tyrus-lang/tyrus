@@ -2,6 +2,64 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn comptime_invalid_target_points_to_the_call_and_relates_the_wrapper() {
+    let source = "function runtime(value: i32): i32 { return value; }\nconst result: i32 = comptime(runtime(21));\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == crate::comptime::INVALID_TARGET
+                && diagnostic.message.contains("runtime")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_start = source.rfind("runtime(21)").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        call_start..call_start + "runtime(21)".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "comptime(runtime(21))"
+            && related.message.contains("required by this wrapper")
+    }));
+    assert!(diagnostic.help.iter().any(|help| help.contains("runtime")));
+}
+
+#[test]
+fn comptime_effect_analysis_publishes_the_transitive_call_chain() {
+    let source = "function runtime(): i32 { return 1; }\ncomptime function leaf(): i32 { return runtime(); }\ncomptime function root(): i32 { return leaf(); }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("`root` transitively"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.code, crate::comptime::INVALID_TARGET);
+    assert_eq!(&source[diagnostic.range.clone()], "runtime()");
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "leaf()"
+            && related.message.contains("`root` calls `leaf`")
+    }));
+}
+
+#[test]
+fn comptime_arrow_mutable_capture_points_to_use_and_declaration() {
+    let source = "let seed: i32 = 2;\ncomptime const scale = (value: i32): i32 => value * seed;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == crate::comptime::NON_CONSTANT)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let use_start = source.rfind("seed").unwrap();
+    assert_eq!(diagnostic.range, use_start..use_start + "seed".len());
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| { &source[related.range.clone()] == "let seed: i32 = 2;" }));
+}
+
+#[test]
 fn ambiguous_behavior_method_points_to_call_and_both_origins() {
     let source = r#"
 interface User { age: u32; }

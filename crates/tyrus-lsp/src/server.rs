@@ -867,6 +867,12 @@ impl LanguageServer for Backend {
                 push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
+            if diagnostic_code_is(&diagnostic, tyrus_core::comptime::INVALID_TARGET)
+                || diagnostic_code_is(&diagnostic, tyrus_core::comptime::NON_CONSTANT)
+            {
+                push_remove_comptime_wrapper_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if diagnostic_code_is(&diagnostic, "E0708") {
                 // Text of any other length is a `string`, so the fix retypes the
                 // annotation rather than editing the literal, which is what the
@@ -999,6 +1005,76 @@ impl LanguageServer for Backend {
             data: encode_semantic_tokens(&source, entries),
         })))
     }
+}
+
+/// Offers the deterministic Phase 2 fallback: keep the already type-checked
+/// expression and remove only the `comptime(` wrapper that requires CTFE.
+pub(super) fn push_remove_comptime_wrapper_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let cause = position_to_byte_offset(source, diagnostic.range.start);
+    let Ok(tokens) = tyrus_core::lexer::lex_spanned(source) else {
+        return;
+    };
+    let mut candidates = Vec::new();
+    for index in 0..tokens.len().saturating_sub(1) {
+        if !matches!(tokens[index].0, tyrus_core::lexer::Token::Comptime)
+            || !matches!(tokens[index + 1].0, tyrus_core::lexer::Token::LParen)
+        {
+            continue;
+        }
+        let mut depth = 0usize;
+        for (token, range) in tokens.iter().skip(index + 1) {
+            match token {
+                tyrus_core::lexer::Token::LParen => depth += 1,
+                tyrus_core::lexer::Token::RParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        if tokens[index].1.start <= cause && cause <= range.end {
+                            candidates.push((
+                                tokens[index].1.start..tokens[index + 1].1.end,
+                                range.clone(),
+                            ));
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let Some((prefix, suffix)) = candidates
+        .into_iter()
+        .max_by_key(|(prefix, _)| prefix.start)
+    else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Evaluate this expression at runtime".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![
+                    TextEdit {
+                        range: byte_range_to_lsp(source, prefix),
+                        new_text: String::new(),
+                    },
+                    TextEdit {
+                        range: byte_range_to_lsp(source, suffix),
+                        new_text: String::new(),
+                    },
+                ],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
 }
 
 /// Quick fixes for the configured `.env` document.

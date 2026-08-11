@@ -29,6 +29,7 @@ pub mod borrow_checker;
 pub mod builtin_interfaces;
 pub mod cli;
 pub mod completion_common;
+pub mod comptime;
 pub mod crypto;
 pub mod definite_assignment;
 pub mod doc_comments;
