@@ -76,6 +76,68 @@ fn folds_constant_decimal_addition_without_a_runtime_call() {
 }
 
 #[test]
+fn comptime_calls_are_materialized_and_runtime_uses_keep_the_function() {
+    let source = r#"
+        comptime function double(value: i32): i32 { return value * 2; }
+        const main = (): void => {
+            console.log(comptime(double(21)));
+            console.log(double(21));
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-comptime-runtime-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("comptime_runtime");
+    compile(
+        &program,
+        "comptime_runtime",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("@double(").count(), 2, "{ir}");
+    assert!(ir.contains("i32 42"), "{ir}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn structured_comptime_result_reaches_codegen_as_an_ordinary_literal() {
+    let source = r#"
+        comptime function build(): i32[] { return [20, 22]; }
+        const main = (): void => {
+            const values: i32[] = comptime(build());
+            console.log(values[0] + values[1]);
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-comptime-structured-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("comptime_structured");
+    compile(
+        &program,
+        "comptime_structured",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("@build(").count(), 1, "{ir}");
+    assert!(ir.contains("i32 20") && ir.contains("i32 22"), "{ir}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn folds_nested_constant_decimal_arithmetic_with_precedence_and_parentheses() {
     let source = r#"
         const main = (): void => {

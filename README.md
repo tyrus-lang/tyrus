@@ -1086,6 +1086,38 @@ const result: i32 = double(21);
 
 Function values may capture `Copy` values from an outer scope. See [Closures](#closures) for the native representation and current ownership limitations.
 
+### Compile-time evaluation
+
+`comptime(expression)` evaluates a deterministic expression during compilation and materializes its result as an ordinary scalar or structural literal. A called function must be declared explicitly with `comptime function`, or as a `comptime const` arrow; qualified functions remain callable at runtime, and only calls wrapped in `comptime(...)` are removed from runtime execution.
+
+```tyrus
+interface BuildInfo {
+    label: string;
+    values: i32[];
+}
+
+comptime function build(): BuildInfo {
+    return {
+        label: `ready`,
+        values: [20, 22],
+    };
+}
+
+comptime const offset = (): i32 => 2;
+
+const info: BuildInfo = comptime(build());
+const answer: i32 = comptime(info.values[0] + info.values[1] + offset());
+
+const main = (): void => {
+    console.log(answer); // 44, with no runtime call to build or offset
+    console.log(build().label); // an ordinary runtime call remains valid
+};
+```
+
+Eligible code may use local mutation, conditionals, loops, recursion, `break`, `continue`, deterministic arithmetic, strings, arrays, tuples, records and enums. It cannot observe mutable external state, call ordinary or native functions, perform I/O, read time or randomness, throw or catch, use `async`/`await`, or produce closures, references, promises, regexes, `Map`, `Set` or native resources. A `comptime const` arrow may capture only compile-time constants.
+
+Each wrapper has deterministic limits of 1,000,000 steps, 256 nested calls, 65,536 structural elements and 16 MiB of temporary/materialized values. Diagnostics use stable `comptime-*` codes, preserve the wrapper and call trace as related information, and offer `Evaluate this expression at runtime` when removing the wrapper is a safe correction. Hovering the `comptime` keyword shows the evaluated type and a bounded value summary.
+
 A function can also return a function. The returned value keeps its function type, so a binding that receives it stays callable without an annotation:
 
 ```typescript

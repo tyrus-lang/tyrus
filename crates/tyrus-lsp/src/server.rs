@@ -216,6 +216,15 @@ impl LanguageServer for Backend {
         let analysis = self
             .analyze_document(&text_document.text_document.uri, &source)
             .await;
+        if let Some((range, markdown)) = comptime_hover_at(&analysis, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
             diagnostic.range.contains(&offset)
                 || diagnostic
@@ -998,6 +1007,9 @@ impl LanguageServer for Backend {
         // Words reserved for future features, from the compiler's single source,
         // so every editor colors them without duplicating the list.
         for range in reserved_keyword_ranges(&source) {
+            entries.push((range, SEMANTIC_TOKEN_KEYWORD));
+        }
+        for range in comptime_keyword_ranges(&source) {
             entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {

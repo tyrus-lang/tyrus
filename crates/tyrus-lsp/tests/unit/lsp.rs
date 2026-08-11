@@ -1510,6 +1510,44 @@ fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help()
 }
 
 #[test]
+fn comptime_hover_shows_the_evaluated_type_and_bounded_value() {
+    let source = "comptime function build(): i32[] { return [20, 22]; }\nconst result: i32[] = comptime(build());\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+    let start = source.rfind("comptime").unwrap();
+    let (range, markdown) =
+        crate::positions::comptime_hover_at(&analysis, start + 2).expect("expected comptime hover");
+    assert_eq!(range, start..start + "comptime".len());
+    assert!(markdown.contains("Evaluated at compile time."));
+    assert!(markdown.contains("```tyrus\ni32[]\n```"), "{markdown}");
+    assert!(markdown.contains("Value: `[20, 22]`"));
+    assert!(
+        crate::positions::comptime_hover_at(&analysis, source.rfind("build").unwrap()).is_none()
+    );
+}
+
+#[test]
+fn comptime_hover_truncates_large_values() {
+    let value = "a".repeat(200);
+    let source = format!("const result: string = comptime(\"{value}\");\n");
+    let analysis = analyze(&source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+    let start = source.find("comptime").unwrap();
+    let (_, markdown) =
+        crate::positions::comptime_hover_at(&analysis, start).expect("expected comptime hover");
+    assert!(markdown.contains('…'), "{markdown}");
+    assert!(markdown.chars().count() < 180, "{markdown}");
+}
+
+#[test]
 fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
     let source = "const accept = (@min(18) age: i32): void => {};\nconst run = (age: i32): void => {\n    accept(age);\n};\n";
     let analysis = analyze(source);
@@ -2914,6 +2952,17 @@ fn reserved_keyword_ranges_skips_member_access() {
     // `get`/`set` are reserved but valid as member names; not highlighted.
     let source = "const x = obj.get;\nconst y = obj?.set;\n";
     assert!(crate::positions::reserved_keyword_ranges(source).is_empty());
+}
+
+#[test]
+fn comptime_keyword_ranges_marks_expressions_functions_and_arrow_declarations() {
+    let source = "comptime function build(): i32 { return 42; }\ncomptime const arrow = (): i32 => 42;\nconst result = comptime(build());\n";
+    let ranges = crate::positions::comptime_keyword_ranges(source);
+    let words = ranges
+        .iter()
+        .map(|range| &source[range.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(words, ["comptime", "comptime", "const", "comptime"]);
 }
 
 #[test]

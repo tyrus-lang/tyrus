@@ -259,6 +259,116 @@ pub(super) fn cross_file_occurrences_in(
 pub(super) const SEMANTIC_TOKEN_PARAMETER: u32 = 0;
 pub(super) const SEMANTIC_TOKEN_KEYWORD: u32 = 1;
 
+/// Byte ranges for the active `comptime` keyword and the `const` keyword that
+/// forms a `comptime const` arrow declaration.
+pub(super) fn comptime_keyword_ranges(source: &str) -> Vec<std::ops::Range<usize>> {
+    use tyrus_core::lexer::Token;
+    let Ok(tokens) = tyrus_core::lexer::lex_spanned(source) else {
+        return Vec::new();
+    };
+    let mut ranges = Vec::new();
+    let mut after_comptime = false;
+    for (token, range) in tokens {
+        if matches!(token, Token::Comptime) {
+            ranges.push(range);
+            after_comptime = true;
+            continue;
+        }
+        if after_comptime && matches!(token, Token::Const) {
+            ranges.push(range);
+        }
+        after_comptime = false;
+    }
+    ranges
+}
+
+pub(super) fn comptime_hover_at(
+    analysis: &DocumentAnalysis,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let evaluation = analysis.ctfe.evaluations.iter().find(|evaluation| {
+        let range = evaluation.expression_span.to_range();
+        let keyword_end = range.start.saturating_add("comptime".len()).min(range.end);
+        range.start <= offset && offset < keyword_end
+    })?;
+    let wrapper = evaluation.expression_span.to_range();
+    let ty = analysis
+        .type_at(wrapper.start)
+        .map(|expression| expression.ty.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let keyword = wrapper.start..wrapper.start + "comptime".len();
+    Some((
+        keyword,
+        format!(
+            "Evaluated at compile time.\n\n```tyrus\n{ty}\n```\n\nValue: `{}`",
+            summarize_const_value(&evaluation.value)
+        ),
+    ))
+}
+
+fn summarize_const_value(value: &tyrus_core::ctfe::ConstValue) -> String {
+    use tyrus_core::ctfe::ConstValue;
+    fn summarize(value: &ConstValue, depth: usize) -> String {
+        if depth >= 4 {
+            return "…".to_string();
+        }
+        match value {
+            ConstValue::Bool(value) => value.to_string(),
+            ConstValue::Int { value, .. } => value.to_string(),
+            ConstValue::UInt { value, .. } => value.to_string(),
+            ConstValue::Float { text, .. } => text.clone(),
+            ConstValue::Decimal(value) if value.exponent == 0 => value.coefficient.to_string(),
+            ConstValue::Decimal(value) => format!("{}e{}d", value.coefficient, value.exponent),
+            ConstValue::Char(value) => format!("'{value}'"),
+            ConstValue::String(value) => {
+                let mut characters = value.escape_default();
+                let escaped = characters.by_ref().take(80).collect::<String>();
+                let suffix = if characters.next().is_some() {
+                    "…"
+                } else {
+                    ""
+                };
+                format!("\"{escaped}{suffix}\"")
+            }
+            ConstValue::Void => "void".to_string(),
+            ConstValue::Array(values) | ConstValue::Tuple(values) => {
+                let mut parts = values
+                    .iter()
+                    .take(4)
+                    .map(|value| summarize(value, depth + 1))
+                    .collect::<Vec<_>>();
+                if values.len() > 4 {
+                    parts.push("…".to_string());
+                }
+                format!("[{}]", parts.join(", "))
+            }
+            ConstValue::Record(fields) => {
+                let mut parts = fields
+                    .iter()
+                    .take(4)
+                    .map(|(name, value)| format!("{name}: {}", summarize(value, depth + 1)))
+                    .collect::<Vec<_>>();
+                if fields.len() > 4 {
+                    parts.push("…".to_string());
+                }
+                format!("{{ {} }}", parts.join(", "))
+            }
+            ConstValue::Enum {
+                enum_name, member, ..
+            } => format!("{enum_name}.{member}"),
+        }
+    }
+
+    let summary = summarize(value, 0);
+    let mut chars = summary.chars();
+    let truncated = chars.by_ref().take(160).collect::<String>();
+    if chars.next().is_some() {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
 /// Byte ranges of words reserved for a future language feature
 /// (`tyrus_core::keywords::RESERVED_FUTURE`) used outside member position. They
 /// lex as identifiers, so surfacing them as `keyword` semantic tokens gives
