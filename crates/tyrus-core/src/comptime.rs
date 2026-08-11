@@ -14,6 +14,9 @@ pub const INVALID_TARGET: &str = "comptime-invalid-target";
 pub const NON_CONSTANT: &str = "comptime-non-constant";
 pub const FORBIDDEN_EFFECT: &str = "comptime-forbidden-effect";
 pub const CYCLE: &str = "comptime-cycle";
+pub const STEP_LIMIT: &str = "comptime-step-limit";
+pub const DEPTH_LIMIT: &str = "comptime-depth-limit";
+pub const VALUE_LIMIT: &str = "comptime-value-limit";
 pub const UNSUPPORTED_VALUE: &str = "comptime-unsupported-value";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

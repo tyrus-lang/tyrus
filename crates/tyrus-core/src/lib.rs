@@ -31,6 +31,7 @@ pub mod cli;
 pub mod completion_common;
 pub mod comptime;
 pub mod crypto;
+pub mod ctfe;
 pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;

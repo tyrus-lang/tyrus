@@ -123,6 +123,8 @@ pub struct DocumentAnalysis {
     pub call_sites: Vec<CallSite>,
     /// Shared semantic facts used by CTFE, diagnostics and editor features.
     pub comptime_facts: crate::comptime::ComptimeFacts,
+    /// Evaluated values and failures keyed by source wrapper span.
+    pub ctfe: crate::ctfe::CtfeResult,
 }
 
 impl DocumentAnalysis {
@@ -991,8 +993,29 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     }));
 
+    let ctfe = crate::ctfe::evaluate(&program, &comptime_facts);
+    diagnostics.extend(ctfe.diagnostics.iter().map(|diagnostic| {
+        AnalysisDiagnostic {
+            code: diagnostic.code.to_string(),
+            range: diagnostic.span.to_range(),
+            severity: DiagnosticSeverity::Error,
+            message: diagnostic.message.clone(),
+            related: diagnostic
+                .related
+                .iter()
+                .map(|related| AnalysisRelatedInformation {
+                    range: related.span.to_range(),
+                    message: related.message.clone(),
+                })
+                .collect(),
+            help: diagnostic.help.clone(),
+        }
+    }));
+
+    let mut projected_program = program.clone();
+    crate::ctfe::apply_evaluations(&mut projected_program, &ctfe.evaluations);
     let mut checker = BorrowChecker::new();
-    for message in checker.check_program(&program) {
+    for message in checker.check_program(&projected_program) {
         push_checker_diagnostic(
             &mut diagnostics,
             &symbols,
@@ -1023,6 +1046,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         expression_types,
         call_sites,
         comptime_facts,
+        ctfe,
     }
 }
 

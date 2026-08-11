@@ -1480,6 +1480,36 @@ fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
 }
 
 #[test]
+fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help() {
+    let source = "const result: i32 = comptime(42 / 0);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == tyrus_core::comptime::UNSUPPORTED_VALUE)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let zero = source.rfind('0').unwrap();
+    assert_eq!(diagnostic.range, zero..zero + 1);
+    assert!(diagnostic.message.contains("division by zero"));
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| related.message.contains("wrapper")));
+    assert!(diagnostic.help.iter().any(|help| help.contains("non-zero")));
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, zero..zero + 1)
+    );
+    assert!(lsp_diagnostic
+        .related_information
+        .as_ref()
+        .is_some_and(|related| !related.is_empty()));
+}
+
+#[test]
 fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
     let source = "const accept = (@min(18) age: i32): void => {};\nconst run = (age: i32): void => {\n    accept(age);\n};\n";
     let analysis = analyze(source);

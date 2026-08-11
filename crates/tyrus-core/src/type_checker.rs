@@ -4928,7 +4928,7 @@ impl TypeChecker {
                 self.check_type_assertion(&source, ty, value);
                 ValueType::Known(ty.clone())
             }
-            ExprKind::ConstAssert(value) | ExprKind::Comptime(value) => {
+            ExprKind::ConstAssert(value) => {
                 if !is_const_assertion_value(value) {
                     self.error(
                         "E1355",
@@ -4940,6 +4940,7 @@ impl TypeChecker {
                 self.check_expr(value);
                 ValueType::Known(const_assertion_type(value))
             }
+            ExprKind::Comptime(value) => self.check_expr(value),
             ExprKind::Spread(inner) => self.check_expr(inner),
             ExprKind::Await(inner) => {
                 if self.async_depth == 0 {

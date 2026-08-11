@@ -2206,7 +2206,7 @@ impl ModuleLoader<'_> {
             .map_err(|error| format!("error: could not read `{}`: {error}", path.display()))?;
         // An imported module is parsed from its own source, so its nodes carry
         // spans into that file rather than dummy ones.
-        let program = Parser::from_source(&source)
+        let mut program = Parser::from_source(&source)
             .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
             .map_err(|error| format!("error[parse] in `{}`: {error}", path.display()))?;
@@ -2343,6 +2343,11 @@ impl ModuleLoader<'_> {
                 .join("\n");
             return Err(rendered);
         }
+
+        // The analyzer keeps source AST and CTFE values separate for editor
+        // provenance. Codegen receives the normalized projection, with every
+        // successfully evaluated wrapper replaced by an ordinary literal.
+        crate::ctfe::apply_evaluations(&mut program, &analysis.ctfe.evaluations);
 
         let mut local_declarations = Vec::new();
         for item in &program.items {

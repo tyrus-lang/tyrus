@@ -65,6 +65,34 @@ fn resolves_local_and_native_named_imports() {
 }
 
 #[test]
+fn projects_comptime_results_before_codegen_receives_the_program() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-comptime-projection-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(
+        root.join("main.tyr"),
+        "comptime function double(value: i32): i32 { return value * 2; } const answer: i32 = comptime(double(21));",
+    )
+    .unwrap();
+
+    let program = load_program(&root.join("main.tyr"), None).unwrap();
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[1]
+    else {
+        panic!("expected projected comptime binding");
+    };
+    assert!(matches!(value.kind(), ExprKind::IntLit(42)));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn rejects_the_removed_source_extension() {
     let root = std::env::temp_dir().join(format!(
         "tyrus-removed-extension-test-{}",

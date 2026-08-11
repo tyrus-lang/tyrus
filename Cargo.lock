@@ -4785,6 +4785,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "tyrus-decimal",
  "tyrus-temporal-data",
  "tyrus-validators",
 ]

@@ -225,6 +225,23 @@ const main = (): void => { console.log(add(40, 2)); };
     }
 
     #[test]
+    fn jit_comptime_result_matches_the_same_runtime_call() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "\
+comptime function double(value: i32): i32 { return value * 2; }
+const main = (): void => {
+    console.log(comptime(double(21)));
+    console.log(double(21));
+};
+";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "42\n42");
+    }
+
+    #[test]
     fn jit_compile_error_propagates() {
         let _guard = acquire_jit_lock();
         let compiler = ReplCompiler::new();
