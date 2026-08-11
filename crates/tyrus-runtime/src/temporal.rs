@@ -122,13 +122,7 @@ pub extern "C" fn tyrus_temporal_timezone_from(name: TyrusString) -> i32 {
         );
         return 0;
     }
-    let Ok(name) = unsafe { CStr::from_ptr(name) }.to_str() else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_TIME_ZONE",
-            c"time zone must be valid UTF-8",
-        );
-        return 0;
-    };
+    let name = unsafe { name.as_str() };
     let Some(ordinal) = tyrus_temporal_data::ordinal(name) else {
         set_temporal_error(c"ERR_TEMPORAL_INVALID_TIME_ZONE", c"unknown IANA time zone");
         return 0;
@@ -648,9 +642,7 @@ pub extern "C" fn tyrus_temporal_zoned_date_time_format(
     value: ZonedDateTime,
     pattern: TyrusString,
 ) -> TyrusString {
-    let Some(pattern) = (unsafe { pattern.as_ref() })
-        .and_then(|_| unsafe { CStr::from_ptr(pattern).to_str().ok() })
-    else {
+    let Some(pattern) = (!pattern.is_null()).then(|| unsafe { pattern.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_FORMAT",
             c"format pattern must be valid UTF-8",
@@ -2129,13 +2121,6 @@ pub extern "C" fn tyrus_temporal_duration_round(
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
             c"duration unit must not be null",
-        );
-        return invalid_duration();
-    };
-    let Ok(unit) = unit.to_str() else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
-            c"duration unit must be valid UTF-8",
         );
         return invalid_duration();
     };
