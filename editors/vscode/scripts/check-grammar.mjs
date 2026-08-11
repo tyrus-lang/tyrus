@@ -61,6 +61,19 @@ const cases = [
     line: "const add = (x: i32): i32 => x;",
     want: [["x", "variable.parameter"]],
   },
+  {
+    line: "const byte = 10u8; const count = 1000u64; const ratio = 3.14f32; const money = 5.0d;",
+    want: [
+      ["10", "constant.numeric.integer"],
+      ["u8", "storage.type"],
+      ["1000", "constant.numeric.integer"],
+      ["u64", "storage.type"],
+      ["3.14", "constant.numeric.float"],
+      ["f32", "storage.type"],
+      ["5.0", "constant.numeric.float"],
+      ["d", "storage.type"],
+    ],
+  },
 ];
 
 registry.loadGrammar("source.tyr").then((grammar) => {

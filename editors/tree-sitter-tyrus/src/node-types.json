@@ -2826,6 +2826,10 @@
     "named": false
   },
   {
+    "type": "decimal",
+    "named": false
+  },
+  {
     "type": "default",
     "named": false
   },
@@ -2971,11 +2975,11 @@
   },
   {
     "type": "string",
-    "named": false
+    "named": true
   },
   {
     "type": "string",
-    "named": true
+    "named": false
   },
   {
     "type": "switch",

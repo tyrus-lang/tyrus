@@ -2476,6 +2476,10 @@
         },
         {
           "type": "STRING",
+          "value": "decimal"
+        },
+        {
+          "type": "STRING",
           "value": "boolean"
         },
         {
