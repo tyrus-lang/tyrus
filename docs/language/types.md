@@ -35,6 +35,7 @@ Interfaces are nominal, so a literal states the interface it builds instead of h
 | `f32` | Compact floating-point values where precision tradeoffs are acceptable. | `const ratio: f32 = 0.75;` |
 | `f64` | Default floating-point calculations. | `const total: f64 = 19.99;` |
 | `f128` | Extended floating-point calculations and native min/max constants. | `const largest: f128 = f128.MAX;` |
+| `decimal` | Exact base-ten arithmetic with 34 significant digits. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | A single Unicode character, for iterating text one character at a time. | `const letter: char = 'A';` |
 | `string` | Owned UTF-8 text. | `const label: string = "tyrus";` |
 | `void` | Functions that do not return a value. | `function log(): void { console.log("ok"); }` |

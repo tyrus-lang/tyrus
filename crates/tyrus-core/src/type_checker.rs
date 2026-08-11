@@ -13449,6 +13449,7 @@ fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),
+        "decimal" => Some(Type::Decimal),
         _ => None,
     }
 }

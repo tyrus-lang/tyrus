@@ -4,6 +4,10 @@ use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
 
+const DECIMAL_SIGNIFICANT_DIGITS: u32 = 34;
+const DECIMAL_MIN_EXPONENT: i32 = -6_176;
+const DECIMAL_MAX_ADJUSTED_EXPONENT: i32 = 6_144;
+
 /// Extract a compile-time integer value from a literal or negated literal,
 /// used to widen out-of-`i32`-range initializers during inference.
 fn codegen_const_int(expr: &Expr) -> Option<i128> {
@@ -40,7 +44,23 @@ fn codegen_decimal_literal(text: &str) -> Result<(i128, i32), String> {
         .map_err(|_| "decimal literal exceeds the supported coefficient range")?;
     let scale = i32::try_from(fractional.len())
         .map_err(|_| "decimal literal has too many fractional digits")?;
-    Ok((coefficient, exponent - scale))
+    let exponent = exponent
+        .checked_sub(scale)
+        .ok_or("decimal literal exponent is out of range")?;
+    if coefficient == 0 {
+        return Ok((0, 0));
+    }
+    let digits = coefficient.unsigned_abs().ilog10() + 1;
+    let adjusted_exponent = exponent
+        .checked_add(digits as i32 - 1)
+        .ok_or("decimal literal exponent is out of range")?;
+    if digits > DECIMAL_SIGNIFICANT_DIGITS
+        || exponent < DECIMAL_MIN_EXPONENT
+        || adjusted_exponent > DECIMAL_MAX_ADJUSTED_EXPONENT
+    {
+        return Err("decimal literal is outside the decimal range".to_string());
+    }
+    Ok((coefficient, exponent))
 }
 
 fn is_numeric_type(ty: &Type) -> bool {
@@ -6756,6 +6776,26 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 .into(),
             ),
+            ("decimal", "MIN") | ("decimal", "MAX") => {
+                const MAX_COEFFICIENT: i128 = 9_999_999_999_999_999_999_999_999_999_999_999;
+                let coefficient = if field == "MIN" {
+                    -MAX_COEFFICIENT
+                } else {
+                    MAX_COEFFICIENT
+                };
+                Some(
+                    self.llvm_type(&Type::Decimal)
+                        .into_struct_type()
+                        .const_named_struct(&[
+                            self.const_i128_value(coefficient).into(),
+                            self.context
+                                .i32_type()
+                                .const_int((DECIMAL_MAX_ADJUSTED_EXPONENT - 33) as u64, true)
+                                .into(),
+                        ])
+                        .into(),
+                )
+            }
             _ => None,
         }
     }

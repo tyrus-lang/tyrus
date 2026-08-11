@@ -1979,6 +1979,8 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
         const pointerUnsigned: usize = 0;
         const unsignedMin: u64 = u64.MIN;
         const floatMax: f128 = f128.MAX;
+        const decimalMin: decimal = decimal.MIN;
+        const decimalMax: decimal = decimal.MAX;
         const promoted: f128 = unsigned as f128;
         const narrowed: u32 = promoted as u32;
         const signedAgain: i64 = narrowed as i64;

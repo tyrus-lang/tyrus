@@ -75,6 +75,59 @@ fn emits_decimal_addition_through_the_native_runtime_abi() {
 }
 
 #[test]
+fn emits_decimal_min_and_max_constants() {
+    let source = r#"
+        const main = (): void => {
+            const min: decimal = decimal.MIN;
+            const max: decimal = decimal.MAX;
+            console.log(min, max);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-bounds-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_bounds", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("9999999999999999999999999999999999"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_decimal_literals_outside_the_finite_range() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1e6145d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-overflow-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let error = compile(
+        &program,
+        "decimal_overflow",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("decimal literal is outside the decimal range"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn emits_decimal_division_through_the_native_runtime_abi() {
     let source = r#"
         const main = (): void => {

@@ -684,13 +684,14 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
 
-Fixed-width numeric types expose `MIN` and `MAX` constants through type-name property syntax:
+Fixed-width numeric types and `decimal` expose `MIN` and `MAX` constants through type-name property syntax:
 
 ```typescript
 const lower: i64 = i64.MIN;
 const byte: u8 = u8.MAX;
 const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
+const largestDecimal: decimal = decimal.MAX;
 ```
 
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.

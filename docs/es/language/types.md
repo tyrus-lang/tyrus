@@ -35,6 +35,7 @@ Las interfaces son nominales, así que un literal declara la interfaz que constr
 | `f32` | Valores de punto flotante compactos cuando el tradeoff de precisión es aceptable. | `const ratio: f32 = 0.75;` |
 | `f64` | Cálculos de punto flotante default. | `const total: f64 = 19.99;` |
 | `f128` | Cálculos de punto flotante extendidos y constantes nativas min/max. | `const largest: f128 = f128.MAX;` |
+| `decimal` | Aritmética exacta de base diez con 34 dígitos significativos. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | Un único carácter Unicode, para recorrer texto carácter a carácter. | `const letter: char = 'A';` |
 | `string` | Texto UTF-8 con ownership. | `const label: string = "tyrus";` |
 | `void` | Funciones que no devuelven valor. | `function log(): void { console.log("ok"); }` |

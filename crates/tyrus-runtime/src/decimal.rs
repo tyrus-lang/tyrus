@@ -98,6 +98,8 @@ pub struct TyrusDecimal {
 
 impl TyrusDecimal {
     const MAX_SIGNIFICANT_DIGITS: u32 = 34;
+    const MIN_EXPONENT: i32 = -6_176;
+    const MAX_ADJUSTED_EXPONENT: i32 = 6_144;
 
     fn normalized(mut self) -> Self {
         if self.coefficient == 0 {
@@ -112,6 +114,24 @@ impl TyrusDecimal {
                 .exponent
                 .checked_add(1)
                 .unwrap_or_else(|| decimal_value_overflow());
+        }
+        self.validate_range()
+    }
+
+    fn validate_range(self) -> Self {
+        if self.coefficient == 0 {
+            return self;
+        }
+        let digits = self.coefficient.unsigned_abs().ilog10() + 1;
+        let adjusted_exponent = self
+            .exponent
+            .checked_add(digits as i32 - 1)
+            .unwrap_or_else(|| decimal_value_overflow());
+        if digits > Self::MAX_SIGNIFICANT_DIGITS
+            || self.exponent < Self::MIN_EXPONENT
+            || adjusted_exponent > Self::MAX_ADJUSTED_EXPONENT
+        {
+            decimal_value_overflow();
         }
         self
     }

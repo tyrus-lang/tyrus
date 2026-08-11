@@ -455,7 +455,7 @@ fn parses_generic_tuple_optional_and_range_types() {
 #[test]
 fn parses_full_numeric_types_and_numeric_constants() {
     let program = parse(
-        "const main = (): void => { const a: i128 = i128.MAX; const b: usize = usize.MIN; const c: f128 = f128.MAX; const d: isize = isize.MAX; };",
+        "const main = (): void => { const a: i128 = i128.MAX; const b: usize = usize.MIN; const c: f128 = f128.MAX; const d: isize = isize.MAX; const e: decimal = decimal.MIN; };",
     );
     let Item::FnDecl { body, .. } = &program.items[0] else {
         panic!("expected function declaration");
@@ -483,6 +483,14 @@ fn parses_full_numeric_types_and_numeric_constants() {
             value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
             ..
         } if field == "MAX"
+    ));
+    assert!(matches!(
+            body[4].kind(),
+        StmtKind::VarDecl {
+            ty: Type::Decimal,
+            value: Some(Expr { kind: ExprKind::FieldAccess { field, .. }, .. }),
+            ..
+        } if field == "MIN"
     ));
     assert!(matches!(
             body[3].kind(),
