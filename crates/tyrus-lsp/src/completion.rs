@@ -991,6 +991,21 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
     items
 }
 
+pub(super) fn global_builtin_completion_items() -> Vec<CompletionItem> {
+    vec![CompletionItem {
+        label: "parseDecimal".to_string(),
+        kind: Some(CompletionItemKind::FUNCTION),
+        detail: Some("(text: string) => decimal?".to_string()),
+        documentation: Some(Documentation::String(
+            "Parses a complete base-ten decimal string and returns absence when the text is invalid or outside the decimal range.".to_string(),
+        )),
+        insert_text: Some("parseDecimal(${1:text})".to_string()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        sort_text: Some("0_function_parseDecimal".to_string()),
+        ..CompletionItem::default()
+    }]
+}
+
 pub(super) fn validator_completion_items(
     source: &str,
     offset: usize,

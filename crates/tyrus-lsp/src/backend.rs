@@ -921,6 +921,11 @@ impl Backend {
         analysis: &DocumentAnalysis,
         callee: &str,
     ) -> Option<CallSignature> {
+        if analysis.symbol_named(callee).is_none() {
+            if let Some(signature) = global_builtin_call_signature(callee) {
+                return Some(signature);
+            }
+        }
         if let Some(signature) = native_promise_call_signature(callee) {
             return Some(signature);
         }
@@ -959,6 +964,16 @@ impl Backend {
                 parameters: parameter_names(target),
                 detail: Some(target.ty.clone()),
             })
+    }
+}
+
+pub(super) fn global_builtin_call_signature(callee: &str) -> Option<CallSignature> {
+    match callee {
+        "parseDecimal" => Some(CallSignature {
+            parameters: vec!["text".to_string()],
+            detail: Some("(text: string) => decimal?".to_string()),
+        }),
+        _ => None,
     }
 }
 

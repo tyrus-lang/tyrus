@@ -107,6 +107,36 @@ fn hover_markdown_includes_documentation() {
 }
 
 #[test]
+fn parse_decimal_builtin_has_completion_hover_and_signature_metadata() {
+    use crate::backend::global_builtin_call_signature;
+    use crate::completion::global_builtin_completion_items;
+    use crate::server::global_builtin_hover_at;
+
+    let completion = global_builtin_completion_items()
+        .into_iter()
+        .find(|item| item.label == "parseDecimal")
+        .unwrap();
+    assert_eq!(
+        completion.detail.as_deref(),
+        Some("(text: string) => decimal?")
+    );
+    assert_eq!(
+        completion.insert_text.as_deref(),
+        Some("parseDecimal(${1:text})")
+    );
+    let signature = global_builtin_call_signature("parseDecimal").unwrap();
+    assert_eq!(signature.parameters, ["text"]);
+    assert_eq!(
+        signature.detail.as_deref(),
+        Some("(text: string) => decimal?")
+    );
+    let source = "const value = parseDecimal(\"19.3\");";
+    let (range, markdown) = global_builtin_hover_at(source, 18).unwrap();
+    assert_eq!(&source[range], "parseDecimal");
+    assert!(markdown.contains("decimal?"));
+}
+
+#[test]
 fn async_hover_markdown_shows_inferred_promise_return() {
     let source = "async function load(value: i32) { return value + 1; }\n";
     let analysis = analyze(source);

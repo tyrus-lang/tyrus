@@ -249,6 +249,17 @@ impl LanguageServer for Backend {
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
         }
+        if analysis.symbol_at(offset).is_none() {
+            if let Some((range, markdown)) = global_builtin_hover_at(&source, offset) {
+                return Ok(Some(Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown,
+                    }),
+                    range: Some(byte_range_to_lsp(&source, range)),
+                }));
+            }
+        }
         if let Some((range, markdown)) = native_crypto_member_hover_at(&source, offset) {
             return Ok(Some(Hover {
                 contents: HoverContents::Markup(MarkupContent {
@@ -665,6 +676,13 @@ impl LanguageServer for Backend {
 
         items.extend(keyword_completion_items());
         items.extend(type_completion_items(&source));
+        if !analysis
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "parseDecimal")
+        {
+            items.extend(global_builtin_completion_items());
+        }
 
         let current_path = uri.to_file_path().ok();
         // Names already provided by the parsed symbols (handled above).
@@ -1393,6 +1411,27 @@ pub(super) fn native_promise_hover_at(
             "`Promise<T>` is the native asynchronous result type. Async lowering, suspension, failure propagation, task scheduling, and ownership-aware runtime primitives are available; the public Promise method surface is enabled only as each method completes its runtime and codegen gates.",
         ]
         .join("\n"),
+    ))
+}
+
+pub(super) fn global_builtin_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = tyrus_lint::lex(source);
+    let token = tokens.iter().find(|token| {
+        token.range.start <= offset
+            && offset <= token.range.end
+            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if name == "parseDecimal")
+    })?;
+    Some((
+        token.range.clone(),
+        hover_markdown(
+            "parseDecimal",
+            "(text: string) => decimal?",
+            Some("const value: decimal? = parseDecimal(\"19.3\");"),
+            None,
+        ),
     ))
 }
 
