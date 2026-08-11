@@ -1677,6 +1677,41 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_call(free, &[text.into()], "").unwrap();
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
+                Type::Decimal => {
+                    let value = val.into_struct_value();
+                    let coefficient = self
+                        .builder
+                        .build_extract_value(value, 0, "print.decimal.coefficient")
+                        .unwrap();
+                    let exponent = self
+                        .builder
+                        .build_extract_value(value, 1, "print.decimal.exponent")
+                        .unwrap();
+                    let fd = match output {
+                        ConsoleOutput::Stdout => 1,
+                        ConsoleOutput::Stderr => 2,
+                    };
+                    let print = self.declare_libc_fn(
+                        "tyrus_decimal_print",
+                        &[
+                            self.context.i128_type().into(),
+                            self.context.i32_type().into(),
+                            self.context.i32_type().into(),
+                        ],
+                        None,
+                    );
+                    self.builder
+                        .build_call(
+                            print,
+                            &[
+                                coefficient.into(),
+                                exponent.into(),
+                                self.context.i32_type().const_int(fd, false).into(),
+                            ],
+                            "",
+                        )
+                        .unwrap();
+                }
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
                     self.emit_print_struct_to(val.into_struct_value(), &name, false, output);
                 }

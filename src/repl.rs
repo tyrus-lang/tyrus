@@ -272,6 +272,7 @@ fn token_style(
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)
+        | Token::DecimalLit(_)
         | Token::TypedUIntLit(_)
         | Token::TypedIntLit(_)
         | Token::TypedFloatLit(_)

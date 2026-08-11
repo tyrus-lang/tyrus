@@ -6,6 +6,71 @@
 use std::ffi::c_char;
 use std::ffi::CStr;
 
+fn write_decimal_bytes(fd: libc::c_int, mut bytes: &[u8]) {
+    while !bytes.is_empty() {
+        let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
+        if written <= 0 {
+            return;
+        }
+        bytes = &bytes[written as usize..];
+    }
+}
+
+fn write_decimal_zeros(fd: libc::c_int, mut count: usize) {
+    const ZEROS: [u8; 64] = [b'0'; 64];
+    while count != 0 {
+        let chunk = count.min(ZEROS.len());
+        write_decimal_bytes(fd, &ZEROS[..chunk]);
+        count -= chunk;
+    }
+}
+
+/// Prints a decimal value represented as `coefficient × 10^exponent` directly
+/// to a file descriptor. It deliberately does not allocate or expose a
+/// language `string`: console and print write the native UTF-8 bytes.
+#[no_mangle]
+pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: libc::c_int) {
+    if coefficient == 0 {
+        write_decimal_bytes(fd, b"0");
+        return;
+    }
+    while coefficient % 10 == 0 {
+        coefficient /= 10;
+        exponent = exponent.saturating_add(1);
+    }
+    if coefficient < 0 {
+        write_decimal_bytes(fd, b"-");
+    }
+    let mut reversed = [0_u8; 40];
+    let mut value = coefficient.unsigned_abs();
+    let mut digits = 0;
+    while value != 0 {
+        reversed[digits] = b'0' + (value % 10) as u8;
+        value /= 10;
+        digits += 1;
+    }
+    let mut text = [0_u8; 40];
+    for index in 0..digits {
+        text[index] = reversed[digits - index - 1];
+    }
+    if exponent >= 0 {
+        write_decimal_bytes(fd, &text[..digits]);
+        write_decimal_zeros(fd, exponent as usize);
+        return;
+    }
+    let scale = -(i64::from(exponent));
+    if scale >= digits as i64 {
+        write_decimal_bytes(fd, b"0.");
+        write_decimal_zeros(fd, (scale as usize).saturating_sub(digits));
+        write_decimal_bytes(fd, &text[..digits]);
+    } else {
+        let point = digits - scale as usize;
+        write_decimal_bytes(fd, &text[..point]);
+        write_decimal_bytes(fd, b".");
+        write_decimal_bytes(fd, &text[point..digits]);
+    }
+}
+
 fn decimal_overflow() -> ! {
     unsafe { crate::tyrus_panic(c"precise: decimal result is out of range".as_ptr()) }
 }
@@ -159,6 +224,24 @@ pub unsafe extern "C" fn tyrus_math_precise_parse(literal: *const c_char) -> f64
 mod tests {
     use super::*;
 
+    fn rendered_decimal(coefficient: i128, exponent: i32) -> String {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        tyrus_decimal_print(coefficient, exponent, fds[1]);
+        assert_eq!(unsafe { libc::close(fds[1]) }, 0);
+        let mut bytes = Vec::new();
+        let mut buffer = [0_u8; 64];
+        loop {
+            let read = unsafe { libc::read(fds[0], buffer.as_mut_ptr().cast(), buffer.len()) };
+            if read <= 0 {
+                break;
+            }
+            bytes.extend_from_slice(&buffer[..read as usize]);
+        }
+        assert_eq!(unsafe { libc::close(fds[0]) }, 0);
+        String::from_utf8(bytes).unwrap()
+    }
+
     #[test]
     fn decimal_helpers_avoid_binary_addition_artifacts() {
         assert_eq!(tyrus_math_precise_add(0.1, 0.2), 0.3);
@@ -166,5 +249,13 @@ mod tests {
         assert_eq!(tyrus_math_precise_mul(0.1, 0.2), 0.02);
         assert_eq!(tyrus_math_precise_div(0.3, 0.1), 3.0);
         assert_eq!(tyrus_math_precise_pow(5.0, 3.0), 125.0);
+    }
+
+    #[test]
+    fn decimal_print_is_canonical_and_does_not_need_a_string_value() {
+        assert_eq!(rendered_decimal(100, -2), "1");
+        assert_eq!(rendered_decimal(1, -3), "0.001");
+        assert_eq!(rendered_decimal(-1230, -2), "-12.3");
+        assert_eq!(rendered_decimal(12, 3), "12000");
     }
 }
