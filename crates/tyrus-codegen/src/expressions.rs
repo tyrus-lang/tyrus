@@ -70,32 +70,6 @@ fn is_numeric_type(ty: &Type) -> bool {
     is_integer_type(ty) || is_float_type(ty)
 }
 
-fn precise_operator_name(op: &BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Mod => "%",
-        BinOp::Pow => "**",
-        BinOp::Eq => "===",
-        BinOp::Neq => "!==",
-        BinOp::Gt => ">",
-        BinOp::Lt => "<",
-        BinOp::Gte => ">=",
-        BinOp::Lte => "<=",
-        BinOp::And => "&&",
-        BinOp::Or => "||",
-        BinOp::NullCoalesce => "??",
-        BinOp::BitAnd => "&",
-        BinOp::BitOr => "|",
-        BinOp::BitXor => "^",
-        BinOp::Shl => "<<",
-        BinOp::Shr => ">>",
-        BinOp::UShr => ">>>",
-    }
-}
-
 fn promise_native_field(name: &str, ty: Type) -> Field {
     Field {
         name: name.to_string(),
@@ -5882,15 +5856,6 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
-                    "tyrus_math_precise" => {
-                        if args.len() != 1 {
-                            return Err(format!(
-                                "error: `precise` expects 1 argument, found {}",
-                                args.len()
-                            ));
-                        }
-                        return Ok(self.emit_precise_expression(&args[0])?.into());
-                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -9389,64 +9354,6 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     // ── Binary operations ─────────────────────────────────────────────────────
-
-    /// Emit `precise(expr)` by lowering its arithmetic tree to decimal runtime
-    /// helpers. Each helper normalizes its inputs through the runtime's fixed
-    /// scale decimal representation, so the binary floating-point operation is
-    /// never emitted for the operators handled here.
-    fn emit_precise_expression(&mut self, expr: &Expr) -> Result<FloatValue<'ctx>, String> {
-        match expr.kind() {
-            ExprKind::BinOp { op, left, right } => {
-                let runtime_fn = match op {
-                    BinOp::Add => "tyrus_math_precise_add",
-                    BinOp::Sub => "tyrus_math_precise_sub",
-                    BinOp::Mul => "tyrus_math_precise_mul",
-                    BinOp::Div => "tyrus_math_precise_div",
-                    BinOp::Pow => "tyrus_math_precise_pow",
-                    _ => {
-                        return Err(format!(
-                            "error: `precise` only supports `+`, `-`, `*`, `/`, and `**`; found `{}`",
-                            precise_operator_name(op)
-                        ));
-                    }
-                };
-                let left = self.emit_precise_expression(left)?;
-                let right = self.emit_precise_expression(right)?;
-                let function = self.declare_libc_fn(
-                    runtime_fn,
-                    &[
-                        self.context.f64_type().into(),
-                        self.context.f64_type().into(),
-                    ],
-                    Some(self.context.f64_type().into()),
-                );
-                Ok(self
-                    .builder
-                    .build_call(
-                        function,
-                        &[left.into(), right.into()],
-                        "math.precise.operation",
-                    )
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_float_value())
-            }
-            ExprKind::Neg(inner) => {
-                let value = self.emit_precise_expression(inner)?;
-                Ok(self
-                    .builder
-                    .build_float_sub(
-                        self.context.f64_type().const_zero(),
-                        value,
-                        "math.precise.neg",
-                    )
-                    .unwrap())
-            }
-            _ => Ok(self.emit_expr_as(expr, &Type::F64)?.into_float_value()),
-        }
-    }
 
     pub(super) fn emit_binop(
         &mut self,

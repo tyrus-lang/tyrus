@@ -15,7 +15,6 @@ description: Advanced utility math functions exported by tyrus:math.
 | `gcd` | `(a: u32, b: u32) => u32` | Greatest common divisor |
 | `lcm` | `(a: u32, b: u32) => u32` | Least common multiple |
 | `randomRange` | `(min: f64, max: f64) => f64` | Random float in half-open interval |
-| `precise` | `(expression: f64) => f64` | Decimal arithmetic for an expression (avoids binary floating-point artifacts) |
 
 #### `approxEqual()`
 
@@ -80,11 +79,3 @@ Returns a random floating-point number in the half-open interval `[min, max)`.
 <SignatureBlock>randomRange(min: f64, max: f64): f64</SignatureBlock>
 
 <!-- @include: ../../.fragments/modules/math/advanced-randomRange.md -->
-
-#### `precise()`
-
-Performs decimal arithmetic for an expression using `+`, `-`, `*`, `/`, and `**` to avoid binary floating-point artifacts. Exponents must be non-negative integers.
-
-<SignatureBlock>precise(expression: f64): f64</SignatureBlock>
-
-<!-- @include: ../../.fragments/modules/math/advanced-precise.md -->

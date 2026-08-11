@@ -642,13 +642,3 @@ pub struct CartesianCoords {
     pub x: f64,
     pub y: f64,
 }
-
-/// Returns an already evaluated precise decimal expression.
-///
-/// Arithmetic inside `precise(...)` is dispatched to the dedicated helpers in
-/// `decimal.rs`; this symbol remains the public module target for the unary
-/// intrinsic.
-#[no_mangle]
-pub extern "C" fn tyrus_math_precise(value: f64) -> f64 {
-    value
-}

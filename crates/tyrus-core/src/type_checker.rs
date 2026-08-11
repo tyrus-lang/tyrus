@@ -25,32 +25,6 @@ use functional_arrays::is_functional_array_method;
 
 pub use functional_arrays::is_functional_array_method as is_functional_array_method_surface;
 
-fn precise_operator_name(op: &BinOp) -> &'static str {
-    match op {
-        BinOp::Add => "+",
-        BinOp::Sub => "-",
-        BinOp::Mul => "*",
-        BinOp::Div => "/",
-        BinOp::Mod => "%",
-        BinOp::Pow => "**",
-        BinOp::Eq => "===",
-        BinOp::Neq => "!==",
-        BinOp::Gt => ">",
-        BinOp::Lt => "<",
-        BinOp::Gte => ">=",
-        BinOp::Lte => "<=",
-        BinOp::And => "&&",
-        BinOp::Or => "||",
-        BinOp::NullCoalesce => "??",
-        BinOp::BitAnd => "&",
-        BinOp::BitOr => "|",
-        BinOp::BitXor => "^",
-        BinOp::Shl => "<<",
-        BinOp::Shr => ">>",
-        BinOp::UShr => ">>>",
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckSeverity {
     Error,
@@ -5451,15 +5425,6 @@ impl TypeChecker {
     ) -> ValueType {
         self.check_call_effects(callee, args, span);
         self.check_file_encoding_argument(callee, args);
-        if self
-            .import_targets
-            .get(callee)
-            .is_some_and(|target| target == "tyrus_math_precise")
-        {
-            if let Some(expression) = args.first() {
-                self.validate_precise_expression(expression);
-            }
-        }
         // Built-in conversion and assertion functions, unless shadowed.
         if type_args.is_empty() && !self.has_symbol(callee) {
             if let Some(result) = self.check_conversion_builtin(callee, args) {
@@ -5665,34 +5630,6 @@ impl TypeChecker {
             }
         }
         ValueType::Known(*ret)
-    }
-
-    /// `precise(expr)` rewrites these arithmetic nodes to decimal runtime
-    /// helpers during code generation. Keep this validation in the shared type
-    /// checker so every LSP client reports unsupported operators before build.
-    fn validate_precise_expression(&mut self, expr: &Expr) {
-        match expr.kind() {
-            ExprKind::BinOp { op, left, right } => {
-                if !matches!(
-                    op,
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow
-                ) {
-                    self.error_at_with_help(
-                        "precise-unsupported-operator",
-                        format!(
-                            "`precise` does not support the `{}` operator",
-                            precise_operator_name(op)
-                        ),
-                        expr.span,
-                        vec!["use `+`, `-`, `*`, `/`, or `**` inside `precise`".to_string()],
-                    );
-                }
-                self.validate_precise_expression(left);
-                self.validate_precise_expression(right);
-            }
-            ExprKind::Neg(inner) => self.validate_precise_expression(inner),
-            _ => {}
-        }
     }
 
     /// The `encoding` argument of `tyrus:fs` reads and writes.
