@@ -131,57 +131,22 @@ fn infers_primitive_initializer_types() {
 #[test]
 fn accepts_regular_expression_literals() {
     assert_eq!(
-        diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/i;"),
-        Vec::<CheckDiagnostic>::new()
-    );
-}
-
-#[test]
-fn accepts_regexp_constructor_with_string_arguments() {
-    assert_eq!(
-        diagnostics(
-            r#"
-                const source: string = "^[a-z0-9-]+$";
-                const flags: string = "i";
-                const slugPattern = new RegExp(source, flags);
-                const ok: boolean = slugPattern.test("release-2026");
-            "#
-        ),
+        diagnostics("const slugPattern: Regex = /^[a-z0-9-]+$/i;"),
         Vec::<CheckDiagnostic>::new()
     );
 }
 
 #[test]
 fn rejects_unsupported_regular_expression_flags_during_type_check() {
-    let diagnostics = diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/g;");
+    let diagnostics = diagnostics("const slugPattern: Regex = /^[a-z0-9-]+$/g;");
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.code == "E0309"
                 && diagnostic
                     .message
-                    .contains("`RegExp` flag `g` is not supported")
+                    .contains("`Regex` flag `g` is not supported")
         }),
-        "expected unsupported RegExp flag diagnostic, got {diagnostics:#?}"
-    );
-}
-
-#[test]
-fn rejects_regexp_constructor_type_mismatch() {
-    assert_error("const slugPattern = new RegExp(10);", "E0308");
-    assert_error(r#"const slugPattern = new RegExp("slug", 10);"#, "E0308");
-}
-
-#[test]
-fn rejects_invalid_regexp_constructor_literal_inputs() {
-    let diagnostics = diagnostics(r#"const slugPattern = new RegExp("(?=admin).*", "g");"#);
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0309"
-                && diagnostic
-                    .message
-                    .contains("`RegExp` flag `g` is not supported")),
-        "expected unsupported flag diagnostic, got {diagnostics:#?}"
+        "expected unsupported Regex flag diagnostic, got {diagnostics:#?}"
     );
 }
 

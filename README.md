@@ -1460,7 +1460,7 @@ const port: i64 = integer({ message: "Port?", default: 3000, min: 1, max: 65535 
 const ratio: f64 = number({ message: "Ratio?", default: 1.5 });
 ```
 
-The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `RegExp`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
+The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `Regex`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
 
 `confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
@@ -2163,9 +2163,9 @@ interface StringRules {
 | `@startsWith(string)` | string | `value must start with <string>` |
 | `@endsWith(string)` | string | `value must end with <string>` |
 | `@includes(string)` | string | `value must include <string>` |
-| `@regex(RegExp, string?)` | string | `value must match <pattern>` |
+| `@regex(Regex, string?)` | string | `value must match <pattern>` |
 
-`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
+`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use `/pattern/flags` syntax; their type is `Regex`. Supported flags are `i`, `m`, `s`, and `x`; unsupported flags are rejected by the compiler. Common regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
 
@@ -2371,32 +2371,25 @@ console.log(Role.Admin); // prints: admin
 const name: string = Role.Admin as string; // explicit cast to use as a string
 ```
 
-### RegExp
+### Regex
 
-`RegExp` is a native tyrus type for regular expressions. It keeps the familiar TypeScript syntax while using a native regular expression engine in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
+`Regex` is a native tyrus type for regular expressions. It uses `/pattern/flags` literals and native, deterministic matching.
 
 ```typescript
-const regex: RegExp = /hello world/i;
-const literal: RegExp = /^[a-z0-9-]+$/;
-const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
+const regex: Regex = /hello world/i;
+const literal: Regex = /^[a-z0-9-]+$/;
 ```
 
 #### Construction
 
 | Syntax | Description |
 |--------|-------------|
-| `/pattern/flags` | RegExp literal with compile-time pattern and flags |
-| `new RegExp(pattern: string)` | Runtime constructor with no flags |
-| `new RegExp(pattern: string, flags: string)` | Runtime constructor with flags |
+| `/pattern/flags` | Regex literal with compile-time pattern and flags |
 
-`new RegExp(...)` accepts string expressions only. Literal constructor arguments are validated during type checking; dynamic values are validated by the native runtime before use.
+Patterns and flags are validated during type checking. `new` is not part of Regex construction.
 
 ```typescript
-const slugLiteral: RegExp = /^[a-z0-9-]+$/i;
-
-const source: string = "^[a-z0-9-]+$";
-const flags: string = "i";
-const slugDynamic: RegExp = new RegExp(source, flags);
+const slugLiteral: Regex = /^[a-z0-9-]+$/i;
 ```
 
 #### Flags
@@ -2408,11 +2401,10 @@ const slugDynamic: RegExp = new RegExp(source, flags);
 | `s` | `dotAll` | `.` also matches newlines |
 | `x` | none | Extended/free-spacing mode |
 
-Unsupported flags are compile-time errors when written literally and runtime errors when supplied dynamically:
+Unsupported flags are compile-time errors:
 
 ```typescript
-const invalidLiteral: RegExp = /test/g;          // error E0309
-const invalidDynamic: RegExp = new RegExp("test", "g"); // error E0309
+const invalidLiteral: Regex = /test/g; // error E0309
 ```
 
 The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matching is explicit through `execAll()` and `matchAll()` instead of implicit stateful `lastIndex` mutation.
@@ -2433,7 +2425,7 @@ The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matchin
 | `lastIndex` | `i32` | Always `0` (immutable — no global state) |
 
 ```typescript
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
 
 console.log(email.source);
 console.log(email.flags);
@@ -2441,7 +2433,7 @@ console.log(email.ignoreCase);
 console.log(email.lastIndex); // 0
 ```
 
-#### Methods — `RegExp`
+#### Methods — `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
@@ -2453,7 +2445,7 @@ console.log(email.lastIndex); // 0
 `exec()` returns `string[]?` because matching can fail. The returned array contains the full match at index `0`, followed by capture groups.
 
 ```typescript
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
 const result: string[]? = email.exec("hello@example.com");
 
 if (result) {
@@ -2485,15 +2477,15 @@ if (words) {
 }
 ```
 
-#### Methods — `String` with `RegExp`
+#### Methods — `String` with `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
-| `.match(re: RegExp)` | `string[]?` | First match (same as `re.exec(str)`) |
-| `.matchAll(re: RegExp)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
-| `.search(re: RegExp)` | `i32` | Start position of the first match, or `-1` if none |
-| `.replace(re: RegExp, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
-| `.split(re: RegExp)` | `string[]` | Split the string at every match |
+| `.match(re: Regex)` | `string[]?` | First match (same as `re.exec(str)`) |
+| `.matchAll(re: Regex)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
+| `.search(re: Regex)` | `i32` | Start position of the first match, or `-1` if none |
+| `.replace(re: Regex, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
+| `.split(re: Regex)` | `string[]` | Split the string at every match |
 
 `replace` and `split` also accept a `string` as the first argument (falling back to the literal string runtime).
 
@@ -2515,7 +2507,7 @@ console.log(parts[0]);  // hello
 
 #### Validators
 
-Validator decorations can use `RegExp` literals through `@regex`:
+Validator decorations can use `Regex` literals through `@regex`:
 
 ```typescript
 interface UserInput {
@@ -2529,20 +2521,18 @@ The validator runs for compile-time literal validation and for emitted runtime c
 #### Diagnostics and Safety
 
 - Unsupported literal flags are reported as `E0309` at the offending flag range.
-- Constructor argument type errors are reported as `E0308`.
 - Invalid literal patterns are reported during type checking.
-- Dynamic constructor inputs are checked by the runtime before the regex is used.
 - `match()` and `exec()` return `string[]?`, so direct indexed access requires narrowing with `if (result)`.
 - Force unwrap (`result!`) is an error-prone escape hatch and is diagnosed by the language tooling; prefer presence checks.
 
 #### Limitations
 
-tyrus does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current intentional differences:
+Regex values are immutable. Current intentional differences:
 
 - No mutable `lastIndex`.
 - No `g`, `u`, `y`, or `d` flags.
 - No well-known symbol hooks such as `[Symbol.match]`.
-- No `RegExpExecArray` object with `.index`, `.input`, or `.groups`; matches are represented as arrays of strings.
+- No match-result object with `.index`, `.input`, or `.groups`; matches are represented as arrays of strings.
 - Look-around assertions and backreferences are not supported because the runtime uses Rust `regex`.
 
 ### Arrays

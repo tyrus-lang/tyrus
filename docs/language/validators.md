@@ -248,7 +248,7 @@ Enforces that the string contains the given substring.
 
 Enforces that the string matches the given regular expression.
 
-<SignatureBlock>@regex(value: RegExp, message?: string)</SignatureBlock>
+<SignatureBlock>@regex(value: Regex, message?: string)</SignatureBlock>
 
 <!-- @include: ../.fragments/language/validators/string/regex.md -->
 
@@ -470,8 +470,8 @@ Typed `.env` validation is the exception: invalid startup configuration is fatal
 
 <!-- @include: ../.fragments/language/validators/in-not-in.md -->
 
-## RegExp Validators
+## Regex Validators
 
 <!-- @include: ../.fragments/language/validators/regex.md -->
 
-`@regex` uses the native `RegExp` type. Supported flags are `i`, `m`, `s` and `x`; look-around and backreferences are intentionally not supported because the runtime uses Rust `regex`.
+`@regex` uses the native `Regex` type. Supported flags are `i`, `m`, `s` and `x`; look-around and backreferences are intentionally not supported.

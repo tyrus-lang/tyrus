@@ -3504,7 +3504,7 @@ fn locate_new_regex_string_flag(
         }
         if !matches!(
             tokens.get(index + 1).map(|token| &token.token),
-            Some(Token::Ident(name)) if name == "RegExp"
+            Some(Token::Ident(name)) if name == "Regex"
         ) {
             continue;
         }

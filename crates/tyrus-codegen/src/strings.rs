@@ -367,7 +367,7 @@ impl<'ctx> Codegen<'ctx> {
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
                 // A fresh box around a fresh array of freshly-`CString`'d
-                // captures, exactly like `RegExp.prototype.exec` — nothing
+                // captures, exactly like `Regex.exec` — nothing
                 // claimed it here either.
                 self.record_owned_native_result_with(
                     phi.as_basic_value(),

@@ -730,7 +730,7 @@ impl Printer {
             Type::Decimal => self.push("decimal"),
             Type::Bool => self.push("boolean"),
             Type::Char => self.push("char"),
-            Type::Regex => self.push("RegExp"),
+            Type::Regex => self.push("Regex"),
             Type::Str => self.push("string"),
             Type::Void => self.push("void"),
             Type::Named(name) | Type::Generic(name) => self.push(name),

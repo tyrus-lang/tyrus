@@ -977,7 +977,7 @@ impl Parser {
                     let args = self.parse_type_arguments()?;
                     return Ok(Type::Apply { name, args });
                 }
-                if name == "RegExp" {
+                if name == "Regex" {
                     Ok(Type::Regex)
                 } else if self
                     .type_parameter_scopes
@@ -2676,22 +2676,6 @@ impl Parser {
             }
         };
         match constructor.as_str() {
-            "RegExp" => {
-                self.expect(&Token::LParen)?;
-                let args = self.parse_args()?;
-                if args.is_empty() || args.len() > 2 {
-                    return Err(format!(
-                        "new RegExp expects 1 to 2 argument(s), but {} were provided",
-                        args.len()
-                    ));
-                }
-                let mut args = args.into_iter();
-                Ok(ExprKind::NewRegex {
-                    pattern: Box::new(args.next().unwrap()),
-                    flags: args.next().map(Box::new),
-                }
-                .spanned(self.finish_span(__start)))
-            }
             "Set" => {
                 let type_args = if matches!(self.peek(), Some(Token::Lt)) {
                     self.parse_type_arguments()?

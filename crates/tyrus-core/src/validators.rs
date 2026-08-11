@@ -2035,7 +2035,7 @@ fn arg_kind_signature(kind: ArgKind, optional: bool) -> String {
         ArgKind::Number => "number",
         ArgKind::Integer => "integer",
         ArgKind::String => "string",
-        ArgKind::Regex => "RegExp",
+        ArgKind::Regex => "Regex",
         ArgKind::Primitive => "primitive",
         ArgKind::Array => "array",
     };

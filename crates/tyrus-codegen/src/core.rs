@@ -668,7 +668,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         let allocation = match transparent_codegen_type(ty) {
             // `Type::Regex` is represented identically to `Type::Str` — its
-            // own formatted `/pattern/flags` string — so a `RegExp` binding
+            // own formatted `/pattern/flags` string — so a `Regex` binding
             // frees exactly the same way.
             Type::Str | Type::Regex => value.into_pointer_value(),
             Type::Array(element) if element.is_copy() => self

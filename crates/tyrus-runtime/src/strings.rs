@@ -605,7 +605,7 @@ pub unsafe extern "C" fn tyrus_regex_new(
                 }
             }
             other => panic_message(format!(
-                "`RegExp` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
+                "`Regex` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
             )),
         }
     }
@@ -616,7 +616,7 @@ pub unsafe extern "C" fn tyrus_regex_new(
     };
     if let Err(error) = regex::Regex::new(&compiled) {
         panic_message(format!(
-            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+            "`Regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
         ));
     }
     alloc_string(&compiled)

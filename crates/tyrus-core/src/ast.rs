@@ -207,7 +207,7 @@ impl std::fmt::Display for Type {
             Type::Decimal => write!(f, "decimal"),
             Type::Bool => write!(f, "boolean"),
             Type::Char => write!(f, "char"),
-            Type::Regex => write!(f, "RegExp"),
+            Type::Regex => write!(f, "Regex"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
@@ -313,12 +313,12 @@ pub fn expr_display(expr: &Expr) -> String {
         ExprKind::NewRegex { pattern, flags } => {
             if let Some(flags) = flags {
                 format!(
-                    "new RegExp({}, {})",
+                    "new Regex({}, {})",
                     expr_display(pattern),
                     expr_display(flags)
                 )
             } else {
-                format!("new RegExp({})", expr_display(pattern))
+                format!("new Regex({})", expr_display(pattern))
             }
         }
         ExprKind::IntLit(n) => n.to_string(),

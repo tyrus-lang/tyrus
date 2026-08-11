@@ -139,7 +139,7 @@ Returns the index of the last occurrence of a substring, or `-1`.
 
 Searches for a pattern using a regular expression and returns the index of the match.
 
-<SignatureBlock>@search(pattern: RegExp): i64</SignatureBlock>
+<SignatureBlock>@search(pattern: Regex): i64</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/search.md -->
 
@@ -183,7 +183,7 @@ Returns the Unicode code point of the character at a specified index.
 
 Replaces a substring or pattern with a replacement string.
 
-<SignatureBlock>@replace(search: string | RegExp, replacement: string): string</SignatureBlock>
+<SignatureBlock>@replace(search: string | Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/replace.md -->
 
@@ -223,7 +223,7 @@ Concatenates the string with one or more strings.
 
 Splits the string into an array of substrings using a separator.
 
-<SignatureBlock>@split(separator: string | RegExp): string[]</SignatureBlock>
+<SignatureBlock>@split(separator: string | Regex): string[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/split.md -->
 
@@ -233,7 +233,7 @@ Splits the string into an array of substrings using a separator.
 
 Matches the string against a regular expression and returns captured groups.
 
-<SignatureBlock>@match(pattern: RegExp): string[]?</SignatureBlock>
+<SignatureBlock>@match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/match.md -->
 
@@ -241,7 +241,7 @@ Matches the string against a regular expression and returns captured groups.
 
 Finds all matches of a regular expression in the string.
 
-<SignatureBlock>@matchAll(pattern: RegExp): string[][]?</SignatureBlock>
+<SignatureBlock>@matchAll(pattern: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/matchAll.md -->
 
@@ -269,9 +269,9 @@ Iterates over the characters of the string.
 
 <!-- @include: ../.fragments/language/strings/toString.md -->
 
-## RegExp Integration
+## Regex Integration
 
-Strings work natively with the `RegExp` type:
+Strings work natively with the `Regex` type:
 
 <!-- @include: ../.fragments/language/strings/regexp-integration.md -->
 

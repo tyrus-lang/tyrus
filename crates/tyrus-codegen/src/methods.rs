@@ -305,7 +305,7 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(result)
             }
 
-            _ => Err(format!("error: unknown RegExp method `{method}`")),
+            _ => Err(format!("error: unknown Regex method `{method}`")),
         }
     }
 

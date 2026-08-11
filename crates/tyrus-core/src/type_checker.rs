@@ -4336,7 +4336,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Str)
             }
             ExprKind::RegexLit { flags, .. } => {
-                if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+                if let Err(message) = regex_runtime_pattern_with_context("", flags, "Regex") {
                     self.error("E0309", message, None);
                 }
                 ValueType::Known(Type::Regex)
@@ -5161,7 +5161,7 @@ impl TypeChecker {
             self.error(
                 "E0308",
                 format!(
-                    "type mismatch for `new RegExp` pattern: expected `string`, found `{}`",
+                    "type mismatch for `new Regex` pattern: expected `string`, found `{}`",
                     pattern_ty.display()
                 ),
                 expression_subject(pattern),
@@ -5174,7 +5174,7 @@ impl TypeChecker {
                 self.error(
                     "E0308",
                     format!(
-                        "type mismatch for `new RegExp` flags: expected `string`, found `{}`",
+                        "type mismatch for `new Regex` flags: expected `string`, found `{}`",
                         flags_ty.display()
                     ),
                     expression_subject(flags),
@@ -5196,18 +5196,18 @@ impl TypeChecker {
             _ => None,
         };
         let Some(pattern_literal) = pattern_literal else {
-            if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+            if let Err(message) = regex_runtime_pattern_with_context("", flags, "Regex") {
                 self.error("E0309", message, None);
             }
             return;
         };
-        match regex_runtime_pattern_with_context(pattern_literal, flags, "RegExp") {
+        match regex_runtime_pattern_with_context(pattern_literal, flags, "Regex") {
             Ok(compiled_pattern) => {
                 if let Err(error) = Regex::new(&compiled_pattern) {
                     self.error(
                         "E0309",
                         format!(
-                            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+                            "`Regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
                         ),
                         expression_subject(pattern),
                     );
@@ -6761,7 +6761,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0599",
-                        format!("no method named `{method}` for type `RegExp`"),
+                        format!("no method named `{method}` for type `Regex`"),
                         Some(method),
                     );
                     for arg in args {
@@ -8908,7 +8908,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0609",
-                        format!("no property `{field}` on type `RegExp`"),
+                        format!("no property `{field}` on type `Regex`"),
                         Some(field),
                     );
                     return ValueType::Error;

@@ -549,7 +549,7 @@ fn inferred_type_hints_only_for_omitted_annotations() {
             "boolean",
             "string[]",
             "string[]?",
-            "RegExp"
+            "Regex"
         ]
     );
     // The explicitly annotated binding gets no hint.
@@ -1989,7 +1989,7 @@ fn completes_string_members() {
     let match_item = items.iter().find(|item| item.label == "match").unwrap();
     assert_eq!(
         match_item.detail.as_deref(),
-        Some("(pattern: RegExp) => string[]?")
+        Some("(pattern: Regex) => string[]?")
     );
     assert_eq!(
         match_item.insert_text.as_deref(),
@@ -1998,7 +1998,7 @@ fn completes_string_members() {
     let split = items.iter().find(|item| item.label == "split").unwrap();
     assert_eq!(
         split.detail.as_deref(),
-        Some("(separator: string | RegExp) => string[]")
+        Some("(separator: string | Regex) => string[]")
     );
 }
 
@@ -2036,7 +2036,7 @@ fn member_completion_does_not_fall_back_to_globals_for_dangling_dot() {
 #[test]
 fn member_completion_offers_regexp_members() {
     let source = r#"
-        const pattern: RegExp = /tyrus/i;
+        const pattern: Regex = /tyrus/i;
 
         console.log(pattern.
     "#;

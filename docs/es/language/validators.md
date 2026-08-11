@@ -248,7 +248,7 @@ Garantiza que la cadena contenga la subcadena indicada.
 
 Garantiza que la cadena coincida con la expresión regular indicada.
 
-<SignatureBlock>@regex(value: RegExp, message?: string)</SignatureBlock>
+<SignatureBlock>@regex(value: Regex, message?: string)</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/validators/string/regex.md -->
 
@@ -470,8 +470,8 @@ La validación de `.env` tipado es la excepción: una configuración inicial inv
 
 <!-- @include: ../../.fragments/language/validators/in-not-in.md -->
 
-## Validators con RegExp
+## Validators con Regex
 
 <!-- @include: ../../.fragments/language/validators/regex.md -->
 
-`@regex` usa el tipo nativo `RegExp`. Las flags soportadas son `i`, `m`, `s` y `x`; look-around y backreferences no son soportados intencionalmente porque el runtime usa Rust `regex`.
+`@regex` usa el tipo nativo `Regex`. Las flags soportadas son `i`, `m`, `s` y `x`; look-around y backreferences no son soportados intencionalmente.

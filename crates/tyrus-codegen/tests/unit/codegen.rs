@@ -7090,7 +7090,7 @@ fn emits_native_string_methods() {
             const regexSearch: i32 = name.search(/st/);
             const regexReplaced: string = name.replace(/s+/, "S");
             const regexSplit: string[] = name.split(/s/);
-            const constructedRegex: RegExp = new RegExp("TYRUS", "i");
+            const constructedRegex: Regex = /TYRUS/i;
             const constructedRegexMatch: boolean = constructedRegex.test(name);
             const repeated: string = name.repeat(3);
             const padded: string = name.padStart(10, "-");
@@ -7140,7 +7140,6 @@ fn emits_native_string_methods() {
         "tyrus_string_search_regex",
         "tyrus_regex_replace",
         "tyrus_regex_split",
-        "tyrus_regex_new",
         "tyrus_string_repeat",
         "tyrus_string_pad_start",
         "tyrus_string_concat",

@@ -12,7 +12,7 @@ The extension currently provides:
 - parser, semantic, ownership, import, and type diagnostics from the native tyrus analysis pipeline;
 - translucent full-line highlighting for errors and warnings while preserving the standard diagnostic underline;
 - completion for local symbols, imported symbols, native exports, and function call snippets;
-- member completion for arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus`, and `HttpError`;
+- member completion for arrays, strings, `Regex`, `HttpRouter`, `HttpStatus`, and `HttpError`;
 - hover information for variables, parameters, functions, imports, and inferred expression types;
 - signature help showing parameter names while filling in a call;
 - go to definition within the current file and across imported local modules;

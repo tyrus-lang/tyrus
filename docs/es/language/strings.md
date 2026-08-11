@@ -139,7 +139,7 @@ Devuelve el índice de la última aparición de una subcadena, o `-1`.
 
 Busca un patrón usando una expresión regular y devuelve el índice de la coincidencia.
 
-<SignatureBlock>@search(pattern: RegExp): i64</SignatureBlock>
+<SignatureBlock>@search(pattern: Regex): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/search.md -->
 
@@ -183,7 +183,7 @@ Devuelve el código Unicode del carácter en un índice especificado.
 
 Reemplaza una subcadena o patrón con una cadena de reemplazo.
 
-<SignatureBlock>@replace(search: string | RegExp, replacement: string): string</SignatureBlock>
+<SignatureBlock>@replace(search: string | Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/replace.md -->
 
@@ -223,7 +223,7 @@ Concatena la cadena con una o más cadenas.
 
 Divide la cadena en un array de subcadenas usando un separador.
 
-<SignatureBlock>@split(separator: string | RegExp): string[]</SignatureBlock>
+<SignatureBlock>@split(separator: string | Regex): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/split.md -->
 
@@ -233,7 +233,7 @@ Divide la cadena en un array de subcadenas usando un separador.
 
 Compara la cadena con una expresión regular y devuelve grupos capturados.
 
-<SignatureBlock>@match(pattern: RegExp): string[]?</SignatureBlock>
+<SignatureBlock>@match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/match.md -->
 
@@ -241,7 +241,7 @@ Compara la cadena con una expresión regular y devuelve grupos capturados.
 
 Encuentra todas las coincidencias de una expresión regular en la cadena.
 
-<SignatureBlock>@matchAll(pattern: RegExp): string[][]?</SignatureBlock>
+<SignatureBlock>@matchAll(pattern: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/matchAll.md -->
 
@@ -269,9 +269,9 @@ Itera sobre los caracteres de la cadena.
 
 <!-- @include: ../../.fragments/language/strings/toString.md -->
 
-## Integración con RegExp
+## Integración con Regex
 
-Las cadenas funcionan de forma nativa con el tipo `RegExp`:
+Las cadenas funcionan de forma nativa con el tipo `Regex`:
 
 <!-- @include: ../../.fragments/language/strings/regexp-integration.md -->
 

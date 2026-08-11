@@ -283,7 +283,7 @@ fn huge_float_diagnostic_uses_literal_range() {
 
 #[test]
 fn unsupported_regex_flag_diagnostic_uses_flag_range() {
-    let source = "const slugPattern: RegExp = /^[a-z0-9-]+$/g;\n";
+    let source = "const slugPattern: Regex = /^[a-z0-9-]+$/g;\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -291,20 +291,6 @@ fn unsupported_regex_flag_diagnostic_uses_flag_range() {
         .find(|diagnostic| diagnostic.code == "E0309")
         .expect("expected unsupported regex flag diagnostic");
     let start = source.find("/g").unwrap() + 1;
-    assert_eq!(diagnostic.range, start..start + "g".len());
-    assert_eq!(&source[diagnostic.range.clone()], "g");
-}
-
-#[test]
-fn unsupported_regexp_constructor_flag_diagnostic_uses_flag_range() {
-    let source = "const slugPattern = new RegExp(\"^[a-z0-9-]+$\", \"g\");\n";
-    let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0309")
-        .expect("expected unsupported regex flag diagnostic");
-    let start = source.find("\"g\"").unwrap() + 1;
     assert_eq!(diagnostic.range, start..start + "g".len());
     assert_eq!(&source[diagnostic.range.clone()], "g");
 }
