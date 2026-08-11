@@ -1264,7 +1264,8 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
-        | ExprKind::ConstAssert(inner) => normalize_expr(inner, defs, diags),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => normalize_expr(inner, defs, diags),
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)

@@ -3459,6 +3459,7 @@ impl<'ctx> Codegen<'ctx> {
                         let synthetic = Item::FnDecl {
                             name: format!("__tyrus_at_{}_{}_{}", name, method.name, target_index),
                             is_async: false,
+                            is_comptime: false,
                             type_params: method.type_params.clone(),
                             params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),
@@ -17127,6 +17128,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner)
         | ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)
@@ -17456,7 +17458,8 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => assign_async_expression_ids(inner, outer_index, next),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => assign_async_expression_ids(inner, outer_index, next),
         ExprKind::Ternary {
             cond,
             then_expr,

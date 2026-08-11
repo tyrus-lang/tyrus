@@ -1119,6 +1119,7 @@ impl TypeChecker {
                         let synthetic = Item::FnDecl {
                             name: format!("__tyrus_at_{name}_{}_{target_index}", method.name),
                             is_async: false,
+                            is_comptime: false,
                             type_params: method.type_params.clone(),
                             params: specialize_extension_receiver(&method.params, target),
                             ret_type: method.ret_type.clone(),
@@ -4927,7 +4928,7 @@ impl TypeChecker {
                 self.check_type_assertion(&source, ty, value);
                 ValueType::Known(ty.clone())
             }
-            ExprKind::ConstAssert(value) => {
+            ExprKind::ConstAssert(value) | ExprKind::Comptime(value) => {
                 if !is_const_assertion_value(value) {
                     self.error(
                         "E1355",
@@ -11625,7 +11626,8 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_in_expr(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -11716,7 +11718,8 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_dependency_in_expr(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_dependency_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -14263,6 +14266,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner)
         | ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)

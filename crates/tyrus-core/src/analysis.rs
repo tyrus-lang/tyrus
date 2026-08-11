@@ -1618,7 +1618,7 @@ impl<'a> NodeSpanCollector<'a> {
             ExprKind::TypeAssert { value, .. } => {
                 self.expression(value);
             }
-            ExprKind::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
                 self.expression(inner);
             }
             ExprKind::PrefixIncr(inner)
@@ -1798,7 +1798,9 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => self.synthetic_expression(inner, range),
             ExprKind::TypeAssert { value, .. } => self.synthetic_expression(value, range),
-            ExprKind::ConstAssert(inner) => self.synthetic_expression(inner, range),
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+                self.synthetic_expression(inner, range)
+            }
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -4350,7 +4352,9 @@ fn collect_expr(
         | ExprKind::Unwrap(inner)
         | ExprKind::Spread(inner) => collect_expr(inner, prototypes, interfaces),
         ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes, interfaces),
-        ExprKind::ConstAssert(inner) => collect_expr(inner, prototypes, interfaces),
+        ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+            collect_expr(inner, prototypes, interfaces)
+        }
         ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)

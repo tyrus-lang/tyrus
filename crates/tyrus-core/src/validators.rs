@@ -118,7 +118,7 @@ fn resolve_membership_constant(
             .map(|value| resolve_membership_constant(value, constants, enums, resolving))
             .collect::<Option<Vec<_>>>()
             .map(|values| Expr::synthetic(ExprKind::ArrayLit(values))),
-        ExprKind::ConstAssert(value) => {
+        ExprKind::ConstAssert(value) | ExprKind::Comptime(value) => {
             resolve_membership_constant(value, constants, enums, resolving)
         }
         ExprKind::Ident(name) => {

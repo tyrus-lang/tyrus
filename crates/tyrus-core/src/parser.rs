@@ -155,6 +155,7 @@ fn slice_end(end: Expr, inclusive: bool) -> Expr {
 pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
     Some(match token {
         Token::Const => "const",
+        Token::Comptime => "comptime",
         Token::Let => "let",
         Token::If => "if",
         Token::Else => "else",
@@ -449,6 +450,7 @@ impl Parser {
                 | Token::Typeof
                 | Token::Function
                 | Token::Async
+                | Token::Comptime
                 | Token::LBrace
                 | Token::LBracket
                 | Token::LParen
@@ -1110,6 +1112,7 @@ impl Parser {
                         | Some(Token::Const)
                         | Some(Token::Let)
                         | Some(Token::Async)
+                        | Some(Token::Comptime)
                 ) {
                     let item = self.parse_item()?;
                     let name = match &item {
@@ -1145,6 +1148,7 @@ impl Parser {
                     items.push(Item::FnDecl {
                         name: local.clone(),
                         is_async: false,
+                        is_comptime: false,
                         type_params,
                         params,
                         ret_type,
@@ -1636,11 +1640,19 @@ impl Parser {
                 span: self.finish_span(__stmt_start),
             });
         }
-        // [async] function name<T>(params): RetType { body }
-        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) {
+        // [async|comptime] function name<T>(params): RetType { body }
+        let comptime_function = matches!(
+            (self.peek(), self.peek2()),
+            (Some(Token::Comptime), Some(Token::Function))
+        );
+        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) || comptime_function {
             let is_async = matches!(self.peek(), Some(Token::Async));
+            let is_comptime = matches!(self.peek(), Some(Token::Comptime));
             if matches!(self.peek(), Some(Token::Async)) {
                 self.advance(); // consume async
+            }
+            if matches!(self.peek(), Some(Token::Comptime)) {
+                self.advance(); // consume comptime
             }
             if matches!(self.peek(), Some(Token::Function)) {
                 self.advance(); // consume function
@@ -1650,6 +1662,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1663,9 +1676,20 @@ impl Parser {
         // const name: Type = expr;                      ← variable declaration
         // const [a, b] = expr;                          ← array destructure
         // const { x, y } = expr;                        ← object destructure
+        let is_comptime = matches!(self.peek(), Some(Token::Comptime));
+        if is_comptime {
+            self.advance();
+        }
         if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
             let mutable = matches!(self.peek(), Some(Token::Let));
             self.advance();
+
+            if is_comptime && mutable {
+                return Err(
+                    "`comptime` may only qualify `function` or a `const` arrow function"
+                        .to_string(),
+                );
+            }
 
             // Array destructure: const [a, b] = expr;
             if matches!(self.peek(), Some(Token::LBracket)) {
@@ -1686,6 +1710,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async: false,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1718,6 +1743,7 @@ impl Parser {
                     return Ok(Item::FnDecl {
                         name,
                         is_async,
+                        is_comptime,
                         type_params,
                         params,
                         ret_type,
@@ -1732,6 +1758,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1739,6 +1766,10 @@ impl Parser {
                     body,
                     span: self.finish_span(__stmt_start),
                 });
+            }
+
+            if is_comptime {
+                return Err("`comptime const` requires an arrow function initializer".to_string());
             }
 
             // variable declaration
@@ -1756,6 +1787,8 @@ impl Parser {
                 }
                 .spanned(self.finish_span(__stmt_start)),
             ));
+        } else if is_comptime {
+            return Err("expected `function` or `const` after `comptime`".to_string());
         }
 
         // Everything else is a statement
@@ -3060,6 +3093,14 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(ExprKind::Typeof(Box::new(expr)).spanned(self.finish_span(__start)))
+            }
+
+            Some(Token::Comptime) => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(ExprKind::Comptime(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
             // [async] function [name](params): RetType { body }  — function expression

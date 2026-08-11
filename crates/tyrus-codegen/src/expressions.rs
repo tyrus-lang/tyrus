@@ -1572,6 +1572,10 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(rendered);
         }
         match expr {
+            Expr {
+                kind: ExprKind::Comptime(inner),
+                ..
+            } => self.emit_expr(inner),
             // Calling the result of an expression. There is no symbol to look
             // up, so the callee is always a closure value and the call is
             // always indirect through its function pointer.
@@ -11340,6 +11344,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::ConstAssert(inner) => {
                 Some(tyrus_core::type_checker::const_assertion_type(inner))
             }
+            ExprKind::Comptime(inner) => self.expr_type_hint(inner),
             ExprKind::Spread(inner) => self.expr_type_hint(inner),
             ExprKind::Await(inner) => {
                 let promise = self.expr_type_hint(inner)?;

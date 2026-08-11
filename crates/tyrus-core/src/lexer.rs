@@ -339,6 +339,9 @@ pub enum Token {
     #[token("const")]
     Const,
 
+    #[token("comptime")]
+    Comptime,
+
     #[token("let")]
     Let,
 

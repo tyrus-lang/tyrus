@@ -939,6 +939,59 @@ fn preserves_async_function_markers() {
 }
 
 #[test]
+fn preserves_comptime_declarations_and_expressions() {
+    let program = parse("comptime function double(value: i32): i32 { return value * 2; } comptime const mask = (): i32 => 3; const result = comptime(double(mask()));");
+    let Item::FnDecl {
+        name,
+        is_comptime,
+        is_async,
+        ..
+    } = &program.items[0]
+    else {
+        panic!("expected comptime function declaration");
+    };
+    assert_eq!(name, "double");
+    assert!(*is_comptime);
+    assert!(!*is_async);
+    let Item::FnDecl {
+        name, is_comptime, ..
+    } = &program.items[1]
+    else {
+        panic!("expected comptime arrow declaration");
+    };
+    assert_eq!(name, "mask");
+    assert!(*is_comptime);
+    let Item::Stmt(Stmt {
+        kind: StmtKind::VarDecl {
+            value: Some(value), ..
+        },
+        ..
+    }) = &program.items[2]
+    else {
+        panic!("expected result declaration");
+    };
+    assert!(matches!(value.kind(), ExprKind::Comptime(_)));
+}
+
+#[test]
+fn rejects_invalid_comptime_declaration_shapes() {
+    for (source, expected) in [
+        (
+            "comptime const value = 1;",
+            "`comptime const` requires an arrow function initializer",
+        ),
+        (
+            "comptime let value = (): i32 => 1;",
+            "`comptime` may only qualify `function` or a `const` arrow function",
+        ),
+    ] {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let error = Parser::new(tokens).parse_program().unwrap_err();
+        assert_eq!(error.message, expected);
+    }
+}
+
+#[test]
 fn parses_await_expression() {
     let program =
         parse("async function load(value: Promise<i32>): Promise<i32> { return await value; }");

@@ -84,7 +84,8 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => collect_await_expressions(inner, awaits),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => collect_await_expressions(inner, awaits),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -174,7 +175,8 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => vec![inner],
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => vec![inner],
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -312,7 +314,8 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_expression(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_expression(inner),
         ExprKind::Ternary {
             cond,
             then_expr,

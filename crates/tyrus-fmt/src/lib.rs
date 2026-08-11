@@ -401,7 +401,8 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
-        | ExprKind::ConstAssert(inner) => collect_expr_names(inner, used),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => collect_expr_names(inner, used),
         ExprKind::Ternary {
             cond,
             then_expr,

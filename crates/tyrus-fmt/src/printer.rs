@@ -38,7 +38,11 @@ impl Printer {
         self.source
             .get(span.start..)
             .map(str::trim_start)
-            .is_some_and(|rest| rest.starts_with("function") || rest.starts_with("async"))
+            .is_some_and(|rest| {
+                rest.starts_with("function")
+                    || rest.starts_with("async")
+                    || rest.starts_with("comptime function")
+            })
     }
 
     pub fn into_string(self) -> String {
@@ -518,6 +522,7 @@ impl Printer {
             Item::FnDecl {
                 name,
                 is_async,
+                is_comptime,
                 type_params,
                 params,
                 ret_type,
@@ -533,6 +538,9 @@ impl Printer {
                 let as_arrow = self.config.prefer_arrow_function
                     || !self.fn_decl_written_as_function_keyword(*span);
                 if as_arrow {
+                    if *is_comptime {
+                        self.push("comptime ");
+                    }
                     self.push("const ");
                     self.push(name);
                     self.push(" = ");
@@ -556,6 +564,9 @@ impl Printer {
                 } else {
                     if *is_async {
                         self.push("async ");
+                    }
+                    if *is_comptime {
+                        self.push("comptime ");
                     }
                     self.push("function ");
                     self.push(name);
@@ -1798,6 +1809,11 @@ impl Printer {
                 self.print_expr(inner);
                 self.push(" as const");
             }
+            ExprKind::Comptime(inner) => {
+                self.push("comptime(");
+                self.print_expr(inner);
+                self.push(")");
+            }
             ExprKind::In { key, object } => {
                 self.print_expr(key);
                 self.push(" in ");
@@ -2623,6 +2639,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::Spread(inner) => 3 + expr_inline_len(inner),
         ExprKind::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
         ExprKind::ConstAssert(inner) => expr_inline_len(inner) + 9,
+        ExprKind::Comptime(inner) => expr_inline_len(inner) + 10,
         ExprKind::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
         ExprKind::Range {
             start,
@@ -2909,6 +2926,15 @@ mod tests {
         assert_eq!(
             result,
             "async function load(): Promise<i32> {\n    return 1;\n}\n"
+        );
+    }
+
+    #[test]
+    fn formats_comptime_declarations_and_expressions() {
+        let result = fmt("comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));");
+        assert_eq!(
+            result,
+            "comptime function double(value: i32): i32 {\n    return value * 2;\n}\n\ncomptime const mask = (): i32 => {\n    return 3;\n};\n\nconst result = comptime(double(mask()));\n"
         );
     }
 

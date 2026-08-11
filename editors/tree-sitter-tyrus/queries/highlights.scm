@@ -34,6 +34,7 @@
   "break"
   "case"
   "catch"
+  "comptime"
   "const"
   "continue"
   "default"

@@ -2885,6 +2885,7 @@ impl Renamer {
             Item::FnDecl {
                 name,
                 is_async,
+                is_comptime,
                 mut type_params,
                 mut params,
                 mut ret_type,
@@ -2912,6 +2913,7 @@ impl Renamer {
                 Item::FnDecl {
                     name: renamed,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -3178,7 +3180,7 @@ impl Renamer {
                 self.rename_expr(value);
                 self.rename_type(ty);
             }
-            ExprKind::ConstAssert(inner) => self.rename_expr(inner),
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => self.rename_expr(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)

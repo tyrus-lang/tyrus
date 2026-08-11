@@ -328,6 +328,7 @@ fn token_style(
         | Token::From
         | Token::As
         | Token::Function
+        | Token::Comptime
         | Token::Async => Style::new().fg(CONTROL_KEYWORD_COLOR),
         // Declaration and storage keywords (`storage.type`, `storage.modifier`,
         // `keyword.other`, `keyword.operator.expression` in the grammar)

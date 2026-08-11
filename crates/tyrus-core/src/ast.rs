@@ -387,7 +387,8 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => contains_outer_topic(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => contains_outer_topic(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -920,6 +921,9 @@ pub enum ExprKind {
     // Const assertion: value as const
     ConstAssert(Box<Expr>),
 
+    /// `comptime(expr)` preserves the source expression until CTFE lowers it.
+    Comptime(Box<Expr>),
+
     // Optional chaining: expr?.method(args)
     OptionalMethodCall {
         object: Box<Expr>,
@@ -1354,6 +1358,8 @@ pub enum Item {
     FnDecl {
         name: String,
         is_async: bool,
+        /// Written with `comptime function` or `comptime const name = (...) =>`.
+        is_comptime: bool,
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
@@ -1803,7 +1809,9 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::Await(value)
         | ExprKind::Unwrap(value) => collect_expr_identifiers(value, names),
         ExprKind::TypeAssert { value, .. } => collect_expr_identifiers(value, names),
-        ExprKind::ConstAssert(inner) => collect_expr_identifiers(inner, names),
+        ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+            collect_expr_identifiers(inner, names)
+        }
         ExprKind::PrefixIncr(value)
         | ExprKind::PrefixDecr(value)
         | ExprKind::PostfixIncr(value)
