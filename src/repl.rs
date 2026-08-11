@@ -294,6 +294,7 @@ fn token_style(
         | Token::TyF32
         | Token::TyF64
         | Token::TyF128
+        | Token::TyDecimal
         | Token::TyChar
         | Token::TyBool
         | Token::TyString

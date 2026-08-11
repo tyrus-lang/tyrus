@@ -66,6 +66,19 @@ fn parses_typed_numeric_literals_without_losing_their_type() {
 }
 
 #[test]
+fn parses_decimal_as_a_primitive_type() {
+    let program = parse("const identity = (value: decimal): decimal => value;");
+    let Item::FnDecl {
+        params, ret_type, ..
+    } = &program.items[0]
+    else {
+        panic!("expected function declaration");
+    };
+    assert_eq!(params[0].ty, Type::Decimal);
+    assert_eq!(*ret_type, Type::Decimal);
+}
+
+#[test]
 fn parses_behavior_interfaces_and_extension_methods() {
     let program = parse(
         "interface User { age: u32; }\n\

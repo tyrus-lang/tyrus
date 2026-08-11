@@ -81,6 +81,8 @@ pub enum Type {
     F32,
     F64,
     F128,
+    /// A bounded base-ten decimal value. Its runtime representation never passes through a binary float.
+    Decimal,
     Bool,
     /// A single Unicode scalar value (a code point, surrogates excluded).
     Char,
@@ -184,6 +186,7 @@ impl std::fmt::Display for Type {
             Type::F32 => write!(f, "f32"),
             Type::F64 => write!(f, "f64"),
             Type::F128 => write!(f, "f128"),
+            Type::Decimal => write!(f, "decimal"),
             Type::Bool => write!(f, "boolean"),
             Type::Char => write!(f, "char"),
             Type::Regex => write!(f, "RegExp"),
@@ -601,6 +604,7 @@ impl Type {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Bool
             | Type::Char
             | Type::Regex

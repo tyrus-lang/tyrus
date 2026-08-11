@@ -87,7 +87,7 @@ impl Printer {
         }
         [
             "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
-            "f32", "f64", "f128",
+            "f32", "f64", "f128", "d", "D",
         ]
         .iter()
         .any(|suffix| {
@@ -716,6 +716,7 @@ impl Printer {
             Type::F32 => self.push("f32"),
             Type::F64 => self.push("f64"),
             Type::F128 => self.push("f128"),
+            Type::Decimal => self.push("decimal"),
             Type::Bool => self.push("boolean"),
             Type::Char => self.push("char"),
             Type::Regex => self.push("RegExp"),
@@ -2652,6 +2653,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::F32 => 3,
         Type::F64 => 3,
         Type::F128 => 4,
+        Type::Decimal => 7,
         Type::Bool => 7,
         Type::Char => 4,
         Type::Regex => 6,

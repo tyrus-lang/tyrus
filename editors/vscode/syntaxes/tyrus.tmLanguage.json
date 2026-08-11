@@ -267,7 +267,7 @@
         { "name": "storage.type.tyr", "match": "\\b(?:i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|RegExp|void|unknown|never)\\b" },
         { "comment": "Built-in utility types and collections, colored like the primitive types.", "name": "storage.type.tyr", "match": "\\b(?:Partial|Required|Readonly|Pick|Omit|Record|Exclude|Extract|ReturnType|Parameters|Set|Map)\\b" },
         { "name": "support.type.tyr", "match": "\\b(?:InputOptions|PasswordOptions|ConfirmOptions|SelectOptions|MultiSelectOptions|NumberOptions)\\b" },
-        { "comment": "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.", "name": "storage.type.tyr", "match": "\\b(?:char|i16|i8|u16|u8)\\b" }
+        { "comment": "GENERATED from PRIMITIVE_TYPES in crates/tyrus-core/src/keywords.rs by `cargo run -p xtask` — catches any primitive type not already given a specific scope above, so a newly added narrow type (e.g. i16/u8) is never left unstyled.", "name": "storage.type.tyr", "match": "\\b(?:char|decimal|i16|i8|u16|u8)\\b" }
       ]
     },
     "keywords": {

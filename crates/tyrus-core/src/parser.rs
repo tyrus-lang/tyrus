@@ -203,6 +203,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::TyF32 => "f32",
         Token::TyF64 => "f64",
         Token::TyF128 => "f128",
+        Token::TyDecimal => "decimal",
         Token::TyChar => "char",
         Token::TyBool => "boolean",
         Token::TyString => "string",
@@ -467,6 +468,7 @@ impl Parser {
                 | Token::TyF32
                 | Token::TyF64
                 | Token::TyF128
+                | Token::TyDecimal
                 | Token::If
         )
     }
@@ -936,6 +938,7 @@ impl Parser {
             Some(Token::TyF32) => Ok(Type::F32),
             Some(Token::TyF64) => Ok(Type::F64),
             Some(Token::TyF128) => Ok(Type::F128),
+            Some(Token::TyDecimal) => Ok(Type::Decimal),
             Some(Token::TyChar) => Ok(Type::Char),
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
@@ -3301,7 +3304,8 @@ impl Parser {
                 | Token::TyUsize
                 | Token::TyF32
                 | Token::TyF64
-                | Token::TyF128,
+                | Token::TyF128
+                | Token::TyDecimal,
             ) => {
                 let name = match self.advance() {
                     Some(Token::TyI8) => "i8",
@@ -3319,6 +3323,7 @@ impl Parser {
                     Some(Token::TyF32) => "f32",
                     Some(Token::TyF64) => "f64",
                     Some(Token::TyF128) => "f128",
+                    Some(Token::TyDecimal) => "decimal",
                     _ => unreachable!(),
                 };
                 self.parse_expr_from_ident(name.to_string())

@@ -1142,7 +1142,7 @@ impl BorrowChecker {
                             // `MIN`/`MAX`: this only says the name is a type, not
                             // a variable. The type checker is what rejects the
                             // access, and it must be the only voice doing it.
-                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128"
+                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128" | "decimal"
                         ) && matches!(field.as_str(), "MIN" | "MAX")
                 ) {
                     return;

@@ -1013,6 +1013,15 @@ fn accepts_type_assertions() {
 }
 
 #[test]
+fn accepts_decimal_as_a_primitive_type() {
+    assert_well_typed(
+        r#"
+            const identity = (value: decimal): decimal => value;
+        "#,
+    );
+}
+
+#[test]
 fn accepts_typeof_narrowing() {
     assert_well_typed(
         r#"

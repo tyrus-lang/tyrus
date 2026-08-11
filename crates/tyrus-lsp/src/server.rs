@@ -1856,6 +1856,7 @@ fn is_numeric_type_name(value: &str) -> bool {
             | "f32"
             | "f64"
             | "f128"
+            | "decimal"
     )
 }
 

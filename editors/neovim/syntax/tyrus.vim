@@ -6,7 +6,7 @@ if exists("b:current_syntax")
 endif
 
 syntax keyword tyrusKeyword and as async at await break case catch const continue default do else enum export extends finally for from function if import in interface let match new not of or readonly return switch throw throws try type typeof while
-syntax keyword tyrusType boolean char f128 f32 f64 i128 i16 i32 i64 i8 isize never string u128 u16 u32 u64 u8 unknown usize void
+syntax keyword tyrusType boolean char decimal f128 f32 f64 i128 i16 i32 i64 i8 isize never string u128 u16 u32 u64 u8 unknown usize void
 syntax keyword tyrusBoolean false null true
 syntax keyword tyrusReserved abstract asserts class constructor debugger declare delete get implements infer instanceof intrinsic is keyof module namespace out override package private protected public require satisfies set static super this unique var when with yield
 

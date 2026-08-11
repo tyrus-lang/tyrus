@@ -1973,6 +1973,7 @@ fn completes_keywords_literals_and_types() {
         "u64",
         "u128",
         "f128",
+        "decimal",
         "string",
         "unknown",
         "never",

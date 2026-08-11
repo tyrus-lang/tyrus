@@ -479,6 +479,9 @@ pub enum Token {
     #[token("f128")]
     TyF128,
 
+    #[token("decimal")]
+    TyDecimal,
+
     #[token("char")]
     TyChar,
 

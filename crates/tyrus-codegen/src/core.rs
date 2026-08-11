@@ -2171,6 +2171,16 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().into(),
             Type::F64 => self.context.f64_type().into(),
             Type::F128 => self.context.f128_type().into(),
+            Type::Decimal => self
+                .context
+                .struct_type(
+                    &[
+                        self.context.i128_type().into(),
+                        self.context.i32_type().into(),
+                    ],
+                    false,
+                )
+                .into(),
             Type::Bool => self.context.bool_type().into(),
             // A Unicode scalar value fits in 32 bits, like Rust's `char`.
             Type::Char => self.context.i32_type().into(),
@@ -2305,6 +2315,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().const_float(0.0).into(),
             Type::F64 => self.context.f64_type().const_float(0.0).into(),
             Type::F128 => self.context.f128_type().const_float(0.0).into(),
+            Type::Decimal => self.llvm_type(ty).const_zero(),
             Type::Str | Type::Ref(_) | Type::MutRef(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
@@ -2336,6 +2347,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Optional(_)
             | Type::Generic(_) => (8, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
+            Type::Decimal => (32, 16),
             Type::F64 => (8, 8),
             Type::Map(_, _) | Type::Set(_) => (8, 8),
             Type::Range(element) => {
@@ -17317,6 +17329,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::F32
         | Type::F64
         | Type::F128
+        | Type::Decimal
         | Type::Bool
         | Type::Str
         | Type::Regex

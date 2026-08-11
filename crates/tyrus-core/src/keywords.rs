@@ -49,6 +49,7 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "const",
     "continue",
     "default",
+    "decimal",
     "do",
     "else",
     "enum",
@@ -105,8 +106,8 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
 /// editor artifacts can color types differently from control keywords. Kept in
 /// alphabetical order; a test checks it is a subset of `ACTIVE_KEYWORDS`.
 pub const PRIMITIVE_TYPES: &[&str] = &[
-    "boolean", "char", "f128", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize", "never",
-    "string", "u128", "u16", "u32", "u64", "u8", "unknown", "usize", "void",
+    "boolean", "char", "decimal", "f128", "f32", "f64", "i128", "i16", "i32", "i64", "i8", "isize",
+    "never", "string", "u128", "u16", "u32", "u64", "u8", "unknown", "usize", "void",
 ];
 
 /// The active keywords that are value literals rather than control keywords or

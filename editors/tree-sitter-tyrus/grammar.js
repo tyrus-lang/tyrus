@@ -358,7 +358,7 @@ module.exports = grammar({
       choice(
         'i32', 'i64', 'i128', 'isize',
         'u32', 'u64', 'u128', 'usize',
-        'f32', 'f64', 'f128',
+        'f32', 'f64', 'f128', 'decimal',
         'boolean', 'string', 'void', 'unknown', 'never',
       ),
 

@@ -3734,6 +3734,7 @@ impl TypeChecker {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Bool
             | Type::Char
             | Type::Regex
@@ -13322,7 +13323,7 @@ fn binop_display_name(op: &BinOp) -> &'static str {
 }
 
 fn is_numeric_type(ty: &Type) -> bool {
-    is_integer_type(ty) || is_float_type(ty)
+    is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Decimal)
 }
 
 /// Named types the compiler provides rather than the program declaring them.
@@ -13390,7 +13391,9 @@ fn is_float_type(ty: &Type) -> bool {
 /// hash by content (string) or by raw bytes (numbers and booleans).
 fn is_collection_key_type(ty: &Type) -> bool {
     let ty = transparent_type(ty);
-    matches!(ty, Type::Str | Type::Bool | Type::Char) || is_integer_type(ty) || is_float_type(ty)
+    matches!(ty, Type::Str | Type::Bool | Type::Char | Type::Decimal)
+        || is_integer_type(ty)
+        || is_float_type(ty)
 }
 
 /// Whether a value can be rendered to a string with `.toString()`: any numeric
@@ -13410,6 +13413,7 @@ fn is_stringifiable_scalar(value: &ValueType) -> bool {
             matches!(ty, Type::Str | Type::Bool | Type::Char)
                 || is_integer_type(ty)
                 || is_float_type(ty)
+                || matches!(ty, Type::Decimal)
         }
         None => false,
     }
@@ -14761,6 +14765,7 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::F32 => type_name == "f32",
         Type::F64 => type_name == "f64",
         Type::F128 => type_name == "f128",
+        Type::Decimal => type_name == "decimal",
         Type::Void => type_name == "void",
         Type::Unknown => type_name == "unknown",
         Type::Never => type_name == "never",
