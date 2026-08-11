@@ -4772,6 +4772,7 @@ dependencies = [
  "llvm-sys",
  "logos",
  "tyrus-core",
+ "tyrus-decimal",
 ]
 
 [[package]]
@@ -4866,6 +4867,7 @@ dependencies = [
  "tower 0.5.3",
  "tower-http 0.7.0",
  "trash",
+ "tyrus-decimal",
  "tyrus-temporal-data",
  "tyrus-validators",
  "ulid",

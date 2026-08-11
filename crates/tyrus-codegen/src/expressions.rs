@@ -3,10 +3,7 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
-
-const DECIMAL_SIGNIFICANT_DIGITS: u32 = 34;
-const DECIMAL_MIN_EXPONENT: i32 = -6_176;
-const DECIMAL_MAX_ADJUSTED_EXPONENT: i32 = 6_144;
+use tyrus_decimal::Decimal;
 
 /// Extract a compile-time integer value from a literal or negated literal,
 /// used to widen out-of-`i32`-range initializers during inference.
@@ -28,42 +25,63 @@ fn codegen_const_int(expr: &Expr) -> Option<i128> {
 /// the temporary ABI representation `coefficient × 10^exponent`; runtime
 /// arithmetic will apply the language precision and rounding contract.
 fn codegen_decimal_literal(text: &str) -> Result<(i128, i32), String> {
-    let (significand, exponent) = match text.find(['e', 'E']) {
-        Some(index) => (
-            &text[..index],
-            text[index + 1..]
-                .parse::<i32>()
-                .map_err(|_| "invalid decimal exponent")?,
-        ),
-        None => (text, 0),
-    };
-    let (whole, fractional) = significand.split_once('.').unwrap_or((significand, ""));
-    let digits = format!("{whole}{fractional}");
-    let significant = digits.trim_start_matches('0');
-    if significant.is_empty() {
-        return Ok((0, 0));
+    Decimal::parse(text)
+        .map(|value| (value.coefficient, value.exponent))
+        .ok_or_else(|| "decimal literal is outside the decimal range".to_string())
+}
+
+fn codegen_constant_decimal(expr: &Expr) -> Option<Result<Decimal, String>> {
+    match expr.kind() {
+        ExprKind::DecimalLit(value) => Some(codegen_decimal_literal(value.text()).map(
+            |(coefficient, exponent)| Decimal {
+                coefficient,
+                exponent,
+            },
+        )),
+        ExprKind::Neg(inner) => codegen_constant_decimal(inner).map(|value| {
+            value.and_then(|value| {
+                Decimal {
+                    coefficient: value
+                        .coefficient
+                        .checked_neg()
+                        .ok_or_else(|| "decimal result is out of range".to_string())?,
+                    exponent: value.exponent,
+                }
+                .normalized()
+                .map_err(|_| "decimal result is out of range".to_string())
+            })
+        }),
+        ExprKind::FieldAccess { object, field } if matches!(object.kind(), ExprKind::Ident(name) if name == "decimal") =>
+        {
+            let coefficient = match field.as_str() {
+                "MIN" => -Decimal::MAX_COEFFICIENT,
+                "MAX" => Decimal::MAX_COEFFICIENT,
+                _ => return None,
+            };
+            Some(Ok(Decimal {
+                coefficient,
+                exponent: Decimal::MAX_ADJUSTED_EXPONENT - 33,
+            }))
+        }
+        ExprKind::BinOp { op, left, right } => {
+            let left = codegen_constant_decimal(left)?;
+            let right = codegen_constant_decimal(right)?;
+            Some(left.and_then(|left| {
+                right.and_then(|right| {
+                    match op {
+                        BinOp::Add => left.add(right),
+                        BinOp::Sub => left.sub(right),
+                        BinOp::Mul => left.mul(right),
+                        BinOp::Div => left.div(right),
+                        BinOp::Pow => left.pow(right),
+                        _ => return Err("not a decimal arithmetic expression".to_string()),
+                    }
+                    .map_err(|error| format!("decimal constant evaluation failed: {error:?}"))
+                })
+            }))
+        }
+        _ => None,
     }
-    let trailing_zeros = significant.len() - significant.trim_end_matches('0').len();
-    let coefficient = significant[..significant.len() - trailing_zeros]
-        .parse::<i128>()
-        .map_err(|_| "decimal literal exceeds the supported coefficient range")?;
-    let scale = i32::try_from(fractional.len())
-        .map_err(|_| "decimal literal has too many fractional digits")?;
-    let exponent = exponent
-        .checked_sub(scale)
-        .and_then(|value| value.checked_add(trailing_zeros as i32))
-        .ok_or("decimal literal exponent is out of range")?;
-    let digits = coefficient.unsigned_abs().ilog10() + 1;
-    let adjusted_exponent = exponent
-        .checked_add(digits as i32 - 1)
-        .ok_or("decimal literal exponent is out of range")?;
-    if digits > DECIMAL_SIGNIFICANT_DIGITS
-        || exponent < DECIMAL_MIN_EXPONENT
-        || adjusted_exponent > DECIMAL_MAX_ADJUSTED_EXPONENT
-    {
-        return Err("decimal literal is outside the decimal range".to_string());
-    }
-    Ok((coefficient, exponent))
 }
 
 fn is_numeric_type(ty: &Type) -> bool {
@@ -6745,11 +6763,10 @@ impl<'ctx> Codegen<'ctx> {
                 .into(),
             ),
             ("decimal", "MIN") | ("decimal", "MAX") => {
-                const MAX_COEFFICIENT: i128 = 9_999_999_999_999_999_999_999_999_999_999_999;
                 let coefficient = if field == "MIN" {
-                    -MAX_COEFFICIENT
+                    -Decimal::MAX_COEFFICIENT
                 } else {
-                    MAX_COEFFICIENT
+                    Decimal::MAX_COEFFICIENT
                 };
                 Some(
                     self.llvm_type(&Type::Decimal)
@@ -6758,7 +6775,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.const_i128_value(coefficient).into(),
                             self.context
                                 .i32_type()
-                                .const_int((DECIMAL_MAX_ADJUSTED_EXPONENT - 33) as u64, true)
+                                .const_int((Decimal::MAX_ADJUSTED_EXPONENT - 33) as u64, true)
                                 .into(),
                         ])
                         .into(),
@@ -9754,6 +9771,23 @@ impl<'ctx> Codegen<'ctx> {
         right: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let decimal = self.llvm_type(&Type::Decimal);
+        if let Some(value) = codegen_constant_decimal(&Expr::synthetic(ExprKind::BinOp {
+            op: op.clone(),
+            left: Box::new(left.clone()),
+            right: Box::new(right.clone()),
+        })) {
+            let value = value?;
+            return Ok(decimal
+                .into_struct_type()
+                .const_named_struct(&[
+                    self.const_i128_value(value.coefficient).into(),
+                    self.context
+                        .i32_type()
+                        .const_int(value.exponent as u64, true)
+                        .into(),
+                ])
+                .into());
+        }
         let left_value = self.emit_expr_as(left, &Type::Decimal)?;
         let right_value = self.emit_expr_as(right, &Type::Decimal)?;
         let left_slot = self.builder.build_alloca(decimal, "decimal.left").unwrap();
@@ -9796,6 +9830,28 @@ impl<'ctx> Codegen<'ctx> {
         left: &Expr,
         right: &Expr,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        if let (Some(left), Some(right)) = (
+            codegen_constant_decimal(left),
+            codegen_constant_decimal(right),
+        ) {
+            let ordering = left?
+                .compare(right?)
+                .map_err(|error| format!("decimal constant evaluation failed: {error:?}"))?;
+            let result = match op {
+                BinOp::Eq => ordering.is_eq(),
+                BinOp::Neq => !ordering.is_eq(),
+                BinOp::Gt => ordering.is_gt(),
+                BinOp::Lt => ordering.is_lt(),
+                BinOp::Gte => !ordering.is_lt(),
+                BinOp::Lte => !ordering.is_gt(),
+                _ => unreachable!("decimal comparison codegen received a different operator"),
+            };
+            return Ok(self
+                .context
+                .bool_type()
+                .const_int(u64::from(result), false)
+                .into());
+        }
         let decimal = self.llvm_type(&Type::Decimal);
         let left_value = self.emit_expr_as(left, &Type::Decimal)?;
         let right_value = self.emit_expr_as(right, &Type::Decimal)?;

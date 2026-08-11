@@ -33,6 +33,7 @@
 ## Arquitetura
 
 - `crates/tyrus-core`: lexer, parser, AST, análise semântica, tipos, módulos e borrow checker.
+- `crates/tyrus-decimal`: núcleo puro de aritmética decimal limitada, compartilhado entre avaliação em compilação e runtime e isolado para verificação formal.
 - `crates/tyrus-codegen`: geração de LLVM IR e código nativo.
 - `crates/tyrus-lsp`: implementação independente de editor do Language Server.
 - `editors/vscode`: cliente TypeScript do VS Code, gramática e empacotamento.

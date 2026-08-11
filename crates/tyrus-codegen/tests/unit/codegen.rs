@@ -48,7 +48,7 @@ fn emits_behavior_methods_and_shorthand_bindings() {
 }
 
 #[test]
-fn emits_decimal_addition_through_the_native_runtime_abi() {
+fn folds_constant_decimal_addition_without_a_runtime_call() {
     let source = r#"
         const main = (): void => {
             const value: decimal = 0.1d + 0.2d;
@@ -68,8 +68,70 @@ fn emits_decimal_addition_through_the_native_runtime_abi() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_decimal_add"));
+    assert!(!ir.contains("tyrus_decimal_add"));
+    assert!(ir.contains("i128 3, i32 -1"));
     assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_nested_constant_decimal_arithmetic_with_precedence_and_parentheses() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = (0.1d + 0.2d) * 10d - 1d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-fold-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_constant_fold",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_add"));
+    assert!(!ir.contains("tyrus_decimal_mul"));
+    assert!(!ir.contains("tyrus_decimal_sub"));
+    assert!(ir.contains("i128 2, i32 0"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn keeps_non_constant_decimal_arithmetic_in_the_runtime() {
+    let source = r#"
+        const sum = (left: decimal, right: decimal): decimal => {
+            return left + right;
+        };
+        const main = (): void => {
+            console.log(sum(0.1d, 0.2d));
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-runtime-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_runtime_arithmetic",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_add"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -232,7 +294,7 @@ fn normalizes_trailing_zeroes_before_validating_decimal_literal_precision() {
 }
 
 #[test]
-fn emits_decimal_division_through_the_native_runtime_abi() {
+fn folds_constant_decimal_division_without_a_runtime_call() {
     let source = r#"
         const main = (): void => {
             const value: decimal = 1d / 3d;
@@ -253,14 +315,14 @@ fn emits_decimal_division_through_the_native_runtime_abi() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_decimal_div"));
+    assert!(!ir.contains("tyrus_decimal_div"));
     assert!(ir.contains("tyrus_decimal_print"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
 
 #[test]
-fn emits_decimal_power_through_the_native_runtime_abi() {
+fn folds_constant_decimal_power_without_a_runtime_call() {
     let source = r#"
         const main = (): void => {
             const value: decimal = 2.5d ** 2d;
@@ -275,14 +337,14 @@ fn emits_decimal_power_through_the_native_runtime_abi() {
         .unwrap();
     compile(&program, "decimal_power", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_decimal_pow"));
+    assert!(!ir.contains("tyrus_decimal_pow"));
     assert!(ir.contains("tyrus_decimal_print"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
 
 #[test]
-fn emits_decimal_comparison_through_the_native_runtime_abi() {
+fn folds_constant_decimal_comparisons_without_a_runtime_call() {
     let source = r#"
         const main = (): void => {
             console.log(1.0d === 1.00d, 0.1d < 0.2d);
@@ -302,7 +364,7 @@ fn emits_decimal_comparison_through_the_native_runtime_abi() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_decimal_compare"));
+    assert!(!ir.contains("tyrus_decimal_compare"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }

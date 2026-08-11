@@ -15,6 +15,7 @@ benchmarking = []
 
 [dependencies]
 tyrus-temporal-data = { path = "../tyrus-temporal-data" }
+tyrus-decimal = { path = "../tyrus-decimal" }
 age.workspace = true
 arboard.workspace = true
 axum.workspace = true
