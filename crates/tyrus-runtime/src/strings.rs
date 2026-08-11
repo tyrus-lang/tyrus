@@ -680,21 +680,16 @@ pub unsafe extern "C" fn tyrus_string_len(s: TyrusString) -> i64 {
     if s.is_null() {
         return -1;
     }
-    // Counts over the raw bytes rather than through `text()`. Validating UTF-8
-    // is a whole pass of its own, and counting characters does not need it: a
-    // character is any byte that is not a continuation byte, which is a
-    // property of the byte, not of the sequence being well formed. The pointer
-    // still has to be walked once to find its NUL, so this is one pass instead
-    // of three.
+    // **This is the point of the whole representation.** `length` used to walk
+    // the buffer twice — once to find the terminator, once to count characters
+    // that are not continuation bytes — and an earlier attempt to route it
+    // through the struct measured *worse*, because a signature carrying no
+    // length forced the walk to happen anyway plus the work of building the
+    // value.
     //
-    // Deliberately *not* routed through `tyrus_string::TyrusString` yet. Doing
-    // so was measured at a 10% regression on short strings — the shape that
-    // dominates real use — for no gain at all, since the shim still has to walk
-    // the buffer while the signature carries no length. The representation
-    // earns its place here in Phase 4, when the length travels with the pointer
-    // and this becomes a field read.
-    let bytes = unsafe { CStr::from_ptr(s) }.to_bytes();
-    core::length_of_bytes(bytes)
+    // With the count travelling beside the pointer there is nothing left to
+    // walk: it is a field read, in constant time, whatever the string's size.
+    s.char_len() as i64
 }
 
 #[no_mangle]

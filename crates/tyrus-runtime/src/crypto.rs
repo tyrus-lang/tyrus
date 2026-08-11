@@ -187,13 +187,13 @@ unsafe fn write_array(output: *mut TyrusArray, data: &[u8]) {
 fn string_to_cstr(s: String) -> *mut c_char {
     let value = match CString::new(s) {
         Ok(value) => value,
-        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_NUL", TyrusString::null()),
+        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_NUL", ptr::null_mut()),
     };
     let bytes = value.as_bytes_with_nul();
     unsafe {
         let allocation = crypto_malloc(bytes.len()).cast::<c_char>();
         if allocation.is_null() {
-            crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", TyrusString::null());
+            crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", ptr::null_mut());
         }
         ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), allocation, bytes.len());
         allocation
@@ -280,7 +280,7 @@ pub unsafe extern "C" fn tyrus_crypto_decode_utf8(data: *const u8, length: usize
     };
     match decode_utf8(&bytes) {
         Ok(s) => crate::strings::alloc_string(&s.to_owned()),
-        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ptr::null_mut()),
+        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", TyrusString::null()),
     }
 }
 
@@ -688,7 +688,7 @@ pub unsafe extern "C" fn tyrus_crypto_cipher_aes_decrypt_str(
         Err(error) => crypto_error!(error, TyrusString::null()),
     };
     let Ok(text) = std::str::from_utf8(&plaintext) else {
-        crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", ptr::null_mut());
+        crypto_error!(c"ERR_CRYPTO_INVALID_UTF8", TyrusString::null());
     };
     crate::strings::alloc_string(&text.to_owned())
 }

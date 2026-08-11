@@ -414,7 +414,7 @@ pub unsafe extern "C" fn tyrus_json_builder_add_f64(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_builder_finish(builder: *mut TyrusJsonBuilder) -> TyrusString {
     let Some(builder) = builder.as_ref() else {
-        return ptr::null();
+        return TyrusString::null();
     };
     // `alloc_string` already answers null for an interior NUL, so the only
     // failure left to fold in is serialization itself.

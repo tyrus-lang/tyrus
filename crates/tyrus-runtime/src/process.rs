@@ -39,9 +39,9 @@ pub unsafe extern "C" fn tyrus_process_argv(out_array: *mut TyrusArray) {
         }
         return;
     }
-    let mut data: Vec<*const c_char> = Vec::with_capacity(args.len());
+    let mut data: Vec<TyrusString> = Vec::with_capacity(args.len());
     for arg in &args {
-        data.push(alloc_string(arg) as *const c_char);
+        data.push(alloc_string(arg));
     }
     let ptr = data.as_mut_ptr();
     let len = data.len();

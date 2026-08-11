@@ -286,9 +286,7 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString 
     if app.is_null() {
         return crate::strings::alloc_string("");
     }
-    let Ok(app) = unsafe { CStr::from_ptr(app) }.to_str() else {
-        return crate::strings::alloc_string("");
-    };
+    let app = unsafe { app.as_str() };
     let dir = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::ProjectDirs::from("", "", app)
@@ -430,8 +428,8 @@ fn box_optional_u32(value: Option<u32>) -> *mut c_char {
 pub struct BatteryInfo {
     pub level: f32,
     pub charging: bool,
-    pub time_to_full: TyrusString,
-    pub time_to_empty: TyrusString,
+    pub time_to_full: *mut c_char,
+    pub time_to_empty: *mut c_char,
 }
 
 /// Returns the first battery's info, boxed as `BatteryInfo?`, or null if the
@@ -496,11 +494,10 @@ pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> *mut c_char {
     let fahrenheit = if unit.is_null() {
         false
     } else {
-        match unsafe { CStr::from_ptr(unit) }.to_str() {
-            Ok("celsius") => false,
-            Ok("fahrenheit") => true,
-            Ok(other) => invalid_cpu_temp_unit(other),
-            Err(_) => invalid_cpu_temp_unit("<invalid utf-8>"),
+        match unsafe { unit.as_str() } {
+            "celsius" => false,
+            "fahrenheit" => true,
+            other => invalid_cpu_temp_unit(other),
         }
     };
 
@@ -659,9 +656,7 @@ pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     if url.is_null() {
         os_error!(c"ERR_OS_INVALID_ARGUMENT", c"url must not be null", false);
     }
-    let url = unsafe { CStr::from_ptr(url) }
-        .to_string_lossy()
-        .into_owned();
+    let url = unsafe { url.as_str() }.to_owned();
     match open::that(&url) {
         Ok(()) => true,
         Err(_) => os_error!(
@@ -684,9 +679,7 @@ pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     if path.is_null() {
         os_error!(c"ERR_OS_INVALID_ARGUMENT", c"path must not be null", false);
     }
-    let path = unsafe { path.as_str() }
-        .to_string_lossy()
-        .into_owned();
+    let path = unsafe { path.as_str() }.to_owned();
     match trash::delete(&path) {
         Ok(()) => true,
         Err(_) => os_error!(
@@ -726,9 +719,7 @@ pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     if path.is_null() {
         return;
     }
-    let path = unsafe { path.as_str() }
-        .to_string_lossy()
-        .into_owned();
+    let path = unsafe { path.as_str() }.to_owned();
     let target = std::path::Path::new(&path);
     let dir = if target.is_dir() {
         target
@@ -747,23 +738,25 @@ pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
 /// boxes a `u32` (milliseconds).
 #[repr(C)]
 pub struct NotifyOptionsFfi {
-    pub icon: TyrusString,
-    pub urgency: TyrusString,
-    pub timeout: TyrusString,
+    /// Every field here is a *box*, not text: an optional value is a pointer to
+    /// a slot holding the payload, and absence is a null pointer. `icon` boxes a
+    /// string, the other two box integers. They read as `*mut c_char` only
+    /// because that spelling was standing in for "opaque box pointer".
+    pub icon: *mut c_char,
+    pub urgency: *mut c_char,
+    pub timeout: *mut c_char,
 }
 
 unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
     if boxed.is_null() {
         return None;
     }
-    let inner = unsafe { *(boxed as *mut TyrusString) };
+    let inner = unsafe { (*(boxed as *mut TyrusString)).borrow() };
     if inner.is_null() {
         return None;
     }
     Some(
-        unsafe { CStr::from_ptr(inner) }
-            .to_string_lossy()
-            .into_owned(),
+        unsafe { inner.as_str() }.to_owned(),
     )
 }
 
@@ -801,12 +794,8 @@ pub unsafe extern "C" fn tyrus_os_notify(
     if title.is_null() || body.is_null() {
         return;
     }
-    let title = unsafe { CStr::from_ptr(title) }
-        .to_string_lossy()
-        .into_owned();
-    let body = unsafe { CStr::from_ptr(body) }
-        .to_string_lossy()
-        .into_owned();
+    let title = unsafe { title.as_str() }.to_owned();
+    let body = unsafe { body.as_str() }.to_owned();
     let mut notification = notify_rust::Notification::new();
     notification.summary(&title).body(&body);
     if let Some(options) = unsafe { options.as_ref() } {
@@ -840,9 +829,7 @@ pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     if text.is_null() {
         return;
     }
-    let text = unsafe { CStr::from_ptr(text) }
-        .to_string_lossy()
-        .into_owned();
+    let text = unsafe { text.as_str() }.to_owned();
     if let Ok(mut clipboard) = arboard::Clipboard::new() {
         let _ = clipboard.set_text(text);
     }

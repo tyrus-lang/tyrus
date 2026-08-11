@@ -69,15 +69,18 @@ fn path_text(value: &TyrusString) -> Result<String, ()> {
 }
 
 fn resolve_path(raw: &str) -> String {
-    let c_raw = CString::new(raw).unwrap();
-    let resolved = unsafe { crate::path::tyrus_fs_resolve_path(c_raw.as_ptr()) };
+    // SAFETY: `raw` outlives the call, which is all the lending needs. It used
+    // to be copied into a `CString` first, purely to gain a terminator.
+    let Some(input) = (unsafe { TyrusString::lend(raw) }) else {
+        return raw.to_string();
+    };
+    let resolved = unsafe { crate::path::tyrus_fs_resolve_path(input) };
     if resolved.is_null() {
         return raw.to_string();
     }
-    let text = unsafe { CStr::from_ptr(resolved) }
-        .to_string_lossy()
-        .into_owned();
-    unsafe { libc::free(resolved as *mut std::ffi::c_void) };
+    let text = unsafe { resolved.as_str() }.to_owned();
+    // The resolved path is ours: we asked for it, so we release it.
+    unsafe { resolved.release() };
     text
 }
 
@@ -116,7 +119,7 @@ fn collect_dir_entries(dir: &Path, recursive: bool) -> Vec<FsDirEntry> {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_read_file_sync(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(&path) else {
-        return ptr::null_mut();
+        return TyrusString::null();
     };
     let resolved = resolve_path(&text);
     match fs::read_to_string(&resolved) {
@@ -125,7 +128,7 @@ pub unsafe extern "C" fn tyrus_fs_read_file_sync(path: TyrusString) -> TyrusStri
             fs_error!(
                 c"ERR_FS_READ_FAILED",
                 c"failed to read file",
-                ptr::null_mut()
+                TyrusString::null()
             );
         }
     }
@@ -478,9 +481,14 @@ pub unsafe extern "C" fn tyrus_fs_cp(
                     let entry_path = entry.path();
                     let entry_name = entry.file_name();
                     let child_dest = dest_path.join(&entry_name);
-                    let src_c = CString::new(entry_path.to_string_lossy().as_ref()).unwrap();
-                    let dest_c = CString::new(child_dest.to_string_lossy().as_ref()).unwrap();
-                    tyrus_fs_cp(src_c.as_ptr(), dest_c.as_ptr(), options);
+                    let src_text = entry_path.to_string_lossy();
+                    let dest_text = child_dest.to_string_lossy();
+                    // SAFETY: both outlive the call they are lent to.
+                    if let (Some(src), Some(dest)) = unsafe {
+                        (TyrusString::lend(&src_text), TyrusString::lend(&dest_text))
+                    } {
+                        tyrus_fs_cp(src, dest, options);
+                    }
                 }
             }
         } else {
@@ -731,26 +739,28 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
 /// `mime` once did, let a present value's own bytes be misread as a nested
 /// pointer by drop glue that unconditionally dereferences the box,
 /// corrupting memory on the first non-null result.
-fn box_optional_string(value: *mut c_char) -> *mut c_char {
-    let storage = unsafe { libc::malloc(std::mem::size_of::<*mut c_char>()) } as *mut TyrusString;
+fn box_optional_string(value: TyrusString) -> *mut c_char {
+    let storage = unsafe { libc::malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
     if storage.is_null() {
         return std::ptr::null_mut();
     }
-    unsafe { *storage = value };
+    // `write` rather than assignment: the slot is uninitialized, and assigning
+    // would drop whatever the malloc happened to leave there.
+    unsafe { std::ptr::write(storage, value) };
     storage as *mut c_char
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> TyrusString {
+pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> *mut c_char {
     let Ok(text) = path_text(&path) else {
-        return TyrusString::null();
+        return ptr::null_mut();
     };
     let resolved = resolve_path(&text);
     let Some(ext) = Path::new(&resolved).extension() else {
-        return TyrusString::null();
+        return ptr::null_mut();
     };
     let Some(ext_str) = ext.to_str() else {
-        return TyrusString::null();
+        return ptr::null_mut();
     };
     let mime = match ext_str.to_lowercase().as_str() {
         "txt" | "md" | "rs" | "go" | "c" | "cpp" | "cc" | "py" => "text/plain",
@@ -767,7 +777,7 @@ pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> TyrusString {
         "tar" => "application/x-tar",
         "gz" => "application/gzip",
         "bin" | "exe" => "application/octet-stream",
-        _ => return TyrusString::null(),
+        _ => return std::ptr::null_mut(),
     };
     box_optional_string(alloc_string(mime))
 }

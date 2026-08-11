@@ -249,6 +249,22 @@ impl TyrusString {
         Self::from_static(text).expect("a literal is far below the length limit")
     }
 
+    /// A view over Rust text, for handing a `&str` to a native function.
+    ///
+    /// The counterpart of [`borrow`](Self::borrow): that one lends a value this
+    /// side already has, this one lends text the Rust side owns. Both produce a
+    /// value with the ownership bit clear, so neither can free anything, and the
+    /// callee's rule stays the same.
+    ///
+    /// # Safety
+    ///
+    /// The text must outlive the returned value. Every caller hands it straight
+    /// to a call and drops it there, which is what makes that checkable at a
+    /// glance.
+    pub unsafe fn lend(text: &str) -> Option<Self> {
+        Self::from_bytes(text.as_bytes())
+    }
+
     /// The same text, as a value that can never free it.
     ///
     /// This is how a string is lent across the ABI. The C boundary passes

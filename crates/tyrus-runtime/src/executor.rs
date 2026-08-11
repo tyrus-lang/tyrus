@@ -231,7 +231,7 @@ pub extern "C" fn tyrus_tasks_sleep(milliseconds: u64) -> *mut TyrusPromise {
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_tasks_cancel(
     promise: *mut TyrusPromise,
-    reason: *const std::ffi::c_char,
+    reason: TyrusString,
 ) -> i32 {
     crate::tyrus_promise_cancel_pending(promise, reason)
 }

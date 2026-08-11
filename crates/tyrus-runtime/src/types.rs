@@ -76,5 +76,5 @@ pub(super) fn text(value: &TyrusString) -> Result<String, ()> {
     if value.is_null() {
         return Err(());
     }
-    Ok(unsafe { value.as_str() }.to_owned()).map_err(|_| ())
+    Ok(unsafe { value.as_str() }.to_owned())
 }

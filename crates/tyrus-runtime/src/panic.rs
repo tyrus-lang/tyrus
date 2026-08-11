@@ -9,7 +9,7 @@ use std::ffi::{c_char, CStr};
 ///
 /// `message` must be either null or a valid NUL-terminated C string pointer for
 /// the duration of the call.
-pub(crate) unsafe fn abort_with(message: *const c_char, fallback: &str) -> ! {
+pub(crate) unsafe fn abort_with(message: TyrusString, fallback: &str) -> ! {
     let text = if message.is_null() {
         fallback.to_string()
     } else {

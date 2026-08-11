@@ -170,21 +170,26 @@ async fn invoke(
     // Generated async handlers clone their request argument into the owned frame
     // before returning the Promise; only the heap response slot remains live.
     let promise_address = {
-        let method = CString::new(method).unwrap();
-        let path = CString::new(path).unwrap();
-        let body = CString::new(body.as_ref()).unwrap_or_else(|_| CString::new("").unwrap());
-        let params = CString::new(params).unwrap_or_else(|_| CString::new("{}").unwrap());
-        let query = CString::new(query).unwrap_or_else(|_| CString::new("{}").unwrap());
-        let headers = CString::new(headers).unwrap_or_else(|_| CString::new("{}").unwrap());
-        let cookies = CString::new(cookies).unwrap_or_else(|_| CString::new("{}").unwrap());
+        // Each field used to be copied into a `CString` purely to gain a
+        // terminator, and each copy carried a fallback for the case where the
+        // text held a NUL — a request body from the network can. That failure
+        // no longer exists: the representation describes its length instead of
+        // ending at a byte, so a body with a NUL is passed through intact
+        // rather than replaced with `""`.
+        // A `string` is UTF-8, so a body that is not gets replacement
+        // characters rather than being cut short. The old path could not say
+        // anything about encoding — it only stopped at the first NUL.
+        let body = String::from_utf8_lossy(body.as_ref());
+        // SAFETY: every source outlives this scope, which ends before the await.
+        let lend = |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
         let request = HttpRequest {
-            method: method.as_ptr(),
-            path: path.as_ptr(),
-            body: body.as_ptr(),
-            params: params.as_ptr(),
-            query: query.as_ptr(),
-            headers: headers.as_ptr(),
-            cookies: cookies.as_ptr(),
+            method: lend(&method),
+            path: lend(&path),
+            body: lend(&body),
+            params: lend(&params),
+            query: lend(&query),
+            headers: lend(&headers),
+            cookies: lend(&cookies),
         };
         // Run the preHandler chain: the first one that produces a response
         // short-circuits and its response is served; the handler never runs.
@@ -241,13 +246,12 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
         Err(_) => return internal_server_error_response("handler returned an invalid body"),
     };
     let cookies = text(&response.cookies).unwrap_or_default();
-    // Unlike `response.body`, which codegen and native handlers may also
-    // point at static memory, `response.cookies` is only ever produced by
-    // `append_cookie` (`into_raw`) or left null — always safe to reclaim
-    // once its content has been copied out above.
-    if !response.cookies.is_null() {
-        unsafe { drop(CString::from_raw(response.cookies.cast_mut())) };
-    }
+    // The text has been copied out, so the value can go. Which of the two
+    // fields is safe to reclaim used to be an argument — `response.body` can
+    // point at static memory where `response.cookies` never does — and the
+    // ownership bit now answers it instead: releasing something the handler did
+    // not allocate is a no-op rather than a crash.
+    unsafe { response.cookies.release() };
     let status = match u16::try_from(response.status)
         .ok()
         .and_then(|status| StatusCode::from_u16(status).ok())
@@ -543,11 +547,11 @@ unsafe fn append_cookie(response: &mut HttpResponse, cookie: String) {
     // heap allocation, never borrowed/static — safe to reclaim before the
     // overwrite below, unlike `response.body`, which codegen and native
     // handlers can also point at static memory.
-    let previous = response.cookies;
-    response.cookies = crate::strings::alloc_string(&current).cast_const();
-    if !previous.is_null() {
-        drop(CString::from_raw(previous.cast_mut()));
-    }
+    let previous = std::mem::replace(
+        &mut response.cookies,
+        crate::strings::alloc_string(&current),
+    );
+    previous.release();
 }
 
 fn valid_cookie_name(name: &str) -> bool {

@@ -15,7 +15,7 @@ fn string_array(value: &TyrusStringArray, name: &str) -> Result<Vec<String>, Str
     };
     values
         .iter()
-        .map(|value| text(*value).map_err(|_| format!("CORS {name} contains invalid UTF-8")))
+        .map(|value| text(value).map_err(|_| format!("CORS {name} contains invalid UTF-8")))
         .collect()
 }
 
