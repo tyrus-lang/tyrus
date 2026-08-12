@@ -268,16 +268,42 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_memcpy(buffer, 1, self.string_data_ptr(value)?, 1, bytes)
             .map_err(|error| error.to_string())?;
-        let packed = self.string_packed_lengths(value)?;
-        let owned = self
+        // The lengths are rebuilt rather than copied from the source's packed
+        // word. Copying it was right while every string was a pointer and a
+        // length; it stopped being right when a value could carry its text
+        // inline, because the word then also carries the inline discriminant —
+        // and a clone that claims to be inline while pointing at a fresh heap
+        // buffer reads its own pointer as text.
+        self.build_owned_string(buffer, bytes, self.string_char_len(value)?, name)
+    }
+
+    /// Assembles an owned string from a buffer and the two lengths it holds.
+    ///
+    /// Every producer of a heap string goes through here, so the packed word is
+    /// built in one place: byte length in the low half with the ownership bit,
+    /// character count in the high half, and the inline discriminant clear —
+    /// which it must be, because the text is behind the pointer.
+    pub(super) fn build_owned_string(
+        &self,
+        buffer: PointerValue<'ctx>,
+        bytes: IntValue<'ctx>,
+        chars: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<StructValue<'ctx>, String> {
+        let i64_type = self.context.i64_type();
+        let high = self
             .builder
-            .build_or(
-                packed,
-                self.context.i64_type().const_int(OWNED, false),
-                name,
-            )
+            .build_left_shift(chars, i64_type.const_int(32, false), name)
             .map_err(|error| error.to_string())?;
-        self.build_string(buffer, owned, name)
+        let low = self
+            .builder
+            .build_or(bytes, i64_type.const_int(OWNED, false), name)
+            .map_err(|error| error.to_string())?;
+        let packed = self
+            .builder
+            .build_or(low, high, name)
+            .map_err(|error| error.to_string())?;
+        self.build_string(buffer, packed, name)
     }
 
     /// A fresh string holding `left` followed by `right`, for the `+` operator.
@@ -323,19 +349,7 @@ impl<'ctx> Codegen<'ctx> {
                 name,
             )
             .map_err(|error| error.to_string())?;
-        let high = self
-            .builder
-            .build_left_shift(chars, self.context.i64_type().const_int(32, false), name)
-            .map_err(|error| error.to_string())?;
-        let low = self
-            .builder
-            .build_or(bytes, self.context.i64_type().const_int(OWNED, false), name)
-            .map_err(|error| error.to_string())?;
-        let packed = self
-            .builder
-            .build_or(low, high, name)
-            .map_err(|error| error.to_string())?;
-        Ok(self.build_string(buffer, packed, name)?.into())
+        Ok(self.build_owned_string(buffer, bytes, chars, name)?.into())
     }
 
     /// A fresh string holding every part in order, in one allocation — what a
@@ -388,19 +402,7 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
         }
 
-        let high = self
-            .builder
-            .build_left_shift(chars, i64_type.const_int(32, false), name)
-            .map_err(|error| error.to_string())?;
-        let low = self
-            .builder
-            .build_or(bytes, i64_type.const_int(OWNED, false), name)
-            .map_err(|error| error.to_string())?;
-        let packed = self
-            .builder
-            .build_or(low, high, name)
-            .map_err(|error| error.to_string())?;
-        self.build_string(buffer, packed, name)
+        self.build_owned_string(buffer, bytes, chars, name)
     }
 
     /// Releases a string's buffer, if the value owns it.
@@ -517,7 +519,10 @@ impl<'ctx> Codegen<'ctx> {
             .into_pointer_value())
     }
 
-    /// Both lengths as the single word they are stored in.
+    /// Both lengths, as the single word the ABI passes them in.
+    ///
+    /// The generated code sees a string as `{ptr, i64}`, so the two `u32`
+    /// fields arrive as one value and every length question starts here.
     pub(super) fn string_packed_lengths(
         &self,
         value: StructValue<'ctx>,
@@ -529,9 +534,6 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value())
     }
 
-    /// The character count, as an `i64`. This is what `length` returns, and
-    /// reading it — rather than walking the buffer — is the point of the whole
-    /// representation.
     pub(super) fn string_char_len(
         &self,
         value: StructValue<'ctx>,

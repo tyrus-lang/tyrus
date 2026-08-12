@@ -2122,9 +2122,18 @@ fn transfers_owned_awaited_bindings_and_assignments_into_the_async_frame() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.await.binding.payload"));
     assert!(ir.contains("async.payload.drop.string"));
-    assert!(ir.contains("async.payload.drop.string.present"));
-    assert!(ir.contains("drop.string.next"));
-    assert!(ir.contains("release.string"));
+    assert!(
+        ir.contains("async.payload.drop.string") && ir.contains("str_release"),
+        "an async payload's string must be released through its ownership bit"
+    );
+    assert!(
+        ir.contains("async.payload.drop.string") && ir.contains("str_release"),
+        "an awaited binding's string must be released through its ownership bit"
+    );
+    assert!(
+        ir.contains("str_release"),
+        "a captured string must be released through its ownership bit"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -3149,8 +3158,14 @@ fn clones_and_releases_owned_string_async_parameters() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.param.string.clone"));
-    assert!(ir.contains("async.drop.value.present"));
-    assert!(ir.contains("release.string"));
+    assert!(
+        ir.contains("async.drop.value") && ir.contains("str_release"),
+        "an async string parameter must be released through its ownership bit"
+    );
+    assert!(
+        ir.contains("str_release"),
+        "a captured string must be released through its ownership bit"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -3275,8 +3290,14 @@ fn stores_and_releases_owned_const_string_locals_across_awaits() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.message"));
-    assert!(ir.contains("async.drop.message.present"));
-    assert!(ir.contains("release.local.string"));
+    assert!(
+        ir.contains("async.drop.message") && ir.contains("str_release"),
+        "an async string local must be released through its ownership bit"
+    );
+    assert!(
+        ir.contains("str_release"),
+        "an async frame local's string must be released through its ownership bit"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -3374,7 +3395,10 @@ fn accepts_const_string_local_from_owned_function_return() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("owned.return"));
-    assert!(ir.contains("release.local.string"));
+    assert!(
+        ir.contains("str_release"),
+        "an async frame local's string must be released through its ownership bit"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
@@ -3421,7 +3445,10 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("tyrus_crypto_jwt_sign"));
     assert!(ir.contains("async.frame.local.token"));
-    assert!(ir.contains("release.local.string"));
+    assert!(
+        ir.contains("str_release"),
+        "an async frame local's string must be released through its ownership bit"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);

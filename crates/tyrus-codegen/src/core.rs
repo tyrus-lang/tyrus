@@ -1711,10 +1711,10 @@ impl<'ctx> Codegen<'ctx> {
             AsyncLocalStorage::OwnedString => {
                 let value = self
                     .builder
-                    .build_load(pointer, slot, "async.local.previous.string")
-                    .unwrap();
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[value.into()], "").unwrap();
+                    .build_load(self.string_abi_type(), slot, "async.local.previous.string")
+                    .unwrap()
+                    .into_struct_value();
+                self.emit_string_release(value)?;
             }
             AsyncLocalStorage::CopyArray | AsyncLocalStorage::StaticStringArray => {
                 let value = self
@@ -15015,23 +15015,15 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             let value = self
                 .builder
-                .build_load(pointer, slot, &format!("async.drop.{field_name}"))
+                .build_load(
+                    self.string_abi_type(),
+                    slot,
+                    &format!("async.drop.{field_name}"),
+                )
                 .unwrap()
-                .into_pointer_value();
-            let release = self.context.append_basic_block(drop, "release.string");
-            let next = self.context.append_basic_block(drop, "next.string");
-            let present = self
-                .builder
-                .build_is_not_null(value, &format!("async.drop.{field_name}.present"))
-                .unwrap();
-            self.builder
-                .build_conditional_branch(present, release, next)
-                .unwrap();
-            self.builder.position_at_end(release);
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder.build_call(free, &[value.into()], "").unwrap();
-            self.builder.build_unconditional_branch(next).unwrap();
-            self.builder.position_at_end(next);
+                .into_struct_value();
+            self.emit_string_release(value)
+                .expect("releasing a captured string is always emittable");
         }
         for (index, (local_name, _, _storage)) in
             frame_locals
@@ -15053,25 +15045,15 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             let value = self
                 .builder
-                .build_load(pointer, slot, &format!("async.drop.{local_name}"))
+                .build_load(
+                    self.string_abi_type(),
+                    slot,
+                    &format!("async.drop.{local_name}"),
+                )
                 .unwrap()
-                .into_pointer_value();
-            let release = self
-                .context
-                .append_basic_block(drop, "release.local.string");
-            let next = self.context.append_basic_block(drop, "next.local.string");
-            let present = self
-                .builder
-                .build_is_not_null(value, &format!("async.drop.{local_name}.present"))
-                .unwrap();
-            self.builder
-                .build_conditional_branch(present, release, next)
-                .unwrap();
-            self.builder.position_at_end(release);
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder.build_call(free, &[value.into()], "").unwrap();
-            self.builder.build_unconditional_branch(next).unwrap();
-            self.builder.position_at_end(next);
+                .into_struct_value();
+            self.emit_string_release(value)
+                .expect("releasing an async frame local is always emittable");
         }
         let mut ownership_index =
             frame_params.len() + frame_locals.len() + continuation_field_count + 2;
@@ -16535,27 +16517,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(next);
             }
             Type::Str => {
+                // Loads the whole string and releases it through its ownership
+                // bit, rather than loading the first eight bytes as a pointer
+                // and freeing those. The old shape assumed field zero is always
+                // an address; it is text in a value that carries its own, and
+                // `free` on `"alpha,be"` is what that assumption looks like
+                // when it is wrong.
                 let value = self
                     .builder
-                    .build_load(pointer, slot, "async.payload.drop.string")
+                    .build_load(self.string_abi_type(), slot, "async.payload.drop.string")
                     .map_err(|error| error.to_string())?
-                    .into_pointer_value();
-                let release = self.context.append_basic_block(function, "drop.string");
-                let next = self
-                    .context
-                    .append_basic_block(function, "drop.string.next");
-                let present = self
-                    .builder
-                    .build_is_not_null(value, "async.payload.drop.string.present")
-                    .unwrap();
-                self.builder
-                    .build_conditional_branch(present, release, next)
-                    .unwrap();
-                self.builder.position_at_end(release);
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder.build_call(free, &[value.into()], "").unwrap();
-                self.builder.build_unconditional_branch(next).unwrap();
-                self.builder.position_at_end(next);
+                    .into_struct_value();
+                self.emit_string_release(value)?;
             }
             Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str) => {
                 let drop_array = self.declare_libc_fn(
