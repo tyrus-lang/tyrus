@@ -5,9 +5,9 @@ description: Removes a file or directory.
 
 # rm
 
-<SignatureBlock>rm(path: string, options?: RmOptions): void throws FsError</SignatureBlock>
-
 Removes a file or directory. For directories, use `{ recursive: true }` to remove all contents.
+
+<SignatureBlock>rm(path: string, options?: RmOptions): void throws FsError</SignatureBlock>
 
 ## Options
 

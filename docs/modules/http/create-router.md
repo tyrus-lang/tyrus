@@ -7,6 +7,10 @@ description: Create an HTTP router through tyrus:http.
 
 `createRouter` creates a native HTTP router. Routes are declared with a route object: `response` maps each status code to the interface that describes its payload, and `handler` receives `(request, reply)`. Every status a handler sends must be declared in `response`, so `reply.status(...).send(...)` is validated against the schema.
 
+<SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
+
+
+
 ```tyrus
 import { createRouter, HttpStatus } from "tyrus:http";
 
@@ -27,11 +31,6 @@ app.get("/health", {
 
 app.listen(3333);
 ```
-
-## Signature
-
-<SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
-
 ## Route Patterns
 
 The router supports standard HTTP methods and path parameters:

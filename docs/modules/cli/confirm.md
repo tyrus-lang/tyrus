@@ -7,6 +7,9 @@ description: Read yes/no input through tyrus:cli.
 
 `confirm` asks for a yes/no answer and returns `boolean`.
 
+<SignatureBlock>confirm(options: ConfirmOptions): boolean</SignatureBlock>
+
+
 ```tyrus
 import { confirm } from "tyrus:cli";
 
@@ -17,7 +20,3 @@ const ok: boolean = confirm({
     no: "No",
 });
 ```
-
-## Signature
-
-<SignatureBlock>confirm(options: ConfirmOptions): boolean</SignatureBlock>

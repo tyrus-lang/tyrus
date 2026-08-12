@@ -7,12 +7,11 @@ description: Read battery information through the native tyrus:os module.
 
 `battery` returns the first battery's information as a native `BatteryInfo?`.
 
-<!-- @include: ../../.fragments/modules/os/usage-battery.md -->
-
-## Signature
-
 <SignatureBlock>battery(): BatteryInfo?</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-battery.md -->
 ### BatteryInfo Fields
 
 | Field | Type | Meaning |

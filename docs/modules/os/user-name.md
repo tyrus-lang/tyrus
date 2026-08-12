@@ -7,12 +7,11 @@ description: Read the active user's login name through the native tyrus:os modul
 
 `userName` returns the active user's login name (e.g. `"ada"`).
 
-<!-- @include: ../../.fragments/modules/os/usage-user-name.md -->
-
-## Signature
-
 <SignatureBlock>userName(): string</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-user-name.md -->
 ::: tip Never fails the program
 Falls back to `"unknown"` if it cannot be determined, rather than aborting the program.
 :::

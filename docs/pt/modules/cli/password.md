@@ -7,6 +7,9 @@ description: Leia entrada secreta oculta por tyrus:cli.
 
 `password` lê entrada oculta do terminal e pode pedir confirmação.
 
+<SignatureBlock>password(options: PasswordOptions): string</SignatureBlock>
+
+
 ```tyrus
 import { password } from "tyrus:cli";
 
@@ -16,7 +19,3 @@ const secret: string = password({
     confirmMessage: "Confirm password",
 });
 ```
-
-## Assinatura
-
-<SignatureBlock>password(options: PasswordOptions): string</SignatureBlock>

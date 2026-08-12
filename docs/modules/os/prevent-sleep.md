@@ -7,12 +7,11 @@ description: Inhibit automatic system/display sleep through the native tyrus:os 
 
 `preventSleep` inhibits automatic system/display sleep until [`allowSleep`](./allow-sleep.md) is called.
 
-<!-- @include: ../../.fragments/modules/os/usage-prevent-sleep.md -->
-
-## Signature
-
 <SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-prevent-sleep.md -->
 Idempotent: calling this again while sleep is already inhibited is a no-op success.
 
 Implemented per platform:

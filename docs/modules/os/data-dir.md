@@ -7,12 +7,11 @@ description: Read the user's data directory through the native tyrus:os module.
 
 `dataDir` returns the user's platform-standard data directory (e.g. `~/.local/share` on Linux).
 
-<!-- @include: ../../.fragments/modules/os/usage-data-dir.md -->
-
-## Signature
-
 <SignatureBlock>dataDir(): string</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-data-dir.md -->
 ::: tip Never fails the program
 Falls back to an empty string if it cannot be determined, rather than aborting the program.
 :::

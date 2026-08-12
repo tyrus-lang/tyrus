@@ -7,12 +7,11 @@ description: List logical CPU cores through the native tyrus:os module.
 
 `cpus` returns one `CpuInfo` per logical CPU core.
 
-<!-- @include: ../../.fragments/modules/os/usage-cpus.md -->
-
-## Signature
-
 <SignatureBlock>cpus(): CpuInfo[]</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-cpus.md -->
 ### CpuInfo Fields
 
 | Field | Type | Meaning |

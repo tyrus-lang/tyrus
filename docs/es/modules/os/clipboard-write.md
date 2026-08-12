@@ -7,12 +7,11 @@ description: Escribe texto en el portapapeles del sistema mediante el módulo na
 
 `clipboardWrite` escribe `text` en el portapapeles del sistema, reemplazando lo que había.
 
-<!-- @include: ../../../.fragments/modules/os/usage-clipboard-write.md -->
-
-## Firma
-
 <SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
 
+
+
+<!-- @include: ../../../.fragments/modules/os/usage-clipboard-write.md -->
 ::: tip Sin portapapeles, sin error
 En una máquina headless (un runner de CI, un contenedor, un servidor sin sesión gráfica), esto es un no-op silencioso en lugar de un error — no hay servicio de portapapeles al que escribir.
 :::

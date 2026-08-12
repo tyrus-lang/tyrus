@@ -7,12 +7,11 @@ description: Check whether a foreground/background color pair meets WCAG contras
 
 `accessibleColorContrast` checks whether a foreground/background color pair meets WCAG contrast guidelines.
 
-<!-- @include: ../../.fragments/modules/os/usage-accessible-color-contrast.md -->
-
-## Signature
-
 <SignatureBlock>accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-accessible-color-contrast.md -->
 Returns whether `fg`/`bg` clear the WCAG 2.x contrast ratio of `4.5:1` — the AA threshold for normal-size text. The ratio is computed from each color's relative luminance (`(L1 + 0.05) / (L2 + 0.05)`, `L1` the lighter of the two), so which argument is foreground versus background does not change the outcome.
 
 ### Color Fields

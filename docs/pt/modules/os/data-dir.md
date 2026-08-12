@@ -7,12 +7,11 @@ description: Leia o diretório de dados do usuário através do módulo nativo t
 
 `dataDir` devolve o diretório de dados padrão da plataforma para o usuário (ex.: `~/.local/share` no Linux).
 
-<!-- @include: ../../../.fragments/modules/os/usage-data-dir.md -->
-
-## Assinatura
-
 <SignatureBlock>dataDir(): string</SignatureBlock>
 
+
+
+<!-- @include: ../../../.fragments/modules/os/usage-data-dir.md -->
 ::: tip Nunca falha o programa
 Cai para uma string vazia se não puder ser determinado, em vez de abortar o programa.
 :::

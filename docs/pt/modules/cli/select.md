@@ -7,6 +7,9 @@ description: Leia uma escolha única por tyrus:cli.
 
 `select` permite escolher uma string de uma lista.
 
+<SignatureBlock>select(options: SelectOptions): string</SignatureBlock>
+
+
 ```tyrus
 import { select } from "tyrus:cli";
 
@@ -15,7 +18,3 @@ const target: string = select({
     choices: ["script", "cli", "api"],
 });
 ```
-
-## Assinatura
-
-<SignatureBlock>select(options: SelectOptions): string</SignatureBlock>

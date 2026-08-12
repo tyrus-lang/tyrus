@@ -7,11 +7,9 @@ description: Lee archivos UTF-8 de forma asíncrona mediante el módulo nativo t
 
 `readFile` lee un archivo de forma asíncrona y devuelve un `Promise<string>` con el contenido UTF-8 del archivo.
 
-<!-- @include: ../../../.fragments/modules/fs/read-file/basic-usage.md -->
-
-## Firma
-
 <SignatureBlock>readFile(path: string): Promise&lt;string&gt; throws FsError</SignatureBlock>
+
+<!-- @include: ../../../.fragments/modules/fs/read-file/basic-usage.md -->
 
 ## Tratamiento de errores
 

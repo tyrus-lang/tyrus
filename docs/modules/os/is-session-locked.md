@@ -7,12 +7,11 @@ description: Detect whether the current user session is locked through the nativ
 
 `isSessionLocked` returns whether the current user session is locked.
 
-<!-- @include: ../../.fragments/modules/os/usage-is-session-locked.md -->
-
-## Signature
-
 <SignatureBlock>isSessionLocked(): boolean</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-is-session-locked.md -->
 ::: tip Best effort, Linux-only for now
 Queries `systemd-logind`'s per-session `LockedHint` property via `loginctl` — the session-level lock flag tracked by every desktop that registers a session with `logind` (GNOME, KDE, and most others on Linux). Returns `false` on any other platform, or when the session state cannot be reached.
 :::

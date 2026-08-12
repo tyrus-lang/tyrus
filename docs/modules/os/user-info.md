@@ -7,12 +7,11 @@ description: Read the active user's login, home directory, and shell through the
 
 `userInfo` returns the active user's login, home directory, and shell in one call, as a native `UserInfo`.
 
-<!-- @include: ../../.fragments/modules/os/usage-user-info.md -->
-
-## Signature
-
 <SignatureBlock>userInfo(): UserInfo</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-user-info.md -->
 ### UserInfo Fields
 
 | Field | Type | Meaning |

@@ -7,12 +7,11 @@ description: Mostre uma notificação nativa do sistema através do módulo nati
 
 `notify` mostra uma notificação nativa do sistema.
 
-<!-- @include: ../../../.fragments/modules/os/usage-notify.md -->
-
-## Assinatura
-
 <SignatureBlock>notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
 
+
+
+<!-- @include: ../../../.fragments/modules/os/usage-notify.md -->
 `options` assume os padrões da própria plataforma para cada campo quando omitido.
 
 ### Campos de NotifyOptions

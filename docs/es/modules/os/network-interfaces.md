@@ -7,12 +7,11 @@ description: Lista las interfaces de red activas y sus direcciones IP locales me
 
 `networkInterfaces` devuelve un `NetworkInterface` por cada dirección IP local encontrada en cada adaptador de red activo — un adaptador con dirección IPv4 e IPv6 aporta dos entradas.
 
-<!-- @include: ../../../.fragments/modules/os/usage-network-interfaces.md -->
-
-## Firma
-
 <SignatureBlock>networkInterfaces(): NetworkInterface[]</SignatureBlock>
 
+
+
+<!-- @include: ../../../.fragments/modules/os/usage-network-interfaces.md -->
 ### Campos de NetworkInterface
 
 | Campo | Tipo | Significado |

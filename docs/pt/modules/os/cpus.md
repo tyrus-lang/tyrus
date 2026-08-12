@@ -7,12 +7,11 @@ description: Liste os núcleos lógicos de CPU através do módulo nativo tyrus:
 
 `cpus` devolve um `CpuInfo` para cada núcleo lógico de CPU.
 
-<!-- @include: ../../../.fragments/modules/os/usage-cpus.md -->
-
-## Assinatura
-
 <SignatureBlock>cpus(): CpuInfo[]</SignatureBlock>
 
+
+
+<!-- @include: ../../../.fragments/modules/os/usage-cpus.md -->
 ### Campos de CpuInfo
 
 | Campo | Tipo | Significado |

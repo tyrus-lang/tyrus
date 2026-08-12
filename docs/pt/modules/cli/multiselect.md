@@ -7,6 +7,9 @@ description: Leia múltiplas escolhas por tyrus:cli.
 
 `multiselect` permite escolher múltiplas strings de uma lista.
 
+<SignatureBlock>multiselect(options: MultiSelectOptions): string[]</SignatureBlock>
+
+
 ```tyrus
 import { multiselect } from "tyrus:cli";
 
@@ -15,7 +18,3 @@ const features: string[] = multiselect({
     choices: ["http", "fmt", "lint"],
 });
 ```
-
-## Assinatura
-
-<SignatureBlock>multiselect(options: MultiSelectOptions): string[]</SignatureBlock>

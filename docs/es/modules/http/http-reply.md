@@ -9,6 +9,12 @@ description: API de reply HTTP tipada para controllers tyrus.
 
 Los controllers pueden retornar `void` o `Promise<void>`. Los controllers async inline infieren `Promise<void>` cuando se omite la anotación de retorno, y el runtime HTTP espera su finalización antes de cerrar la respuesta. Las verificaciones de envío único y de todos los caminos exitosos incluyen código a ambos lados de `await`.
 
+## Uso
+
+<SignatureBlock>reply.status(status: HttpStatus).send(body: T): void</SignatureBlock>
+
+
+
 ```tyrus
 import { HttpStatus } from "tyrus:http";
 
@@ -24,9 +30,4 @@ export function showUser(reply: HttpReply<UserResponse>): void {
     });
 }
 ```
-
-## Uso
-
-<SignatureBlock>reply.status(status: HttpStatus).send(body: T): void</SignatureBlock>
-
 `controller-must-send-response` valida que caminos exitosos del controller envíen una respuesta.

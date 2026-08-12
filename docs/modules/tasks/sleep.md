@@ -7,10 +7,9 @@ description: Suspend execution without blocking executor threads through tyrus:t
 
 `sleep` settles after the requested number of milliseconds without blocking an executor thread.
 
-<!-- @include: ../../.fragments/modules/tasks/sleep.md -->
-
-## Signature
-
 <SignatureBlock>sleep(ms: u64): Promise&lt;void&gt;</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/tasks/sleep.md -->
 It must be consumed with `await`, returned, or stored for an explicit later await.

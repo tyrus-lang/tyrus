@@ -7,6 +7,9 @@ description: Leia entrada inteira por tyrus:cli.
 
 `integer` lê um valor inteiro e retorna `i64`.
 
+<SignatureBlock>integer(options: IntegerOptions): i64</SignatureBlock>
+
+
 ```tyrus
 import { integer } from "tyrus:cli";
 
@@ -17,7 +20,3 @@ const workers: i64 = integer({
     max: 64,
 });
 ```
-
-## Assinatura
-
-<SignatureBlock>integer(options: IntegerOptions): i64</SignatureBlock>

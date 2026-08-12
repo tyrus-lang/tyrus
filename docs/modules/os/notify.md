@@ -7,12 +7,11 @@ description: Show a native desktop notification through the native tyrus:os modu
 
 `notify` shows a native desktop notification.
 
-<!-- @include: ../../.fragments/modules/os/usage-notify.md -->
-
-## Signature
-
 <SignatureBlock>notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-notify.md -->
 `options` defaults to the platform's own defaults for every field when omitted.
 
 ### NotifyOptions Fields

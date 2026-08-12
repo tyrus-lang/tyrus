@@ -7,12 +7,11 @@ description: Write text to the system clipboard through the native tyrus:os modu
 
 `clipboardWrite` writes `text` to the system clipboard, replacing whatever was there.
 
-<!-- @include: ../../.fragments/modules/os/usage-clipboard-write.md -->
-
-## Signature
-
 <SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
 
+
+
+<!-- @include: ../../.fragments/modules/os/usage-clipboard-write.md -->
 ::: tip No clipboard, no error
 On a headless machine (a CI runner, a container, a server with no display session) this is a silent no-op rather than an error — there is no clipboard service to write to.
 :::
