@@ -123,6 +123,7 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}
@@ -202,6 +203,7 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => Vec::new(),
@@ -259,6 +261,7 @@ pub fn async_prefix_requires_storage(expression: &Expr) -> bool {
             | ExprKind::FloatLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Ident(_)
             | ExprKind::Topic
     )
@@ -341,6 +344,7 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,

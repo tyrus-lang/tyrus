@@ -3312,6 +3312,7 @@ impl Renamer {
             | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }

@@ -2154,6 +2154,7 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}

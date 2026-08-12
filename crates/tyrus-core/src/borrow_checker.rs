@@ -230,13 +230,13 @@ impl BorrowChecker {
                     ..
                 },
                 Expr {
-                    kind: ExprKind::Null,
+                    kind: ExprKind::Null | ExprKind::None,
                     ..
                 },
             )
             | (
                 Expr {
-                    kind: ExprKind::Null,
+                    kind: ExprKind::Null | ExprKind::None,
                     ..
                 },
                 Expr {
@@ -500,6 +500,7 @@ impl BorrowChecker {
             | ExprKind::RegexLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -1620,6 +1621,7 @@ impl BorrowChecker {
             | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -1893,6 +1895,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }

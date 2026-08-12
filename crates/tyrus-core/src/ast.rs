@@ -328,6 +328,7 @@ pub fn expr_display(expr: &Expr) -> String {
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::None => "None".to_string(),
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Topic => "%".to_string(),
         ExprKind::Pipeline { left, right } => {
@@ -426,6 +427,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => false,
     }
@@ -603,6 +605,7 @@ pub fn lit_display(expr: &Expr) -> String {
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::None => "None".to_string(),
         _ => "<literal>".to_string(),
     }
 }
@@ -824,6 +827,7 @@ pub enum ExprKind {
     DecimalLit(DecimalLiteral),
     BoolLit(bool),
     Null,
+    None,
     ObjectLit(Vec<(String, Expr)>),
     ObjectUpdate {
         base: Box<Expr>,
@@ -1878,6 +1882,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic => {}
         ExprKind::Spread(inner) => collect_expr_identifiers(inner, names),
     }

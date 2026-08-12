@@ -35,6 +35,22 @@ fn assert_well_typed(source: &str) {
 }
 
 #[test]
+fn accepts_none_as_explicit_optional_absence() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; }
+            const absent: User? = None;
+            const find = (id: i32): User? => {
+                if (id === 1) { return { name: "Ada" }; }
+                return None;
+            };
+            const result = find(2);
+            if (result) { console.log(result.name); }
+        "#,
+    );
+}
+
+#[test]
 fn accepts_well_typed_language_constructs() {
     assert_well_typed(
         r#"

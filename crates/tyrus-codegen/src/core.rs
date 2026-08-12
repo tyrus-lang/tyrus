@@ -1834,7 +1834,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::UIntLit(_) => Type::U128,
             ExprKind::FloatLit(_) => Type::F64,
             ExprKind::BoolLit(_) => Type::Bool,
-            ExprKind::Null => Type::Never,
+            ExprKind::Null | ExprKind::None => Type::Never,
             _ => Type::Never,
         }
     }
@@ -17249,6 +17249,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
         | ExprKind::RegexLit { .. }
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Borrow { .. }
         | ExprKind::Topic => {}
     }
@@ -17497,6 +17498,7 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}

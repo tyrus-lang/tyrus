@@ -1570,6 +1570,7 @@ impl Printer {
             ExprKind::BoolLit(true) => self.push("true"),
             ExprKind::BoolLit(false) => self.push("false"),
             ExprKind::Null => self.push("null"),
+            ExprKind::None => self.push("None"),
             ExprKind::Topic => self.push("%"),
             ExprKind::ObjectLit(fields) => {
                 self.print_object_lit(fields);
@@ -2519,6 +2520,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::BoolLit(true) => 4,
         ExprKind::BoolLit(false) => 5,
         ExprKind::Null => 4,
+        ExprKind::None => 4,
         ExprKind::Topic => 1,
         ExprKind::ObjectLit(fields) => {
             if fields.is_empty() {

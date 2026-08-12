@@ -268,7 +268,7 @@ fn token_style(
     depth: usize,
 ) -> Style {
     match token {
-        Token::True | Token::False | Token::Null => Style::new().fg(KEYWORD_COLOR),
+        Token::True | Token::False | Token::Null | Token::None => Style::new().fg(KEYWORD_COLOR),
         Token::IntLit(_)
         | Token::IntOverflowLit(_)
         | Token::FloatLit(_)

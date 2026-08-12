@@ -22,7 +22,7 @@ Tyrus bridges the two worlds: write code that looks like TypeScript, get binarie
 |-----------|--------|
 | **No tracing garbage collector** | Generated programs use native stack storage, explicit runtime allocation and compiler-inserted cleanup; complete deterministic destruction and freedom from memory leaks are not yet guaranteed |
 | **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
-| **No `null` literal** | Nullable values are expressed as `T?`; absence comes from optional fields, optional parameters, and external boundaries |
+| **No `null` literal** | Optional values are expressed as `T?`/`Optional<T>`; absence comes from `None`, optional fields, optional parameters, and external boundaries |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
 | **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied — no move semantics |
 | **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
@@ -1007,7 +1007,7 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?` or the equivalent `Optional<T>`; absence is produced by optional fields, optional parameters, and external boundaries:
+`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Optional values use `T?` or the equivalent `Optional<T>`; write `None` for explicit absence. Absence is also produced by optional fields, optional parameters, and external boundaries:
 
 ```typescript
 interface Profile {
@@ -1017,6 +1017,7 @@ interface Profile {
 const profile: Profile = {};
 const name: string? = profile.nickname; // absent optional field
 const other: string? = "hello";         // has a value
+const missing: string? = None;            // explicit absence
 
 // Nullish coalescing operator
 const value: string = name ?? "default";

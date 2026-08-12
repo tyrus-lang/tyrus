@@ -342,6 +342,7 @@ module.exports = grammar({
         $.true,
         $.false,
         $.null,
+        $.none,
         $.match_object_pattern,
         $.match_array_pattern,
       ),
@@ -398,7 +399,7 @@ module.exports = grammar({
         $.parenthesized_type,
       ),
 
-    literal_type: $ => choice($.string, $.number, $.true, $.false, $.null),
+    literal_type: $ => choice($.string, $.number, $.true, $.false, $.null, $.none),
 
     primitive_type: _ =>
       choice(
@@ -490,6 +491,7 @@ module.exports = grammar({
         $.true,
         $.false,
         $.null,
+        $.none,
         $.array_literal,
         $.object,
         $.call_expression,
@@ -705,6 +707,7 @@ module.exports = grammar({
     true: _ => 'true',
     false: _ => 'false',
     null: _ => 'null',
+    none: _ => 'None',
   },
 });
 

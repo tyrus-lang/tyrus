@@ -1674,7 +1674,7 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
             Expr {
-                kind: ExprKind::Null,
+                kind: ExprKind::Null | ExprKind::None,
                 ..
             } => {
                 // Null as a null i8 pointer
@@ -11329,7 +11329,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 })
             }
-            ExprKind::Null | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => None,
+            ExprKind::Null | ExprKind::None | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {
+                None
+            }
             ExprKind::Neg(inner) | ExprKind::BitNot(inner) => self.expr_type_hint(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PostfixIncr(inner)

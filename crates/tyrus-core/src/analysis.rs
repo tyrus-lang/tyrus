@@ -1546,7 +1546,7 @@ impl<'a> NodeSpanCollector<'a> {
                 });
                 start = self.last_start();
             }
-            ExprKind::Null => {
+            ExprKind::Null | ExprKind::None => {
                 self.seek(|token| matches!(token, Token::Null));
                 start = self.last_start();
             }
@@ -1932,6 +1932,7 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Ident(_)
             | ExprKind::Topic
             | ExprKind::Borrow { .. } => {}
@@ -4477,6 +4478,7 @@ fn collect_expr(
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => {}

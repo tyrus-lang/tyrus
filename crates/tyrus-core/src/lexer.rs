@@ -444,6 +444,9 @@ pub enum Token {
     #[token("null")]
     Null,
 
+    #[token("None")]
+    None,
+
     // ── Types ────────────────────────────────────────────────────────────────
     #[token("i8")]
     TyI8,

@@ -4365,6 +4365,7 @@ impl TypeChecker {
                 );
                 ValueType::Error
             }
+            ExprKind::None => ValueType::Null,
             ExprKind::ObjectLit(fields) => ValueType::Object(
                 fields
                     .iter()
@@ -11657,6 +11658,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,
@@ -11742,6 +11744,7 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,
@@ -12079,7 +12082,8 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
         | ExprKind::FloatLit(_)
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Null => true,
+        | ExprKind::Null
+        | ExprKind::None => true,
         ExprKind::ArrayLit(values) => values.iter().all(|value| match value {
             Expr {
                 kind: ExprKind::Spread(inner),
@@ -12104,7 +12108,8 @@ pub fn const_assertion_type(expr: &Expr) -> Type {
         | ExprKind::FloatLit(_)
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Null => Type::Lit(Box::new(expr.clone())),
+        | ExprKind::Null
+        | ExprKind::None => Type::Lit(Box::new(expr.clone())),
         // `as const` on an array literal produces a fixed-length tuple: each
         // position keeps its own literal type, matching TypeScript.
         ExprKind::ArrayLit(values) => {
@@ -12153,7 +12158,7 @@ fn literal_value_type(expr: &Expr) -> ValueType {
         ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
         ExprKind::FloatLit(_) => ValueType::FloatLiteral,
         ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
-        ExprKind::Null => ValueType::Null,
+        ExprKind::Null | ExprKind::None => ValueType::Null,
         _ => ValueType::Unknown,
     }
 }
@@ -12812,7 +12817,7 @@ fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
         ExprKind::UIntLit(_) => Some(Type::U128),
         ExprKind::FloatLit(_) => Some(Type::F64),
         ExprKind::BoolLit(_) => Some(Type::Bool),
-        ExprKind::Null => Some(Type::Never),
+        ExprKind::Null | ExprKind::None => Some(Type::Never),
         _ => None,
     }
 }
@@ -14350,6 +14355,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => {}

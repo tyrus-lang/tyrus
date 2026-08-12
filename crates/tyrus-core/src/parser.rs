@@ -189,6 +189,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::As => "as",
         Token::Extends => "extends",
         Token::Null => "null",
+        Token::None => "None",
         Token::TyI8 => "i8",
         Token::TyI16 => "i16",
         Token::TyI32 => "i32",
@@ -446,6 +447,7 @@ impl Parser {
                 | Token::True
                 | Token::False
                 | Token::Null
+                | Token::None
                 | Token::Percent
                 | Token::Typeof
                 | Token::Function
@@ -3068,6 +3070,10 @@ impl Parser {
                 self.advance();
                 Ok(ExprKind::Null.spanned(self.finish_span(__start)))
             }
+            Some(Token::None) => {
+                self.advance();
+                Ok(ExprKind::None.spanned(self.finish_span(__start)))
+            }
             Some(Token::Percent) => {
                 self.advance();
                 Ok(ExprKind::Topic.spanned(self.finish_span(__start)))
@@ -4063,6 +4069,7 @@ impl Parser {
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
             Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
             Some(Token::Null) => Ok(ExprKind::Null.spanned(self.finish_span(__start))),
+            Some(Token::None) => Ok(ExprKind::None.spanned(self.finish_span(__start))),
             other => Err(format!("Expected literal, found {other:?}")),
         }
     }
@@ -4124,7 +4131,8 @@ impl Parser {
                             | Some(Token::FloatLit(_))
                             | Some(Token::True)
                             | Some(Token::False)
-                            | Some(Token::Null) => {
+                            | Some(Token::Null)
+                            | Some(Token::None) => {
                                 let value = self.parse_literal_expr()?;
                                 fields.push(ObjectMatchField {
                                     key,

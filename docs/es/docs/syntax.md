@@ -57,5 +57,5 @@ Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*
 
 - tyrus no depende de Node.js ni del compilador TypeScript en runtime.
 - APIs de runtime como filesystem, HTTP y futuros helpers con forma ECMAScript son recursos nativos del runtime.
-- Los valores opcionales usan la sintaxis familiar `T?`, `null`, `??` y narrowing en vez de exponer directamente `Option<T>` de Rust.
+- Los valores opcionales usan la sintaxis familiar `T?`, `None`, `??` y narrowing; `null` no es un valor y `Optional<T>` es la forma equivalente completa.
 - Algunas sintaxis compatibles con TypeScript se parsean antes de tener lowering completo a código nativo; las páginas experimentales lo indican explícitamente.
