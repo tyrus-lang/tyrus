@@ -359,10 +359,10 @@ impl<'ctx> Codegen<'ctx> {
         let text_value = self.emit_expr(text)?;
         let open_ptr = self
             .const_string_abi(&open, "style.open")
-            .into_pointer_value();
+            .into_struct_value();
         let close_ptr = self
             .const_string_abi(tyrus_core::style_text::ANSI_RESET, "style.close")
-            .into_pointer_value();
+            .into_struct_value();
         let style_fn = self.declare_libc_fn(
             "tyrus_style",
             &[
@@ -407,7 +407,7 @@ impl<'ctx> Codegen<'ctx> {
         let font = font.unwrap_or(tyrus_core::figlet::DEFAULT_FONT);
         let font_ptr = self
             .const_string_abi(font, "figlet.font")
-            .into_pointer_value();
+            .into_struct_value();
         let figlet_fn = self.declare_libc_fn(
             "tyrus_figlet",
             &[self.string_abi_type(), self.string_abi_type()],
@@ -698,7 +698,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_extract_value(value, 0, "promise.reject.message")
                                 .unwrap()
-                                .into_pointer_value()
+                                .into_struct_value()
                         }
                         None if matches!(error.kind(), ExprKind::ObjectLit(_)) => {
                             let value = self
@@ -707,9 +707,9 @@ impl<'ctx> Codegen<'ctx> {
                             self.builder
                                 .build_extract_value(value, 0, "promise.reject.message")
                                 .unwrap()
-                                .into_pointer_value()
+                                .into_struct_value()
                         }
-                        _ => self.emit_expr_as(error, &Type::Str)?.into_pointer_value(),
+                        _ => self.emit_expr_as(error, &Type::Str)?.into_struct_value(),
                     };
                     let reject = self.declare_libc_fn(
                         "tyrus_promise_reject",
@@ -876,11 +876,17 @@ impl<'ctx> Codegen<'ctx> {
                         let (result_size, _) = self.type_layout(&settled);
                         let (_, fulfilled_align) = self.type_layout(&variants[0]);
                         let payload_offset = 1_usize.div_ceil(fulfilled_align) * fulfilled_align;
-                        let fulfilled_value_offset = payload_offset
-                            + std::mem::size_of::<usize>().div_ceil(element_align) * element_align;
+                        // The `"fulfilled"`/`"rejected"` status sits at
+                        // `payload_offset`, and what follows it starts after
+                        // the status's own size — asked of the representation
+                        // rather than assumed to be a pointer's width, which is
+                        // what it stopped being.
+                        let (status_size, _) = self.type_layout(&Type::Str);
+                        let fulfilled_value_offset =
+                            payload_offset + status_size.div_ceil(element_align) * element_align;
                         let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
-                        let rejected_reason_offset = payload_offset
-                            + std::mem::size_of::<usize>().div_ceil(error_align) * error_align;
+                        let rejected_reason_offset =
+                            payload_offset + status_size.div_ceil(error_align) * error_align;
                         let drop_array =
                             self.emit_promise_settled_array_drop(&payload, &settled)?;
                         for value in [
@@ -1065,7 +1071,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let reject = self.declare_libc_fn(
                         "tyrus_promise_reject_pending",
-                        &[pointer.into(), pointer.into()],
+                        &[pointer.into(), self.string_abi_type()],
                         Some(self.context.i32_type().into()),
                     );
                     self.builder
@@ -1259,10 +1265,13 @@ impl<'ctx> Codegen<'ctx> {
 
             let adapter_name = format!("__tyrus_promise_{method}_{}", self.arrow_fn_count);
             self.arrow_fn_count += 1;
-            let adapter_type = if method == "finally" {
-                pointer.fn_type(&[pointer.into()], false)
-            } else {
-                pointer.fn_type(&[pointer.into(), pointer.into()], false)
+            // `catch` receives the rejection message by value — the runtime
+            // hands the callback a string, not a pointer to one — while `then`
+            // receives a pointer to the boxed payload.
+            let adapter_type = match method {
+                "finally" => pointer.fn_type(&[pointer.into()], false),
+                "catch" => pointer.fn_type(&[self.string_abi_type().into(), pointer.into()], false),
+                _ => pointer.fn_type(&[pointer.into(), pointer.into()], false),
             };
             let adapter = self.module.add_function(&adapter_name, adapter_type, None);
             let entry = self.context.append_basic_block(adapter, "entry");
@@ -1295,7 +1304,7 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string())?;
                 callback_args.push(value.into());
             } else if method == "catch" {
-                let message = adapter.get_nth_param(0).unwrap().into_pointer_value();
+                let message = adapter.get_nth_param(0).unwrap().into_struct_value();
                 let error_type = self.llvm_type(&Type::Named("Error".to_string()));
                 let error = self
                     .builder
@@ -1666,12 +1675,7 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(value) =
                         tyrus_core::crypto::crypto_namespace_constant(&namespace, field)
                     {
-                        return Ok(self
-                            .builder
-                            .build_global_string_ptr(value, "crypto.constant")
-                            .map_err(|error| error.to_string())?
-                            .as_pointer_value()
-                            .into());
+                        return Ok(self.const_string_named(value, "crypto.constant").into());
                     }
                 }
                 let object_type = self.expr_type_hint(object).ok_or_else(|| {
@@ -1707,24 +1711,16 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
                 {
                     let s = self.emit_expr(object)?.into_struct_value();
-                    let usize_type = self.usize_type();
-                    // Code points, not `strlen`'s UTF-8 bytes: `length` has to
-                    // agree with the unit every string index uses, so that
+                    // Code points, not UTF-8 bytes: `length` has to agree with
+                    // the unit every string index uses, so that
                     // `s.charAt(s.length - 1)` is the last character.
-                    let string_len = self.declare_libc_fn(
-                        "tyrus_string_len",
-                        &[self.string_abi_type()],
-                        Some(usize_type.into()),
-                    );
-                    let length = self
-                        .builder
-                        .build_call(string_len, &[s.into()], "string_length")
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap()
-                        .into_int_value();
-                    return Ok(length.into());
+                    //
+                    // This is the whole point of the representation: the count
+                    // is a field of the value, so `length` is a shift of a
+                    // register. It used to be a call into the runtime that
+                    // walked the entire string decoding UTF-8 — every read,
+                    // every loop iteration, on a length that never changed.
+                    return Ok(self.string_char_len(s)?.into());
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
                     return self.emit_regex_field_access(object, field);
@@ -1826,9 +1822,7 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 let pattern = tyrus_core::validators::regex_runtime_pattern(pattern, flags)?;
-                let global = self
-                    .const_string_abi(&pattern, "regex")
-                    .into_pointer_value();
+                let global = self.const_string_abi(&pattern, "regex").into_struct_value();
                 Ok(global.into())
             }
 
@@ -1836,11 +1830,12 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::NewRegex { pattern, flags },
                 ..
             } => {
-                let pattern = self.emit_expr(pattern)?.into_pointer_value();
+                let pattern = self.emit_expr(pattern)?.into_struct_value();
                 let flags = if let Some(flags) = flags {
-                    self.emit_expr(flags)?.into_pointer_value()
+                    self.emit_expr(flags)?.into_struct_value()
                 } else {
-                    self.const_string_abi("", "regex_empty_flags").into_pointer_value()
+                    self.const_string_abi("", "regex_empty_flags")
+                        .into_struct_value()
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_regex_new",
@@ -1854,7 +1849,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 // `tyrus_regex_new` builds a fresh `/pattern/flags` string
                 // every call — nothing claimed it.
                 self.record_owned_native_result(result.into(), Type::Regex);
@@ -2272,13 +2267,11 @@ impl<'ctx> Codegen<'ctx> {
                             ));
                         }
                         let promise = self.emit_expr(&args[0])?.into_pointer_value();
-                        let reason = self
-                            .emit_expr_as(&args[1], &Type::Str)?
-                            .into_pointer_value();
+                        let reason = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let cancel = self.declare_libc_fn(
                             "tyrus_tasks_cancel",
-                            &[pointer.into(), pointer.into()],
+                            &[pointer.into(), self.string_abi_type()],
                             Some(self.context.i32_type().into()),
                         );
                         let cancelled = self
@@ -2363,7 +2356,6 @@ impl<'ctx> Codegen<'ctx> {
                     | "__tyrus_os_configDir"
                     | "__tyrus_os_dataDir"
                     | "__tyrus_os_tempDir" => {
-                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let c_fn_name = match callee.as_str() {
                             "__tyrus_os_hostname" => "tyrus_os_hostname",
                             "__tyrus_os_release" => "tyrus_os_release",
@@ -2377,7 +2369,8 @@ impl<'ctx> Codegen<'ctx> {
                             "__tyrus_os_dataDir" => "tyrus_os_data_dir",
                             _ => "tyrus_os_temp_dir",
                         };
-                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let fn_val =
+                            self.declare_libc_fn(c_fn_name, &[], Some(self.string_abi_type()));
                         let result = self
                             .builder
                             .build_call(fn_val, &[], "os.string")
@@ -2399,6 +2392,8 @@ impl<'ctx> Codegen<'ctx> {
                             "__tyrus_os_whoami" => "tyrus_os_whoami",
                             _ => "tyrus_os_clipboard_read",
                         };
+                        // A `string?`, so a pointer to a boxed string rather
+                        // than a string.
                         let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
                         let result = self
                             .builder
@@ -2424,9 +2419,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let app = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let app = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let fn_val = self.declare_libc_fn(
                             "tyrus_os_app_data_dir",
                             &[self.string_abi_type()],
@@ -2560,13 +2553,11 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         let default_unit = Expr::synthetic(ExprKind::StrLit("celsius".to_string()));
                         let unit_arg = args.first().unwrap_or(&default_unit);
-                        let unit = self
-                            .emit_expr_as(unit_arg, &Type::Str)?
-                            .into_pointer_value();
+                        let unit = self.emit_expr_as(unit_arg, &Type::Str)?.into_struct_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let fn_val = self.declare_libc_fn(
                             "tyrus_os_cpu_temp",
-                            &[pointer.into()],
+                            &[self.string_abi_type()],
                             Some(pointer.into()),
                         );
                         let result = self
@@ -2590,12 +2581,8 @@ impl<'ctx> Codegen<'ctx> {
                             ));
                         }
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                        let title = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
-                        let body = self
-                            .emit_expr_as(&args[1], &Type::Str)?
-                            .into_pointer_value();
+                        let title = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                        let body = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
                         let default_options = Expr::synthetic(ExprKind::ObjectLit(Vec::new()));
                         let options_arg = args.get(2).unwrap_or(&default_options);
                         let options_type = Type::Named("NotifyOptions".to_string());
@@ -2648,9 +2635,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let path = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let path = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let fn_val = self.declare_libc_fn(
                             "tyrus_os_reveal_in_folder",
                             &[self.string_abi_type()],
@@ -2666,9 +2651,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let text = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let fn_val = self.declare_libc_fn(
                             "tyrus_os_clipboard_write",
                             &[self.string_abi_type()],
@@ -2689,10 +2672,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let target = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
-                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let target = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let c_fn_name = if callee == "__tyrus_os_openUrl" {
                             "tyrus_os_open_url"
                         } else {
@@ -2700,7 +2680,7 @@ impl<'ctx> Codegen<'ctx> {
                         };
                         let fn_val = self.declare_libc_fn(
                             c_fn_name,
-                            &[pointer.into()],
+                            &[self.string_abi_type()],
                             Some(self.context.bool_type().into()),
                         );
                         self.builder
@@ -2716,9 +2696,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let name = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let name = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let function = self.declare_libc_fn(
                             "tyrus_temporal_timezone_from",
                             &[self.string_abi_type()],
@@ -2868,9 +2846,7 @@ impl<'ctx> Codegen<'ctx> {
                         } else {
                             "PlainMonthDay"
                         };
-                        let input = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let input = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let result_type = self.llvm_type(&Type::Named(type_name.to_string()));
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let symbol = if callee.contains("plainDateTime") {
@@ -2884,8 +2860,11 @@ impl<'ctx> Codegen<'ctx> {
                             .builder
                             .build_alloca(result_type, "temporal.composite.from.result")
                             .map_err(|error| error.to_string())?;
-                        let function =
-                            self.declare_libc_fn(symbol, &[pointer.into(), pointer.into()], None);
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[self.string_abi_type(), pointer.into()],
+                            None,
+                        );
                         self.builder
                             .build_call(
                                 function,
@@ -2938,8 +2917,11 @@ impl<'ctx> Codegen<'ctx> {
                             .builder
                             .build_alloca(value_type, "temporal.composite.fields.result")
                             .map_err(|error| error.to_string())?;
-                        let function =
-                            self.declare_libc_fn(symbol, &[pointer.into(), pointer.into()], None);
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[self.string_abi_type(), pointer.into()],
+                            None,
+                        );
                         self.builder
                             .build_call(
                                 function,
@@ -3439,8 +3421,11 @@ impl<'ctx> Codegen<'ctx> {
                             .builder
                             .build_alloca(value_type, "temporal.fields.result")
                             .map_err(|error| error.to_string())?;
-                        let function =
-                            self.declare_libc_fn(symbol, &[pointer.into(), pointer.into()], None);
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[self.string_abi_type(), pointer.into()],
+                            None,
+                        );
                         self.builder
                             .build_call(
                                 function,
@@ -3932,9 +3917,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let input = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let input = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let result_slot = self
@@ -4215,9 +4198,7 @@ impl<'ctx> Codegen<'ctx> {
                                 args.len()
                             ));
                         }
-                        let input = self
-                            .emit_expr_as(&args[0], &Type::Str)?
-                            .into_pointer_value();
+                        let input = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                         let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let result_slot = self
@@ -4520,9 +4501,7 @@ impl<'ctx> Codegen<'ctx> {
                         let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
                         let duration =
                             self.emit_expr_as(&args[0], &Type::Named("Duration".to_string()))?;
-                        let unit = self
-                            .emit_expr_as(&args[1], &Type::Str)?
-                            .into_pointer_value();
+                        let unit = self.emit_expr_as(&args[1], &Type::Str)?.into_struct_value();
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let input_slot = self.native_value_slot(
                             duration_type,
@@ -4531,7 +4510,7 @@ impl<'ctx> Codegen<'ctx> {
                         )?;
                         let function = self.declare_libc_fn(
                             "tyrus_temporal_duration_total",
-                            &[pointer.into(), pointer.into()],
+                            &[pointer.into(), self.string_abi_type()],
                             Some(self.context.i64_type().into()),
                         );
                         let result = self
@@ -6349,13 +6328,11 @@ impl<'ctx> Codegen<'ctx> {
         };
 
         let i1_ty = self.context.bool_type();
-        let key_val = self.emit_expr(key)?.into_pointer_value();
+        let key_val = self.emit_expr(key)?.into_struct_value();
         // Result = OR of `key == fieldName` for each field.
         let mut result = i1_ty.const_zero();
         for field in &field_names {
-            let field_ptr = self
-                .const_string_abi(field, "in.field")
-                .into_struct_value();
+            let field_ptr = self.const_string_abi(field, "in.field").into_struct_value();
             let is_eq = self.emit_string_equals(key_val, field_ptr, "in.eq")?;
             result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
         }
@@ -6735,10 +6712,9 @@ impl<'ctx> Codegen<'ctx> {
             ) if args.len() == 1 && parse_runtime_fn(callee, target).is_some() => {
                 let function = parse_runtime_fn(callee, target).unwrap();
                 let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
-                let text = self
-                    .emit_expr_as(&args[0], &Type::Str)?
-                    .into_pointer_value();
-                let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
+                let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
+                let parse_fn =
+                    self.declare_libc_fn(function, &[self.string_abi_type()], Some(ptr.into()));
                 // The runtime returns a boxed value of the target width, or
                 // null — a fresh allocation nothing here ever claimed, so
                 // every `parseInt`/`parseFloat`/`Number` call leaked its box.
@@ -7654,7 +7630,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// Renders a scalar interpolated in a template literal to a heap C string,
+    /// Renders a scalar interpolated in a template literal as a string value,
     /// matching `console.log` formatting: `boolean` as `true`/`false`, floats via
     /// `tyrus_format_f64`, and integers widened to 128 bits (sign- or
     /// zero-extended per the type) and formatted by the runtime.
@@ -7662,9 +7638,12 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         value: BasicValueEnum<'ctx>,
         hint: Option<&Type>,
-    ) -> Result<PointerValue<'ctx>, String> {
-        if value.is_pointer_value() {
-            return Ok(value.into_pointer_value());
+    ) -> Result<StructValue<'ctx>, String> {
+        // A string interpolated into a template is already a string: it is
+        // handed back as-is, and the ownership bit it carries is what tells
+        // the caller not to release it.
+        if value.is_struct_value() && value.into_struct_value().get_type() == self.string_type() {
+            return Ok(value.into_struct_value());
         }
         if value.is_float_value() {
             return Ok(self.emit_format_f64(value.into_float_value()));
@@ -7680,15 +7659,15 @@ impl<'ctx> Codegen<'ctx> {
             if is_bool {
                 let truthy = self
                     .const_string_abi("true", "template.bool.true")
-                    .into_pointer_value();
+                    .into_struct_value();
                 let falsy = self
                     .const_string_abi("false", "template.bool.false")
-                    .into_pointer_value();
+                    .into_struct_value();
                 return Ok(self
                     .builder
                     .build_select(integer, truthy, falsy, "template.bool")
                     .unwrap()
-                    .into_pointer_value());
+                    .into_struct_value());
             }
             let i128_type = self.context.i128_type();
             let unsigned = hint.is_some_and(is_unsigned_int_type);
@@ -7889,15 +7868,14 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(Some(result.into()))
             }
             "parseInt" | "parseFloat" | "Number" => {
-                let text = self
-                    .emit_expr_as(&args[0], &Type::Str)?
-                    .into_pointer_value();
+                let text = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                 let function = match callee {
                     "parseInt" => "tyrus_parse_i64",
                     "parseFloat" => "tyrus_parse_f64_leading",
                     _ => "tyrus_parse_f64_whole",
                 };
-                let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
+                let parse_fn =
+                    self.declare_libc_fn(function, &[self.string_abi_type()], Some(ptr.into()));
                 // The runtime returns a boxed value or null — exactly the `T?`
                 // (nullable pointer) representation. Nothing claimed this
                 // box either, the default-width sibling of the annotated
@@ -7929,32 +7907,31 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         parts: &[TemplatePart],
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let mut format = String::new();
-        let mut values: Vec<BasicValueEnum<'ctx>> = Vec::new();
-        // Every rendering path below except a plain string interpolation (an
-        // alias of the interpolated value's own memory) and a `boolean`
-        // (spliced from a static `"true"`/`"false"` constant) allocates a
-        // fresh, one-use buffer purely to feed `%s` — freed right after the
-        // final `snprintf` copies it into the template's own buffer, the
-        // only thing actually returned to the caller.
-        let mut disposable_intermediates: Vec<PointerValue<'ctx>> = Vec::new();
+        // Every part becomes a string value, then all of them are joined in a
+        // single allocation. The lengths travel with the values, so there is
+        // no measuring pass and no format string: what used to be two
+        // `snprintf` calls over `%s` placeholders — which also cut the result
+        // short at the first NUL byte any interpolated value happened to hold
+        // — is now one copy per part.
+        let mut pieces: Vec<StructValue<'ctx>> = Vec::with_capacity(parts.len());
+        // Every rendering path except a plain string interpolation (which
+        // hands back the interpolated value's own memory) and a `boolean`
+        // (a static `"true"`/`"false"` constant) allocates a fresh, one-use
+        // buffer purely to be copied into the joined result, and is released
+        // as soon as that copy is made.
+        let mut disposable_intermediates: Vec<StructValue<'ctx>> = Vec::new();
 
         for part in parts {
             match part {
-                TemplatePart::Text(text) => format.push_str(&text.replace('%', "%%")),
+                TemplatePart::Text(text) => pieces.push(self.const_string(text)),
                 TemplatePart::Expr(expr, spec) => {
-                    // Every interpolated value is rendered to a C string with the
-                    // same rules as `console.log`, then spliced in with `%s`. This
-                    // keeps 128-bit and unsigned integers, `boolean` and floats
-                    // correct (a bare `%d`/`%lld` would mis-pass wide values and
-                    // corrupt the remaining varargs).
                     let value = self.emit_expr(expr)?;
                     let hint = self.expr_type_hint(expr);
                     // A format specifier picks a different rendering than the
-                    // plain `console.log` rules above — checked by the type
-                    // checker to actually match the value's kind (float for
-                    // `.Nf`, integer for `0Nd`), so the shape here is assumed,
-                    // not re-validated.
+                    // plain `console.log` rules — checked by the type checker
+                    // to actually match the value's kind (float for `.Nf`,
+                    // integer for `0Nd`), so the shape here is assumed, not
+                    // re-validated.
                     let text = match spec {
                         Some(FormatSpec::FixedPoint(precision)) => {
                             let text = self
@@ -7973,100 +7950,30 @@ impl<'ctx> Codegen<'ctx> {
                         }
                         None => {
                             let text = self.emit_template_value_string(value, hint.as_ref())?;
-                            // A plain string interpolation returns the value's
-                            // own pointer (see `emit_template_value_string`),
-                            // never a fresh allocation; a `boolean` returns a
-                            // static constant. Neither may be freed here.
-                            let is_borrowed_or_static = value.is_pointer_value()
-                                || (value.is_int_value()
-                                    && (matches!(
-                                        hint.as_ref().map(transparent_codegen_type),
-                                        Some(Type::Bool)
-                                    ) || value.into_int_value().get_type().get_bit_width()
-                                        == 1));
-                            if !is_borrowed_or_static {
+                            // The ownership bit now says outright whether the
+                            // rendered value carries its own buffer, so the
+                            // release list no longer has to be derived from
+                            // which branch produced it.
+                            if !value.is_struct_value() {
                                 disposable_intermediates.push(text);
                             }
                             text
                         }
                     };
-                    format.push_str("%s");
-                    values.push(text.into());
+                    pieces.push(text);
                 }
             }
         }
 
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let i64_type = self.context.i64_type();
-        let snprintf = self.declare_snprintf();
-        let format_ptr = self
-            .builder
-            .build_global_string_ptr(&format, "template_format")
-            .unwrap();
-
-        let mut size_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
-            ptr_type.const_null().into(),
-            i64_type.const_zero().into(),
-            format_ptr.as_pointer_value().into(),
-        ];
-        size_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
-        let length = self
-            .builder
-            .build_call(snprintf, &size_args, "template_length")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_int_value();
-        let allocation_size = self
-            .builder
-            .build_int_z_extend(length, i64_type, "template_size")
-            .unwrap();
-        let allocation_size = self
-            .builder
-            .build_int_add(
-                allocation_size,
-                i64_type.const_int(1, false),
-                "template_size_nul",
-            )
-            .unwrap();
-        let calloc = self.declare_libc_fn(
-            "calloc",
-            &[i64_type.into(), i64_type.into()],
-            Some(ptr_type.into()),
-        );
-        let buffer = self
-            .builder
-            .build_call(
-                calloc,
-                &[allocation_size.into(), i64_type.const_int(1, false).into()],
-                "template",
-            )
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-
-        let mut write_args: Vec<BasicMetadataValueEnum<'ctx>> = vec![
-            buffer.into(),
-            allocation_size.into(),
-            format_ptr.as_pointer_value().into(),
-        ];
-        write_args.extend(values.iter().copied().map(BasicMetadataValueEnum::from));
-        self.builder.build_call(snprintf, &write_args, "").unwrap();
-
-        let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
+        let joined = self.emit_string_join(&pieces, "template")?;
         for intermediate in disposable_intermediates {
-            self.builder
-                .build_call(free, &[intermediate.into()], "")
-                .unwrap();
+            self.emit_string_release(intermediate)?;
         }
-        // The template's own buffer is a fresh allocation the caller now
-        // owns — the same claim an allocating string method makes for
-        // itself right after its own low-level call.
-        self.record_owned_native_result(buffer.into(), Type::Str);
-        Ok(buffer.into())
+        // The joined buffer is a fresh allocation the caller now owns — the
+        // same claim an allocating string method makes for itself right after
+        // its own low-level call.
+        self.record_owned_native_result(joined.into(), Type::Str);
+        Ok(joined.into())
     }
 
     /// A named function used as a value becomes a closure `{ function, null }`.
@@ -9332,35 +9239,29 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                         .into())
-                } else if lv.is_pointer_value() && rv.is_pointer_value() {
-                    if matches!(
-                        self.expr_type_hint(left)
-                            .as_ref()
-                            .map(transparent_codegen_type),
-                        Some(Type::Str)
-                    ) && matches!(
-                        self.expr_type_hint(right)
-                            .as_ref()
-                            .map(transparent_codegen_type),
-                        Some(Type::Str)
-                    ) {
-                        return self.emit_string_equality(
-                            lv.into_pointer_value(),
-                            rv.into_pointer_value(),
-                            false,
-                        );
-                    }
-                    let ptr = if matches!(right.kind(), ExprKind::Null) {
-                        lv.into_pointer_value()
+                } else if self.is_string_value(lv) && self.is_string_value(rv) {
+                    self.emit_string_equality(lv.into_struct_value(), rv.into_struct_value(), false)
+                } else if (lv.is_pointer_value() || self.is_string_value(lv))
+                    && (rv.is_pointer_value() || self.is_string_value(rv))
+                {
+                    let operand = if matches!(right.kind(), ExprKind::Null) {
+                        lv
                     } else if matches!(left.kind(), ExprKind::Null) {
-                        rv.into_pointer_value()
+                        rv
                     } else {
                         return Err("error: pointer inequality is only supported against `null`"
                             .to_string());
                     };
+                    let is_null = if self.is_string_value(operand) {
+                        self.string_is_null(operand.into_struct_value())?
+                    } else {
+                        self.builder
+                            .build_is_null(operand.into_pointer_value(), "is_null")
+                            .unwrap()
+                    };
                     Ok(self
                         .builder
-                        .build_is_not_null(ptr, "is_not_null")
+                        .build_not(is_null, "is_not_null")
                         .unwrap()
                         .into())
                 } else {
@@ -9749,32 +9650,30 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap()
                 .into())
-        } else if lv.is_pointer_value() && rv.is_pointer_value() {
-            if matches!(
-                self.expr_type_hint(left_expr)
-                    .as_ref()
-                    .map(transparent_codegen_type),
-                Some(Type::Str)
-            ) && matches!(
-                self.expr_type_hint(right_expr)
-                    .as_ref()
-                    .map(transparent_codegen_type),
-                Some(Type::Str)
-            ) {
-                return self.emit_string_equality(
-                    lv.into_pointer_value(),
-                    rv.into_pointer_value(),
-                    true,
-                );
-            }
-            let ptr = if matches!(right_expr.kind(), ExprKind::Null) {
-                lv.into_pointer_value()
+        } else if self.is_string_value(lv) && self.is_string_value(rv) {
+            // Two strings compare by content. The shape decides it, so this no
+            // longer depends on both sides carrying a `Type::Str` hint.
+            self.emit_string_equality(lv.into_struct_value(), rv.into_struct_value(), true)
+        } else if (lv.is_pointer_value() || self.is_string_value(lv))
+            && (rv.is_pointer_value() || self.is_string_value(rv))
+        {
+            let operand = if matches!(right_expr.kind(), ExprKind::Null) {
+                lv
             } else if matches!(left_expr.kind(), ExprKind::Null) {
-                rv.into_pointer_value()
+                rv
             } else {
                 return Err("error: pointer equality is only supported against `null`".to_string());
             };
-            Ok(self.builder.build_is_null(ptr, "is_null").unwrap().into())
+            // A string is a value, so its emptiness is read from the pointer
+            // it carries rather than from the value itself.
+            let is_null = if self.is_string_value(operand) {
+                self.string_is_null(operand.into_struct_value())?
+            } else {
+                self.builder
+                    .build_is_null(operand.into_pointer_value(), "is_null")
+                    .unwrap()
+            };
+            Ok(is_null.into())
         } else {
             Ok(self
                 .builder
@@ -9957,8 +9856,8 @@ impl<'ctx> Codegen<'ctx> {
 
     pub(super) fn emit_string_equality(
         &self,
-        left: PointerValue<'ctx>,
-        right: PointerValue<'ctx>,
+        left: StructValue<'ctx>,
+        right: StructValue<'ctx>,
         equal: bool,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let are_equal = self.emit_string_equals(left, right, "string_equal")?;
@@ -11300,7 +11199,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let taken_ty = self
             .context
-            .struct_type(&[pointer.into(), pointer.into()], false);
+            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
         let taken_slot = self
             .builder
             .build_alloca(taken_ty, "os.error.taken")
@@ -11318,12 +11217,14 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let code = self
             .builder
-            .build_load(pointer, code_field, "os.error.code")
+            .build_load(self.string_abi_type(), code_field, "os.error.code")
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
+        // An absent error leaves the slot zeroed, so the null string is what
+        // says "no error" — read from the value's own pointer.
         let failed = self
             .builder
-            .build_is_not_null(code, "os.error.present")
+            .build_not(self.string_is_null(code)?, "os.error.present")
             .map_err(|error| error.to_string())?;
 
         let function = self
@@ -11344,7 +11245,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let message = self
             .builder
-            .build_load(pointer, message_field, "os.error.message")
+            .build_load(self.string_abi_type(), message_field, "os.error.message")
             .unwrap();
         let error_type = Type::Named("OsError".to_string());
         let error = self
@@ -11383,7 +11284,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let taken_ty = self
             .context
-            .struct_type(&[pointer.into(), pointer.into()], false);
+            .struct_type(&[self.string_abi_type(), self.string_abi_type()], false);
         let taken_slot = self
             .builder
             .build_alloca(taken_ty, "temporal.error.taken")
@@ -11401,12 +11302,14 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let code = self
             .builder
-            .build_load(pointer, code_field, "temporal.error.code")
+            .build_load(self.string_abi_type(), code_field, "temporal.error.code")
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
+        // An absent error leaves the slot zeroed, so the null string is what
+        // says "no error" — read from the value's own pointer.
         let failed = self
             .builder
-            .build_is_not_null(code, "temporal.error.present")
+            .build_not(self.string_is_null(code)?, "temporal.error.present")
             .map_err(|error| error.to_string())?;
         let function = self
             .builder
@@ -11425,7 +11328,11 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let message = self
             .builder
-            .build_load(pointer, message_field, "temporal.error.message")
+            .build_load(
+                self.string_abi_type(),
+                message_field,
+                "temporal.error.message",
+            )
             .unwrap();
         let error_type = Type::Named("TemporalError".to_string());
         let error = self
@@ -11468,11 +11375,11 @@ impl<'ctx> Codegen<'ctx> {
             return match field {
                 "source" => Ok(self
                     .const_string_abi(pattern, "regex_source")
-                    .into_pointer_value()
+                    .into_struct_value()
                     .into()),
                 "flags" => Ok(self
                     .const_string_abi(flags, "regex_flags")
-                    .into_pointer_value()
+                    .into_struct_value()
                     .into()),
                 "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
                 "ignoreCase" => {
@@ -11492,8 +11399,9 @@ impl<'ctx> Codegen<'ctx> {
             };
         }
 
-        // Runtime access for regex variables.
-        let regex_ptr = self.emit_expr(object)?.into_pointer_value();
+        // Runtime access for regex variables. A pattern is text, so it is a
+        // string value like any other.
+        let regex_ptr = self.emit_expr(object)?.into_struct_value();
         match field {
             "source" => {
                 let fn_val = self.declare_libc_fn(

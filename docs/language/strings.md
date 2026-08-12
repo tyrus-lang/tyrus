@@ -37,7 +37,7 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 
 <!-- @include: ../.fragments/language/strings/length.md -->
 
-A `string` cannot contain U+0000: it is stored NUL-terminated, so a NUL inside it would end the text early. Writing one is a compile error (`E0718`) that names the character position instead of silently dropping everything after it. Use a `u8[]` to hold arbitrary bytes.
+`length` is read from the value, not counted: a `string` carries its character count alongside its text, so asking for it costs the same whether the string holds three characters or three million. U+0000 is an ordinary character in a `string` — the text is delimited by its recorded length, not by a terminator — so `"a\u{0}b".length` is `3` and the whole of it survives comparison, interpolation and printing.
 
 `length` counts characters — Unicode scalar values — never the underlying UTF-8 bytes, so it agrees with `@chars()` on any text. Every position in the string API is measured in that same unit: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` and `@padEnd()` all count characters, which is what makes `text.charAt(text.length - 1)` the last character of any string, accented or not.
 

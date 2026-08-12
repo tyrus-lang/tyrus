@@ -37,7 +37,7 @@ Use strings literais para pequenos domínios textuais fechados. Use `enum` quand
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
-Uma `string` não pode conter U+0000: ela é armazenada terminada em NUL, então um NUL interno encerraria o texto antes da hora. Escrever um é erro de compilação (`E0718`) que informa a posição do caractere, em vez de descartar em silêncio tudo que vem depois. Use um `u8[]` para guardar bytes arbitrários.
+`length` é lido do valor, não contado: uma `string` carrega a contagem de caracteres junto com o texto, então perguntá-la custa o mesmo com três caracteres ou com três milhões. U+0000 é um caractere comum numa `string` — o texto é delimitado pelo comprimento registrado, não por um terminador — então `"a\u{0}b".length` é `3` e ele sobrevive inteiro a comparação, interpolação e impressão.
 
 `length` conta caracteres — valores escalares Unicode —, nunca os bytes UTF-8 subjacentes, então concorda com `@chars()` em qualquer texto. Toda posição na API de string usa essa mesma unidade: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` e `@padEnd()` contam caracteres, o que é o que faz `text.charAt(text.length - 1)` ser o último caractere de qualquer string, acentuada ou não.
 

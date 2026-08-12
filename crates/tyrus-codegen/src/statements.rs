@@ -548,7 +548,7 @@ impl<'ctx> Codegen<'ctx> {
                         name,
                         ptr,
                         ownership,
-                        val.into_pointer_value(),
+                        val.into_struct_value(),
                         new_owned,
                     );
                 } else if tracked_copy_array {
@@ -598,7 +598,7 @@ impl<'ctx> Codegen<'ctx> {
                         name,
                         ptr,
                         bit_slot,
-                        val.into_pointer_value(),
+                        val.into_struct_value(),
                         is_owned,
                     );
                 } else {
@@ -693,7 +693,6 @@ impl<'ctx> Codegen<'ctx> {
                 if self.async_frame_string_array_ownership(name).is_some()
                     && matches!(transparent_codegen_type(element), Type::Str)
                 {
-                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     stored_value = self
                         .emit_string_clone(
                             source_value.into_struct_value(),
@@ -702,9 +701,13 @@ impl<'ctx> Codegen<'ctx> {
                         .into();
                     let previous = self
                         .builder
-                        .build_load(pointer, target, "async.string.array.element.previous")
+                        .build_load(
+                            self.string_abi_type(),
+                            target,
+                            "async.string.array.element.previous",
+                        )
                         .unwrap()
-                        .into_pointer_value();
+                        .into_struct_value();
                     self.emit_string_release(previous)?;
                     self.emit_async_cleanup_source_expression(source_value, element, value)?;
                 }
@@ -1529,10 +1532,9 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         slot: PointerValue<'ctx>,
         ownership: PointerValue<'ctx>,
-        value: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
         new_owned: bool,
     ) {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let old_owned = self
             .builder
             .build_load(
@@ -1554,9 +1556,13 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(release);
         let old_value = self
             .builder
-            .build_load(pointer, slot, &format!("async.local.{name}.old"))
+            .build_load(
+                self.string_abi_type(),
+                slot,
+                &format!("async.local.{name}.old"),
+            )
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         self.emit_string_release(old_value)
             .expect("releasing a superseded string is always emittable");
         self.builder.build_unconditional_branch(store).unwrap();
@@ -2284,7 +2290,6 @@ impl<'ctx> Codegen<'ctx> {
         body: &[Stmt],
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
-        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_ty = self.context.i64_type();
 
         // Resolve the object type to get its field names.
@@ -2312,27 +2317,30 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(());
         }
 
-        // Build a static array of string pointers, one per field name.
-        let keys: Vec<PointerValue<'ctx>> = fields
+        // Build a static array of the field-name strings, one per field.
+        let key_ty = self.string_abi_type();
+        let keys: Vec<StructValue<'ctx>> = fields
             .iter()
             .map(|f| self.const_string_abi(f, "forin.key").into_struct_value())
             .collect();
 
-        // Alloca an array of pointers on the stack: [count x ptr]
-        let arr_ty = ptr_ty.array_type(count as u32);
+        // Alloca the array on the stack: [count x { ptr, i64 }]. A key is a
+        // whole string value now, not a pointer to one, so the element stride
+        // is the string's own size.
+        let arr_ty = key_ty.array_type(count as u32);
         let arr_slot = self.builder.build_alloca(arr_ty, "forin.arr").unwrap();
-        for (i, key_ptr) in keys.iter().enumerate() {
+        for (i, key) in keys.iter().enumerate() {
             let gep = unsafe {
                 self.builder
                     .build_gep(
-                        ptr_ty,
+                        key_ty,
                         arr_slot,
                         &[i64_ty.const_int(i as u64, false)],
                         "forin.slot",
                     )
                     .unwrap()
             };
-            self.builder.build_store(gep, *key_ptr).unwrap();
+            self.builder.build_store(gep, *key).unwrap();
         }
 
         // Loop: index from 0 to count.
@@ -2376,11 +2384,11 @@ impl<'ctx> Codegen<'ctx> {
             .into_int_value();
         let key_gep = unsafe {
             self.builder
-                .build_gep(ptr_ty, arr_slot, &[current_index], "forin.key_gep")
+                .build_gep(key_ty, arr_slot, &[current_index], "forin.key_gep")
                 .unwrap()
         };
-        let key_val = self.builder.build_load(ptr_ty, key_gep, name).unwrap();
-        let key_slot = self.builder.build_alloca(ptr_ty, name).unwrap();
+        let key_val = self.builder.build_load(key_ty, key_gep, name).unwrap();
+        let key_slot = self.builder.build_alloca(key_ty, name).unwrap();
         self.builder.build_store(key_slot, key_val).unwrap();
         self.store_var(name, key_slot, Type::Str);
 
@@ -2947,7 +2955,7 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<(), String> {
         let subject = self.emit_expr(expr)?;
-        let subject_ptr = subject.into_pointer_value();
+        let subject_ptr = subject.into_struct_value();
 
         let end_block = self.context.append_basic_block(fn_val, "switch.end");
         let case_blocks = (0..cases.len())
@@ -2969,7 +2977,7 @@ impl<'ctx> Codegen<'ctx> {
             };
 
             let case_val = self.emit_expr(&case.value)?;
-            let eq = self.emit_string_equality(subject_ptr, case_val.into_pointer_value(), true)?;
+            let eq = self.emit_string_equality(subject_ptr, case_val.into_struct_value(), true)?;
             self.emit_async_cleanup_source_expression(case_val, &Type::Str, &case.value)?;
             self.builder
                 .build_conditional_branch(eq.into_int_value(), case_blocks[i], next_comparison)
@@ -3047,8 +3055,8 @@ impl<'ctx> Codegen<'ctx> {
                 let case_val = self.emit_expr(lit)?;
                 let eq = if is_string_match {
                     self.emit_string_equality(
-                        subject.into_pointer_value(),
-                        case_val.into_pointer_value(),
+                        subject.into_struct_value(),
+                        case_val.into_struct_value(),
                         true,
                     )?
                     .into_int_value()
@@ -3285,8 +3293,8 @@ impl<'ctx> Codegen<'ctx> {
                         let is_string_field = matches!(comparison_ty, Type::Str);
                         let eq = if is_string_field {
                             self.emit_string_equality(
-                                field_val.into_pointer_value(),
-                                lit_val.into_pointer_value(),
+                                field_val.into_struct_value(),
+                                lit_val.into_struct_value(),
                                 true,
                             )?
                             .into_int_value()
@@ -3797,10 +3805,17 @@ impl<'ctx> Codegen<'ctx> {
                     .map_err(|error| error.to_string())?,
                 ThrownValue::Validation => value,
             };
-            let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
-            self.builder
-                .build_call(free, &[owned_value.into()], "")
-                .unwrap();
+            // The thrown message is a string value, released through its own
+            // ownership bit; a validation error carries a handle the runtime
+            // frees.
+            if self.is_string_value(owned_value) {
+                self.emit_string_release(owned_value.into_struct_value())?;
+            } else {
+                let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+                self.builder
+                    .build_call(free, &[owned_value.into()], "")
+                    .unwrap();
+            }
             self.builder.build_unconditional_branch(completed).unwrap();
             self.builder.position_at_end(completed);
             self.builder
@@ -3865,7 +3880,7 @@ impl<'ctx> Codegen<'ctx> {
             ThrownValue::Other => {
                 let s = self
                     .const_string_abi("<error>", "throw.generic")
-                    .into_pointer_value();
+                    .into_struct_value();
                 s.into()
             }
         };

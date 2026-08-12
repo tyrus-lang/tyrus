@@ -13,7 +13,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:34
    |
  2 | const lower: string = flag.toLowerCase();
-   |                        ^^^^^^^^^^^^^^^^^ expected `string`, found `boolean`
+   |                       ^^^^^^^^^^^^^^^^^^ expected `string`, found `boolean`
    |
 help: call `.toString()` first to convert `boolean` to `string`
 ```

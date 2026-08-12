@@ -1,4 +1,4 @@
 ```tyrus
 const letter: string = "A";
-const code: u32 = letter.charCodeAt(0); // 65
+const code: i32 = letter.charCodeAt(0); // 65
 ```

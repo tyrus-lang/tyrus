@@ -42,7 +42,6 @@ impl<'ctx> Codegen<'ctx> {
         let Some(startup) = self.env_startup.take() else {
             return Ok(());
         };
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
 
         match &startup.init {
@@ -68,7 +67,7 @@ impl<'ctx> Codegen<'ctx> {
                     .into_struct_value();
                 let fingerprint = self
                     .const_string_abi(fingerprint, "env.fingerprint")
-                    .into_pointer_value();
+                    .into_struct_value();
                 self.builder
                     .build_call(init_fn, &[project.into(), fingerprint.into()], "")
                     .unwrap();
@@ -97,10 +96,10 @@ impl<'ctx> Codegen<'ctx> {
             );
             let name = self
                 .const_string_abi(&var.name, "env.name")
-                .into_pointer_value();
+                .into_struct_value();
             let message = self
                 .const_string_abi(&message, "env.message")
-                .into_pointer_value();
+                .into_struct_value();
             self.builder
                 .build_call(
                     require_fn,
@@ -126,8 +125,7 @@ impl<'ctx> Codegen<'ctx> {
             let value = self.emit_env_get(&var.name, &var.ty)?;
             self.emit_validator_checks(value, &var.ty, &var.decorators, &var.name)?;
             if matches!(self.resolve_type(&var.ty), Type::Str) {
-                let free = self.declare_libc_fn("free", &[ptr_type.into()], None);
-                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.emit_string_release(value.into_struct_value())?;
             }
         }
         self.env_validation_mode = false;
@@ -142,7 +140,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let name_ptr = self
             .const_string_abi(name, "env.get.name")
-            .into_pointer_value();
+            .into_struct_value();
         let call = |codegen: &Self, fn_name: &str, ret: BasicTypeEnum<'ctx>| {
             let getter = codegen.declare_libc_fn(fn_name, &[codegen.string_abi_type()], Some(ret));
             codegen

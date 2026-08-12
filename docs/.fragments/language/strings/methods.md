@@ -39,7 +39,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:34
    |
  2 | const lower: string = flag.toLowerCase();
-   |                        ^^^^^^^^^^^^^^^^^ expected `string`, found `boolean`
+   |                       ^^^^^^^^^^^^^^^^^^ expected `string`, found `boolean`
    |
 help: call `.toString()` first to convert `boolean` to `string`
 ```
@@ -63,7 +63,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:34
    |
  2 | const clean: string = value.trim();
-   |                        ^^^^^^^^^^^ expected `string`, found `i32`
+   |                       ^^^^^^^^^^^^ expected `string`, found `i32`
    |
 help: call `.toString()` first to convert `i32` to `string`
 ```
@@ -85,7 +85,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:33
    |
  2 | const left: string = value.trimStart();
-   |                       ^^^^^^^^^^^^^^^^ expected `string`, found `i32`
+   |                      ^^^^^^^^^^^^^^^^^ expected `string`, found `i32`
    |
 help: call `.toString()` first to convert `i32` to `string`
 ```
@@ -107,7 +107,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:34
    |
  2 | const right: string = value.trimEnd();
-   |                        ^^^^^^^^^^^^^^ expected `string`, found `i32`
+   |                       ^^^^^^^^^^^^^^^ expected `string`, found `i32`
    |
 help: call `.toString()` first to convert `i32` to `string`
 ```
@@ -175,7 +175,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:47
    |
  2 | const isTyrus: boolean = filename.endsWith(42);
-   |                                          ^^ expected `string`, found `i32`
+   |                                            ^^ expected `string`, found `i32`
    |
 help: pass a string literal or variable
 ```
@@ -198,7 +198,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:42
    |
  2 | const position: i64 = text.indexOf(["hello"]);
-   |                                          ^^^^^^^ expected `string`, found `string[]`
+   |                                    ^^^^^^^^^ expected `string`, found `string[]`
    |
 help: pass a single string, not an array
 ```
@@ -220,7 +220,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:45
    |
  2 | const lastSlash: i64 = path.lastIndexOf(42);
-   |                                            ^^ expected `string`, found `i32`
+   |                                         ^^ expected `string`, found `i32`
    |
 help: pass a string value
 ```
@@ -229,7 +229,7 @@ help: pass a string value
 
 ```tyrus
 const email: string = "user@example.com";
-const atSign: i64 = email.search(/@/); // 4
+const atSign: i32 = email.search(/@/); // 4
 ```
 
 ```tyrus
@@ -242,7 +242,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:37
    |
  2 | const atSign: i64 = email.search("@");
-   |                                    ^^^ expected `RegExp`, found `string`
+   |                                  ^^^ expected `RegExp`, found `string`
    |
 help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```
@@ -267,7 +267,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:37
    |
  2 | const result: string = code.slice("6");
-   |                                    ^^^ expected `i64` or `usize`, found `string`
+   |                                   ^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric index
 ```
@@ -289,7 +289,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:41
    |
  2 | const numeric: string = version.substring("1");
-   |                                            ^^^ expected `i64` or `usize`, found `string`
+   |                                           ^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric index
 ```
@@ -320,7 +320,7 @@ help: pass a numeric index
 
 ```tyrus
 const letter: string = "A";
-const code: u32 = letter.charCodeAt(0); // 65
+const code: i32 = letter.charCodeAt(0); // 65
 ```
 
 ```tyrus
@@ -333,7 +333,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:40
    |
  2 | const code: u32 = letter.charCodeAt("0");
-   |                                    ^^^ expected `i64` or `usize`, found `string`
+   |                                     ^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric index
 ```
@@ -357,7 +357,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:44
    |
  2 | const updated: string = path.replace(".ts", 42);
-   |                                              ^^ expected `string`, found `i32`
+   |                                             ^^ expected `string`, found `i32`
    |
 help: pass a string replacement
 ```
@@ -378,7 +378,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:1:29
    |
  1 | const divider: string = "-".repeat("20");
-   |                                      ^^^ expected `i64` or `usize`, found `string`
+   |                                    ^^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric count
 ```
@@ -400,7 +400,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:39
    |
  2 | const padded: string = id.padStart("5");
-   |                                      ^^^ expected `i64` or `usize`, found `string`
+   |                                    ^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric target length
 ```
@@ -422,7 +422,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:39
    |
  2 | const padded: string = label.padEnd("20");
-   |                                      ^^^ expected `i64` or `usize`, found `string`
+   |                                     ^^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric target length
 ```
@@ -445,7 +445,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:38
    |
  2 | const combined: string = first.concat(42);
-   |                                      ^^ expected `string`, found `i32`
+   |                                       ^^ expected `string`, found `i32`
    |
 help: call `.toString()` first or pass a string
 ```
@@ -472,7 +472,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:44
    |
  2 | const languages: string[] = csv.split(42);
-   |                                          ^^ expected `string`, found `i32`
+   |                                       ^^ expected `string`, found `i32`
    |
 help: pass a string or `RegExp` separator
 ```
@@ -500,7 +500,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:42
    |
  2 | const result: string[]? = text.match("order");
-   |                                          ^^^^^^^ expected `RegExp`, found `string`
+   |                                      ^^^^^^^ expected `RegExp`, found `string`
    |
 help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```
@@ -509,10 +509,10 @@ help: use a `RegExp` literal (`/pattern/`) instead of a string
 
 ```tyrus
 const text: string = "a1 b2 c3";
-const matches: string[][]? = text.matchAll(/[a-z]\d/g);
+const matches: string[][]? = text.matchAll(/[a-z]\d/);
 if (matches) {
-    for (const match of matches) {
-        console.log(match[0]); // "a1", "b2", "c3"
+    for (const found of matches) {
+        console.log(found[0]); // "a1", "b2", "c3"
     }
 }
 ```

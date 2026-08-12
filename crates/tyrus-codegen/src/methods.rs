@@ -33,8 +33,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         match method {
             "test" => {
-                let input = self.emit_expr(&args[0])?.into_pointer_value();
-                let pattern = self.emit_expr(object)?.into_pointer_value();
+                let input = self.emit_expr(&args[0])?.into_struct_value();
+                let pattern = self.emit_expr(object)?.into_struct_value();
                 let i64_type = self.context.i64_type();
                 let function = self.declare_libc_fn(
                     "tyrus_string_matches_regex",
@@ -62,8 +62,8 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "exec" => {
-                let pattern = self.emit_expr(object)?.into_pointer_value();
-                let input = self.emit_expr(&args[0])?.into_pointer_value();
+                let pattern = self.emit_expr(object)?.into_struct_value();
+                let input = self.emit_expr(&args[0])?.into_struct_value();
                 let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
                 let i64_type = self.context.i64_type();
 
@@ -170,8 +170,8 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "execAll" => {
-                let pattern = self.emit_expr(object)?.into_pointer_value();
-                let input = self.emit_expr(&args[0])?.into_pointer_value();
+                let pattern = self.emit_expr(object)?.into_struct_value();
+                let input = self.emit_expr(&args[0])?.into_struct_value();
                 let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
                 let i64_type = self.context.i64_type();
 
@@ -289,7 +289,7 @@ impl<'ctx> Codegen<'ctx> {
                     let text = format!("/{}/{}", pattern, flags);
                     let global = self
                         .const_string_abi(&text, "regex.to_string")
-                        .into_pointer_value();
+                        .into_struct_value();
                     return Ok(global.into());
                 }
                 // Runtime for variables.
@@ -298,7 +298,7 @@ impl<'ctx> Codegen<'ctx> {
                     &[self.string_abi_type()],
                     Some(self.string_abi_type()),
                 );
-                let regex_ptr = self.emit_expr(object)?.into_pointer_value();
+                let regex_ptr = self.emit_expr(object)?.into_struct_value();
                 let result = self
                     .builder
                     .build_call(fn_val, &[regex_ptr.into()], "regex_to_string")
@@ -1619,11 +1619,21 @@ impl<'ctx> Codegen<'ctx> {
         quote_strings: bool,
         output: ConsoleOutput,
     ) {
-        if matches!(hint, Type::Regex) {
+        // Decided by the value's own shape, before any hint is consulted: a
+        // string carries its lengths in the value itself, so it prints
+        // correctly even where the static hint is absent or too general to
+        // name it.
+        if val.is_struct_value() && val.into_struct_value().get_type() == self.string_type() {
             if quote_strings {
-                self.emit_printf_to("\"%s\"", &[val.into()], "print.regex.quoted", output);
+                self.emit_print_string_quoted_to(val.into_struct_value(), output);
             } else {
-                self.emit_printf_to("%s", &[val.into()], "print.regex", output);
+                self.emit_print_string_to(val.into_struct_value(), output);
+            }
+        } else if matches!(hint, Type::Regex) {
+            if quote_strings {
+                self.emit_print_string_quoted_to(val.into_struct_value(), output);
+            } else {
+                self.emit_print_string_to(val.into_struct_value(), output);
             }
         } else if matches!(hint, Type::Bool) {
             let true_value = self
@@ -1631,16 +1641,16 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
             let false_value = self
                 .const_string_abi("false", "bool.false")
-                .into_pointer_value();
+                .into_struct_value();
             let text = self
                 .builder
                 .build_select(val.into_int_value(), true_value, false_value, "bool.text")
                 .unwrap();
-            self.emit_printf_to("%s", &[text.into()], "print.bool", output);
+            self.emit_print_string_to(text.into_struct_value(), output);
         } else if matches!(transparent_codegen_type(hint), Type::Char) && val.is_int_value() {
             // A `char` prints as its character, not as its code point.
             let text = self.emit_format_char(val.into_int_value());
-            self.emit_printf_to("%s", &[text.into()], "print.char", output);
+            self.emit_print_string_to(text, output);
             self.emit_string_release(text)
                 .expect("releasing a rendered string is always emittable");
         } else if val.is_int_value() {
@@ -1677,7 +1687,7 @@ impl<'ctx> Codegen<'ctx> {
                 return;
             }
             let text = self.emit_format_f64(float);
-            self.emit_printf_to("%s", &[text.into()], "print.float", output);
+            self.emit_print_string_to(text, output);
             // `emit_format_f64` hands back a fresh `malloc`'d buffer every
             // call and never registers or frees it itself — deliberately,
             // since its other callers (a template literal's interpolation)
@@ -1869,7 +1879,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Format a float as a C string using the runtime's display rules
     /// (shortest round-trip, keeping a trailing `.0` for integral values).
-    pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
+    pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> StructValue<'ctx> {
         let f64_type = self.context.f64_type();
         // An `f32` is formatted at its own width. Widening it to `f64` first
         // would print the widening artifact instead of the value the program
@@ -1922,7 +1932,7 @@ impl<'ctx> Codegen<'ctx> {
         &self,
         float: FloatValue<'ctx>,
         precision: u32,
-    ) -> PointerValue<'ctx> {
+    ) -> StructValue<'ctx> {
         let f64_type = self.context.f64_type();
         let f64_val = if float.get_type() == f64_type {
             float
@@ -1966,7 +1976,7 @@ impl<'ctx> Codegen<'ctx> {
         integer: IntValue<'ctx>,
         hint: Option<&Type>,
         width: u32,
-    ) -> PointerValue<'ctx> {
+    ) -> StructValue<'ctx> {
         let i32_type = self.context.i32_type();
         let i128_type = self.context.i128_type();
         let unsigned = hint.is_some_and(is_unsigned_int_type);
@@ -2003,11 +2013,11 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value()
+            .into_struct_value()
     }
 
     /// Render a `char` — a code point in a 32-bit integer — as its UTF-8 text.
-    pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> PointerValue<'ctx> {
+    pub(super) fn emit_format_char(&self, code_point: IntValue<'ctx>) -> StructValue<'ctx> {
         let i32_type = self.context.i32_type();
         let format_fn = self.declare_libc_fn(
             "tyrus_format_char",
@@ -2020,7 +2030,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value()
+            .into_struct_value()
     }
 
     /// The `char` methods. Case mapping answers with another `char`; the
@@ -2073,6 +2083,42 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_literal_to(&self, text: &str, name: &str, output: ConsoleOutput) {
         self.emit_printf_to(text, &[], name, output);
+    }
+
+    /// Print a string by its recorded byte length rather than through
+    /// `printf("%s")`.
+    ///
+    /// `%s` reads until the first NUL byte, so it printed a prefix of any
+    /// string that held one — the truncation this representation exists to
+    /// remove. `tyrus_print_str` writes exactly `byte_len` bytes, through the
+    /// same libc stream `printf` writes to, so a line assembled from several
+    /// calls still comes out in order.
+    fn emit_print_string_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
+        let i32_type = self.context.i32_type();
+        let print = self.declare_libc_fn(
+            "tyrus_print_str",
+            &[self.string_abi_type().into(), i32_type.into()],
+            None,
+        );
+        let fd = match output {
+            ConsoleOutput::Stdout => 1,
+            ConsoleOutput::Stderr => 2,
+        };
+        self.builder
+            .build_call(
+                print,
+                &[value.into(), i32_type.const_int(fd, false).into()],
+                "",
+            )
+            .unwrap();
+    }
+
+    /// Print a string wrapped in double quotes — how a string reads when it is
+    /// nested inside an array, tuple or object rather than logged on its own.
+    fn emit_print_string_quoted_to(&self, value: StructValue<'ctx>, output: ConsoleOutput) {
+        self.emit_literal_to("\"", "print.str.open", output);
+        self.emit_print_string_to(value, output);
+        self.emit_literal_to("\"", "print.str.close", output);
     }
 
     fn emit_printf_to(
@@ -2253,19 +2299,25 @@ impl<'ctx> Codegen<'ctx> {
         let printf_str = |fmt: &str, arg: BasicMetadataValueEnum<'ctx>, name: &str| {
             self.emit_printf_to(fmt, &[arg], name, output);
         };
+        // As in `emit_print_value_inline_to`, a string is recognized by its own
+        // shape before the hint is consulted, and printed by length.
+        if val.is_struct_value() && val.into_struct_value().get_type() == self.string_type() {
+            self.emit_print_string_quoted_to(val.into_struct_value(), output);
+            return;
+        }
         match transparent_codegen_type(hint) {
             Type::Bool => {
                 let truthy = self
                     .const_string_abi("true", "obj.bool.true")
-                    .into_pointer_value();
+                    .into_struct_value();
                 let falsy = self
                     .const_string_abi("false", "obj.bool.false")
-                    .into_pointer_value();
+                    .into_struct_value();
                 let text = self
                     .builder
                     .build_select(val.into_int_value(), truthy, falsy, "obj.bool.text")
                     .unwrap();
-                printf_str("%s", text.into(), "obj.fmt.bool");
+                self.emit_print_string_to(text.into_struct_value(), output);
             }
             Type::Optional(inner) => {
                 let ptr = val.into_pointer_value();
@@ -2284,8 +2336,8 @@ impl<'ctx> Codegen<'ctx> {
                 self.builder.position_at_end(null_bb);
                 let undefined = self
                     .const_string_abi("undefined", "obj.opt.undef")
-                    .into_pointer_value();
-                printf_str("%s", undefined.into(), "obj.fmt.undef");
+                    .into_struct_value();
+                self.emit_print_string_to(undefined, output);
                 self.builder.build_unconditional_branch(cont_bb).unwrap();
                 self.builder.position_at_end(some_bb);
                 // Optionals box their payload behind a pointer (see emit_expr_as):
@@ -2313,7 +2365,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Char if val.is_int_value() => {
                 let text = self.emit_format_char(val.into_int_value());
-                printf_str("%s", text.into(), "obj.fmt.char");
+                self.emit_print_string_to(text, output);
                 self.emit_string_release(text)
                     .expect("releasing a rendered string is always emittable");
             }
@@ -2345,12 +2397,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ if val.is_float_value() => {
                 let text = self.emit_format_f64(val.into_float_value());
-                printf_str("%s", text.into(), "obj.fmt.float");
+                self.emit_print_string_to(text, output);
                 self.emit_string_release(text)
                     .expect("releasing a rendered string is always emittable");
-            }
-            _ if val.is_pointer_value() => {
-                printf_str("\"%s\"", val.into(), "obj.fmt.str");
             }
             _ => {}
         }

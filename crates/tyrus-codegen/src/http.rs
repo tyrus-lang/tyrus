@@ -209,8 +209,8 @@ impl<'ctx> Codegen<'ctx> {
         let status = self.context.i32_type().const_int(status as u64, false);
         let error = self
             .const_string_abi(error_code, "http.error.code")
-            .into_pointer_value();
-        let message = self.emit_expr_as(message, &Type::Str)?.into_pointer_value();
+            .into_struct_value();
+        let message = self.emit_expr_as(message, &Type::Str)?.into_struct_value();
         self.emit_http_error_value(status, error, message)
     }
 
@@ -224,16 +224,16 @@ impl<'ctx> Codegen<'ctx> {
         let status = self.emit_expr_as(status, &Type::I32)?.into_int_value();
         let error_code = self
             .emit_expr_as(error_code, &Type::Str)?
-            .into_pointer_value();
-        let message = self.emit_expr_as(message, &Type::Str)?.into_pointer_value();
+            .into_struct_value();
+        let message = self.emit_expr_as(message, &Type::Str)?.into_struct_value();
         self.emit_http_error_value(status, error_code, message)
     }
 
     fn emit_http_error_value(
         &mut self,
         status: inkwell::values::IntValue<'ctx>,
-        error: inkwell::values::PointerValue<'ctx>,
-        message: inkwell::values::PointerValue<'ctx>,
+        error: inkwell::values::StructValue<'ctx>,
+        message: inkwell::values::StructValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let http_error_type = self
             .llvm_type(&Type::Named("HttpError".to_string()))
@@ -269,8 +269,8 @@ impl<'ctx> Codegen<'ctx> {
             ));
         };
         let reply = self.emit_expr(object)?.into_pointer_value();
-        let name = self.emit_expr_as(name, &Type::Str)?.into_pointer_value();
-        let value = self.emit_expr_as(value, &Type::Str)?.into_pointer_value();
+        let name = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
+        let value = self.emit_expr_as(value, &Type::Str)?.into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let function = self.declare_libc_fn(
@@ -304,7 +304,7 @@ impl<'ctx> Codegen<'ctx> {
             ));
         };
         let reply = self.emit_expr(object)?.into_pointer_value();
-        let name = self.emit_expr_as(name, &Type::Str)?.into_pointer_value();
+        let name = self.emit_expr_as(name, &Type::Str)?.into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let function = self.declare_libc_fn(
@@ -346,12 +346,12 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_extract_value(error, 1, "http.error.code")
             .map_err(|error| error.to_string())?
-            .into_pointer_value();
+            .into_struct_value();
         let message = self
             .builder
             .build_extract_value(error, 2, "http.error.message")
             .map_err(|error| error.to_string())?
-            .into_pointer_value();
+            .into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let function = self.declare_libc_fn(
@@ -410,7 +410,8 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let reply = self.emit_expr(object)?.into_pointer_value();
         let body = if args.is_empty() {
-            self.const_string_abi("", "http.reply.empty.body").into_struct_value()
+            self.const_string_abi("", "http.reply.empty.body")
+                .into_struct_value()
         } else {
             let [value] = args else {
                 return Err(format!(
@@ -542,7 +543,7 @@ impl<'ctx> Codegen<'ctx> {
         let (path, handler_index, symbol) = match method {
             "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "connect"
             | "trace" | "all" => (
-                Some(self.emit_expr(&args[0])?.into_pointer_value()),
+                Some(self.emit_expr(&args[0])?.into_struct_value()),
                 1,
                 format!("tyrus_http_router_{method}"),
             ),
@@ -1236,7 +1237,7 @@ impl<'ctx> Codegen<'ctx> {
         &self,
         raw_request: StructValue<'ctx>,
         source: &str,
-    ) -> Result<PointerValue<'ctx>, String> {
+    ) -> Result<StructValue<'ctx>, String> {
         let index = match source {
             "body" => 2,
             "params" => 3,
@@ -1248,7 +1249,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_extract_value(raw_request, index, &format!("http.request.{source}"))
             .map_err(|error| error.to_string())
-            .map(|value| value.into_pointer_value())
+            .map(|value| value.into_struct_value())
     }
 
     fn emit_http_declarative_request(
@@ -1300,7 +1301,7 @@ impl<'ctx> Codegen<'ctx> {
     fn emit_http_schema_request_from_json(
         &mut self,
         name: &str,
-        body: PointerValue<'ctx>,
+        body: StructValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
     ) -> Result<StructValue<'ctx>, String> {
         let fields = self
@@ -1330,7 +1331,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_http_json_field(
         &mut self,
-        body: PointerValue<'ctx>,
+        body: StructValue<'ctx>,
         response_pointer: PointerValue<'ctx>,
         field: &str,
         ty: &Type,
@@ -1349,7 +1350,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let key = self
             .const_string_abi(field, "http.json.key")
-            .into_pointer_value();
+            .into_struct_value();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i32_type = self.context.i32_type();
         let runtime = match transparent_codegen_type(ty) {
@@ -1537,7 +1538,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         let message = self
             .const_string_abi("Invalid request body", "http.json.invalid.message")
-            .into_pointer_value();
+            .into_struct_value();
         self.builder
             .build_call(
                 function,
@@ -1559,7 +1560,7 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         name: &str,
         value: StructValue<'ctx>,
-    ) -> Result<PointerValue<'ctx>, String> {
+    ) -> Result<StructValue<'ctx>, String> {
         let fields = self
             .interfaces
             .get(name)
@@ -1602,16 +1603,17 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         let free = self.declare_libc_fn("tyrus_json_builder_free", &[pointer.into()], None);
         self.builder
             .build_call(free, &[builder.into()], "http.json.builder.free")
             .map_err(|error| error.to_string())?;
-        let null = pointer.const_null();
+        // A serialization failure comes back as the null string, so the check
+        // reads the value's own pointer.
         let valid_body = self
             .builder
-            .build_int_compare(IntPredicate::NE, body, null, "http.json.body.valid")
-            .unwrap();
+            .build_not(self.string_is_null(body)?, "http.json.body.valid")
+            .map_err(|error| error.to_string())?;
         self.emit_http_validation_response_if_invalid(
             valid_body,
             self.builder
@@ -1637,12 +1639,12 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let key = self
             .const_string_abi(field, "http.json.key")
-            .into_pointer_value();
+            .into_struct_value();
         let (runtime, value): (&str, BasicMetadataValueEnum<'ctx>) =
             match transparent_codegen_type(ty) {
                 Type::Str => (
                     "tyrus_json_builder_add_string",
-                    value.into_pointer_value().into(),
+                    value.into_struct_value().into(),
                 ),
                 Type::Bool => ("tyrus_json_builder_add_bool", value.into_int_value().into()),
                 Type::F32 => {
@@ -2131,19 +2133,22 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_extract_value(response, 1, "response_body")
             .unwrap()
-            .into_pointer_value();
-        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
-        let body_length = self
+            .into_struct_value();
+        // The body's size is a field of the value, so there is nothing to
+        // measure — and `Content-Length` now counts the bytes the body really
+        // has rather than the bytes before its first NUL.
+        let body_length = self.string_byte_len(body)?;
+        let body_data = self.string_data_ptr(body)?;
+        // `%.*s` writes exactly that many bytes, where `%s` would have stopped
+        // at a terminator and disagreed with the `Content-Length` above.
+        let body_precision = self
             .builder
-            .build_call(strlen, &[body.into()], "body_length")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap();
+            .build_int_truncate(body_length, i32_type, "body_length_precision")
+            .map_err(|error| error.to_string())?;
         let response_format = self
             .builder
             .build_global_string_ptr(
-                "HTTP/1.1 %d\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s",
+                "HTTP/1.1 %d\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%.*s",
                 "http_response_format",
             )
             .unwrap();
@@ -2156,7 +2161,8 @@ impl<'ctx> Codegen<'ctx> {
                     response_format.as_pointer_value().into(),
                     status.into(),
                     body_length.into(),
-                    body.into(),
+                    body_precision.into(),
+                    body_data.into(),
                 ],
                 "",
             )

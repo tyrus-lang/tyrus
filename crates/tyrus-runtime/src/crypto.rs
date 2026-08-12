@@ -3011,6 +3011,9 @@ mod tests {
                 tyrus_crypto_digest_stream_digest(stream, &mut empty);
                 assert_eq!(take_array(empty).len(), digest_length);
                 tyrus_crypto_digest_stream_free(stream);
+                // The algorithm name was allocated here, and the callee only
+                // ever borrowed it.
+                algorithm.release();
             }
 
             let invalid = TyrusString::literal("sha1");

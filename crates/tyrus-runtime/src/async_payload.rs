@@ -120,8 +120,10 @@ pub unsafe extern "C" fn tyrus_drop_async_string(value: *mut c_void) {
         return;
     }
     // Releasing the payload's string is the ownership bit's decision; the box
-    // around it is still raw memory.
-    (*value.cast::<TyrusString>()).borrow().release();
+    // around it is still raw memory. The value is *taken* out of the slot
+    // rather than borrowed from it: a borrow has its ownership bit cleared by
+    // definition, so releasing one is a no-op and the text would leak.
+    std::mem::replace(&mut *value.cast::<TyrusString>(), TyrusString::null()).release();
     free(value);
 }
 

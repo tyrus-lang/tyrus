@@ -305,7 +305,7 @@ pub unsafe extern "C" fn tyrus_string_char_at(s: TyrusString, index: i64) -> Tyr
     let Ok(text) = text(&s) else {
         return TyrusString::null();
     };
-    alloc_string(&core::char_at(text, index))
+    alloc_string(&core::char_at(text, s.char_len(), index))
 }
 
 #[no_mangle]
@@ -313,7 +313,7 @@ pub unsafe extern "C" fn tyrus_string_char_code_at(s: TyrusString, index: i64) -
     let Ok(text) = text(&s) else {
         return -1;
     };
-    core::char_code_at(text, index)
+    core::char_code_at(text, s.char_len(), index)
 }
 
 #[no_mangle]
@@ -812,7 +812,7 @@ pub unsafe extern "C" fn tyrus_string_index_of(
     let (Ok(text), Ok(search)) = (text(&s), text(&search)) else {
         return -1;
     };
-    core::index_of(text, search, from_index)
+    core::index_of(text, s.char_len(), search, from_index)
 }
 
 #[no_mangle]
@@ -824,7 +824,7 @@ pub unsafe extern "C" fn tyrus_string_last_index_of(
     let (Ok(text), Ok(search)) = (text(&s), text(&search)) else {
         return -1;
     };
-    core::last_index_of(text, search, from_index)
+    core::last_index_of(text, s.char_len(), search, from_index)
 }
 
 #[no_mangle]
@@ -832,7 +832,7 @@ pub unsafe extern "C" fn tyrus_string_slice(s: TyrusString, start: i64, end: i64
     let Ok(text) = text(&s) else {
         return TyrusString::null();
     };
-    alloc_string(core::slice(text, start, end))
+    alloc_string(core::slice(text, s.char_len(), start, end))
 }
 
 #[no_mangle]
@@ -844,7 +844,7 @@ pub unsafe extern "C" fn tyrus_string_substring(
     let Ok(text) = text(&s) else {
         return TyrusString::null();
     };
-    alloc_string(core::substring(text, start, end))
+    alloc_string(core::substring(text, s.char_len(), start, end))
 }
 
 #[no_mangle]
@@ -917,7 +917,7 @@ pub unsafe extern "C" fn tyrus_string_pad_start(
     let (Ok(text), Ok(pad)) = (text(&s), text(&pad_string)) else {
         return TyrusString::null();
     };
-    alloc_string(&core::pad_start(text, target_length, pad))
+    alloc_string(&core::pad_start(text, s.char_len(), target_length, pad))
 }
 
 #[no_mangle]
@@ -929,7 +929,7 @@ pub unsafe extern "C" fn tyrus_string_pad_end(
     let (Ok(text), Ok(pad)) = (text(&s), text(&pad_string)) else {
         return TyrusString::null();
     };
-    alloc_string(&core::pad_end(text, target_length, pad))
+    alloc_string(&core::pad_end(text, s.char_len(), target_length, pad))
 }
 
 #[no_mangle]
@@ -1223,7 +1223,7 @@ mod tests {
             let inner = &*inner_arrays.add(match_index);
             let slots = inner.data as *mut TyrusString;
             for slot_index in 0..inner.length {
-                (*slots.add(slot_index)).borrow().release();
+                std::mem::replace(&mut *slots.add(slot_index), TyrusString::null()).release();
             }
             if !inner.data.is_null() {
                 let size = inner.length * std::mem::size_of::<TyrusString>();

@@ -282,10 +282,10 @@ fn emits_plain_date_temporal_calls() {
     assert!(ir.contains("tyrus_temporal_duration_total"));
     assert!(ir.contains("tyrus_temporal_plain_date_add_duration"));
     assert!(ir.contains("tyrus_temporal_plain_time_add_duration"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from(ptr, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from({ ptr, i64 }, ptr)"));
     assert!(ir.contains("declare void @tyrus_temporal_duration_from_fields(ptr, ptr)"));
-    assert!(ir.contains("declare i64 @tyrus_temporal_duration_total(ptr, ptr)"));
+    assert!(ir.contains("declare i64 @tyrus_temporal_duration_total(ptr, { ptr, i64 })"));
     assert!(ir.contains("declare void @tyrus_temporal_plain_date_add_duration(ptr, ptr, ptr)"));
     assert!(ir.contains("declare void @tyrus_temporal_plain_time_add_duration(ptr, ptr, ptr)"));
     let _ = std::fs::remove_dir_all(root);
@@ -337,10 +337,10 @@ fn releases_every_owned_temporal_string_result() {
     assert!(ir.contains("tyrus_temporal_plain_month_day_to_string"));
     assert!(ir.contains("tyrus_temporal_zoned_date_time_to_string"));
     assert!(ir.contains("tyrus_temporal_zoned_date_time_format"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_date_time_from(ptr, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_year_month_from(ptr, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_plain_month_day_from(ptr, ptr)"));
-    assert!(ir.contains("declare void @tyrus_temporal_zoned_date_time_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_time_from({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_year_month_from({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_month_day_from({ ptr, i64 }, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_zoned_date_time_from({ ptr, i64 }, ptr)"));
     assert!(
         ir.matches("call void @free(").count() >= 5,
         "expected every owned temporal string to be released:\n{ir}"
@@ -449,7 +449,10 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }
-    assert!(ir.contains("crypto.string.length"));
+    assert!(
+        !ir.contains("crypto.string.length"),
+        "hashing text should read the byte length from the value:\n{ir}"
+    );
     assert!(ir.contains("crypto.digest.output"));
     assert!(ir.contains("crypto.cipher.encrypt.output"));
     assert!(ir.contains("crypto.argon2.hash.options.memoryCost"));
@@ -765,11 +768,11 @@ fn template_format_specifiers_call_the_precision_and_padded_runtime_helpers() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_format_f64_precision("),
+        ir.contains("call { ptr, i64 } @tyrus_format_f64_precision("),
         "expected a call to tyrus_format_f64_precision:\n{ir}"
     );
     assert!(
-        ir.contains("call ptr @tyrus_format_i128_padded("),
+        ir.contains("call { ptr, i64 } @tyrus_format_i128_padded("),
         "expected a call to tyrus_format_i128_padded:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -873,9 +876,10 @@ fn not_in_negates_the_membership_check_like_a_plain_not() {
 }
 
 #[test]
-fn structural_in_over_an_object_still_uses_strcmp() {
+fn structural_in_over_an_object_compares_field_names_by_length_and_bytes() {
     // The original "does this object have a field named `key`" behaviour must
-    // survive untouched for `Named`/`Object` receivers.
+    // survive for `Named`/`Object` receivers — now decided by comparing the
+    // lengths first and only then the bytes.
     let source = r#"
         interface Point {
             x: i32,
@@ -892,8 +896,12 @@ fn structural_in_over_an_object_still_uses_strcmp() {
     compile(&program, "in_object", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("call i32 @strcmp("),
-        "expected the structural field-name strcmp check:\n{ir}"
+        ir.contains("call i32 @memcmp("),
+        "expected the structural field-name comparison:\n{ir}"
+    );
+    assert!(
+        !ir.contains("@strcmp"),
+        "`strcmp` walks to a terminator the value no longer needs:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1327,8 +1335,8 @@ fn clones_the_string_element_of_a_returned_owned_tuple() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("call ptr @strdup("),
-        "expected the tuple's string element to be cloned with strdup:\n{ir}"
+        ir.contains("@llvm.memcpy"),
+        "expected the tuple's string element to be cloned by length:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1379,7 +1387,7 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("call ptr @strdup("),
+        ir.contains("@llvm.memcpy"),
         "expected the destructured string element to still be cloned:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2152,7 +2160,7 @@ fn replaces_repeated_owned_await_bindings_before_the_next_loop_iteration() {
     assert!(ir.contains("async.local.initialized"));
     assert!(ir.contains("async.local.drop"));
     assert!(ir.contains("async.payload.drop.string"));
-    assert!(ir.contains("call void @free(ptr %concat)"));
+    assert!(ir.contains("str_release"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -3303,7 +3311,7 @@ fn tracks_and_releases_mutable_string_locals_across_awaits_and_reassignments() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.message.owned"));
     assert!(ir.contains("release.reassigned.async.string"));
-    assert!(ir.contains("concat_length"));
+    assert!(ir.contains("concat"));
     assert!(ir.contains("release.tracked.local.string"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -4707,7 +4715,7 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("@strdup"),
+        ir.contains("@llvm.memcpy"),
         "an owned capture must be cloned into the environment, not aliased"
     );
     assert!(
@@ -4929,7 +4937,7 @@ fn emits_tagged_union_discriminant_narrowing() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.tag.matches"));
     assert!(ir.contains("union.payload"));
-    assert!(ir.contains("{ i8, [3 x i64] }"));
+    assert!(ir.contains("{ i8, [4 x i64] }"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -5002,9 +5010,20 @@ fn emits_runtime_string_concatenation() {
     compile(&program, "concat_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("@strlen"));
-    assert!(ir.contains("@strcpy"));
-    assert!(ir.contains("@strcat"));
+    // Concatenation is two `memcpy`s into one buffer whose size is the sum of
+    // two lengths the values already carry. What this replaced called `strlen`
+    // on both operands to learn those sizes, then walked both buffers again
+    // through `strcpy` and `strcat` — four traversals to copy two strings.
+    assert!(
+        ir.contains("@llvm.memcpy"),
+        "expected the concatenation to copy by length:\n{ir}"
+    );
+    for absent in ["@strlen", "@strcpy", "@strcat"] {
+        assert!(
+            !ir.contains(absent),
+            "`{absent}` walks to a terminator the value no longer needs:\n{ir}"
+        );
+    }
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -5054,8 +5073,16 @@ fn emits_runtime_string_for_template_literal() {
     compile(&program, "template_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("@snprintf"));
-    assert!(ir.contains("@calloc"));
+    // Joined in one pass: the parts carry their lengths, so there is nothing
+    // to measure and no format string to walk.
+    assert!(ir.contains("@llvm.memcpy"));
+    assert!(ir.contains("@malloc"));
+    for absent in ["@snprintf", "@calloc"] {
+        assert!(
+            !ir.contains(absent),
+            "a template literal no longer measures its parts with `{absent}`:\n{ir}"
+        );
+    }
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -5279,7 +5306,7 @@ fn monomorphizes_explicit_and_inferred_generic_calls() {
         1
     );
     assert_eq!(
-        ir.matches("define ptr @identity.__tyrus_generic.string")
+        ir.matches("define { ptr, i64 } @identity.__tyrus_generic.string")
             .count(),
         1
     );
@@ -5320,7 +5347,7 @@ fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_after() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_fs_read_file_sync("),
+        ir.contains("call { ptr, i64 } @tyrus_fs_read_file_sync("),
         "expected the path to be resolved inside the runtime wrapper:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -5699,7 +5726,7 @@ fn fs_readlink_emits_call_to_tyrus_fs_readlink() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_fs_readlink("),
+        ir.contains("call { ptr, i64 } @tyrus_fs_readlink("),
         "expected call to tyrus_fs_readlink:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -5770,7 +5797,7 @@ fn fs_canonicalize_emits_call_to_tyrus_fs_canonicalize() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_fs_canonicalize("),
+        ir.contains("call { ptr, i64 } @tyrus_fs_canonicalize("),
         "expected call to tyrus_fs_canonicalize:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -5904,7 +5931,7 @@ fn fs_temp_file_emits_call_to_tyrus_fs_temp_file() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_fs_temp_file("),
+        ir.contains("call { ptr, i64 } @tyrus_fs_temp_file("),
         "expected call to tyrus_fs_temp_file:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -6483,7 +6510,7 @@ fn emits_native_typescript_array_methods() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("ptr @bool.true)"),
+        ir.contains("@bool.true"),
         "missing static true result for Array.isArray(array)"
     );
     assert!(
@@ -6628,7 +6655,6 @@ fn emits_native_string_methods() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
-        "tyrus_string_len",
         "tyrus_string_char_at",
         "tyrus_string_char_code_at",
         "tyrus_string_includes",
@@ -6645,10 +6671,20 @@ fn emits_native_string_methods() {
         "tyrus_regex_new",
         "tyrus_string_repeat",
         "tyrus_string_pad_start",
-        "tyrus_string_concat",
     ] {
         assert!(ir.contains(symbol), "missing native call `{symbol}`");
     }
+    // `length` and `+` are not calls at all any more: the count is a field of
+    // the value, and concatenation is emitted inline as two `memcpy`s.
+    assert!(
+        ir.contains("tyrus_string_concat"),
+        "`.concat()` is still a runtime call:\n{ir}"
+    );
+    // `length` is not a call at all any more: the count is a field of the value.
+    assert!(
+        !ir.contains("tyrus_string_len"),
+        "`length` should read the character count from the value:\n{ir}"
+    );
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -6851,7 +6887,7 @@ fn emits_runtime_validator_check_for_decorated_object_fields() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("validator.failure"));
     assert!(ir.contains("call void @tyrus_validation_issue_add"));
-    assert!(ir.contains("c\"pageSize\\00\""));
+    assert!(ir.contains("c\"pageSize\""));
     assert!(ir.contains(
         "tyrus validation error: `@min(5)` failed for `pageSize`: value must be greater than or equal to 5"
     ));
@@ -7354,7 +7390,10 @@ fn emits_runtime_validator_check_for_string_decorators() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("tyrus_string_len"));
+    assert!(
+        !ir.contains("tyrus_string_len"),
+        "`@minLength` should read the count from the value:\n{ir}"
+    );
     assert!(ir.contains("tyrus_string_is_email"));
     assert!(ir.contains("tyrus_string_is_cpf"));
     assert!(ir.contains("tyrus_string_is_cnpj"));
@@ -7836,7 +7875,7 @@ fn emits_tagged_union_struct_type() {
     let output = std::env::temp_dir().join(format!("tyrus-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, [1 x i64] }"));
+    assert!(ir.contains("{ i8, [2 x i64] }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -7856,7 +7895,7 @@ fn emits_runtime_typeof_on_union_var() {
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     // Since typeof val has a known concrete type (i32), it should
     // resolve at compile time to the global constant "i32".
-    assert!(ir.contains(r#"c"i32\00""#));
+    assert!(ir.contains(r#"c"i32""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -7877,7 +7916,7 @@ fn emits_runtime_narrowing_with_typeof() {
     let output = std::env::temp_dir().join(format!("tyrus-union-narrow-{}", std::process::id()));
     compile(&program, "union_narrow", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("call i32 @strcmp"));
+    assert!(ir.contains("call i32 @memcmp"));
     assert!(ir.contains("then:"));
     assert!(ir.contains("merge:"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -7899,7 +7938,7 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
     assert!(ir.contains("{ i8, [2 x i64] }"));
-    assert!(ir.contains(r#"c"u128\00""#));
+    assert!(ir.contains(r#"c"u128""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -8143,10 +8182,10 @@ fn env_startup_releases_owned_strings_used_only_for_validation() {
         "console.log(\"ready\");",
     );
     let getter = ir
-        .find("call ptr @tyrus_env_get_str")
+        .find("call { ptr, i64 } @tyrus_env_get_str")
         .expect("string getter");
     let release = ir[getter..]
-        .find("call void @free")
+        .find("str_release")
         .expect("validation string release");
     assert!(release > 0);
 }
@@ -8213,7 +8252,7 @@ fn env_destructuring_reads_each_variable_through_getters() {
         "#,
     );
     assert!(ir.contains("call i64 @tyrus_env_get_u64"));
-    assert!(ir.contains("call ptr @tyrus_env_get_str"));
+    assert!(ir.contains("call { ptr, i64 } @tyrus_env_get_str"));
 }
 
 #[test]
@@ -8280,10 +8319,10 @@ fn cli_prompts_lower_to_runtime_calls() {
     let output = std::env::temp_dir().join(format!("tyrus-cli-{}", std::process::id()));
     compile(&program, "cli", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("call ptr @__tyrus_cli_input"));
-    assert!(ir.contains("call ptr @__tyrus_cli_password"));
+    assert!(ir.contains("call { ptr, i64 } @__tyrus_cli_input"));
+    assert!(ir.contains("call { ptr, i64 } @__tyrus_cli_password"));
     assert!(ir.contains("call i1 @__tyrus_cli_confirm"));
-    assert!(ir.contains("call ptr @__tyrus_cli_select"));
+    assert!(ir.contains("call { ptr, i64 } @__tyrus_cli_select"));
     // multiselect returns via a void call taking an out-parameter.
     assert!(ir.contains("call void @__tyrus_cli_multiselect"));
     assert!(ir.contains("call double @__tyrus_cli_number"));
@@ -8306,7 +8345,7 @@ fn style_text_lowers_to_tyrus_style_with_compile_time_ansi() {
     compile(&program, "styletext", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     // Two styleText uses -> two tyrus_style calls.
-    assert_eq!(ir.matches("call ptr @tyrus_style").count(), 2);
+    assert_eq!(ir.matches("call { ptr, i64 } @tyrus_style").count(), 2);
     // The ANSI open sequences are baked in as constants (bold+red = 1m;31m).
     assert!(ir.contains("1B") || ir.contains("\\1B") || ir.contains("[1m"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -8326,7 +8365,7 @@ fn figlet_lowers_to_runtime_call_with_compile_time_font() {
     let output = std::env::temp_dir().join(format!("tyrus-figlet-{}", std::process::id()));
     compile(&program, "figlet", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert_eq!(ir.matches("call ptr @tyrus_figlet").count(), 2);
+    assert_eq!(ir.matches("call { ptr, i64 } @tyrus_figlet").count(), 2);
     assert!(ir.contains("standard"));
     assert!(ir.contains("slant"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -9782,7 +9821,7 @@ fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exits_early() 
 }
 
 #[test]
-fn string_count_emits_tyrus_string_len_or_tyrus_string_count_occurrences() {
+fn string_count_reads_the_length_field_or_calls_count_occurrences() {
     let source = r#"
         function main() {
             const text: string = "banana";
@@ -9796,11 +9835,12 @@ fn string_count_emits_tyrus_string_len_or_tyrus_string_count_occurrences() {
     compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    // Argument-less `count()` counts code points, like `length`, so it goes
-    // through the runtime rather than libc's byte-counting `strlen`.
+    // Argument-less `count()` counts code points, like `length` — and reads
+    // the count off the value instead of calling anything, which is why the
+    // runtime helper no longer appears.
     assert!(
-        ir.contains("@tyrus_string_len("),
-        "expected a tyrus_string_len call:\n{ir}"
+        !ir.contains("@tyrus_string_len("),
+        "`count()` should read the character count from the value:\n{ir}"
     );
     assert!(
         ir.contains("call i64 @tyrus_string_count_occurrences("),

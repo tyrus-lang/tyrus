@@ -17,7 +17,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:42
    |
  2 | const result: string[]? = text.match("order");
-   |                                          ^^^^^^^ expected `RegExp`, found `string`
+   |                                      ^^^^^^^ expected `RegExp`, found `string`
    |
 help: use a `RegExp` literal (`/pattern/`) instead of a string
 ```

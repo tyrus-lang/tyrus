@@ -288,50 +288,6 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
         }
     };
 
-    // A `string` is stored NUL-terminated so it can be handed to a C API at no
-    // cost, which means a NUL *inside* one would end it early — `"a\u{0}b"` used
-    // to compile and then behave as `"a"`, losing the rest without a word.
-    //
-    // Silent truncation is the one answer no language gives. Rust, Python and
-    // JavaScript all hold U+0000 in a string perfectly well; it is only the
-    // C-interop type that refuses, and `CString::new` refuses loudly, naming the
-    // position. This is the same refusal. When the representation carries its
-    // own length (see `../tyrus-roadmaps/string-representation.md`) the
-    // restriction can be lifted, and the error will belong at the C boundary
-    // rather than at the literal.
-    for token in &tokens {
-        // A quoted literal arrives decoded; a template literal keeps its raw
-        // text and is decoded later, so it has to be decoded here or a NUL
-        // written as ` ` inside backticks would slip through — it did,
-        // until this ran on the decoded text for both.
-        let text = match &token.token {
-            Token::StringLit(text) => std::borrow::Cow::Borrowed(text.as_str()),
-            Token::TemplateLit(raw) => {
-                std::borrow::Cow::Owned(crate::lexer::decode_string_content(raw))
-            }
-            _ => continue,
-        };
-        let Some(offset) = text.find('\0') else {
-            continue;
-        };
-        let position = text[..offset].chars().count();
-        diagnostics.push(AnalysisDiagnostic {
-            code: "E0718".to_string(),
-            range: token.range.clone(),
-            severity: DiagnosticSeverity::Error,
-            message: format!(
-                "a `string` cannot contain the NUL character, found one at character {position}"
-            ),
-            related: Vec::new(),
-            help: vec![
-                "a `string` is stored NUL-terminated, so a NUL inside it would end the text early"
-                    .to_string(),
-                "remove the escape, or hold the bytes in a `u8[]` if you need arbitrary binary data"
-                    .to_string(),
-            ],
-        });
-    }
-
     let parser_tokens = tokens.iter().map(|token| token.token.clone()).collect();
     let parser_ranges = tokens.iter().map(|token| token.range.clone()).collect();
     let mut parser = Parser::new_with_ranges(parser_tokens, parser_ranges);

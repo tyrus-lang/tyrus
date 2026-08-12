@@ -232,7 +232,7 @@ mod tests {
         if owns_strings {
             let slots = array.data as *mut TyrusString;
             for index in 0..array.length {
-                (*slots.add(index)).borrow().release();
+                std::mem::replace(&mut *slots.add(index), TyrusString::null()).release();
             }
         }
         if !array.data.is_null() {
@@ -248,6 +248,9 @@ mod tests {
             (&key_ptr as *const TyrusString).cast(),
             (&value as *const i32).cast(),
         );
+        // The map canonicalizes a string key into its own byte vector, so it
+        // keeps a copy and this one is finished with.
+        key.release();
     }
 
     fn string_map() -> *mut TyrusMap {

@@ -218,7 +218,7 @@ mod tests {
             // `tyrus_set_values`'s `into_raw`), which must be reclaimed
             // before the backing `malloc` buffer itself.
             for index in 0..array.length {
-                (*slots.add(index)).borrow().release();
+                std::mem::replace(&mut *slots.add(index), TyrusString::null()).release();
             }
             libc::free(array.data.cast());
             tyrus_set_free(set);

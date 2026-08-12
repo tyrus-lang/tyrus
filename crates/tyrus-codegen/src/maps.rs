@@ -91,12 +91,10 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let handle = self.emit_map_new(&Type::Str, value_ty)?;
         for (key, value) in values {
-            let key_ptr = self
-                .builder
-                .build_global_string_ptr(key, "map_key")
-                .unwrap()
-                .as_pointer_value();
-            self.emit_map_store(handle, key_ptr.into(), &Type::Str, value, value_ty)?;
+            // A record literal's key is a `string` value, the same as any
+            // other key the program could write.
+            let key = self.const_string_named(key, "map_key");
+            self.emit_map_store(handle, key.into(), &Type::Str, value, value_ty)?;
         }
         // Unlike `new Map()`, whose own dispatch site already claims it, a
         // `Record<string, T>` literal (`{ apples: 3 }`) built through this

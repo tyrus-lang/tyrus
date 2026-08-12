@@ -95,10 +95,17 @@ TYRUS_LINK_ADDRESS_SANITIZER=1
 CARGO_TARGET_DIR="${target_dir}"
 export RUSTFLAGS ASAN_OPTIONS LSAN_OPTIONS TYRUS_LINK_ADDRESS_SANITIZER CARGO_TARGET_DIR
 
+# The same opt-out `scripts/leak-check` uses, and for the same reason: neither
+# tool can see through mimalloc's arena. It matters more here than there,
+# because ASan does not merely lose visibility — mimalloc's process
+# initialization calls `clock_gettime` through ASan's interceptor before ASan
+# has finished installing it, and the null pointer crashes the binary before a
+# single test runs.
 sanitizer_cargo=(
     cargo "+${toolchain}" test
     -Zbuild-std
     --target "${target}"
+    --features tyrus-runtime/system-allocator
 )
 
 if [[ $# -eq 0 ]]; then

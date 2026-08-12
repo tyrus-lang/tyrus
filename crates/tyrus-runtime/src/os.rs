@@ -1419,13 +1419,16 @@ mod tests {
         if pointer.is_null() {
             return None;
         }
-        let inner = unsafe { (*(pointer as *mut TyrusString)).borrow() };
+        // Taken, not borrowed: a borrowed value never owns its buffer, so
+        // releasing one frees nothing.
+        let inner =
+            unsafe { std::mem::replace(&mut *(pointer as *mut TyrusString), TyrusString::null()) };
         let result = if inner.is_null() {
             None
         } else {
             Some({
                 let text = unsafe { inner.as_str() }.to_owned();
-                unsafe { inner.borrow().release() };
+                unsafe { inner.release() };
                 text
             })
         };
@@ -1517,12 +1520,15 @@ mod tests {
         for cpu in cpus {
             assert!(!owned_string(cpu.model.borrow()).is_empty());
         }
+        // Each core owns its `model`, and dropping the `Vec` reclaims only the
+        // array of structs — a `TyrusString` is `Copy` and has no `Drop`.
         unsafe {
-            drop(Vec::from_raw_parts(
-                array.data as *mut CpuInfo,
-                array.length,
-                array.capacity,
-            ))
+            let mut cores =
+                Vec::from_raw_parts(array.data as *mut CpuInfo, array.length, array.capacity);
+            for cpu in &mut cores {
+                std::mem::replace(&mut cpu.model, TyrusString::null()).release();
+            }
+            drop(cores);
         };
     }
 
@@ -1674,12 +1680,19 @@ mod tests {
             // not crash.
             let _ = owned_string(font.path.borrow());
         }
+        // Each face owns three strings, and `TyrusString` is `Copy` with no
+        // `Drop`: dropping the `Vec` reclaims the array of structs and none of
+        // the text they point at. Generated code releases them one by one, so
+        // the test that stands in for it has to as well.
         unsafe {
-            drop(Vec::from_raw_parts(
-                array.data as *mut FontInfo,
-                array.length,
-                array.capacity,
-            ))
+            let mut faces =
+                Vec::from_raw_parts(array.data as *mut FontInfo, array.length, array.capacity);
+            for font in &mut faces {
+                std::mem::replace(&mut font.name, TyrusString::null()).release();
+                std::mem::replace(&mut font.style, TyrusString::null()).release();
+                std::mem::replace(&mut font.path, TyrusString::null()).release();
+            }
+            drop(faces);
         };
     }
 

@@ -26,8 +26,29 @@
 //! conversion to byte offsets happens here and stays here.
 
 use tyrus_validators::{
-    byte_offset_of_char as byte_offset, char_count as char_len, char_index_of_byte as char_index,
+    byte_offset_of_char, char_count as char_len, char_index_of_byte as char_index,
 };
+
+/// The byte offset where character `index` starts, taking the character count
+/// as an argument so it can skip the walk when it does not need one.
+///
+/// When a string's byte length equals its character count, every character
+/// occupies exactly one byte: the text is pure ASCII, a character index *is* a
+/// byte offset, and the conversion is the identity. Both numbers travel with
+/// the value, so recognizing that case costs one comparison of two integers the
+/// caller already has, against a traversal of the whole prefix.
+///
+/// This is the other half of what the representation bought. Recording the
+/// character count made `length` O(1), but it did not make `slice(1, 3)` O(1)
+/// on its own — that still had to turn character indices into byte offsets, and
+/// that conversion walked the buffer for the same reason `length` used to. The
+/// ASCII case is not a rare one; it is most of the text a program handles.
+fn byte_offset(text: &str, chars: usize, index: usize) -> usize {
+    if text.len() == chars {
+        return index.min(text.len());
+    }
+    byte_offset_of_char(text, index)
+}
 
 /// Sentinel the generated code passes for an omitted trailing index argument
 /// (`slice(start)`, `lastIndexOf(search)`). It has to be a value no real index
@@ -52,8 +73,8 @@ fn clamp_byte_index(index: i64, len: usize) -> usize {
     }
 }
 
-pub(crate) fn char_at(text: &str, index: i64) -> String {
-    let index = normalize_index(index, char_len(text) as i64) as usize;
+pub(crate) fn char_at(text: &str, chars: usize, index: i64) -> String {
+    let index = normalize_index(index, chars as i64) as usize;
     text.chars()
         .nth(index)
         .map(String::from)
@@ -62,8 +83,8 @@ pub(crate) fn char_at(text: &str, index: i64) -> String {
 
 /// The code point at `index`, or `-1` when there is none. Indexes as
 /// [`char_at`] does.
-pub(crate) fn char_code_at(text: &str, index: i64) -> i32 {
-    let index = normalize_index(index, char_len(text) as i64) as usize;
+pub(crate) fn char_code_at(text: &str, chars: usize, index: i64) -> i32 {
+    let index = normalize_index(index, chars as i64) as usize;
     text.chars()
         .nth(index)
         .map_or(-1, |character| character as i32)
@@ -76,8 +97,8 @@ pub(crate) fn count_occurrences(text: &str, search: &str) -> i64 {
     text.matches(search).count() as i64
 }
 
-pub(crate) fn index_of(text: &str, search: &str, from_index: i64) -> i64 {
-    let len = char_len(text);
+pub(crate) fn index_of(text: &str, chars: usize, search: &str, from_index: i64) -> i64 {
+    let len = chars;
     if search.is_empty() {
         return clamp_byte_index(from_index, len) as i64;
     }
@@ -85,15 +106,15 @@ pub(crate) fn index_of(text: &str, search: &str, from_index: i64) -> i64 {
     if from >= len {
         return -1;
     }
-    let start = byte_offset(text, from);
+    let start = byte_offset(text, chars, from);
     text[start..]
         .find(search)
         .map(|offset| char_index(text, start + offset) as i64)
         .unwrap_or(-1)
 }
 
-pub(crate) fn last_index_of(text: &str, search: &str, from_index: i64) -> i64 {
-    let len = char_len(text);
+pub(crate) fn last_index_of(text: &str, chars: usize, search: &str, from_index: i64) -> i64 {
+    let len = chars;
     if search.is_empty() {
         return clamp_byte_index(from_index, len) as i64;
     }
@@ -125,7 +146,7 @@ pub(crate) fn last_index_of(text: &str, search: &str, from_index: i64) -> i64 {
     if window_end < search_len {
         return -1;
     }
-    let end = byte_offset(text, window_end);
+    let end = byte_offset(text, chars, window_end);
     text[..end]
         .rfind(search)
         .map(|offset| char_index(text, offset) as i64)
@@ -133,8 +154,8 @@ pub(crate) fn last_index_of(text: &str, search: &str, from_index: i64) -> i64 {
 }
 
 /// `slice`, where a negative bound counts from the end.
-pub(crate) fn slice(text: &str, start: i64, end: i64) -> &str {
-    let len = char_len(text) as i64;
+pub(crate) fn slice(text: &str, chars: usize, start: i64, end: i64) -> &str {
+    let len = chars as i64;
     let start = normalize_index(start, len);
     let end = if end == INDEX_UNSET {
         len
@@ -144,13 +165,13 @@ pub(crate) fn slice(text: &str, start: i64, end: i64) -> &str {
     if start >= end {
         return "";
     }
-    &text[byte_offset(text, start as usize)..byte_offset(text, end as usize)]
+    &text[byte_offset(text, chars, start as usize)..byte_offset(text, chars, end as usize)]
 }
 
 /// `substring`, which clamps a negative bound to zero rather than counting from
 /// the end, and swaps the pair when they arrive reversed.
-pub(crate) fn substring(text: &str, start: i64, end: i64) -> &str {
-    let len = char_len(text) as i64;
+pub(crate) fn substring(text: &str, chars: usize, start: i64, end: i64) -> &str {
+    let len = chars as i64;
     let start = start.clamp(0, len);
     let end = if end == INDEX_UNSET {
         len
@@ -165,7 +186,7 @@ pub(crate) fn substring(text: &str, start: i64, end: i64) -> &str {
     if start >= end {
         return "";
     }
-    &text[byte_offset(text, start as usize)..byte_offset(text, end as usize)]
+    &text[byte_offset(text, chars, start as usize)..byte_offset(text, chars, end as usize)]
 }
 
 pub(crate) fn replace_first(text: &str, search: &str, replacement: &str) -> String {
@@ -185,24 +206,23 @@ pub(crate) fn repeat(text: &str, count: i64) -> String {
 ///
 /// Returning the padding rather than the padded string is what lets both
 /// `padStart` and `padEnd` share this: they differ only in which side it goes.
-fn padding(text: &str, target_length: i64, pad: &str) -> Option<String> {
+fn padding(chars: usize, target_length: i64, pad: &str) -> Option<String> {
     let target = target_length.max(0) as usize;
-    let len = char_len(text);
-    if len >= target || pad.is_empty() {
+    if chars >= target || pad.is_empty() {
         return None;
     }
-    Some(pad.chars().cycle().take(target - len).collect())
+    Some(pad.chars().cycle().take(target - chars).collect())
 }
 
-pub(crate) fn pad_start(text: &str, target_length: i64, pad: &str) -> String {
-    match padding(text, target_length, pad) {
+pub(crate) fn pad_start(text: &str, chars: usize, target_length: i64, pad: &str) -> String {
+    match padding(chars, target_length, pad) {
         Some(padding) => format!("{padding}{text}"),
         None => text.to_string(),
     }
 }
 
-pub(crate) fn pad_end(text: &str, target_length: i64, pad: &str) -> String {
-    match padding(text, target_length, pad) {
+pub(crate) fn pad_end(text: &str, chars: usize, target_length: i64, pad: &str) -> String {
+    match padding(chars, target_length, pad) {
         Some(padding) => format!("{text}{padding}"),
         None => text.to_string(),
     }

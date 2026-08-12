@@ -15,7 +15,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:35
    |
  2 | const merged: string[] = front.concat(42);
-   |                                     ^^ expected `string`, found `i32`
+   |                          ^^^^^^^^^^^^^^^^ expected `string`, found `i32`
    |
 help: pass a `string` or `string[]` to concat
 ```

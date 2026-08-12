@@ -9,6 +9,42 @@
 
 use super::*;
 
+// The character count is an argument to every character-indexed operation now,
+// because the caller across the ABI already has it as a field of the value and
+// walking for it again is the cost the representation exists to remove. These
+// shims supply it so each test still reads as the question it is asking.
+fn slice(text: &str, start: i64, end: i64) -> &str {
+    super::slice(text, text.chars().count(), start, end)
+}
+
+fn substring(text: &str, start: i64, end: i64) -> &str {
+    super::substring(text, text.chars().count(), start, end)
+}
+
+fn index_of(text: &str, search: &str, from_index: i64) -> i64 {
+    super::index_of(text, text.chars().count(), search, from_index)
+}
+
+fn last_index_of(text: &str, search: &str, from_index: i64) -> i64 {
+    super::last_index_of(text, text.chars().count(), search, from_index)
+}
+
+fn char_at(text: &str, index: i64) -> String {
+    super::char_at(text, text.chars().count(), index)
+}
+
+fn char_code_at(text: &str, index: i64) -> i32 {
+    super::char_code_at(text, text.chars().count(), index)
+}
+
+fn pad_start(text: &str, target_length: i64, pad: &str) -> String {
+    super::pad_start(text, text.chars().count(), target_length, pad)
+}
+
+fn pad_end(text: &str, target_length: i64, pad: &str) -> String {
+    super::pad_end(text, text.chars().count(), target_length, pad)
+}
+
 /// Accented text is where a character index and a byte offset disagree, so it is
 /// the shape every index case is written over: `"héllo"` is five characters in
 /// six bytes.
@@ -124,4 +160,30 @@ fn splits_on_a_separator_and_on_nothing() {
     assert_eq!(split(ACCENTED, ""), vec!["h", "é", "l", "l", "o"]);
     // A separator that never matches gives the whole text back as one piece.
     assert_eq!(split("abc", "-"), vec!["abc"]);
+}
+
+/// The ASCII fast path must be invisible: a string whose byte length equals its
+/// character count takes the identity conversion, and every other string takes
+/// the walk. These are the same questions asked of both kinds of text, so a
+/// fast path that disagreed with the slow one would show up here.
+#[test]
+fn the_ascii_fast_path_answers_what_the_walk_answers() {
+    const ASCII: &str = "hello world";
+    assert_eq!(slice(ASCII, 1, 3), "el");
+    assert_eq!(slice(ASCII, -5, INDEX_UNSET), "world");
+    assert_eq!(slice(ASCII, 3, 1), "");
+    assert_eq!(substring(ASCII, 3, 1), "el");
+    assert_eq!(char_at(ASCII, 4), "o");
+    assert_eq!(index_of(ASCII, "world", 0), 6);
+    assert_eq!(last_index_of(ASCII, "o", INDEX_UNSET), 7);
+
+    // The same text with one multi-byte character takes the other path, and
+    // the answers stay in characters rather than bytes.
+    const MIXED: &str = "héllo world";
+    assert_eq!(slice(MIXED, 1, 3), "él");
+    assert_eq!(slice(MIXED, -5, INDEX_UNSET), "world");
+    assert_eq!(substring(MIXED, 3, 1), "él");
+    assert_eq!(char_at(MIXED, 4), "o");
+    assert_eq!(index_of(MIXED, "world", 0), 6);
+    assert_eq!(last_index_of(MIXED, "o", INDEX_UNSET), 7);
 }

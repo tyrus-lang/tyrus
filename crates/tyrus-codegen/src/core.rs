@@ -497,11 +497,18 @@ impl<'ctx> Codegen<'ctx> {
             ReleasePlan::Deep => self.emit_owned_native_value_free(value, ty),
             ReleasePlan::Buffer => self.emit_owned_native_buffer_free(value),
             ReleasePlan::Value => {
-                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder
-                    .build_call(free, &[value.into_pointer_value().into()], "")
-                    .unwrap();
+                // A string releases through the ownership bit it carries; a box
+                // or handle is a plain allocation.
+                if self.is_string_value(value) {
+                    self.emit_string_release(value.into_struct_value())
+                        .expect("releasing an owned string is always emittable");
+                } else {
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[value.into_pointer_value().into()], "")
+                        .unwrap();
+                }
             }
             ReleasePlan::Fields(plans) => {
                 let resolved = self.resolve_type(ty);
@@ -659,7 +666,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         if let Some(fields) = object_fields {
             let object = value.into_struct_value();
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            let fields = fields.clone();
             for (index, field) in fields.iter().enumerate() {
                 let field_type = self.resolve_type(&field_storage_type(field));
                 if !matches!(transparent_codegen_type(&field_type), Type::Str) {
@@ -669,18 +676,21 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_extract_value(object, index as u32, "native.cleanup.object.field")
                     .unwrap()
-                    .into_pointer_value();
-                self.builder
-                    .build_call(free, &[field_value.into()], "")
-                    .unwrap();
+                    .into_struct_value();
+                self.emit_string_release(field_value)
+                    .expect("releasing a native object's string field is always emittable");
             }
             return;
         }
         let allocation = match transparent_codegen_type(ty) {
             // `Type::Regex` is represented identically to `Type::Str` — its
             // own formatted `/pattern/flags` string — so a `RegExp` binding
-            // frees exactly the same way.
-            Type::Str | Type::Regex => value.into_pointer_value(),
+            // frees exactly the same way, through the ownership bit.
+            Type::Str | Type::Regex => {
+                self.emit_string_release(value.into_struct_value())
+                    .expect("releasing a native string result is always emittable");
+                return;
+            }
             Type::Array(element) if element.is_copy() => self
                 .builder
                 .build_extract_value(value.into_struct_value(), 0, "native.cleanup.data")
@@ -912,7 +922,7 @@ impl<'ctx> Codegen<'ctx> {
         name: &str,
         slot: PointerValue<'ctx>,
         bit_slot: PointerValue<'ctx>,
-        value: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
         new_owned: bool,
     ) {
         self.emit_mutable_string_release_if_owned(function, name, slot, bit_slot);
@@ -1808,7 +1818,7 @@ impl<'ctx> Codegen<'ctx> {
                     name,
                     slot,
                     ownership,
-                    pointer.const_null(),
+                    self.null_string(),
                     false,
                 );
             }
@@ -2363,11 +2373,15 @@ impl<'ctx> Codegen<'ctx> {
         fn_val: FunctionValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let tag = self.load_union_tag(variants, union_ptr)?;
-        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let string_ty = self.string_abi_type();
         let i8_ty = self.context.i8_type();
 
-        // Alloca to hold the result string pointer
-        let result_alloca = self.builder.build_alloca(ptr_ty, "typeof.result").unwrap();
+        // Alloca to hold the resulting type name, which is a whole string
+        // value now rather than a pointer to one.
+        let result_alloca = self
+            .builder
+            .build_alloca(string_ty, "typeof.result")
+            .unwrap();
         let unknown_str = self
             .const_string_abi("unknown", "typeof.default")
             .into_struct_value();
@@ -2408,16 +2422,11 @@ impl<'ctx> Codegen<'ctx> {
 
             // Store block: put type string into alloca, go to merge
             self.builder.position_at_end(store_bb);
-            let str_val = self
-                .builder
-                .build_global_string_ptr(
-                    Self::type_string_for_variant(&variants[i]),
-                    &format!("typeof.str.{}", i),
-                )
-                .unwrap();
-            self.builder
-                .build_store(result_alloca, str_val.as_pointer_value())
-                .unwrap();
+            let str_val = self.const_string_named(
+                Self::type_string_for_variant(&variants[i]),
+                &format!("typeof.str.{}", i),
+            );
+            self.builder.build_store(result_alloca, str_val).unwrap();
             self.builder.build_unconditional_branch(merge_bb).unwrap();
 
             cmp_prev = cmp_next;
@@ -2425,7 +2434,7 @@ impl<'ctx> Codegen<'ctx> {
 
         self.builder.position_at_end(merge_bb);
         self.builder
-            .build_load(ptr_ty, result_alloca, "typeof.result.load")
+            .build_load(string_ty, result_alloca, "typeof.result.load")
             .map_err(|e| format!("typeof result load: {e}"))
     }
 
@@ -2788,18 +2797,6 @@ impl<'ctx> Codegen<'ctx> {
         self.module.add_function("dprintf", function_type, None)
     }
 
-    pub(super) fn declare_snprintf(&self) -> FunctionValue<'ctx> {
-        if let Some(f) = self.module.get_function("snprintf") {
-            return f;
-        }
-        let ptr = self.context.ptr_type(inkwell::AddressSpace::default());
-        let ty = self.context.i32_type().fn_type(
-            &[ptr.into(), self.context.i64_type().into(), ptr.into()],
-            true,
-        );
-        self.module.add_function("snprintf", ty, None)
-    }
-
     /// Resolves a `tyrus:*` native constant (a plain value export, not a
     /// function) to its LLVM value. Each constant is known at codegen-build
     /// time, so it is embedded directly — no runtime call. Add a new arm here
@@ -2817,13 +2814,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             _ => return None,
         };
-        Some(
-            self.builder
-                .build_global_string_ptr(value, "native_const")
-                .unwrap()
-                .as_pointer_value()
-                .into(),
-        )
+        // A native constant such as `os.EOL` is a `string` value, so it is
+        // emitted as one rather than as a bare C pointer.
+        Some(self.const_string_named(value, "native_const").into())
     }
 
     pub(super) fn declare_libc_fn(
@@ -7796,7 +7789,11 @@ impl<'ctx> Codegen<'ctx> {
                         })?;
                     let message = self
                         .builder
-                        .build_load(pointer, throw_slot, "async.finally.throw.value")
+                        .build_load(
+                            self.string_abi_type(),
+                            throw_slot,
+                            "async.finally.throw.value",
+                        )
                         .unwrap();
                     let reject = self.declare_libc_fn(
                         "tyrus_promise_reject_pending",
@@ -7812,7 +7809,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     self.emit_string_release(message.into_struct_value())?;
                     self.builder
-                        .build_store(throw_slot, pointer.const_null())
+                        .build_store(throw_slot, self.null_string())
                         .unwrap();
                     self.mark_async_frame_value_initialized(throw_storage, false);
                     self.builder
@@ -9293,12 +9290,15 @@ impl<'ctx> Codegen<'ctx> {
                     )?;
                     if let (Some(catch_group), Some(throw_entry)) = (catch_group, throw_entry) {
                         self.builder.position_at_end(throw_entry);
-                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let message = self
                             .builder
-                            .build_load(pointer, throw_slot, "async.switch.throw.message")
+                            .build_load(
+                                self.string_abi_type(),
+                                throw_slot,
+                                "async.switch.throw.message",
+                            )
                             .unwrap()
-                            .into_pointer_value();
+                            .into_struct_value();
                         let (error_slot, _) = self
                             .async_frame_slot(&catch_group.storage_name)
                             .ok_or_else(|| {
@@ -9336,7 +9336,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.mark_async_frame_value_initialized(&catch_group.storage_name, true);
                         self.store_var(&catch_group.catch_binding, error_slot, resolved_catch_type);
                         self.builder
-                            .build_store(throw_slot, pointer.const_null())
+                            .build_store(throw_slot, self.null_string())
                             .unwrap();
                         self.mark_async_frame_value_initialized(&completion.throw_storage, false);
                         self.builder
@@ -10343,11 +10343,7 @@ impl<'ctx> Codegen<'ctx> {
         if *subject_type == Type::Str {
             let value = self.emit_expr(case_value)?;
             let equals = self
-                .emit_string_equality(
-                    subject.into_pointer_value(),
-                    value.into_pointer_value(),
-                    true,
-                )?
+                .emit_string_equality(subject.into_struct_value(), value.into_struct_value(), true)?
                 .into_int_value();
             self.emit_async_cleanup_source_expression(value, subject_type, case_value)?;
             Ok(equals)
@@ -13498,7 +13494,11 @@ impl<'ctx> Codegen<'ctx> {
                             })?;
                         let message = self
                             .builder
-                            .build_load(pointer, throw_slot, "async.switch.finally.throw.value")
+                            .build_load(
+                                self.string_abi_type(),
+                                throw_slot,
+                                "async.switch.finally.throw.value",
+                            )
                             .unwrap();
                         let reject = self.declare_libc_fn(
                             "tyrus_promise_reject_pending",
@@ -13514,7 +13514,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap();
                         self.emit_string_release(message.into_struct_value())?;
                         self.builder
-                            .build_store(throw_slot, pointer.const_null())
+                            .build_store(throw_slot, self.null_string())
                             .unwrap();
                         self.mark_async_frame_value_initialized(&completion.throw_storage, false);
                         self.builder
@@ -15637,10 +15637,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.mark_async_frame_slot_initialized(slot, true);
             }
             self.store_var(binding, slot, resolved);
-            return Ok(AsyncErrorCleanup {
-                pointer: aggregate,
-                aggregate: true,
-            });
+            return Ok(AsyncErrorCleanup::Aggregate(aggregate));
         }
         let error_message = self.declare_libc_fn(
             "tyrus_promise_error_message",
@@ -15687,26 +15684,29 @@ impl<'ctx> Codegen<'ctx> {
             self.mark_async_frame_slot_initialized(slot, true);
         }
         self.store_var(binding, slot, resolved);
-        Ok(AsyncErrorCleanup {
-            pointer: owned_message,
-            aggregate: false,
-        })
+        Ok(AsyncErrorCleanup::Message(owned_message))
     }
 
     fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let free = self.declare_libc_fn(
-            if cleanup.aggregate {
-                "tyrus_drop_async_aggregate_error"
-            } else {
-                "free"
-            },
-            &[pointer.into()],
-            None,
-        );
-        self.builder
-            .build_call(free, &[cleanup.pointer.into()], "")
-            .unwrap();
+        match cleanup {
+            // The message is a string value, so it is released the way every
+            // string is: through the ownership bit it carries.
+            AsyncErrorCleanup::Message(message) => {
+                self.emit_string_release(*message)
+                    .expect("releasing a caught message is always emittable");
+            }
+            AsyncErrorCleanup::Aggregate(aggregate) => {
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let drop = self.declare_libc_fn(
+                    "tyrus_drop_async_aggregate_error",
+                    &[pointer.into()],
+                    None,
+                );
+                self.builder
+                    .build_call(drop, &[(*aggregate).into()], "")
+                    .unwrap();
+            }
+        }
     }
 
     pub(super) fn emit_active_async_catch_cleanup(
@@ -16208,10 +16208,8 @@ impl<'ctx> Codegen<'ctx> {
             // never learned), still needs freeing here, not silently
             // forgotten.
             Type::Str if removed_direct || self.async_owned_string_expression(expression) => {
-                let free = self.declare_libc_fn("free", &[pointer.into()], None);
-                self.builder
-                    .build_call(free, &[value.into_pointer_value().into()], "")
-                    .unwrap();
+                self.emit_string_release(value.into_struct_value())
+                    .expect("releasing an async temporary is always emittable");
             }
             // A native crypto call returning a claims aggregate
             // (`jwt.verify(...)`) is neither a user function nor an array
@@ -18910,9 +18908,15 @@ struct AsyncFrameParam {
     pattern: ParamPattern,
 }
 
-struct AsyncErrorCleanup<'ctx> {
-    pointer: PointerValue<'ctx>,
-    aggregate: bool,
+/// What an async `catch` binding has to release when its scope ends. The two
+/// cases release through different mechanisms, so the value says which one it
+/// is rather than pairing a pointer with a flag that reinterprets it.
+enum AsyncErrorCleanup<'ctx> {
+    /// The caught message, cloned into the frame. Released through its own
+    /// ownership bit.
+    Message(StructValue<'ctx>),
+    /// An aggregate error, owned by the runtime that built it.
+    Aggregate(PointerValue<'ctx>),
 }
 
 enum AsyncSegmentFlow {

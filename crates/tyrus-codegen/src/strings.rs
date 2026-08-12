@@ -45,7 +45,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(result.into())
             }
 
@@ -76,7 +76,7 @@ impl<'ctx> Codegen<'ctx> {
 
             "count" => {
                 if let Some(sub) = args.first() {
-                    let sub = self.emit_expr(sub)?.into_pointer_value();
+                    let sub = self.emit_expr(sub)?.into_struct_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_count_occurrences",
                         &[str_ty, str_ty],
@@ -92,22 +92,14 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(result)
                 } else {
                     // Argument-less `count()` is the string's length, so it
-                    // counts code points like `length` does, not UTF-8 bytes.
-                    let string_len =
-                        self.declare_libc_fn("tyrus_string_len", &[str_ty], Some(i64_type.into()));
-                    let result = self
-                        .builder
-                        .build_call(string_len, &[s.into()], "string_count_length")
-                        .unwrap()
-                        .try_as_basic_value()
-                        .basic()
-                        .unwrap();
-                    Ok(result)
+                    // counts code points like `length` does, not UTF-8 bytes —
+                    // and reads it from the same field `length` does.
+                    Ok(self.string_char_len(s)?.into())
                 }
             }
 
             "includes" | "startsWith" | "endsWith" => {
-                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let search = self.emit_expr(&args[0])?.into_struct_value();
                 let runtime_name = match method {
                     "includes" => "tyrus_string_includes",
                     "startsWith" => "tyrus_string_starts_with",
@@ -137,7 +129,7 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "indexOf" => {
-                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let search = self.emit_expr(&args[0])?.into_struct_value();
                 let from_index = if args.len() > 1 {
                     let idx = self.emit_expr(&args[1])?.into_int_value();
                     if idx.get_type() == i32_type {
@@ -171,7 +163,7 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "lastIndexOf" => {
-                let search = self.emit_expr(&args[0])?.into_pointer_value();
+                let search = self.emit_expr(&args[0])?.into_struct_value();
                 let from_index = if args.len() > 1 {
                     let idx = self.emit_expr(&args[1])?.into_int_value();
                     if idx.get_type() == i32_type {
@@ -242,7 +234,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(result.into())
             }
 
@@ -261,7 +253,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(result.into())
             }
 
@@ -279,12 +271,12 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(result.into())
             }
 
             "match" => {
-                let pattern = self.emit_expr(&args[0])?.into_pointer_value();
+                let pattern = self.emit_expr(&args[0])?.into_struct_value();
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
                 let out_slot = self
                     .builder
@@ -380,7 +372,7 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "search" => {
-                let pattern = self.emit_expr(&args[0])?.into_pointer_value();
+                let pattern = self.emit_expr(&args[0])?.into_struct_value();
                 let function = self.declare_libc_fn(
                     "tyrus_string_search_regex",
                     &[str_ty, str_ty],
@@ -400,8 +392,8 @@ impl<'ctx> Codegen<'ctx> {
             "replace" => {
                 let is_regex = matches!(self.expr_type_hint(&args[0]), Some(Type::Regex));
                 if is_regex {
-                    let pattern = self.emit_expr(&args[0])?.into_pointer_value();
-                    let replacement = self.emit_expr(&args[1])?.into_pointer_value();
+                    let pattern = self.emit_expr(&args[0])?.into_struct_value();
+                    let replacement = self.emit_expr(&args[1])?.into_struct_value();
                     let function = self.declare_libc_fn(
                         "tyrus_regex_replace",
                         &[str_ty, str_ty, str_ty],
@@ -418,11 +410,11 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .unwrap()
-                        .into_pointer_value();
+                        .into_struct_value();
                     Ok(result.into())
                 } else {
-                    let search = self.emit_expr(&args[0])?.into_pointer_value();
-                    let replacement = self.emit_expr(&args[1])?.into_pointer_value();
+                    let search = self.emit_expr(&args[0])?.into_struct_value();
+                    let replacement = self.emit_expr(&args[1])?.into_struct_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_replace",
                         &[str_ty, str_ty, str_ty],
@@ -439,7 +431,7 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .unwrap()
-                        .into_pointer_value();
+                        .into_struct_value();
                     Ok(result.into())
                 }
             }
@@ -465,7 +457,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(result.into())
             }
 
@@ -479,10 +471,11 @@ impl<'ctx> Codegen<'ctx> {
                     target_length
                 };
                 let pad_string = if args.len() > 1 {
-                    self.emit_expr(&args[1])?.into_pointer_value()
+                    self.emit_expr(&args[1])?.into_struct_value()
                 } else {
                     // Default pad string is " "
-                    self.const_string_abi(" ", "pad_default").into_pointer_value()
+                    self.const_string_abi(" ", "pad_default")
+                        .into_struct_value()
                 };
                 let runtime_name = if method == "padStart" {
                     "tyrus_string_pad_start"
@@ -505,7 +498,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap()
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(result.into())
             }
 
@@ -520,7 +513,7 @@ impl<'ctx> Codegen<'ctx> {
                 // final result was claimed by the caller.
                 let mut owns_result = false;
                 for arg in args {
-                    let other = self.emit_expr(arg)?.into_pointer_value();
+                    let other = self.emit_expr(arg)?.into_struct_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_concat",
                         &[str_ty, str_ty],
@@ -533,7 +526,7 @@ impl<'ctx> Codegen<'ctx> {
                         .try_as_basic_value()
                         .basic()
                         .unwrap()
-                        .into_pointer_value();
+                        .into_struct_value();
                     if owns_result {
                         self.emit_string_release(result)?;
                     }
@@ -544,7 +537,7 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             "matchAll" => {
-                let pattern = self.emit_expr(&args[0])?.into_pointer_value();
+                let pattern = self.emit_expr(&args[0])?.into_struct_value();
                 let outer_array_type =
                     self.llvm_type(&Type::Array(Box::new(Type::Array(Box::new(Type::Str)))));
                 let out_slot = self
@@ -590,7 +583,7 @@ impl<'ctx> Codegen<'ctx> {
                 let out_slot = self.builder.build_alloca(array_type, "split_out").unwrap();
                 let is_regex = matches!(self.expr_type_hint(&args[0]), Some(Type::Regex));
                 if is_regex {
-                    let pattern = self.emit_expr(&args[0])?.into_pointer_value();
+                    let pattern = self.emit_expr(&args[0])?.into_struct_value();
                     let function = self.declare_libc_fn(
                         "tyrus_regex_split",
                         &[str_ty, str_ty, ptr_type.into()],
@@ -604,7 +597,7 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap();
                 } else {
-                    let separator = self.emit_expr(&args[0])?.into_pointer_value();
+                    let separator = self.emit_expr(&args[0])?.into_struct_value();
                     let function = self.declare_libc_fn(
                         "tyrus_string_split",
                         &[str_ty, str_ty, ptr_type.into()],

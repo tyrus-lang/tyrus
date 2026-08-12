@@ -1236,6 +1236,10 @@ mod tests {
                 tyrus_array_unique(&array(&distinct), size, STRING_ELEMENT),
                 1
             );
+            // The vectors above hold borrows, so the three owners release here.
+            first.release();
+            second.release();
+            third.release();
         }
     }
 
@@ -1469,8 +1473,8 @@ mod tests {
             assert_eq!(array.length, 1);
             let remaining = &*array.data.cast::<TyrusString>();
             assert_eq!(remaining.as_bytes(), b"middle");
-            popped_string.borrow().release();
-            shifted_string.borrow().release();
+            std::ptr::read(popped_string as *const TyrusString).release();
+            std::ptr::read(shifted_string as *const TyrusString).release();
             free(popped.cast());
             free(shifted.cast());
             tyrus_array_drop_string_contents(&mut array);

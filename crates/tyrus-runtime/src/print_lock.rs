@@ -19,6 +19,7 @@
 
 use std::cell::RefCell;
 use std::sync::{Mutex, MutexGuard};
+use tyrus_string::TyrusString;
 
 static STDOUT_LOCK: Mutex<()> = Mutex::new(());
 static STDERR_LOCK: Mutex<()> = Mutex::new(());
@@ -84,6 +85,37 @@ pub extern "C" fn tyrus_stderr_lock_end() {
 pub extern "C" fn tyrus_stdout_is_terminal() -> bool {
     static IS_TERMINAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *IS_TERMINAL.get_or_init(|| std::io::IsTerminal::is_terminal(&std::io::stdout()))
+}
+
+/// Write a string's bytes to `fd` (1 for stdout, 2 for stderr) using its
+/// recorded byte length instead of scanning for a terminator.
+///
+/// This is the whole reason `console.log` no longer truncates: `printf("%s")`
+/// stops at the first NUL byte, so a string holding one printed as a prefix of
+/// itself. Writing `byte_len` bytes prints the value the program actually
+/// holds.
+///
+/// It goes through the same libc `FILE*` that the generated code's
+/// `printf`/`dprintf` calls use, rather than a raw `write` syscall or Rust's
+/// own `io::stdout`. Both of those keep a separate buffer, and mixing buffers
+/// reorders a line whose parts come from different calls -- `print("a", s)`
+/// could emit the string before the literal.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_print_str(value: TyrusString, fd: i32) {
+    let bytes = value.byte_len();
+    if value.is_null() || bytes == 0 {
+        return;
+    }
+    let stream = if fd == 2 { stderr } else { stdout };
+    libc::fwrite(value.as_raw_ptr().cast(), 1, bytes, stream);
+}
+
+extern "C" {
+    // `stdout`/`stderr` are objects, not functions: glibc defines them as
+    // pointers to `FILE`. Naming them here is what makes the runtime write
+    // through the very same two streams the generated code's `printf` uses.
+    static stdout: *mut libc::FILE;
+    static stderr: *mut libc::FILE;
 }
 
 #[cfg(test)]

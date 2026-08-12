@@ -242,17 +242,29 @@ async fn invoke(
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and appending any `set-cookie` metadata.
 fn finalize_response(response: HttpResponse) -> Response<Body> {
-    let body = match text(&response.body) {
-        Ok(body) => body,
-        Err(_) => return internal_server_error_response("handler returned an invalid body"),
-    };
-    let cookies = text(&response.cookies).unwrap_or_default();
-    // The text has been copied out, so the value can go. Which of the two
-    // fields is safe to reclaim used to be an argument — `response.body` can
-    // point at static memory where `response.cookies` never does — and the
-    // ownership bit now answers it instead: releasing something the handler did
-    // not allocate is a no-op rather than a crash.
+    // Both fields are read into owned values *before* either is released:
+    // `text` hands back a borrow into the value's own buffer, which must not
+    // outlive it.
+    let body = text(&response.body).map(|text| text.to_owned());
+    let cookies: Vec<HeaderValue> = text(&response.cookies)
+        .unwrap_or_default()
+        .lines()
+        .filter(|cookie| !cookie.trim().is_empty())
+        .filter_map(|cookie| HeaderValue::from_str(cookie).ok())
+        .collect();
+
+    // Which of the two fields was safe to reclaim used to be an open question:
+    // `.body` can hold text the handler allocated or text that lives in
+    // `.rodata`, and nothing in a bare pointer told the two apart — so freeing
+    // it unconditionally risked a crash and not freeing it leaked every
+    // allocated body. The ownership bit answers it: releasing a value that owns
+    // nothing is a no-op, so both can simply be released.
+    unsafe { response.body.release() };
     unsafe { response.cookies.release() };
+
+    let Ok(body) = body else {
+        return internal_server_error_response("handler returned an invalid body");
+    };
     let status = match u16::try_from(response.status)
         .ok()
         .and_then(|status| StatusCode::from_u16(status).ok())
@@ -265,10 +277,8 @@ fn finalize_response(response: HttpResponse) -> Response<Body> {
         .header("content-type", "application/json; charset=utf-8")
         .body(Body::from(body))
         .unwrap();
-    for cookie in cookies.lines().filter(|cookie| !cookie.trim().is_empty()) {
-        if let Ok(value) = HeaderValue::from_str(cookie) {
-            response.headers_mut().append("set-cookie", value);
-        }
+    for cookie in cookies {
+        response.headers_mut().append("set-cookie", cookie);
     }
     response
 }

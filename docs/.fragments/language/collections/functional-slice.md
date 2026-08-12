@@ -14,7 +14,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:16
    |
  2 | const middle: i32[] = letters.slice(1, 4);
-   |                ^^^^ expected `string`, found `i32`
+   |                                     ^^^^ expected `string`, found `i32`
    |
 help: change the annotation to `string[]`
 ```

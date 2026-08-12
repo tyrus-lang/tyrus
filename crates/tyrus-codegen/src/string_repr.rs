@@ -48,16 +48,18 @@ impl<'ctx> Codegen<'ctx> {
 
     /// The type a `string` has in a native function's signature.
     ///
-    /// **This still returns a bare pointer, and that is the point.** The seam
-    /// has to exist before the representation moves through it. Of the five
-    /// hundred-odd `declare_libc_fn` sites, most pass a pointer that is *not* a
-    /// string — an array, a runtime handle, a `printf` format, an out-parameter —
-    /// and telling those apart is the tedious, mistake-shaped part of the whole
-    /// change. Doing it while every call is still bit-identical means a wrong
-    /// answer shows up as a failing test now, instead of as a corrupt argument
-    /// after the representation has already moved.
+    /// The seam that made the flip reviewable: it existed first returning a
+    /// bare pointer, so the five-hundred-odd `declare_libc_fn` sites could be
+    /// classified — most pass a pointer that is *not* a string, an array, a
+    /// runtime handle, a `printf` format, an out-parameter — while every call
+    /// was still bit-identical and a wrong answer showed up as a failing test
+    /// rather than as a corrupt argument. It now returns the struct, and every
+    /// site that was marked follows it.
     ///
-    /// Every site that was marked follows this one.
+    /// A signature that takes a `string` and a signature that takes a pointer
+    /// are different types now, so the classification is checked rather than
+    /// remembered: the cross-check that compares every runtime signature
+    /// against its declaration here is a script, not a review.
     pub(super) fn string_abi_type(&self) -> BasicTypeEnum<'ctx> {
         self.string_type().into()
     }
@@ -66,14 +68,18 @@ impl<'ctx> Codegen<'ctx> {
     /// to receive it.
     ///
     /// The value-side twin of [`string_abi_type`](Self::string_abi_type), and it
-    /// still emits the NUL-terminated global it always did. The classification
-    /// problem is the same one: of the sixty-odd `build_global_string_ptr` sites,
-    /// some are `printf` formats and libc paths — which stay C strings forever —
-    /// and the rest are `string` values that have to become
-    /// [`const_string`](Self::const_string) at the flip. Marking them while the
-    /// two are identical is what makes that difference reviewable.
-    pub(super) fn const_string_abi(&self, text: &str, _name: &str) -> BasicValueEnum<'ctx> {
-        self.const_string(text).into()
+    /// emits a `string` value. The classification problem was the same one: of
+    /// the sixty-odd `build_global_string_ptr` sites, some are `printf` formats
+    /// and libc needles — which stay C strings forever — and the rest were
+    /// `string` values that had to become [`const_string`](Self::const_string).
+    /// Marking them while the two were identical is what made that difference
+    /// reviewable.
+    ///
+    /// The eighteen that remain are all genuinely C strings. A value that ends
+    /// up here by mistake no longer type-checks, which is the difference
+    /// between a seam and a convention.
+    pub(super) fn const_string_abi(&self, text: &str, name: &str) -> BasicValueEnum<'ctx> {
+        self.const_string_named(text, name).into()
     }
 
     /// `memcmp`, declared once.
@@ -332,6 +338,71 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.build_string(buffer, packed, name)?.into())
     }
 
+    /// A fresh string holding every part in order, in one allocation — what a
+    /// template literal produces.
+    ///
+    /// This replaces a pair of `snprintf` calls: one over a `%s`-per-part
+    /// format string to measure, then the identical call again to write. That
+    /// measured by walking each part for a terminator, which is both the
+    /// second full pass over every value and the reason a template holding a
+    /// NUL came out cut short. Here the sizes are already in the values, so
+    /// there is nothing to measure and each part is copied exactly once.
+    pub(super) fn emit_string_join(
+        &self,
+        parts: &[StructValue<'ctx>],
+        name: &str,
+    ) -> Result<StructValue<'ctx>, String> {
+        let i64_type = self.context.i64_type();
+        if parts.is_empty() {
+            return Ok(self.const_string(""));
+        }
+
+        let mut bytes = i64_type.const_zero();
+        let mut chars = i64_type.const_zero();
+        for part in parts {
+            bytes = self
+                .builder
+                .build_int_add(bytes, self.string_byte_len(*part)?, name)
+                .map_err(|error| error.to_string())?;
+            chars = self
+                .builder
+                .build_int_add(chars, self.string_char_len(*part)?, name)
+                .map_err(|error| error.to_string())?;
+        }
+
+        let buffer = self.emit_string_buffer(bytes, name)?;
+        let mut offset = i64_type.const_zero();
+        for part in parts {
+            let part_bytes = self.string_byte_len(*part)?;
+            let slot = unsafe {
+                self.builder
+                    .build_gep(self.context.i8_type(), buffer, &[offset], name)
+                    .map_err(|error| error.to_string())?
+            };
+            self.builder
+                .build_memcpy(slot, 1, self.string_data_ptr(*part)?, 1, part_bytes)
+                .map_err(|error| error.to_string())?;
+            offset = self
+                .builder
+                .build_int_add(offset, part_bytes, name)
+                .map_err(|error| error.to_string())?;
+        }
+
+        let high = self
+            .builder
+            .build_left_shift(chars, i64_type.const_int(32, false), name)
+            .map_err(|error| error.to_string())?;
+        let low = self
+            .builder
+            .build_or(bytes, i64_type.const_int(OWNED, false), name)
+            .map_err(|error| error.to_string())?;
+        let packed = self
+            .builder
+            .build_or(low, high, name)
+            .map_err(|error| error.to_string())?;
+        self.build_string(buffer, packed, name)
+    }
+
     /// Releases a string's buffer, if the value owns it.
     ///
     /// This is what the ownership bit was for. The old release paths had to
@@ -381,11 +452,20 @@ impl<'ctx> Codegen<'ctx> {
     /// [`build_global_string_ptr`](inkwell::builder::Builder::build_global_string_ptr)
     /// instead, which is a different thing that happens to be spelled similarly.
     pub(super) fn const_string(&self, text: &str) -> StructValue<'ctx> {
+        self.const_string_named(text, "str_data")
+    }
+
+    /// [`const_string`](Self::const_string) with a chosen name for the global.
+    ///
+    /// The name is what makes the emitted IR readable — and what the codegen
+    /// tests match on to tell, say, the `boolean` renderer's `@bool.true` apart
+    /// from every other constant in the module.
+    pub(super) fn const_string_named(&self, text: &str, name: &str) -> StructValue<'ctx> {
         let bytes = text.as_bytes();
         let global = self.module.add_global(
             self.context.i8_type().array_type(bytes.len() as u32),
             None,
-            "str_data",
+            name,
         );
         global.set_initializer(&self.context.const_string(bytes, false));
         global.set_constant(true);
@@ -416,6 +496,13 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(value, packed, 1, name)
             .map_err(|error| error.to_string())?
             .into_struct_value())
+    }
+
+    /// Whether an emitted value is a `string`, decided by its LLVM shape rather
+    /// than by a static hint — which is what lets a comparison or a print
+    /// recognize one even where the hint is missing.
+    pub(super) fn is_string_value(&self, value: BasicValueEnum<'ctx>) -> bool {
+        value.is_struct_value() && value.into_struct_value().get_type() == self.string_type()
     }
 
     /// The UTF-8 bytes. Not a C string: it has no terminator and may hold a NUL.

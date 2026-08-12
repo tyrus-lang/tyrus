@@ -37,7 +37,7 @@ Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` c
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
-Una `string` no puede contener U+0000: se almacena terminada en NUL, por lo que un NUL interno terminaría el texto antes de tiempo. Escribir uno es un error de compilación (`E0718`) que indica la posición del carácter, en lugar de descartar en silencio todo lo que sigue. Usa un `u8[]` para guardar bytes arbitrarios.
+`length` se lee del valor, no se cuenta: una `string` lleva su recuento de caracteres junto al texto, así que preguntarlo cuesta lo mismo con tres caracteres que con tres millones. U+0000 es un carácter corriente en una `string` — el texto lo delimita la longitud registrada, no un terminador — así que `"a\u{0}b".length` es `3` y sobrevive entero a la comparación, la interpolación y la impresión.
 
 `length` cuenta caracteres — valores escalares Unicode —, nunca los bytes UTF-8 subyacentes, por lo que coincide con `@chars()` en cualquier texto. Toda posición de la API de cadenas usa esa misma unidad: `@charAt()`, `@charCodeAt()`, `@slice()`, `@substring()`, `@indexOf()`, `@lastIndexOf()`, `@padStart()` y `@padEnd()` cuentan caracteres, que es lo que hace que `text.charAt(text.length - 1)` sea el último carácter de cualquier cadena, acentuada o no.
 

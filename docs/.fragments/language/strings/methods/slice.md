@@ -14,7 +14,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:37
    |
  2 | const result: string = code.slice("6");
-   |                                    ^^^ expected `i64` or `usize`, found `string`
+   |                                   ^^^ expected `i64` or `usize`, found `string`
    |
 help: pass a numeric index
 ```

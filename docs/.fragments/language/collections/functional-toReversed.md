@@ -15,7 +15,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:20
    |
  2 | const reversed: i32[] = days.toReversed();
-   |                    ^^^^ expected `string`, found `i32`
+   |                 ^^^ expected `string`, found `i32`
    |
 help: change the annotation to `string[]`
 ```

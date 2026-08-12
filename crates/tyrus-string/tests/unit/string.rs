@@ -55,6 +55,10 @@ fn the_ownership_bit_does_not_disturb_the_length() {
     assert!(!borrowed.is_owned());
     assert_eq!(borrowed.byte_len(), 6);
     assert_eq!(borrowed.char_len(), 5);
+
+    // The owned half of the comparison holds a real allocation, so it is
+    // released here; the static half owns nothing and needs nothing.
+    unsafe { value.release() };
 }
 
 /// A static buffer must never report itself as freeable: mistaking one for a

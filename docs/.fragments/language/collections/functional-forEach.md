@@ -16,7 +16,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:21
    |
  2 | colors.forEach((color: i32) => console.log(color));
-   |                 ---------^^^ expected `string`, found `i32`
+   |                 ^^^^^ expected `string`, found `i32`
    |                      |
    |                      parameter of forEach callback
    |

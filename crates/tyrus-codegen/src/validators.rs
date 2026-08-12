@@ -287,10 +287,9 @@ impl<'ctx> Codegen<'ctx> {
             {
                 self.emit_return_false_if(invalid);
             }
-            if matches!(transparent_codegen_type(&resolved), Type::Str) && value.is_pointer_value()
-            {
+            if matches!(transparent_codegen_type(&resolved), Type::Str) && value.is_struct_value() {
                 if let Some(invalid) =
-                    self.string_validator_invalid_condition(value.into_pointer_value(), decorator)?
+                    self.string_validator_invalid_condition(value.into_struct_value(), decorator)?
                 {
                     self.emit_return_false_if(invalid);
                 }
@@ -437,11 +436,11 @@ impl<'ctx> Codegen<'ctx> {
         decorator: &ValidatorDecorator,
         target: &str,
     ) -> Result<(), String> {
-        if !matches!(transparent_codegen_type(ty), Type::Str) || !value.is_pointer_value() {
+        if !matches!(transparent_codegen_type(ty), Type::Str) || !value.is_struct_value() {
             return Ok(());
         }
         let Some(invalid) =
-            self.string_validator_invalid_condition(value.into_pointer_value(), decorator)?
+            self.string_validator_invalid_condition(value.into_struct_value(), decorator)?
         else {
             return Ok(());
         };
@@ -565,7 +564,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn string_validator_invalid_condition(
         &self,
-        value: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
         decorator: &ValidatorDecorator,
     ) -> Result<Option<IntValue<'ctx>>, String> {
         let i64_type = self.context.i64_type();
@@ -823,7 +822,7 @@ impl<'ctx> Codegen<'ctx> {
         candidate: &Expr,
     ) -> Result<Option<IntValue<'ctx>>, String> {
         let ty = transparent_codegen_type(ty);
-        if matches!(ty, Type::Str) && value.is_pointer_value() {
+        if matches!(ty, Type::Str) && self.is_string_value(value) {
             let Expr {
                 kind: ExprKind::StrLit(expected),
                 ..
@@ -833,9 +832,9 @@ impl<'ctx> Codegen<'ctx> {
             };
             let expected = self
                 .const_string_abi(expected, "validator.in_string")
-                .into_pointer_value();
+                .into_struct_value();
             return Ok(Some(self.emit_string_equals(
-                value.into_pointer_value(),
+                value.into_struct_value(),
                 expected,
                 "validator.in_string",
             )?));
@@ -1378,15 +1377,12 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(invalid, failure, valid)
             .unwrap();
         self.builder.position_at_end(failure);
-        let message = self
-            .builder
-            .build_global_string_ptr(message, "validator.message")
-            .unwrap();
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let message = self.const_string_named(message, "validator.message");
         if self.env_validation_mode {
-            let panic_fn = self.declare_libc_fn("tyrus_panic_validation", &[ptr_type.into()], None);
+            let panic_fn =
+                self.declare_libc_fn("tyrus_panic_validation", &[self.string_abi_type()], None);
             self.builder
-                .build_call(panic_fn, &[message.as_pointer_value().into()], "")
+                .build_call(panic_fn, &[message.into()], "")
                 .unwrap();
             self.builder.build_unreachable().unwrap();
         } else {
@@ -1396,13 +1392,17 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value();
             let validator = self
                 .const_string_abi(validator, "validation.validator")
-                .into_pointer_value();
+                .into_struct_value();
             let detail = self
                 .const_string_abi(detail, "validation.detail")
-                .into_pointer_value();
+                .into_struct_value();
             let add = self.declare_libc_fn(
                 "tyrus_validation_issue_add",
-                &[ptr_type.into(), ptr_type.into(), ptr_type.into()],
+                &[
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                    self.string_abi_type(),
+                ],
                 None,
             );
             self.builder
@@ -1514,13 +1514,13 @@ impl<'ctx> Codegen<'ctx> {
             .into_struct_type();
         let name = self
             .const_string_abi("ValidationError", "validation.name")
-            .into_pointer_value();
+            .into_struct_value();
         let message = self
             .const_string_abi(
                 "one or more validation rules failed",
                 "validation.error.message",
             )
-            .into_pointer_value();
+            .into_struct_value();
         let mut error = error_type.const_zero();
         error = self
             .builder
@@ -1562,25 +1562,16 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_validation_failure_if(invalid, target, &validator, &detail, &message);
     }
 
-    fn emit_string_length(&self, value: PointerValue<'ctx>) -> IntValue<'ctx> {
-        let i64_type = self.context.i64_type();
-        let function = self.declare_libc_fn(
-            "tyrus_string_len",
-            &[self.string_abi_type()],
-            Some(i64_type.into()),
-        );
-        self.builder
-            .build_call(function, &[value.into()], "validator.string_len")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_int_value()
+    /// A `@minLength`/`@maxLength` check reads the count off the value, the
+    /// same field `length` reads.
+    fn emit_string_length(&self, value: StructValue<'ctx>) -> IntValue<'ctx> {
+        self.string_char_len(value)
+            .expect("reading a string's length is always emittable")
     }
 
     fn emit_string_predicate(
         &self,
-        value: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
         name: &str,
     ) -> Option<IntValue<'ctx>> {
         let i64_type = self.context.i64_type();
@@ -1607,7 +1598,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
     }
 
-    fn string_arg_pointer(&self, args: &[Expr], index: usize) -> Option<PointerValue<'ctx>> {
+    fn string_arg_pointer(&self, args: &[Expr], index: usize) -> Option<StructValue<'ctx>> {
         let Expr {
             kind: ExprKind::StrLit(value),
             ..
@@ -1616,11 +1607,12 @@ impl<'ctx> Codegen<'ctx> {
             return None;
         };
         Some(
-            self.const_string_abi(value, "validator.string_arg").into_pointer_value(),
+            self.const_string_abi(value, "validator.string_arg")
+                .into_struct_value(),
         )
     }
 
-    fn regex_arg_pointer(&self, args: &[Expr], index: usize) -> Option<PointerValue<'ctx>> {
+    fn regex_arg_pointer(&self, args: &[Expr], index: usize) -> Option<StructValue<'ctx>> {
         let Expr {
             kind: ExprKind::RegexLit { pattern, flags },
             ..
@@ -1630,7 +1622,8 @@ impl<'ctx> Codegen<'ctx> {
         };
         let pattern = tyrus_core::validators::regex_runtime_pattern(pattern, flags).ok()?;
         Some(
-            self.const_string_abi(&pattern, "validator.regex_arg").into_pointer_value(),
+            self.const_string_abi(&pattern, "validator.regex_arg")
+                .into_struct_value(),
         )
     }
 
@@ -2006,8 +1999,8 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .unwrap(),
             Type::Str => self.emit_validator_string_equality(
-                left.into_pointer_value(),
-                right.into_pointer_value(),
+                left.into_struct_value(),
+                right.into_struct_value(),
                 "validator.unique_eq_string",
             ),
             Type::Tuple(elements) => {
@@ -2073,8 +2066,8 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_validator_string_equality(
         &self,
-        left: PointerValue<'ctx>,
-        right: PointerValue<'ctx>,
+        left: StructValue<'ctx>,
+        right: StructValue<'ctx>,
         name: &str,
     ) -> IntValue<'ctx> {
         self.emit_string_equals(left, right, name)

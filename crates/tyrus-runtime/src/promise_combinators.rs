@@ -606,27 +606,37 @@ mod tests {
                 resolved(42),
                 crate::tyrus_promise_reject(TyrusString::literal("expected")),
             ];
+            // The layout the codegen computes for `Settled<i32>`, spelled out:
+            // a one-byte tag, the `"fulfilled"`/`"rejected"` status string at
+            // the first eight-byte boundary after it, and the variant payload
+            // after that status. The status is a whole `string` value — sixteen
+            // bytes, not a pointer's eight — so every offset past it moved when
+            // the representation changed, and this test overflowed its own slot
+            // until it did too.
+            const RESULT_SIZE: usize = 40;
+            const STATUS_OFFSET: usize = 8;
+            const PAYLOAD_OFFSET: usize = 24;
             let settled = tyrus_promise_all_settled_typed(
                 settled_inputs.as_ptr(),
                 settled_inputs.len(),
                 std::mem::size_of::<i32>(),
-                24,
-                8,
-                16,
-                16,
+                RESULT_SIZE,
+                STATUS_OFFSET,
+                PAYLOAD_OFFSET,
+                PAYLOAD_OFFSET,
                 Some(drop_test_array),
             );
             assert_eq!(crate::tyrus_async_block_on(settled), 0);
             let (payload, _) = tyrus_promise_take_payload(settled);
             let array = Box::from_raw(payload.cast::<TyrusArray>());
             let first = array.data.cast::<u8>();
-            let second = first.add(24);
+            let second = first.add(RESULT_SIZE);
             assert_eq!(*first, 0);
-            assert_eq!(*first.add(16).cast::<i32>(), 42);
+            assert_eq!(*first.add(PAYLOAD_OFFSET).cast::<i32>(), 42);
             assert_eq!(*second, 1);
-            let reason = &*second.add(16).cast::<TyrusString>();
+            let reason = &*second.add(PAYLOAD_OFFSET).cast::<TyrusString>();
             assert_eq!(reason.as_str(), "expected");
-            reason.borrow().release();
+            std::ptr::read(reason as *const TyrusString).release();
             free(array.data);
             tyrus_promise_free(settled);
             for input in settled_inputs {

@@ -2065,64 +2065,27 @@ fn generic_unknown_type_diagnostic_anchors_to_the_type_name() {
 }
 
 #[test]
-fn a_nul_inside_a_string_literal_is_rejected() {
-    // A `string` is stored NUL-terminated, so a NUL inside one would end the
-    // text early. This used to compile and silently drop everything after the
-    // NUL, which is the one answer no language gives: Rust, Python and
-    // JavaScript all hold U+0000 in a string, and Rust's C-interop `CString`
-    // refuses it loudly rather than truncating.
+fn a_nul_inside_a_string_literal_is_kept() {
+    // A `string` carries its own byte length, so U+0000 is just another
+    // character in it — the same answer Rust, Python and JavaScript give. This
+    // was rejected (`E0718`) only while the representation was NUL-terminated
+    // and a NUL inside one would have ended the text early.
     let source = "const greeting: string = \"a\\u{0}b\";\nconsole.log(greeting);\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0718")
-        .expect("expected a NUL-in-string diagnostic");
-    // The range covers the offending literal, not the whole declaration and
-    // not the later reference to the same binding.
-    let start = source.find("\"a").unwrap();
-    let end = source.find("\";").unwrap() + 1;
-    assert_eq!(diagnostic.range, start..end);
-    assert_eq!(&source[diagnostic.range.clone()], "\"a\\u{0}b\"");
-    assert!(diagnostic.message.contains("character 1"));
     assert!(
-        diagnostic
-            .help
-            .iter()
-            .any(|line| line.contains("NUL-terminated")),
-        "help should explain why: {:?}",
-        diagnostic.help
+        analysis.diagnostics.is_empty(),
+        "a NUL in a string literal is no longer a diagnostic: {:?}",
+        analysis.diagnostics
     );
 }
 
 #[test]
-fn a_nul_inside_a_template_literal_is_rejected() {
-    // A template literal keeps its raw text and is decoded later, so the check
-    // has to decode it too — otherwise a NUL written inside backticks slips
-    // through, which it did.
+fn a_nul_inside_a_template_literal_is_kept() {
     let source = "const greeting: string = `a\\u0000b`;\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0718")
-        .expect("expected a NUL-in-template diagnostic");
-    assert_eq!(&source[diagnostic.range.clone()], "`a\\u0000b`");
-}
-
-#[test]
-fn ordinary_escapes_are_not_mistaken_for_a_nul() {
-    // `\u{0}` is the NUL; a leading zero inside a longer escape is not, and
-    // neither is any other escape. A false positive here would reject valid
-    // text.
-    let source = "const text: string = \"tab\\there \\u{1F600} and \\u00E1 and \\u0041\";\n";
-    let analysis = analyze(source);
     assert!(
-        !analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0718"),
-        "no NUL is present: {:?}",
+        analysis.diagnostics.is_empty(),
+        "a NUL in a template literal is no longer a diagnostic: {:?}",
         analysis.diagnostics
     );
 }

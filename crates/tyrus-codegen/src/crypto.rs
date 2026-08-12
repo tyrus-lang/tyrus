@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// Something a failed JWT JSON conversion has to release before it throws.
+///
+/// A runtime handle and a string are freed by different means — the handle by a
+/// named runtime symbol, the string through the ownership bit it carries — so
+/// the list says which kind each entry is instead of pairing every pointer with
+/// a symbol name.
+enum JwtCleanup<'ctx> {
+    Handle(PointerValue<'ctx>, &'static str),
+    Text(StructValue<'ctx>),
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_crypto_runtime_call_typed(
         &mut self,
@@ -70,7 +81,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.string_abi_type(),
                     pointer.into(),
                 ],
-                Some(pointer.into()),
+                Some(self.string_abi_type()),
             );
             let result = self
                 .builder
@@ -83,7 +94,8 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .unwrap();
-            self.emit_free_pointer(payload);
+            // The claims JSON was built here, so it is released here.
+            self.emit_string_release(payload)?;
             self.guard_crypto_runtime_error()?;
             self.record_owned_native_result(result, Type::Str);
             return Ok(result);
@@ -147,7 +159,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.string_abi_type(),
                     pointer.into(),
                 ],
-                Some(pointer.into()),
+                Some(self.string_abi_type()),
             );
             self.builder
                 .build_call(
@@ -160,7 +172,7 @@ impl<'ctx> Codegen<'ctx> {
         .try_as_basic_value()
         .basic()
         .unwrap()
-        .into_pointer_value();
+        .into_struct_value();
         self.guard_crypto_runtime_error()?;
         let claims = self.emit_jwt_claims_from_json(json, &claim_type)?;
         if self.jwt_claim_type_owns_memory(&claim_type)? {
@@ -194,7 +206,7 @@ impl<'ctx> Codegen<'ctx> {
         &mut self,
         expression: &Expr,
         claim_type: &Type,
-    ) -> Result<PointerValue<'ctx>, String> {
+    ) -> Result<StructValue<'ctx>, String> {
         let fields = self.jwt_claim_fields(claim_type)?;
         let value = self
             .emit_expr_as(expression, claim_type)?
@@ -217,7 +229,10 @@ impl<'ctx> Codegen<'ctx> {
                 .map_err(|error| error.to_string())?;
             let status =
                 self.emit_jwt_json_builder_add(builder, &field.name, field_value, &field_type)?;
-            self.guard_jwt_json_status(status, &[(builder, "tyrus_json_builder_free")])?;
+            self.guard_jwt_json_status(
+                status,
+                &[JwtCleanup::Handle(builder, "tyrus_json_builder_free")],
+            )?;
         }
         let finish = self.declare_libc_fn(
             "tyrus_json_builder_finish",
@@ -231,14 +246,14 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         let free_builder = self.declare_libc_fn("tyrus_json_builder_free", &[pointer.into()], None);
         self.builder
             .build_call(free_builder, &[builder.into()], "")
             .map_err(|error| error.to_string())?;
         let valid = self
             .builder
-            .build_is_not_null(json, "crypto.jwt.json.valid")
+            .build_not(self.string_is_null(json)?, "crypto.jwt.json.valid")
             .map_err(|error| error.to_string())?;
         self.guard_jwt_json_condition(valid, &[])?;
         Ok(json)
@@ -254,7 +269,7 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let key = self
             .const_string_abi(field, "crypto.jwt.json.key")
-            .into_pointer_value();
+            .into_struct_value();
         let (runtime, argument, argument_type): (
             &str,
             BasicMetadataValueEnum<'ctx>,
@@ -262,8 +277,8 @@ impl<'ctx> Codegen<'ctx> {
         ) = match transparent_codegen_type(field_type) {
             Type::Str => (
                 "tyrus_json_builder_add_string",
-                value.into_pointer_value().into(),
-                pointer.into(),
+                value.into_struct_value().into(),
+                self.string_abi_type(),
             ),
             Type::Bool => (
                 "tyrus_json_builder_add_bool",
@@ -357,7 +372,7 @@ impl<'ctx> Codegen<'ctx> {
 
     fn emit_jwt_claims_from_json(
         &mut self,
-        json: PointerValue<'ctx>,
+        json: StructValue<'ctx>,
         claim_type: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let fields = self.jwt_claim_fields(claim_type)?;
@@ -383,7 +398,9 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
-        self.emit_free_pointer(json);
+        // The verified claims JSON was allocated by the runtime call above and
+        // is finished with once parsed.
+        self.emit_string_release(json)?;
         let parse_status = self
             .builder
             .build_load(
@@ -400,11 +417,12 @@ impl<'ctx> Codegen<'ctx> {
             let field_type = self.resolve_type(&field_storage_type(field));
             let (field_value, status) =
                 self.emit_jwt_json_document_field(document, &field.name, &field_type)?;
-            let mut failure_cleanups = vec![(document, "tyrus_json_document_free")];
-            failure_cleanups.extend(owned_strings.iter().copied().map(|value| (value, "free")));
+            let mut failure_cleanups =
+                vec![JwtCleanup::Handle(document, "tyrus_json_document_free")];
+            failure_cleanups.extend(owned_strings.iter().copied().map(JwtCleanup::Text));
             self.guard_jwt_json_status(status, &failure_cleanups)?;
             if matches!(transparent_codegen_type(&field_type), Type::Str) {
-                owned_strings.push(field_value.into_pointer_value());
+                owned_strings.push(field_value.into_struct_value());
             }
             result = self
                 .builder
@@ -437,7 +455,7 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         let key = self
             .const_string_abi(field, "crypto.jwt.json.key")
-            .into_pointer_value();
+            .into_struct_value();
         let runtime = match transparent_codegen_type(field_type) {
             Type::Str => "tyrus_json_document_get_string",
             Type::Bool => "tyrus_json_document_get_bool",
@@ -480,7 +498,7 @@ impl<'ctx> Codegen<'ctx> {
     fn guard_jwt_json_status(
         &mut self,
         status: IntValue<'ctx>,
-        cleanups: &[(PointerValue<'ctx>, &'static str)],
+        cleanups: &[JwtCleanup<'ctx>],
     ) -> Result<(), String> {
         let valid = self
             .builder
@@ -497,7 +515,7 @@ impl<'ctx> Codegen<'ctx> {
     fn guard_jwt_json_condition(
         &mut self,
         valid: IntValue<'ctx>,
-        cleanups: &[(PointerValue<'ctx>, &'static str)],
+        cleanups: &[JwtCleanup<'ctx>],
     ) -> Result<(), String> {
         let function = self
             .builder
@@ -514,12 +532,17 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(valid, success, failure)
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(failure);
-        for (allocation, cleanup_symbol) in cleanups {
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let free_document = self.declare_libc_fn(cleanup_symbol, &[pointer.into()], None);
-            self.builder
-                .build_call(free_document, &[(*allocation).into()], "")
-                .map_err(|error| error.to_string())?;
+        for cleanup in cleanups {
+            match cleanup {
+                JwtCleanup::Handle(allocation, symbol) => {
+                    let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let free = self.declare_libc_fn(symbol, &[pointer.into()], None);
+                    self.builder
+                        .build_call(free, &[(*allocation).into()], "")
+                        .map_err(|error| error.to_string())?;
+                }
+                JwtCleanup::Text(value) => self.emit_string_release(*value)?,
+            }
         }
         let set_error =
             self.declare_libc_fn("tyrus_crypto_set_invalid_jwt_claims_error", &[], None);
@@ -532,14 +555,6 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())?;
         self.builder.position_at_end(success);
         Ok(())
-    }
-
-    fn emit_free_pointer(&self, pointer_value: PointerValue<'ctx>) {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder
-            .build_call(free, &[pointer_value.into()], "")
-            .unwrap();
     }
 
     fn jwt_claim_type_owns_memory(&self, claim_type: &Type) -> Result<bool, String> {
@@ -567,9 +582,11 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_struct_value();
+        // An absent error is the null string, so the presence test reads the
+        // value's own pointer rather than the value itself.
         let failed = self
             .builder
-            .build_is_not_null(message, "crypto.error.present")
+            .build_not(self.string_is_null(message)?, "crypto.error.present")
             .map_err(|error| error.to_string())?;
         let function = self
             .builder
@@ -675,9 +692,7 @@ impl<'ctx> Codegen<'ctx> {
                 if args.len() != 1 {
                     return Err("error: `encodeUtf8` expects 1 argument".into());
                 }
-                let s = self
-                    .emit_expr_as(&args[0], &Type::Str)?
-                    .into_pointer_value();
+                let s = self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value();
                 let fn_val = self.declare_libc_fn(
                     "tyrus_crypto_encode_utf8",
                     &[self.string_abi_type(), pointer.into()],
@@ -931,7 +946,7 @@ impl<'ctx> Codegen<'ctx> {
                         pointer.into(),
                         self.usize_type().into(),
                     ],
-                    Some(pointer.into()),
+                    Some(self.string_abi_type()),
                 );
                 let result = self
                     .builder
@@ -1104,7 +1119,7 @@ impl<'ctx> Codegen<'ctx> {
                         self.string_abi_type(),
                         pointer.into(),
                     ],
-                    Some(pointer.into()),
+                    Some(self.string_abi_type()),
                 );
                 let result = self
                     .builder
@@ -1572,24 +1587,12 @@ impl<'ctx> Codegen<'ctx> {
             })?;
         match transparent_codegen_type(&ty) {
             Type::Str => {
-                let value = self.emit_expr_as(arg, &Type::Str)?.into_pointer_value();
-                let strlen = self.declare_libc_fn(
-                    "strlen",
-                    &[self
-                        .context
-                        .ptr_type(inkwell::AddressSpace::default())
-                        .into()],
-                    Some(self.usize_type().into()),
-                );
-                let length = self
-                    .builder
-                    .build_call(strlen, &[value.into()], "crypto.string.length")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_int_value();
-                Ok((value, length))
+                // Hashing text means hashing its bytes, and the value carries
+                // both the pointer and how many there are. What this replaces
+                // called `strlen`, so a string holding a NUL was hashed only up
+                // to it — two different strings could hash the same.
+                let value = self.emit_expr_as(arg, &Type::Str)?.into_struct_value();
+                Ok((self.string_data_ptr(value)?, self.string_byte_len(value)?))
             }
             Type::Array(element) if matches!(element.as_ref(), Type::U8) => {
                 let (pointer, length) = self.emit_u8_array_as_ptr_len(arg)?;

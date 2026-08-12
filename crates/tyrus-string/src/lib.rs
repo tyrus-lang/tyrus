@@ -303,6 +303,21 @@ impl TyrusString {
     ///
     /// Taking `&self` is deliberate: the lender keeps its value, so the
     /// borrow cannot outlive a move it did not make.
+    ///
+    /// # `x.borrow().release()` frees nothing
+    ///
+    /// A borrow has its ownership bit cleared, so releasing one is a no-op by
+    /// construction — and it compiles, because [`release`](Self::release) takes
+    /// `self` and this type is `Copy`. That combination leaked the text of
+    /// every fulfilled `Promise<string>` until it was caught by the leak
+    /// corpus. To release a value that lives behind a reference, *take* it:
+    ///
+    /// ```ignore
+    /// std::mem::replace(&mut *slot, TyrusString::null()).release();
+    /// ```
+    ///
+    /// which also leaves the slot in a state where a second release is
+    /// harmless.
     #[inline]
     pub fn borrow(&self) -> Self {
         Self {

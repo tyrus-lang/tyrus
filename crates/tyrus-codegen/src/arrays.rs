@@ -995,7 +995,7 @@ impl<'ctx> Codegen<'ctx> {
                     format!("tyrus_array_{method}")
                 };
                 let params = if owns_string_elements {
-                    vec![pointer.into(), pointer.into()]
+                    vec![pointer.into(), self.string_abi_type()]
                 } else {
                     vec![pointer.into(), pointer.into(), i64_type.into()]
                 };
@@ -1006,18 +1006,25 @@ impl<'ctx> Codegen<'ctx> {
                 } else {
                     Box::new(args.iter())
                 };
-                for value in values {
-                    let source_expression = value;
-                    let value = if owns_string_elements {
-                        self.emit_expr_as(source_expression, element)?
-                            .into_pointer_value()
+                for source_expression in values {
+                    // An owned string element is passed by value; anything else
+                    // is copied from a stack slot by size, so the two paths
+                    // build different argument lists.
+                    let appended = if owns_string_elements {
+                        Some(
+                            self.emit_expr_as(source_expression, element)?
+                                .into_struct_value(),
+                        )
                     } else {
-                        value_pointer(self, source_expression)?
+                        None
                     };
-                    let arguments = if owns_string_elements {
-                        vec![array_slot.into(), value.into()]
-                    } else {
-                        vec![array_slot.into(), value.into(), element_size.into()]
+                    let arguments = match appended {
+                        Some(value) => vec![array_slot.into(), value.into()],
+                        None => vec![
+                            array_slot.into(),
+                            value_pointer(self, source_expression)?.into(),
+                            element_size.into(),
+                        ],
                     };
                     result = self
                         .builder
@@ -1028,7 +1035,7 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap()
                         .into_int_value();
                     self.emit_abort_if_negative(result, method, "array.method")?;
-                    if owns_string_elements {
+                    if let Some(value) = appended {
                         self.emit_async_cleanup_source_expression(
                             value.into(),
                             element,
@@ -1245,14 +1252,16 @@ impl<'ctx> Codegen<'ctx> {
                     )
                 } else if method == "fill" {
                     let owned_string = owns_string_elements;
-                    let source_value = if owned_string {
-                        Some(self.emit_expr_as(&args[0], element)?.into_pointer_value())
+                    // An owned string fill value travels by value; every other
+                    // element type is read from a stack slot.
+                    let filled = if owned_string {
+                        Some(self.emit_expr_as(&args[0], element)?.into_struct_value())
                     } else {
                         None
                     };
-                    let value = match source_value {
-                        Some(value) => value,
-                        None => value_pointer(self, &args[0])?,
+                    let value: BasicMetadataValueEnum<'ctx> = match filled {
+                        Some(value) => value.into(),
+                        None => value_pointer(self, &args[0])?.into(),
                     };
                     let length = self.array_length_from_slot(array_slot, llvm_array_type);
                     let start = if args.len() > 1 {
@@ -1289,17 +1298,16 @@ impl<'ctx> Codegen<'ctx> {
                             Some(i32_type.into()),
                         )
                     };
-                    let mut arguments =
-                        vec![array_slot.into(), value.into(), start.into(), end.into()];
+                    let mut arguments = vec![array_slot.into(), value, start.into(), end.into()];
                     if !owned_string {
                         arguments.push(element_size.into());
                     }
                     let result = self
                         .builder
                         .build_call(function, &arguments, "array_mutation");
-                    if let Some(source_value) = source_value {
+                    if let Some(filled) = filled {
                         self.emit_async_cleanup_source_expression(
-                            source_value.into(),
+                            filled.into(),
                             element,
                             &args[0],
                         )?;
@@ -1453,13 +1461,13 @@ impl<'ctx> Codegen<'ctx> {
                     let index = self.emit_expr_as(&args[0], &Type::I64)?.into_int_value();
                     if owned_string {
                         let source_value = self.emit_expr_as(&args[1], element)?;
-                        let value = source_value.into_pointer_value();
+                        let value = source_value.into_struct_value();
                         let function = self.declare_libc_fn(
                             "tyrus_array_with_owned_strings",
                             &[
                                 pointer.into(),
                                 i64_type.into(),
-                                pointer.into(),
+                                self.string_abi_type(),
                                 pointer.into(),
                             ],
                             Some(i32_type.into()),
@@ -1628,10 +1636,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             "join" => {
                 let separator = if args.is_empty() {
-                    self.const_string_abi(",", "array_join_separator").into_struct_value()
-                } else {
-                    self.emit_expr_as(&args[0], &Type::Str)?
+                    self.const_string_abi(",", "array_join_separator")
                         .into_struct_value()
+                } else {
+                    self.emit_expr_as(&args[0], &Type::Str)?.into_struct_value()
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_array_join",

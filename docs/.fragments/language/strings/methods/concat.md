@@ -14,7 +14,7 @@ error[E0308]: mismatched types
   --> src/main.tyr:2:38
    |
  2 | const combined: string = first.concat(42);
-   |                                      ^^ expected `string`, found `i32`
+   |                                       ^^ expected `string`, found `i32`
    |
 help: call `.toString()` first or pass a string
 ```
