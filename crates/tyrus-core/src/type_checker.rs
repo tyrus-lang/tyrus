@@ -3601,6 +3601,11 @@ impl TypeChecker {
 
     fn match_subject_variants(&self, subject_ty: &ValueType) -> Option<Vec<Type>> {
         match subject_ty {
+            ValueType::Known(Type::Optional(inner)) => {
+                // An optional has two matchable states: the present payload and
+                // the dedicated absence state represented by `None`.
+                Some(vec![inner.as_ref().clone(), Type::Optional(inner.clone())])
+            }
             ValueType::Known(Type::Union(variants)) => Some(variants.clone()),
             ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
                 Some(Type::Union(variants)) => Some(variants.clone()),
@@ -10277,6 +10282,7 @@ impl TypeChecker {
     fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
         // Resolve union types for discriminated narrowing
         let resolved_ty = match subject_ty {
+            ValueType::Known(Type::Optional(inner)) => ValueType::Known(inner.as_ref().clone()),
             ValueType::Known(Type::Union(variants)) => ValueType::Union(
                 variants
                     .iter()

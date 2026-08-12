@@ -57,7 +57,7 @@ fn accepts_none_as_an_optional_match_pattern() {
             const describe = (value: string?): void => {
                 match (value) {
                     None => { console.log("missing"); }
-                    _ => { console.log("present"); }
+                    text => { console.log(text); }
                 }
             };
             describe(None);

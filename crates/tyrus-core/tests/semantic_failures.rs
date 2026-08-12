@@ -899,6 +899,20 @@ fn rejects_bare_return_in_a_non_optional_function() {
 }
 
 #[test]
+fn rejects_non_exhaustive_optional_match_without_a_present_arm() {
+    let codes = error_codes(
+        r#"
+            const describe = (value: string?): void => {
+                match (value) {
+                    None => { console.log("missing"); }
+                }
+            };
+        "#,
+    );
+    assert!(codes.contains(&"E0004"), "unexpected codes: {codes:?}");
+}
+
+#[test]
 fn still_rejects_the_null_literal() {
     // The absence mechanisms never reintroduce a `null` value.
     let codes = error_codes("const f = (): i32? => { return null; };");
