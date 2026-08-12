@@ -5,7 +5,6 @@
 //! but only when color output is enabled — respecting `NO_COLOR`,
 //! `FORCE_COLOR`, and whether stdout is a terminal.
 
-use std::ffi::{c_char, CStr};
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 use tyrus_string::TyrusString;

@@ -8,6 +8,7 @@
 
 use super::*;
 use std::collections::HashSet;
+use tyrus_string::TyrusString;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -29,8 +30,8 @@ impl TyrusSet {
             return None;
         }
         if self.kind == 1 {
-            let pointer = *(value.cast::<*const c_char>());
-            text(&pointer).ok().map(String::into_bytes)
+            let stored = &*(value.cast::<TyrusString>());
+            text(stored).ok().map(String::into_bytes)
         } else {
             Some(std::slice::from_raw_parts(value, self.elem_size).to_vec())
         }

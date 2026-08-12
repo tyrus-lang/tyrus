@@ -755,9 +755,7 @@ unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
     if inner.is_null() {
         return None;
     }
-    Some(
-        unsafe { inner.as_str() }.to_owned(),
-    )
+    Some(unsafe { inner.as_str() }.to_owned())
 }
 
 unsafe fn unbox_i32(boxed: *mut c_char) -> Option<i32> {

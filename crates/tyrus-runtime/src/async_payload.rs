@@ -1,6 +1,7 @@
 //! Destructors for compiler-boxed asynchronous payloads.
 
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::{c_char, c_void};
+use tyrus_string::TyrusString;
 
 #[repr(C)]
 struct TyrusArray {
@@ -11,7 +12,7 @@ struct TyrusArray {
 
 #[repr(C)]
 pub struct TyrusAsyncError {
-    message: *mut c_char,
+    message: TyrusString,
 }
 
 #[repr(C)]
@@ -23,7 +24,7 @@ pub struct TyrusAsyncErrorArray {
 
 #[repr(C)]
 pub struct TyrusAsyncAggregateError {
-    message: *mut c_char,
+    message: TyrusString,
     errors: TyrusAsyncErrorArray,
 }
 
@@ -73,9 +74,7 @@ pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
         return;
     }
     let aggregate = Box::from_raw(aggregate);
-    if !aggregate.message.is_null() {
-        drop(CString::from_raw(aggregate.message));
-    }
+    aggregate.message.release();
     if !aggregate.errors.data.is_null() {
         let errors = Vec::from_raw_parts(
             aggregate.errors.data,
@@ -83,9 +82,7 @@ pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(
             aggregate.errors.capacity,
         );
         for error in errors {
-            if !error.message.is_null() {
-                drop(CString::from_raw(error.message));
-            }
+            error.message.release();
         }
     }
 }

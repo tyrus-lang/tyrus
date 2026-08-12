@@ -78,10 +78,9 @@ pub extern "C" fn tyrus_crypto_clear_error() {
 #[no_mangle]
 pub extern "C" fn tyrus_crypto_take_error() -> TyrusString {
     LAST_CRYPTO_ERROR.with(|slot| {
-        slot.take()
-            .map_or(TyrusString::null(), |error| {
-                TyrusString::literal(error.to_str().expect("a static error literal is UTF-8"))
-            })
+        slot.take().map_or(TyrusString::null(), |error| {
+            TyrusString::literal(error.to_str().expect("a static error literal is UTF-8"))
+        })
     })
 }
 
@@ -458,7 +457,7 @@ pub extern "C" fn tyrus_crypto_rand_ulid() -> TyrusString {
         crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", TyrusString::null());
     };
     match generator.generate() {
-        Ok(value) => string_to_cstr(value.to_string()),
+        Ok(value) => crate::strings::alloc_string(&value.to_string()),
         Err(_) => crypto_error!(c"ERR_CRYPTO_RANDOM_FAILED", TyrusString::null()),
     }
 }
@@ -1173,9 +1172,7 @@ fn parse_jwt_duration(value: &str) -> Result<u64, &'static CStr> {
         .ok_or(c"ERR_CRYPTO_JWT_INVALID_CLAIMS")
 }
 
-unsafe fn optional_ffi_string(
-    value: *const TyrusString,
-) -> Result<Option<String>, &'static CStr> {
+unsafe fn optional_ffi_string(value: *const TyrusString) -> Result<Option<String>, &'static CStr> {
     let Some(value) = value.as_ref() else {
         return Ok(None);
     };
@@ -1191,10 +1188,10 @@ unsafe fn ffi_string_array(value: *const TyrusArray) -> Result<Vec<String>, &'st
     if value.length == 0 || value.length > 16 || value.data.is_null() {
         return Err(c"ERR_CRYPTO_JWT_INVALID_OPTION");
     }
-    let pointers = std::slice::from_raw_parts(value.data.cast::<*const c_char>(), value.length);
-    pointers
+    let stored = std::slice::from_raw_parts(value.data.cast::<TyrusString>(), value.length);
+    stored
         .iter()
-        .map(|pointer| cstr_to_string(*pointer).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_OPTION"))
+        .map(|text| cstr_to_string(text.borrow()).map_err(|_| c"ERR_CRYPTO_JWT_INVALID_OPTION"))
         .collect()
 }
 
@@ -2022,13 +2019,13 @@ pub unsafe extern "C" fn tyrus_crypto_digest_create(
     algorithm_ptr: TyrusString,
 ) -> *mut DigestStream {
     let Ok(alg) = cstr_to_string(algorithm_ptr) else {
-        crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", TyrusString::null());
+        crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", ptr::null_mut());
     };
     let inner = match alg.to_lowercase().as_str() {
         "sha256" => DigestStreamInner::Sha256(sha2::Sha256::new()),
         "sha384" => DigestStreamInner::Sha384(sha2::Sha384::new()),
         "sha512" => DigestStreamInner::Sha512(sha2::Sha512::new()),
-        _ => crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", TyrusString::null()),
+        _ => crypto_error!(c"ERR_CRYPTO_DIGEST_ALGORITHM", ptr::null_mut()),
     };
     Box::into_raw(Box::new(DigestStream { inner }))
 }

@@ -3,7 +3,6 @@
 //! validated at compile time; this helper renders the banner using one of the
 //! fonts bundled with the `figlet-rs` crate.
 
-use super::*;
 use figlet_rs::FIGlet;
 use tyrus_string::TyrusString;
 

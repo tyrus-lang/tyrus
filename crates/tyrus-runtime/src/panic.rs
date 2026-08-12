@@ -1,6 +1,7 @@
 //! Runtime abort/panic helpers exposed to generated tyrus programs.
 
 use std::ffi::{c_char, CStr};
+use tyrus_string::TyrusString;
 
 /// Report `message` on standard error (falling back to `fallback` when the
 /// pointer is null) and terminate the process with a non-zero status.
@@ -29,5 +30,16 @@ pub(crate) unsafe fn abort_with(message: TyrusString, fallback: &str) -> ! {
 /// `message` must be either null or a valid NUL-terminated C string pointer.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_panic(message: *const c_char) -> ! {
-    abort_with(message, "tyrus runtime error")
+    // The one caller that still speaks C: the compiler emits this message as a
+    // `.rodata` literal, so it is lent as text rather than converted.
+    let lent = if message.is_null() {
+        TyrusString::null()
+    } else {
+        unsafe { CStr::from_ptr(message) }
+            .to_str()
+            .ok()
+            .and_then(|text| unsafe { TyrusString::lend(text) })
+            .unwrap_or_else(TyrusString::null)
+    };
+    abort_with(lent, "tyrus runtime error")
 }

@@ -3,8 +3,6 @@
 //! Implements exact decimal operations using 128-bit fixed-point arithmetic,
 //! avoiding binary floating-point artifacts like `0.1 + 0.2 = 0.30000000000000004`.
 
-use std::ffi::c_char;
-use std::ffi::CStr;
 use tyrus_string::TyrusString;
 
 /// 128-bit signed decimal value: value = mantissa / 10^18

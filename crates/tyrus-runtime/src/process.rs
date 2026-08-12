@@ -12,7 +12,6 @@
 
 use super::strings::alloc_string;
 use super::types::TyrusArray;
-use std::ffi::c_char;
 use tyrus_string::TyrusString;
 
 /// Fills `out_array` with the process arguments as a tyrus `string[]`.

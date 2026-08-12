@@ -2,7 +2,6 @@
 
 use super::panic::abort_with;
 use std::cell::RefCell;
-use std::ffi::{c_char, CStr};
 use std::ptr;
 use tyrus_string::TyrusString;
 
@@ -64,8 +63,8 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
     issues: *const TyrusValidationIssue,
     issue_count: usize,
 ) -> TyrusString {
-    let fallback = || crate::strings::alloc_string("ValidationError").cast_const();
-    let read = |text: TyrusString| -> Option<String> {
+    let fallback = || crate::strings::alloc_string("ValidationError");
+    let read = |text: &TyrusString| -> Option<String> {
         (!text.is_null()).then(|| unsafe { text.as_str() }.to_owned())
     };
     let issues = if issues.is_null() {
@@ -74,20 +73,19 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
         std::slice::from_raw_parts(issues, issue_count)
     };
     let Some(first) = issues.first() else {
-        let Some(message) = read(message) else {
+        let Some(message) = read(&message) else {
             return fallback();
         };
-        let allocated =
-            crate::strings::alloc_string(&format!("ValidationError: {message}")).cast_const();
+        let allocated = crate::strings::alloc_string(&format!("ValidationError: {message}"));
         return if allocated.is_null() {
             fallback()
         } else {
             allocated
         };
     };
-    let validator = read(first.validator).unwrap_or_else(|| "validator".to_string());
-    let target = read(first.target).unwrap_or_else(|| "value".to_string());
-    let message = read(first.message).unwrap_or_else(|| "value is invalid".to_string());
+    let validator = read(&first.validator).unwrap_or_else(|| "validator".to_string());
+    let target = read(&first.target).unwrap_or_else(|| "value".to_string());
+    let message = read(&first.message).unwrap_or_else(|| "value is invalid".to_string());
     let mut text = format!("ValidationError: `{validator}` failed for `{target}`: {message}");
     // The issues beyond the first are counted rather than printed, so the abort
     // line stays one line; a `catch` can still read every one of them.
@@ -98,7 +96,7 @@ pub unsafe extern "C" fn tyrus_validation_error_describe(
     }
     // `alloc_string` returns null for the one case `CString::new` rejects,
     // an interior NUL, which is where the fallback text belongs.
-    let allocated = crate::strings::alloc_string(&text).cast_const();
+    let allocated = crate::strings::alloc_string(&text);
     if allocated.is_null() {
         fallback()
     } else {

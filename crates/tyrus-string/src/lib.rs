@@ -249,6 +249,22 @@ impl TyrusString {
         Self::from_static(text).expect("a literal is far below the length limit")
     }
 
+    /// An owned copy of this string's text.
+    ///
+    /// The replacement for `strdup`, which found the end at a NUL. This copies
+    /// exactly the byte length the value already carries — and does not recount
+    /// characters, because the count is copied along with the text.
+    ///
+    /// # Safety
+    ///
+    /// The buffer must still be live.
+    pub unsafe fn clone_owned(&self) -> Option<Self> {
+        if self.is_null() {
+            return Some(Self::null());
+        }
+        Self::from_str_owned(unsafe { self.as_str() })
+    }
+
     /// A view over Rust text, for handing a `&str` to a native function.
     ///
     /// The counterpart of [`borrow`](Self::borrow): that one lends a value this

@@ -15,21 +15,6 @@ use super::*;
 const ACCENTED: &str = "héllo";
 
 #[test]
-fn counts_characters_rather_than_bytes() {
-    assert_eq!(length_of_bytes(ACCENTED.as_bytes()), 5);
-    assert_eq!(length_of_bytes("a🚀b".as_bytes()), 3);
-    assert_eq!(length_of_bytes(b""), 0);
-}
-
-/// The count is defined over bytes that are not continuation bytes, so it holds
-/// even where the sequence is not well formed — the constructors run before
-/// anything has validated the buffer.
-#[test]
-fn the_count_is_total_on_bytes_that_are_not_valid_utf8() {
-    assert_eq!(length_of_bytes(&[0xff, 0xfe]), 2);
-}
-
-#[test]
 fn slices_on_character_boundaries() {
     assert_eq!(slice(ACCENTED, 1, 3), "él");
     assert_eq!(slice(ACCENTED, 0, INDEX_UNSET), ACCENTED);

@@ -1,7 +1,7 @@
 //! Native Promise handle ABI used by async lowering.
 
 use super::*;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::CString;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use tyrus_string::TyrusString;
 
@@ -154,7 +154,10 @@ unsafe fn message_from_ptr(message: TyrusString, fallback: &str) -> String {
 
 unsafe fn promise_ref<'a>(promise: *const TyrusPromise) -> &'a TyrusPromise {
     if promise.is_null() {
-        crate::panic::abort_with(ptr::null(), "tyrus runtime error: null Promise handle");
+        crate::panic::abort_with(
+            TyrusString::null(),
+            "tyrus runtime error: null Promise handle",
+        );
     }
     &*promise
 }
@@ -455,8 +458,8 @@ pub unsafe extern "C" fn tyrus_promise_error_message(promise: *const TyrusPromis
     promise_data(promise_ref(promise))
         .error
         .as_ref()
-        .map(|error| error.message.as_ptr())
-        .unwrap_or(ptr::null())
+        .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+        .unwrap_or_else(TyrusString::null)
 }
 
 /// Return the number of ordered child errors carried by an AggregateError.
@@ -481,8 +484,8 @@ pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
         .error
         .as_ref()
         .and_then(|error| error.errors.get(index))
-        .map(|message| message.as_ptr())
-        .unwrap_or(ptr::null())
+        .and_then(|message| unsafe { TyrusString::lend(message.to_str().ok()?) })
+        .unwrap_or_else(TyrusString::null)
 }
 
 pub(crate) fn rejected_aggregate(messages: Vec<String>) -> *mut TyrusPromise {
@@ -532,23 +535,23 @@ pub unsafe extern "C" fn tyrus_promise_await(promise: *mut TyrusPromise) -> *mut
     match data.state {
         PromiseState::Fulfilled => data.value,
         PromiseState::Pending => crate::panic::abort_with(
-            ptr::null(),
+            TyrusString::null(),
             "tyrus runtime error: attempted to await a pending Promise before executor support is implemented",
         ),
         PromiseState::Rejected => {
             let message = data
                 .error
                 .as_ref()
-                .map(|error| error.message.as_ptr())
-                .unwrap_or(ptr::null());
+                .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+                .unwrap_or_else(TyrusString::null);
             crate::panic::abort_with(message, "tyrus promise rejected")
         }
         PromiseState::Cancelled => {
             let message = data
                 .error
                 .as_ref()
-                .map(|error| error.message.as_ptr())
-                .unwrap_or(ptr::null());
+                .and_then(|error| unsafe { TyrusString::lend(error.message.to_str().ok()?) })
+                .unwrap_or_else(TyrusString::null);
             crate::panic::abort_with(message, "tyrus promise cancelled")
         }
     }

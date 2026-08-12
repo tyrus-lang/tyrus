@@ -52,24 +52,6 @@ fn clamp_byte_index(index: i64, len: usize) -> usize {
     }
 }
 
-/// The number of characters. This is what `length` returns.
-///
-/// Counted over the raw bytes rather than the decoded text: a character is any
-/// byte that is not a continuation byte, which is a property of the byte and
-/// does not need the sequence to be well formed.
-///
-/// This is the one operation the new representation deletes outright — the count
-/// will be a field read, and nothing will call this on a value that already
-/// carries it.
-pub(crate) fn length_of_bytes(bytes: &[u8]) -> i64 {
-    tyrus_validators::char_count_bytes(bytes) as i64
-}
-
-/// The character at `index`, or the empty string when there is none.
-///
-/// A negative index counts from the end, as in `slice` — not the JavaScript
-/// behaviour for `charAt`, but the behaviour this language already had, and the
-/// split is not the place to change it.
 pub(crate) fn char_at(text: &str, index: i64) -> String {
     let index = normalize_index(index, char_len(text) as i64) as usize;
     text.chars()

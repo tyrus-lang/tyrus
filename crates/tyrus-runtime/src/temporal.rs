@@ -9,7 +9,7 @@ use jiff::{
     tz::TimeZone,
     RoundMode, Span, SpanRound, Timestamp, Unit, Zoned,
 };
-use std::ffi::{c_char, CStr};
+use std::ffi::CStr;
 use tyrus_string::TyrusString;
 
 #[repr(C)]
@@ -299,22 +299,22 @@ fn difference_options(
     increment: i64,
     mode: TyrusString,
 ) -> Result<(Option<Unit>, Option<Unit>, i64, RoundMode), ()> {
-    let read = |value: TyrusString| -> Result<Option<&str>, ()> {
+    unsafe fn read<'a>(value: &'a TyrusString) -> Result<Option<&'a str>, ()> {
         if value.is_null() {
             return Ok(None);
         }
-        let text = unsafe { CStr::from_ptr(value) }.to_str().map_err(|_| ())?;
+        let text = unsafe { value.as_str() };
         if text.is_empty() {
             Ok(None)
         } else {
             Ok(Some(text))
         }
-    };
-    let largest = read(largest)?.map(|value| temporal_unit(value).ok_or(()));
+    }
+    let largest = unsafe { read(&largest) }?.map(|value| temporal_unit(value).ok_or(()));
     let largest = largest.transpose()?;
-    let smallest = read(smallest)?.map(|value| temporal_unit(value).ok_or(()));
+    let smallest = unsafe { read(&smallest) }?.map(|value| temporal_unit(value).ok_or(()));
     let smallest = smallest.transpose()?;
-    let mode = read(mode)?
+    let mode = unsafe { read(&mode) }?
         .map(|value| temporal_round_mode(value).ok_or(()))
         .transpose()?
         .unwrap_or(RoundMode::Trunc);
@@ -2131,17 +2131,10 @@ pub extern "C" fn tyrus_temporal_duration_round(
         );
         return invalid_duration();
     };
-    let Some(mode) = (!mode.is_null()).then(|| unsafe { CStr::from_ptr(mode) }) else {
+    let Some(mode) = (!mode.is_null()).then(|| unsafe { mode.as_str() }) else {
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_ROUNDING_MODE",
             c"rounding mode must not be null",
-        );
-        return invalid_duration();
-    };
-    let Ok(mode) = mode.to_str() else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_ROUNDING_MODE",
-            c"rounding mode must be valid UTF-8",
         );
         return invalid_duration();
     };
@@ -2226,13 +2219,6 @@ pub unsafe extern "C" fn tyrus_temporal_duration_total(
         set_temporal_error(
             c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
             c"duration unit must not be null",
-        );
-        return 0;
-    };
-    let Ok(unit) = unit.to_str() else {
-        set_temporal_error(
-            c"ERR_TEMPORAL_INVALID_DURATION_UNIT",
-            c"duration unit must be valid UTF-8",
         );
         return 0;
     };

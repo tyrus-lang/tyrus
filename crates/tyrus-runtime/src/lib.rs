@@ -15,7 +15,7 @@ use axum::http::{HeaderName, HeaderValue, Method, Response, StatusCode};
 use axum::routing::{any, connect, delete, get, head, options, patch, post, put, trace};
 use axum::Router;
 use std::ffi::c_void;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{c_char, CString};
 use std::net::SocketAddr;
 use std::ptr;
 use std::time::Duration;

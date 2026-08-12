@@ -5,7 +5,7 @@ use crate::{
     tyrus_promise_free, tyrus_promise_fulfill, tyrus_promise_pending, tyrus_promise_reject_pending,
     tyrus_promise_retain,
 };
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use tyrus_string::TyrusString;
 
 #[repr(C)]

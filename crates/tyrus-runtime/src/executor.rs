@@ -8,6 +8,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use tokio::runtime::{Builder, Runtime};
+use tyrus_string::TyrusString;
 
 pub const TYRUS_ASYNC_PENDING: i32 = 0;
 pub const TYRUS_ASYNC_READY: i32 = 1;
@@ -69,7 +70,7 @@ impl Drop for TyrusAsyncTask {
 
 unsafe fn task_ref<'a>(task: *const TyrusAsyncTask) -> &'a TyrusAsyncTask {
     if task.is_null() {
-        crate::panic::abort_with(std::ptr::null(), "tyrus runtime error: null async task");
+        crate::panic::abort_with(TyrusString::null(), "tyrus runtime error: null async task");
     }
     &*task
 }

@@ -9,6 +9,7 @@
 
 use super::*;
 use std::collections::HashMap;
+use tyrus_string::TyrusString;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
@@ -31,8 +32,8 @@ impl TyrusMap {
             return None;
         }
         if self.key_kind == 1 {
-            let pointer = *(key.cast::<*const c_char>());
-            text(&pointer).ok().map(String::into_bytes)
+            let stored = &*(key.cast::<TyrusString>());
+            text(stored).ok().map(String::into_bytes)
         } else {
             Some(std::slice::from_raw_parts(key, self.key_size).to_vec())
         }

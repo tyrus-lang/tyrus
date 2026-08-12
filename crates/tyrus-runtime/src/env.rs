@@ -11,7 +11,6 @@ use super::panic::abort_with;
 use directories::BaseDirs;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::ffi::{c_char, CStr, CString};
 use std::io::Read;
 use std::iter;
 use std::str::FromStr;
@@ -133,7 +132,7 @@ fn parse_typed(value: &str, type_code: u32) -> Option<Parsed> {
 unsafe fn text_or_abort(value: TyrusString, what: &str) -> String {
     if value.is_null() {
         abort_with(
-            std::ptr::null(),
+            TyrusString::null(),
             &format!("tyrus runtime error: null {what}"),
         );
     }
@@ -141,10 +140,10 @@ unsafe fn text_or_abort(value: TyrusString, what: &str) -> String {
 }
 
 fn abort_runtime(message: impl AsRef<str>) -> ! {
-    let message = CString::new(message.as_ref()).unwrap_or_else(|_| {
-        CString::new("tyrus runtime error").expect("static message has no NUL byte")
-    });
-    unsafe { abort_with(message.as_ptr(), "tyrus runtime error") }
+    let message = message.as_ref();
+    // SAFETY: `message` outlives the call, which never returns.
+    let lent = unsafe { TyrusString::lend(message) }.unwrap_or_else(TyrusString::null);
+    unsafe { abort_with(lent, "tyrus runtime error") }
 }
 
 /// Load the env file at `path` (resolved relative to the working directory)
@@ -240,11 +239,11 @@ fn raw_value(name: TyrusString) -> String {
         Some(value) => value.clone(),
         None => {
             drop(state);
-            let message = CString::new(format!(
-                "tyrus runtime error: environment variable `{name}` was not loaded"
-            ))
-            .unwrap();
-            unsafe { abort_with(message.as_ptr(), "tyrus runtime error") }
+            let message =
+                format!("tyrus runtime error: environment variable `{name}` was not loaded");
+            // SAFETY: `message` outlives the call, which never returns.
+            let lent = unsafe { TyrusString::lend(&message) }.unwrap_or_else(TyrusString::null);
+            unsafe { abort_with(lent, "tyrus runtime error") }
         }
     }
 }
@@ -258,11 +257,12 @@ fn parsed_value(name: TyrusString) -> Parsed {
         Some(parsed) => *parsed,
         None => {
             drop(state);
-            let message = CString::new(format!(
+            let message = format!(
                 "tyrus runtime error: environment variable `{name_text}` was not validated at startup"
-            ))
-            .unwrap();
-            unsafe { abort_with(message.as_ptr(), "tyrus runtime error") }
+            );
+            // SAFETY: `message` outlives the call, which never returns.
+            let lent = unsafe { TyrusString::lend(&message) }.unwrap_or_else(TyrusString::null);
+            unsafe { abort_with(lent, "tyrus runtime error") }
         }
     }
 }

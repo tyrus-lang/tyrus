@@ -484,9 +484,9 @@ pub unsafe extern "C" fn tyrus_fs_cp(
                     let src_text = entry_path.to_string_lossy();
                     let dest_text = child_dest.to_string_lossy();
                     // SAFETY: both outlive the call they are lent to.
-                    if let (Some(src), Some(dest)) = unsafe {
-                        (TyrusString::lend(&src_text), TyrusString::lend(&dest_text))
-                    } {
+                    if let (Some(src), Some(dest)) =
+                        unsafe { (TyrusString::lend(&src_text), TyrusString::lend(&dest_text)) }
+                    {
                         tyrus_fs_cp(src, dest, options);
                     }
                 }
@@ -1119,13 +1119,13 @@ fn walk_glob_segments(dir: &Path, prefix: &str, segments: &[&str], results: &mut
     }
 }
 
-fn collect_glob(pattern: &str) -> Vec<*const c_char> {
+fn collect_glob(pattern: &str) -> Vec<TyrusString> {
     let (start, segments) = glob_pattern_segments(pattern);
     let mut matches: Vec<String> = Vec::new();
     walk_glob_segments(&start, "", &segments, &mut matches);
     matches
         .into_iter()
-        .map(|name| alloc_string(&name) as *const c_char)
+        .map(|name| alloc_string(&name))
         .collect()
 }
 
@@ -1171,12 +1171,8 @@ pub struct SearchOptionsFfi {
     pub max_results: *mut u32,
 }
 
-fn collect_search(
-    pattern: &str,
-    recursive: bool,
-    max_results: Option<usize>,
-) -> Vec<*const c_char> {
-    let mut results: Vec<*const c_char> = Vec::new();
+fn collect_search(pattern: &str, recursive: bool, max_results: Option<usize>) -> Vec<TyrusString> {
+    let mut results: Vec<TyrusString> = Vec::new();
     let (base_dir, glob_pattern) = split_glob_pattern(pattern);
     let base_path = Path::new(&base_dir);
 
@@ -1185,7 +1181,7 @@ fn collect_search(
         recursive: bool,
         glob_pattern: &str,
         max_results: Option<usize>,
-        results: &mut Vec<*const c_char>,
+        results: &mut Vec<TyrusString>,
     ) {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
@@ -1194,7 +1190,7 @@ fn collect_search(
                 }
                 let file_name = entry.file_name().to_string_lossy().to_string();
                 if glob_pattern_match(glob_pattern, &file_name) {
-                    results.push(alloc_string(&file_name).cast());
+                    results.push(alloc_string(&file_name));
                     if max_results.is_some_and(|max| results.len() >= max) {
                         return;
                     }
@@ -1282,13 +1278,7 @@ fn collect_string_array(vec: Vec<String>) -> crate::types::TyrusStringArray {
             capacity: 0,
         };
     }
-    let ptrs: Vec<*const c_char> = vec
-        .iter()
-        .map(|s| {
-            let p: *mut c_char = alloc_string(s);
-            p as *const c_char
-        })
-        .collect();
+    let ptrs: Vec<TyrusString> = vec.iter().map(|s| alloc_string(s)).collect();
     let data = ptrs.as_ptr();
     let arr = crate::types::TyrusStringArray {
         data,
@@ -1468,9 +1458,9 @@ unsafe fn fulfill_string(promise: *mut TyrusPromise, value: String) {
         reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
         return;
     }
-    let slot = crypto_malloc(std::mem::size_of::<*mut c_char>()).cast::<*mut c_char>();
+    let slot = crypto_malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
     if slot.is_null() {
-        free(string.cast());
+        string.release();
         reject_promise(promise, "ERR_FS_ALLOCATION_FAILED".to_string());
         return;
     }
@@ -1504,12 +1494,4 @@ unsafe fn reject_promise(promise: *mut TyrusPromise, message: String) {
 fn crypto_malloc(size: usize) -> *mut u8 {
     let layout = std::alloc::Layout::from_size_align(size, 8).unwrap();
     unsafe { std::alloc::alloc(layout) }
-}
-
-fn free(ptr: *mut u8) {
-    if ptr.is_null() {
-        return;
-    }
-    let layout = std::alloc::Layout::from_size_align(1, 8).unwrap();
-    unsafe { std::alloc::dealloc(ptr, layout) }
 }

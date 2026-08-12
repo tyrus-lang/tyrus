@@ -13,7 +13,6 @@
 //! existence would break every call that creates a new file, which is the
 //! common case for `writeFileSync`.
 
-use super::*;
 use tyrus_string::TyrusString;
 
 fn resolve(raw: &str) -> String {

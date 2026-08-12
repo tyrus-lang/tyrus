@@ -97,7 +97,7 @@ pub unsafe extern "C" fn tyrus_json_document_get_string(
             if allocated.is_null() {
                 JSON_TYPE_ERROR
             } else {
-                write_out(out, allocated)
+                write_out_string(out, allocated)
             }
         }
         Ok(Some(_)) => JSON_TYPE_ERROR,
@@ -230,6 +230,19 @@ unsafe fn write_out<T: Copy>(out: *mut T, value: T) -> i32 {
     JSON_OK
 }
 
+/// The string sibling of [`write_out`]. A `string` is not `Copy` — two values
+/// believing they own one buffer is a double free — so it moves into the slot
+/// instead of being bit-copied, and `write` rather than assignment because the
+/// slot is uninitialized.
+unsafe fn write_out_string(out: *mut TyrusString, value: TyrusString) -> i32 {
+    if out.is_null() {
+        value.release();
+        return JSON_INVALID;
+    }
+    std::ptr::write(out, value);
+    JSON_OK
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_json_get_string(
     body: TyrusString,
@@ -242,7 +255,7 @@ pub unsafe extern "C" fn tyrus_json_get_string(
             if allocated.is_null() {
                 JSON_TYPE_ERROR
             } else {
-                write_out(out, allocated)
+                write_out_string(out, allocated)
             }
         }
         Ok(Some(_)) => JSON_TYPE_ERROR,
@@ -419,8 +432,8 @@ pub unsafe extern "C" fn tyrus_json_builder_finish(builder: *mut TyrusJsonBuilde
     // `alloc_string` already answers null for an interior NUL, so the only
     // failure left to fold in is serialization itself.
     match serde_json::to_string(&builder.object) {
-        Ok(value) => crate::strings::alloc_string(&value).cast_const(),
-        Err(_) => ptr::null(),
+        Ok(value) => crate::strings::alloc_string(&value),
+        Err(_) => TyrusString::null(),
     }
 }
 

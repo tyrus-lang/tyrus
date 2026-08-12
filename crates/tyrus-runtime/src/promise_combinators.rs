@@ -8,7 +8,7 @@ use crate::{
     tyrus_promise_free, tyrus_promise_fulfill, tyrus_promise_on_settle,
     tyrus_promise_propagate_failure, tyrus_promise_retain, tyrus_promise_state,
 };
-use std::ffi::{c_void, CString};
+use std::ffi::c_void;
 use std::ptr;
 use std::sync::{Arc, Mutex};
 use tyrus_string::TyrusString;
@@ -39,7 +39,7 @@ pub struct TyrusSettledPromisePayload {
     pub state: i32,
     pub value: *mut c_void,
     pub drop_value: TyrusPromiseDrop,
-    pub error: *mut std::ffi::c_char,
+    pub error: TyrusString,
 }
 
 #[repr(C)]
@@ -152,9 +152,8 @@ unsafe extern "C" fn materialize_typed_all_settled(
         let target = data.cast::<u8>().add(index * context.result_size);
         if item.state == TYRUS_PROMISE_FULFILLED {
             *target = 0;
-            *target
-                .add(context.payload_offset)
-                .cast::<*const std::ffi::c_char>() = c"fulfilled".as_ptr();
+            *target.add(context.payload_offset).cast::<TyrusString>() =
+                TyrusString::literal("fulfilled");
             if !item.value.is_null() {
                 ptr::copy_nonoverlapping(
                     item.value.cast::<u8>(),
@@ -167,13 +166,13 @@ unsafe extern "C" fn materialize_typed_all_settled(
             }
         } else {
             *target = 1;
-            *target
-                .add(context.payload_offset)
-                .cast::<*const std::ffi::c_char>() = c"rejected".as_ptr();
+            *target.add(context.payload_offset).cast::<TyrusString>() =
+                TyrusString::literal("rejected");
+            // The reason moves into the struct, so the payload stops owning it
+            // — one owner at a time is what keeps this from double freeing.
             *target
                 .add(context.rejected_reason_offset)
-                .cast::<*mut std::ffi::c_char>() = item.error;
-            item.error = ptr::null_mut();
+                .cast::<TyrusString>() = std::mem::replace(&mut item.error, TyrusString::null());
         }
     }
     let array = Box::new(TyrusArray {
@@ -199,9 +198,7 @@ unsafe extern "C" fn drop_settled_list(value: *mut c_void) {
                 drop_value(item.value);
             }
         }
-        if !item.error.is_null() {
-            drop(CString::from_raw(item.error));
-        }
+        item.error.release();
     }
 }
 
@@ -314,8 +311,10 @@ unsafe fn settle_input(state: &Arc<CombinatorState>, index: usize) {
         Mode::All => {
             let mut payloads = Vec::new();
             if payloads.try_reserve_exact(state.inputs.len()).is_err() {
-                let message = c"Promise.all could not allocate its result";
-                crate::tyrus_promise_reject_pending(state.output, message.as_ptr());
+                crate::tyrus_promise_reject_pending(
+                    state.output,
+                    TyrusString::literal("Promise.all could not allocate its result"),
+                );
                 return;
             }
             for input in &state.inputs {
@@ -361,7 +360,7 @@ unsafe fn settle_input(state: &Arc<CombinatorState>, index: usize) {
                 let input_state = tyrus_promise_state(*input);
                 let (value, drop_value, error) = if input_state == TYRUS_PROMISE_FULFILLED {
                     let (value, drop_value) = tyrus_promise_take_payload(*input);
-                    (value, drop_value, ptr::null_mut())
+                    (value, drop_value, TyrusString::null())
                 } else {
                     let error = crate::strings::alloc_string(&promise_error_string(*input));
                     let error = if error.is_null() {

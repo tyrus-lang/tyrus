@@ -130,7 +130,7 @@ unsafe fn optional_text(value: OptStr) -> Option<String> {
     if value.is_null() {
         return None;
     }
-    text(*value).ok()
+    text(&*value).ok()
 }
 
 /// Reads an optional scalar behind a possibly-null pointer.
@@ -150,7 +150,7 @@ fn choices(array: &TyrusStringArray) -> Vec<String> {
     let slice = unsafe { std::slice::from_raw_parts(array.data, length) };
     slice
         .iter()
-        .map(|&pointer| text(&pointer).unwrap_or_default())
+        .map(|stored| text(stored).unwrap_or_default())
         .collect()
 }
 
@@ -326,7 +326,7 @@ pub unsafe extern "C" fn __tyrus_cli_multiselect(
 ) {
     require_tty("multiselect");
     let options = &*options;
-    let message = required_text(options.message, "multiselect");
+    let message = required_text(options.message.borrow(), "multiselect");
     let items = choices(&options.choices);
     let help = optional_text(options.help);
     let page_size = read_opt(options.page_size).map(|value| value.max(1) as usize);
@@ -351,10 +351,7 @@ pub unsafe extern "C" fn __tyrus_cli_multiselect(
     }
     let selected = finish(prompt.prompt(), "multiselect");
 
-    let mut data: Vec<*const c_char> = selected
-        .iter()
-        .map(|value| alloc(value) as *const c_char)
-        .collect();
+    let mut data: Vec<TyrusString> = selected.iter().map(|value| alloc(value)).collect();
     let pointer = data.as_mut_ptr();
     let length = data.len();
     let capacity = data.capacity();

@@ -181,7 +181,8 @@ async fn invoke(
         // anything about encoding — it only stopped at the first NUL.
         let body = String::from_utf8_lossy(body.as_ref());
         // SAFETY: every source outlives this scope, which ends before the await.
-        let lend = |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
+        let lend =
+            |text: &str| unsafe { TyrusString::lend(text) }.unwrap_or_else(TyrusString::null);
         let request = HttpRequest {
             method: lend(&method),
             path: lend(&path),
@@ -227,7 +228,7 @@ async fn invoke(
                 if message.is_null() {
                     format!("async handler failed with state {state}")
                 } else {
-                    unsafe { message.as_str() }.to_owned()
+                    message.as_str().to_owned()
                 }
             };
             unsafe { tyrus_promise_free(promise) };
