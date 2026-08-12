@@ -2370,7 +2370,7 @@ impl<'ctx> Codegen<'ctx> {
         let result_alloca = self.builder.build_alloca(ptr_ty, "typeof.result").unwrap();
         let unknown_str = self
             .const_string_abi("unknown", "typeof.default")
-            .into_pointer_value();
+            .into_struct_value();
         self.builder
             .build_store(result_alloca, unknown_str)
             .unwrap();
@@ -2552,7 +2552,11 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
-            Type::Str | Type::Regex | Type::Optional(_) | Type::Generic(_) => self
+            // A `string` is the sixteen-byte representation; `Regex` shares it,
+            // because a pattern is text. An `Optional` is still a pointer to a
+            // box, whatever it boxes.
+            Type::Str | Type::Regex => self.string_type().into(),
+            Type::Optional(_) | Type::Generic(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2616,7 +2620,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::F32 => self.context.f32_type().const_float(0.0).into(),
             Type::F64 => self.context.f64_type().const_float(0.0).into(),
             Type::F128 => self.context.f128_type().const_float(0.0).into(),
-            Type::Str | Type::Ref(_) | Type::MutRef(_) => self
+            Type::Str => self.null_string().into(),
+            Type::Ref(_) | Type::MutRef(_) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .const_null()
@@ -2642,10 +2647,10 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Isize
             | Type::U64
             | Type::Usize
-            | Type::Str
-            | Type::Regex
             | Type::Optional(_)
             | Type::Generic(_) => (8, 8),
+            // Pointer plus both lengths, in two registers.
+            Type::Str | Type::Regex => (16, 8),
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::F64 => (8, 8),
             Type::Map(_, _) | Type::Set(_) => (8, 8),
@@ -7805,7 +7810,7 @@ impl<'ctx> Codegen<'ctx> {
                             "async.finally.throw.reject",
                         )
                         .unwrap();
-                    self.emit_string_release(message.into_pointer_value())?;
+                    self.emit_string_release(message.into_struct_value())?;
                     self.builder
                         .build_store(throw_slot, pointer.const_null())
                         .unwrap();
@@ -13507,7 +13512,7 @@ impl<'ctx> Codegen<'ctx> {
                                 "async.switch.finally.throw.reject",
                             )
                             .unwrap();
-                        self.emit_string_release(message.into_pointer_value())?;
+                        self.emit_string_release(message.into_struct_value())?;
                         self.builder
                             .build_store(throw_slot, pointer.const_null())
                             .unwrap();
@@ -14646,7 +14651,7 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
         } else if matches!(transparent_codegen_type(&parameter.ty), Type::Str) {
             value = self
-                .emit_string_clone(value.into_pointer_value(), "async.frame.param.string.clone")?
+                .emit_string_clone(value.into_struct_value(), "async.frame.param.string.clone")?
                 .into();
         } else if let Type::Array(element) = transparent_codegen_type(&parameter.ty) {
             let string_elements = matches!(transparent_codegen_type(element), Type::Str);
@@ -15649,7 +15654,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         let owned_message = self.emit_string_clone(message, "async.error.message.clone")?;
         let value: BasicValueEnum<'ctx> = match &resolved {
             Type::Named(name) if name == "Error" => self
@@ -15826,7 +15831,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Str => {
                 let cloned: BasicValueEnum<'ctx> = self
-                    .emit_string_clone(value.into_pointer_value(), "async.payload.string.clone")?
+                    .emit_string_clone(value.into_struct_value(), "async.payload.string.clone")?
                     .into();
                 self.builder.build_store(destination, cloned).unwrap();
             }

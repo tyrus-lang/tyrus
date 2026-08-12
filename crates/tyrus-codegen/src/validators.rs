@@ -1393,7 +1393,7 @@ impl<'ctx> Codegen<'ctx> {
             let target = self.validation_target(target);
             let target = self
                 .const_string_abi(&target, "validation.target")
-                .into_pointer_value();
+                .into_struct_value();
             let validator = self
                 .const_string_abi(validator, "validation.validator")
                 .into_pointer_value();
@@ -1616,8 +1616,7 @@ impl<'ctx> Codegen<'ctx> {
             return None;
         };
         Some(
-            self.const_string_abi(value, "validator.string_arg")
-                .into_pointer_value(),
+            self.const_string_abi(value, "validator.string_arg").into_pointer_value(),
         )
     }
 
@@ -1631,8 +1630,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let pattern = tyrus_core::validators::regex_runtime_pattern(pattern, flags).ok()?;
         Some(
-            self.const_string_abi(&pattern, "validator.regex_arg")
-                .into_pointer_value(),
+            self.const_string_abi(&pattern, "validator.regex_arg").into_pointer_value(),
         )
     }
 

@@ -410,8 +410,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let reply = self.emit_expr(object)?.into_pointer_value();
         let body = if args.is_empty() {
-            self.const_string_abi("", "http.reply.empty.body")
-                .into_pointer_value()
+            self.const_string_abi("", "http.reply.empty.body").into_struct_value()
         } else {
             let [value] = args else {
                 return Err(format!(
@@ -1191,7 +1190,7 @@ impl<'ctx> Codegen<'ctx> {
         );
         let message = self
             .const_string_abi(message, "http.validation.message")
-            .into_pointer_value();
+            .into_struct_value();
         self.builder
             .build_call(
                 function,

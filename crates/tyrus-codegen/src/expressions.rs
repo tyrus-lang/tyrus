@@ -637,7 +637,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_extract_value(reason, 0, "settled.reason.message")
             .unwrap();
-        self.emit_string_release(message.into_pointer_value())?;
+        self.emit_string_release(message.into_struct_value())?;
         let free = self.declare_libc_fn(
             "free",
             &[self
@@ -763,7 +763,7 @@ impl<'ctx> Codegen<'ctx> {
                         let emitted = self.emit_expr_as(value, &ty)?;
                         let emitted = if matches!(transparent_codegen_type(&ty), Type::Str) {
                             self.emit_string_clone(
-                                emitted.into_pointer_value(),
+                                emitted.into_struct_value(),
                                 "promise.resolve.string.clone",
                             )?
                             .into()
@@ -1013,7 +1013,7 @@ impl<'ctx> Codegen<'ctx> {
                     if matches!(transparent_codegen_type(&payload), Type::Str) {
                         resolve_value = self
                             .emit_string_clone(
-                                resolve_value.into_pointer_value(),
+                                resolve_value.into_struct_value(),
                                 "promise.capability.string.clone",
                             )?
                             .into();
@@ -1347,7 +1347,7 @@ impl<'ctx> Codegen<'ctx> {
                 if matches!(transparent_codegen_type(&callback_return), Type::Str) {
                     value = self
                         .emit_string_clone(
-                            value.into_pointer_value(),
+                            value.into_struct_value(),
                             "promise.callback.string.clone",
                         )?
                         .into();
@@ -1582,8 +1582,7 @@ impl<'ctx> Codegen<'ctx> {
                             if let Some(concrete) = self.load_concrete_type(name) {
                                 // Compile-time known concrete type — return string directly
                                 let s = Codegen::type_string_for_variant(&concrete);
-                                let global =
-                                    self.const_string_abi(s, "typeof").into_pointer_value();
+                                let global = self.const_string_abi(s, "typeof").into_struct_value();
                                 return Ok(global.into());
                             }
                             // Runtime — emit tag dispatch
@@ -1605,7 +1604,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let global = self
                     .const_string_abi(type_str, "typeof")
-                    .into_pointer_value();
+                    .into_struct_value();
                 Ok(global.into())
             }
             Expr {
@@ -1707,7 +1706,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
                 {
-                    let s = self.emit_expr(object)?.into_pointer_value();
+                    let s = self.emit_expr(object)?.into_struct_value();
                     let usize_type = self.usize_type();
                     // Code points, not `strlen`'s UTF-8 bytes: `length` has to
                     // agree with the unit every string index uses, so that
@@ -1818,7 +1817,7 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::StrLit(s),
                 ..
             } => {
-                let global = self.const_string_abi(s, "str").into_pointer_value();
+                let global = self.const_string_abi(s, "str").into_struct_value();
                 Ok(global.into())
             }
 
@@ -1841,8 +1840,7 @@ impl<'ctx> Codegen<'ctx> {
                 let flags = if let Some(flags) = flags {
                     self.emit_expr(flags)?.into_pointer_value()
                 } else {
-                    self.const_string_abi("", "regex_empty_flags")
-                        .into_pointer_value()
+                    self.const_string_abi("", "regex_empty_flags").into_pointer_value()
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_regex_new",
@@ -6357,7 +6355,7 @@ impl<'ctx> Codegen<'ctx> {
         for field in &field_names {
             let field_ptr = self
                 .const_string_abi(field, "in.field")
-                .into_pointer_value();
+                .into_struct_value();
             let is_eq = self.emit_string_equals(key_val, field_ptr, "in.eq")?;
             result = self.builder.build_or(result, is_eq, "in.acc").unwrap();
         }
@@ -7718,7 +7716,7 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .unwrap()
-                .into_pointer_value());
+                .into_struct_value());
         }
         Err("error: unsupported value in template interpolation".to_string())
     }
@@ -9147,9 +9145,9 @@ impl<'ctx> Codegen<'ctx> {
 
         match op {
             BinOp::Add => {
-                if lv.is_pointer_value() && rv.is_pointer_value() {
+                if lv.is_struct_value() && rv.is_struct_value() {
                     let concatenated =
-                        self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())?;
+                        self.emit_string_concat(lv.into_struct_value(), rv.into_struct_value())?;
                     if !self.async_results.is_empty() {
                         self.emit_async_cleanup_source_expression(lv, &Type::Str, left)?;
                         self.emit_async_cleanup_source_expression(rv, &Type::Str, right)?;

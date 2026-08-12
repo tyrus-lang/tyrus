@@ -981,7 +981,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         self.guard_fs_runtime_error()?;
         self.record_owned_native_result(result.into(), Type::Str);
         Ok(result.into())

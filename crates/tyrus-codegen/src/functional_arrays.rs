@@ -1420,8 +1420,8 @@ impl<'ctx> Codegen<'ctx> {
             Type::Str => {
                 // Ordering, not equality: the default sort needs the sign.
                 return self.emit_string_compare(
-                    left.into_pointer_value(),
-                    right.into_pointer_value(),
+                    left.into_struct_value(),
+                    right.into_struct_value(),
                     "sort_compare",
                 );
             }

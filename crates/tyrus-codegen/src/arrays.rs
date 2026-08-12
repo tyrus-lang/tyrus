@@ -617,7 +617,7 @@ impl<'ctx> Codegen<'ctx> {
                 element_value
             } else if matches!(transparent_codegen_type(&element), Type::Str) {
                 let duplicated: BasicValueEnum<'ctx> = self
-                    .emit_string_clone(element_value.into_pointer_value(), "array_index.owned")?
+                    .emit_string_clone(element_value.into_struct_value(), "array_index.owned")?
                     .into();
                 // This is a fresh allocation the caller now owns — the same
                 // as any other native call result — so it needs the same
@@ -1628,11 +1628,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             "join" => {
                 let separator = if args.is_empty() {
-                    self.const_string_abi(",", "array_join_separator")
-                        .into_pointer_value()
+                    self.const_string_abi(",", "array_join_separator").into_struct_value()
                 } else {
                     self.emit_expr_as(&args[0], &Type::Str)?
-                        .into_pointer_value()
+                        .into_struct_value()
                 };
                 let function = self.declare_libc_fn(
                     "tyrus_array_join",

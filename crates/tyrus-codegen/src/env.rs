@@ -49,7 +49,7 @@ impl<'ctx> Codegen<'ctx> {
             EnvInit::File { path } => {
                 let init_fn =
                     self.declare_libc_fn("tyrus_env_init", &[self.string_abi_type()], None);
-                let file = self.const_string_abi(path, "env.file").into_pointer_value();
+                let file = self.const_string_abi(path, "env.file").into_struct_value();
                 self.builder
                     .build_call(init_fn, &[file.into()], "")
                     .unwrap();
@@ -65,7 +65,7 @@ impl<'ctx> Codegen<'ctx> {
                 );
                 let project = self
                     .const_string_abi(project_name, "env.project")
-                    .into_pointer_value();
+                    .into_struct_value();
                 let fingerprint = self
                     .const_string_abi(fingerprint, "env.fingerprint")
                     .into_pointer_value();

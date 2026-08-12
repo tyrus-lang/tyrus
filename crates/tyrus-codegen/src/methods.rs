@@ -1628,7 +1628,7 @@ impl<'ctx> Codegen<'ctx> {
         } else if matches!(hint, Type::Bool) {
             let true_value = self
                 .const_string_abi("true", "bool.true")
-                .into_pointer_value();
+                .into_struct_value();
             let false_value = self
                 .const_string_abi("false", "bool.false")
                 .into_pointer_value();
@@ -1888,7 +1888,7 @@ impl<'ctx> Codegen<'ctx> {
                 .try_as_basic_value()
                 .basic()
                 .unwrap()
-                .into_pointer_value();
+                .into_struct_value();
         }
         let f64_val = if float.get_type() == f64_type {
             float
@@ -1912,7 +1912,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value()
+            .into_struct_value()
     }
 
     /// Format a float with an exact decimal-place count — the template
@@ -1954,7 +1954,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value()
+            .into_struct_value()
     }
 
     /// Format an integer zero-padded to a total width — the template literal
@@ -2543,7 +2543,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         self.emit_printf_to("%s", &[text.into()], "print.f128", output);
         // The runtime hands back a fresh allocation on every call and nothing
         // else takes ownership of it.

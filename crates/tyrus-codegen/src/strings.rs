@@ -21,7 +21,7 @@ impl<'ctx> Codegen<'ctx> {
         let i64_type = self.context.i64_type();
         let i32_type = self.context.i32_type();
 
-        let s = self.emit_expr(object)?.into_pointer_value();
+        let s = self.emit_expr(object)?.into_struct_value();
 
         match method {
             "charAt" => {
@@ -482,8 +482,7 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_expr(&args[1])?.into_pointer_value()
                 } else {
                     // Default pad string is " "
-                    self.const_string_abi(" ", "pad_default")
-                        .into_pointer_value()
+                    self.const_string_abi(" ", "pad_default").into_pointer_value()
                 };
                 let runtime_name = if method == "padStart" {
                     "tyrus_string_pad_start"

@@ -566,7 +566,7 @@ impl<'ctx> Codegen<'ctx> {
             .try_as_basic_value()
             .basic()
             .unwrap()
-            .into_pointer_value();
+            .into_struct_value();
         let failed = self
             .builder
             .build_is_not_null(message, "crypto.error.present")

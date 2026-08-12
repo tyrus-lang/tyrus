@@ -22,14 +22,6 @@
 //! Nothing else should index field `0` or `1` by hand: when small-string
 //! optimization adds an inline variant, this module is what changes.
 
-// The helpers land before the representation they serve: `Type::Str` is still a
-// bare pointer everywhere else, so nothing calls most of these yet. Flipping the
-// representation is one atomic change across the runtime ABI and the code
-// generator, and having the shape defined, documented and tested first is what
-// keeps that change from also being the change that invents it. The attribute
-// comes off with the flip.
-#![allow(dead_code)]
-
 use super::*;
 use inkwell::values::{IntValue, PointerValue, StructValue};
 
@@ -65,12 +57,9 @@ impl<'ctx> Codegen<'ctx> {
     /// answer shows up as a failing test now, instead of as a corrupt argument
     /// after the representation has already moved.
     ///
-    /// When the flip comes, this returns [`string_type`](Self::string_type) and
-    /// every site that was marked follows at once.
+    /// Every site that was marked follows this one.
     pub(super) fn string_abi_type(&self) -> BasicTypeEnum<'ctx> {
-        self.context
-            .ptr_type(inkwell::AddressSpace::default())
-            .into()
+        self.string_type().into()
     }
 
     /// A `string` value the compiler knows the text of, as a native call wants
@@ -83,215 +72,292 @@ impl<'ctx> Codegen<'ctx> {
     /// and the rest are `string` values that have to become
     /// [`const_string`](Self::const_string) at the flip. Marking them while the
     /// two are identical is what makes that difference reviewable.
-    pub(super) fn const_string_abi(&self, text: &str, name: &str) -> BasicValueEnum<'ctx> {
-        self.builder
-            .build_global_string_ptr(text, name)
-            .expect("a global string is always emittable")
-            .as_pointer_value()
-            .into()
+    pub(super) fn const_string_abi(&self, text: &str, _name: &str) -> BasicValueEnum<'ctx> {
+        self.const_string(text).into()
+    }
+
+    /// `memcmp`, declared once.
+    fn memcmp(&self) -> inkwell::values::FunctionValue<'ctx> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        self.declare_libc_fn(
+            "memcmp",
+            &[pointer.into(), pointer.into(), self.usize_type().into()],
+            Some(self.context.i32_type().into()),
+        )
     }
 
     /// Whether two strings hold the same text, as an `i1`.
     ///
-    /// Today this is `strcmp(a, b) == 0`, which is what the seven sites that
-    /// used to spell it inline all did. It is gathered here because `strcmp` is
-    /// one of the three libc calls that **cannot survive the flip**: its whole
-    /// contract is "read until the NUL", and a `string` will no longer have one.
+    /// Compares the byte lengths first: two strings of different lengths cannot
+    /// be equal, and deciding that touches no memory at all — where `strcmp`
+    /// walked both buffers until they diverged.
     ///
-    /// After the flip this compares the byte lengths first and only then the
-    /// bytes, which is both correct and faster — two strings of different
-    /// lengths are decided without touching the buffers at all, where `strcmp`
-    /// walks until they diverge.
+    /// The guard is expressed as a count of zero rather than as a branch —
+    /// `memcmp` with a count of zero reads nothing and answers zero — so this
+    /// stays one expression and needs no basic blocks.
     pub(super) fn emit_string_equals(
         &self,
-        left: PointerValue<'ctx>,
-        right: PointerValue<'ctx>,
+        left: StructValue<'ctx>,
+        right: StructValue<'ctx>,
         name: &str,
     ) -> Result<IntValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let strcmp = self.declare_libc_fn(
-            "strcmp",
-            &[pointer.into(), pointer.into()],
-            Some(self.context.i32_type().into()),
-        );
+        let left_len = self.string_byte_len(left)?;
+        let right_len = self.string_byte_len(right)?;
+        let same_length = self
+            .builder
+            .build_int_compare(inkwell::IntPredicate::EQ, left_len, right_len, name)
+            .map_err(|error| error.to_string())?;
+        let count = self
+            .builder
+            .build_select(
+                same_length,
+                left_len,
+                self.context.i64_type().const_zero(),
+                name,
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
         let ordering = self
             .builder
-            .build_call(strcmp, &[left.into(), right.into()], name)
+            .build_call(
+                self.memcmp(),
+                &[
+                    self.string_data_ptr(left)?.into(),
+                    self.string_data_ptr(right)?.into(),
+                    count.into(),
+                ],
+                name,
+            )
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
-            .ok_or("internal: `strcmp` returned no value")?
+            .ok_or("internal: `memcmp` returned no value")?
             .into_int_value();
-        self.builder
+        let bytes_match = self
+            .builder
             .build_int_compare(
                 inkwell::IntPredicate::EQ,
                 ordering,
                 self.context.i32_type().const_zero(),
                 name,
             )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_and(same_length, bytes_match, name)
             .map_err(|error| error.to_string())
     }
 
-    /// Lexicographic ordering of two strings, as `strcmp`'s sign convention:
-    /// negative, zero or positive.
+    /// Lexicographic ordering of two strings, in `strcmp`'s sign convention.
     ///
     /// Separate from [`emit_string_equals`](Self::emit_string_equals) because it
-    /// is a different question with a different answer after the flip. Equality
-    /// can settle on the lengths alone; ordering cannot — `"ab"` sorts before
-    /// `"b"` despite being longer — so it compares the common prefix with
-    /// `memcmp` and only falls back to the lengths when that ties.
-    ///
-    /// The default sort is the one caller, and it is the reason this could not
-    /// be folded into the equality helper: it needs the sign, not a boolean.
+    /// is a different question. Equality can settle on the lengths alone;
+    /// ordering cannot — `"ab"` sorts before `"b"` despite being longer — so it
+    /// compares the common prefix and falls back to the lengths only when that
+    /// prefix ties.
     pub(super) fn emit_string_compare(
         &self,
-        left: PointerValue<'ctx>,
-        right: PointerValue<'ctx>,
+        left: StructValue<'ctx>,
+        right: StructValue<'ctx>,
         name: &str,
     ) -> Result<IntValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let strcmp = self.declare_libc_fn(
-            "strcmp",
-            &[pointer.into(), pointer.into()],
-            Some(self.context.i32_type().into()),
-        );
-        Ok(self
+        let i32_type = self.context.i32_type();
+        let left_len = self.string_byte_len(left)?;
+        let right_len = self.string_byte_len(right)?;
+        let shorter = self
             .builder
-            .build_call(strcmp, &[left.into(), right.into()], name)
+            .build_int_compare(inkwell::IntPredicate::ULT, left_len, right_len, name)
+            .map_err(|error| error.to_string())?;
+        let common = self
+            .builder
+            .build_select(shorter, left_len, right_len, name)
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let prefix = self
+            .builder
+            .build_call(
+                self.memcmp(),
+                &[
+                    self.string_data_ptr(left)?.into(),
+                    self.string_data_ptr(right)?.into(),
+                    common.into(),
+                ],
+                name,
+            )
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
-            .ok_or("internal: `strcmp` returned no value")?
+            .ok_or("internal: `memcmp` returned no value")?
+            .into_int_value();
+        let longer = self
+            .builder
+            .build_int_compare(inkwell::IntPredicate::UGT, left_len, right_len, name)
+            .map_err(|error| error.to_string())?;
+        let longer_or_equal = self
+            .builder
+            .build_select(
+                longer,
+                i32_type.const_int(1, false),
+                i32_type.const_zero(),
+                name,
+            )
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        // A tie on the common prefix is decided by length: the shorter string
+        // sorts first, so `"ab"` comes before `"abc"`.
+        let by_length = self
+            .builder
+            .build_select(shorter, i32_type.const_all_ones(), longer_or_equal, name)
+            .map_err(|error| error.to_string())?
+            .into_int_value();
+        let prefix_ties = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::EQ,
+                prefix,
+                i32_type.const_zero(),
+                name,
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(self
+            .builder
+            .build_select(prefix_ties, by_length, prefix, name)
+            .map_err(|error| error.to_string())?
             .into_int_value())
+    }
+
+    /// A heap buffer of `bytes` bytes, for a string this side is producing.
+    fn emit_string_buffer(
+        &self,
+        bytes: IntValue<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let malloc =
+            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        Ok(self
+            .builder
+            .build_call(malloc, &[bytes.into()], name)
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: `malloc` returned no value")?
+            .into_pointer_value())
     }
 
     /// An owned copy of a string, for a value that has to outlive whatever it
     /// was borrowed from — a parameter captured into an async frame, a message
     /// stored on a promise.
     ///
-    /// Today this is `strdup`, the third libc call whose contract is "read until
-    /// the NUL" and so the third that cannot survive the flip. Afterwards it
-    /// copies exactly the byte length the value already carries and rebuilds the
-    /// struct with the ownership bit set — which also means it stops recounting
-    /// characters, because the count is copied along with the text instead of
-    /// being rediscovered.
+    /// Copies exactly the byte length the value already carries, and **does not
+    /// recount characters**: the count is copied along with the text. The
+    /// ownership bit is set on the copy, which is what makes it the caller's to
+    /// release. This is what `strdup` did, minus the search for a terminator.
     pub(super) fn emit_string_clone(
         &self,
-        value: PointerValue<'ctx>,
+        value: StructValue<'ctx>,
         name: &str,
-    ) -> Result<PointerValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let strdup = self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-        Ok(self
+    ) -> Result<StructValue<'ctx>, String> {
+        let bytes = self.string_byte_len(value)?;
+        let buffer = self.emit_string_buffer(bytes, name)?;
+        self.builder
+            .build_memcpy(buffer, 1, self.string_data_ptr(value)?, 1, bytes)
+            .map_err(|error| error.to_string())?;
+        let packed = self.string_packed_lengths(value)?;
+        let owned = self
             .builder
-            .build_call(strdup, &[value.into()], name)
-            .map_err(|error| error.to_string())?
-            .try_as_basic_value()
-            .basic()
-            .ok_or("internal: `strdup` returned no value")?
-            .into_pointer_value())
+            .build_or(
+                packed,
+                self.context.i64_type().const_int(OWNED, false),
+                name,
+            )
+            .map_err(|error| error.to_string())?;
+        self.build_string(buffer, owned, name)
     }
 
     /// A fresh string holding `left` followed by `right`, for the `+` operator.
     ///
-    /// The fourth and last operation whose current shape depends on the NUL, and
-    /// the most wasteful of them: it calls `strlen` on **both** operands to
-    /// learn sizes the values will already be carrying, allocates one byte more
-    /// than the text for the terminator, then walks both buffers again through
-    /// `strcpy` and `strcat` — four traversals to copy two strings.
+    /// Two `memcpy`s of lengths already known, into a buffer of exactly the
+    /// text's size, and a character count that is the sum of the two counts
+    /// rather than a fresh scan.
     ///
-    /// After the flip it is two `memcpy`s of lengths already known, into a
-    /// buffer of exactly the text's size, with the character count being the sum
-    /// of the two counts rather than a fresh scan. It moved here from
-    /// `expressions.rs` so that every operation that has to change lives in the
-    /// module that owns the representation.
+    /// What this replaces called `strlen` on **both** operands to learn sizes
+    /// the values now carry, allocated one byte more for a terminator, then
+    /// walked both buffers again through `strcpy` and `strcat` — four
+    /// traversals to copy two strings.
     pub(super) fn emit_string_concat(
         &self,
-        left: PointerValue<'ctx>,
-        right: PointerValue<'ctx>,
+        left: StructValue<'ctx>,
+        right: StructValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let i64_type = self.context.i64_type();
-        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
-        let left_length = self
+        let name = "concat";
+        let left_bytes = self.string_byte_len(left)?;
+        let right_bytes = self.string_byte_len(right)?;
+        let bytes = self
             .builder
-            .build_call(strlen, &[left.into()], "left_length")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_int_value();
-        let right_length = self
+            .build_int_add(left_bytes, right_bytes, name)
+            .map_err(|error| error.to_string())?;
+        let buffer = self.emit_string_buffer(bytes, name)?;
+        self.builder
+            .build_memcpy(buffer, 1, self.string_data_ptr(left)?, 1, left_bytes)
+            .map_err(|error| error.to_string())?;
+        let tail = unsafe {
+            self.builder
+                .build_gep(self.context.i8_type(), buffer, &[left_bytes], name)
+                .map_err(|error| error.to_string())?
+        };
+        self.builder
+            .build_memcpy(tail, 1, self.string_data_ptr(right)?, 1, right_bytes)
+            .map_err(|error| error.to_string())?;
+
+        let chars = self
             .builder
-            .build_call(strlen, &[right.into()], "right_length")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_int_value();
-        let content_size = self
-            .builder
-            .build_int_add(left_length, right_length, "concat_length")
-            .unwrap();
-        let allocation_size = self
-            .builder
-            .build_int_add(content_size, i64_type.const_int(1, false), "concat_size")
-            .unwrap();
-        let calloc = self.declare_libc_fn(
-            "calloc",
-            &[i64_type.into(), i64_type.into()],
-            Some(ptr_type.into()),
-        );
-        let buffer = self
-            .builder
-            .build_call(
-                calloc,
-                &[allocation_size.into(), i64_type.const_int(1, false).into()],
-                "concat",
+            .build_int_add(
+                self.string_char_len(left)?,
+                self.string_char_len(right)?,
+                name,
             )
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        let strcpy = self.declare_libc_fn(
-            "strcpy",
-            &[ptr_type.into(), ptr_type.into()],
-            Some(ptr_type.into()),
-        );
-        let strcat = self.declare_libc_fn(
-            "strcat",
-            &[ptr_type.into(), ptr_type.into()],
-            Some(ptr_type.into()),
-        );
-        self.builder
-            .build_call(strcpy, &[buffer.into(), left.into()], "")
-            .unwrap();
-        self.builder
-            .build_call(strcat, &[buffer.into(), right.into()], "")
-            .unwrap();
-        Ok(buffer.into())
+            .map_err(|error| error.to_string())?;
+        let high = self
+            .builder
+            .build_left_shift(chars, self.context.i64_type().const_int(32, false), name)
+            .map_err(|error| error.to_string())?;
+        let low = self
+            .builder
+            .build_or(bytes, self.context.i64_type().const_int(OWNED, false), name)
+            .map_err(|error| error.to_string())?;
+        let packed = self
+            .builder
+            .build_or(low, high, name)
+            .map_err(|error| error.to_string())?;
+        Ok(self.build_string(buffer, packed, name)?.into())
     }
 
-    /// Releases a string's buffer.
+    /// Releases a string's buffer, if the value owns it.
     ///
-    /// The third seam, and the one the plan calls the dangerous part: of the
-    /// sixty `free` sites in the code generator, some release a string, others
-    /// release an array buffer, a boxed optional, a closure environment or a
-    /// promise. Only the first kind changes, and telling them apart by hand
-    /// *after* the representation moved is how a `free` ends up on the wrong
-    /// pointer — which is a crash, not a leak.
+    /// This is what the ownership bit was for. The old release paths had to
+    /// *deduce* whether a pointer came from `.rodata` or from the heap, and
+    /// getting that wrong is a crash rather than a leak — the comments in
+    /// `arrays.rs` and `methods.rs` are the record of it having happened. Now
+    /// the value says so.
     ///
-    /// Today this is the same unconditional `free` it always was. After the flip
-    /// it consults the ownership bit and releases only what the value owns,
-    /// which is what finally makes a `.rodata` literal safe to reach a release
-    /// path at all. Until then the caller is still responsible for not handing
-    /// it a literal, exactly as before.
-    pub(super) fn emit_string_release(&self, value: PointerValue<'ctx>) -> Result<(), String> {
+    /// Expressed without a branch: a value that owns nothing yields a null
+    /// pointer, and `free(NULL)` is defined to do nothing.
+    pub(super) fn emit_string_release(&self, value: StructValue<'ctx>) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let owned = self.string_is_owned(value)?;
+        let target = self
+            .builder
+            .build_select(
+                owned,
+                self.string_data_ptr(value)?,
+                pointer.const_null(),
+                "str_release",
+            )
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
         self.builder
-            .build_call(free, &[value.into()], "")
+            .build_call(free, &[target.into()], "")
             .map_err(|error| error.to_string())?;
         Ok(())
     }

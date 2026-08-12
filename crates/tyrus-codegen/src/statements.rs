@@ -696,7 +696,7 @@ impl<'ctx> Codegen<'ctx> {
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     stored_value = self
                         .emit_string_clone(
-                            source_value.into_pointer_value(),
+                            source_value.into_struct_value(),
                             "async.string.array.element.clone",
                         )?
                         .into();
@@ -2315,7 +2315,7 @@ impl<'ctx> Codegen<'ctx> {
         // Build a static array of string pointers, one per field name.
         let keys: Vec<PointerValue<'ctx>> = fields
             .iter()
-            .map(|f| self.const_string_abi(f, "forin.key").into_pointer_value())
+            .map(|f| self.const_string_abi(f, "forin.key").into_struct_value())
             .collect();
 
         // Alloca an array of pointers on the stack: [count x ptr]
@@ -3519,7 +3519,7 @@ impl<'ctx> Codegen<'ctx> {
                 }
             };
             let preserved =
-                self.emit_string_clone(message.into_pointer_value(), "async.finally.throw.clone")?;
+                self.emit_string_clone(message.into_struct_value(), "async.finally.throw.clone")?;
             self.builder
                 .build_store(completion.throw_slot, preserved)
                 .unwrap();
