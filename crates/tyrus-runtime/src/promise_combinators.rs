@@ -564,7 +564,6 @@ mod tests {
         tyrus_promise_error_message, tyrus_promise_pending, tyrus_promise_reject_pending,
         tyrus_promise_resolve, tyrus_promise_state, TYRUS_PROMISE_REJECTED,
     };
-    use std::ffi::CStr;
 
     unsafe extern "C" fn drop_i32(value: *mut c_void) {
         drop(Box::from_raw(value.cast::<i32>()));
@@ -625,9 +624,9 @@ mod tests {
             assert_eq!(*first, 0);
             assert_eq!(*first.add(16).cast::<i32>(), 42);
             assert_eq!(*second, 1);
-            let reason = *second.add(16).cast::<*mut std::ffi::c_char>();
+            let reason = &*second.add(16).cast::<TyrusString>();
             assert_eq!(reason.as_str(), "expected");
-            unsafe { reason.release() };
+            reason.borrow().release();
             free(array.data);
             tyrus_promise_free(settled);
             for input in settled_inputs {
@@ -697,15 +696,11 @@ mod tests {
             );
             assert_eq!(crate::tyrus_promise_aggregate_error_count(output), 2);
             assert_eq!(
-                CStr::from_ptr(crate::tyrus_promise_aggregate_error_at(output, 0))
-                    .to_str()
-                    .unwrap(),
+                crate::tyrus_promise_aggregate_error_at(output, 0).as_str(),
                 "first"
             );
             assert_eq!(
-                CStr::from_ptr(crate::tyrus_promise_aggregate_error_at(output, 1))
-                    .to_str()
-                    .unwrap(),
+                crate::tyrus_promise_aggregate_error_at(output, 1).as_str(),
                 "second"
             );
             tyrus_promise_free(output);
@@ -729,7 +724,7 @@ mod tests {
             assert_eq!(entries[0].state, TYRUS_PROMISE_FULFILLED);
             assert_eq!(*entries[0].value.cast::<i32>(), 7);
             assert_eq!(entries[1].state, TYRUS_PROMISE_REJECTED);
-            assert_eq!(CStr::from_ptr(entries[1].error).to_str().unwrap(), "nope");
+            assert_eq!(entries[1].error.as_str(), "nope");
             drop_payload.unwrap()(payload);
             tyrus_promise_free(output);
             tyrus_promise_free(fulfilled);

@@ -206,9 +206,8 @@ mod tests {
             .into_owned();
         let pointer = tyrus_process_cwd();
         assert!(!pointer.is_null());
-        let actual = unsafe { std::ffi::CString::from_raw(pointer) }
-            .to_string_lossy()
-            .into_owned();
+        let actual = unsafe { pointer.as_str() }.to_owned();
+        unsafe { pointer.release() };
         assert_eq!(actual, expected);
     }
 

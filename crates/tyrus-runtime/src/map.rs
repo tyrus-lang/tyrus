@@ -54,7 +54,7 @@ impl TyrusMap {
         };
         let length = self.order.len();
         let stride = if as_strings {
-            std::mem::size_of::<*const c_char>()
+            std::mem::size_of::<TyrusString>()
         } else {
             element_size
         };
@@ -220,7 +220,7 @@ mod tests {
     /// `malloc` copy owned by the caller.
     unsafe fn free_value(ptr: *mut u8) {
         if !ptr.is_null() {
-            libc::ptr.release();
+            libc::free(ptr.cast());
         }
     }
 
@@ -232,7 +232,7 @@ mod tests {
         if owns_strings {
             let slots = array.data as *mut TyrusString;
             for index in 0..array.length {
-                drop(CString::from_raw(*slots.add(index)));
+                (*slots.add(index)).borrow().release();
             }
         }
         if !array.data.is_null() {
@@ -252,7 +252,7 @@ mod tests {
 
     fn string_map() -> *mut TyrusMap {
         tyrus_map_new(
-            std::mem::size_of::<*const c_char>(),
+            std::mem::size_of::<TyrusString>(),
             1,
             std::mem::size_of::<i32>(),
         )
@@ -324,9 +324,9 @@ mod tests {
             };
             tyrus_map_keys(map, &mut keys);
             assert_eq!(keys.length, 2);
-            let slots = keys.data.cast::<*const c_char>();
-            assert_eq!(text(*slots).unwrap(), "a");
-            assert_eq!(text(*slots.add(1)).unwrap(), "b");
+            let slots = keys.data.cast::<TyrusString>();
+            assert_eq!(text(&*slots).unwrap(), "a");
+            assert_eq!(text(&*slots.add(1)).unwrap(), "b");
 
             let mut values = TyrusArray {
                 data: ptr::null_mut(),

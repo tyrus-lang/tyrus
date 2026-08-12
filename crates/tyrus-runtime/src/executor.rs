@@ -367,9 +367,7 @@ mod tests {
                 crate::TYRUS_PROMISE_CANCELLED
             );
             assert_eq!(
-                std::ffi::CStr::from_ptr(crate::tyrus_promise_error_message(promise))
-                    .to_str()
-                    .unwrap(),
+                crate::tyrus_promise_error_message(promise).as_str(),
                 "Cancelled by caller"
             );
             crate::tyrus_promise_free(promise);

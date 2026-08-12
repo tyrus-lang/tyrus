@@ -200,7 +200,7 @@ fn string_to_cstr(s: String) -> *mut c_char {
 }
 
 unsafe fn fulfill_string(promise: *mut promise::TyrusPromise, value: String) {
-    let string = string_to_cstr(value);
+    let string = crate::strings::alloc_string(&value);
     if string.is_null() {
         let error = LAST_CRYPTO_ERROR
             .with(|slot| slot.take())
@@ -211,9 +211,12 @@ unsafe fn fulfill_string(promise: *mut promise::TyrusPromise, value: String) {
         );
         return;
     }
-    let slot = crypto_malloc(std::mem::size_of::<*mut c_char>()).cast::<*mut c_char>();
+    // The slot holds the representation, so it is sized from the type. Sizing
+    // it from a pointer left the upper eight bytes of every fulfilled string
+    // uninitialized, which the reader then took for a length.
+    let slot = crypto_malloc(std::mem::size_of::<TyrusString>()).cast::<TyrusString>();
     if slot.is_null() {
-        free(string.cast());
+        string.release();
         reject_promise(promise, "ERR_CRYPTO_ALLOCATION_FAILED".to_string());
         return;
     }
@@ -2112,9 +2115,10 @@ mod tests {
         value
     }
 
-    unsafe fn take_string(value: *mut c_char) -> String {
-        let string = value.as_str().to_owned();
-        value.release();
+    unsafe fn take_string(value: TyrusString) -> String {
+        let string = unsafe { value.as_str() }.to_owned();
+        // The test asked for it, so the test releases it.
+        unsafe { value.release() };
         string
     }
 
@@ -2126,7 +2130,7 @@ mod tests {
     unsafe fn take_promise_string(promise: *mut promise::TyrusPromise) -> Result<String, String> {
         let state = promise::wait_until_settled(promise);
         let result = if state == promise::TYRUS_PROMISE_FULFILLED {
-            let slot = crate::tyrus_promise_take_value(promise).cast::<*mut c_char>();
+            let slot = crate::tyrus_promise_take_value(promise).cast::<TyrusString>();
             assert!(!slot.is_null());
             let value = take_string(slot.read());
             free(slot.cast());
@@ -2144,7 +2148,7 @@ mod tests {
             let value = crate::tyrus_promise_take_value(promise).cast::<u8>();
             assert!(!value.is_null());
             let result = value.read() != 0;
-            value.release();
+            free(value.cast());
             Ok(result)
         } else {
             Err(promise::promise_error_string(promise))
@@ -2414,11 +2418,12 @@ mod tests {
             assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1,"));
             assert!(hash.contains("data="));
 
-            let hash_c = CString::new(hash.clone()).unwrap();
+            // SAFETY: `hash` outlives every call it is lent to below.
+            let hash_c = TyrusString::lend(&hash).expect("within the limit");
             let verify_options = TyrusArgon2VerifyOptions { secret: &secret };
             assert_eq!(
                 take_promise_bool(tyrus_crypto_argon2_verify(
-                    hash_c.as_ptr(),
+                    hash_c.borrow(),
                     password.as_ptr(),
                     password.len(),
                     &verify_options,
@@ -2427,14 +2432,14 @@ mod tests {
             );
             assert_eq!(
                 take_promise_bool(tyrus_crypto_argon2_verify(
-                    hash_c.as_ptr(),
+                    hash_c.borrow(),
                     b"wrong-password".as_ptr(),
                     b"wrong-password".len(),
                     &verify_options,
                 )),
                 Ok(false)
             );
-            assert!(tyrus_crypto_argon2_needs_rehash(hash_c.as_ptr()));
+            assert!(tyrus_crypto_argon2_needs_rehash(hash_c.borrow()));
 
             let empty_secret = TyrusArray {
                 data: ptr::null_mut(),
@@ -2446,7 +2451,7 @@ mod tests {
             };
             assert_eq!(
                 take_promise_bool(tyrus_crypto_argon2_verify(
-                    hash_c.as_ptr(),
+                    hash_c.borrow(),
                     password.as_ptr(),
                     password.len(),
                     &invalid_verify_options,
@@ -2655,22 +2660,25 @@ mod tests {
                 Some("ERR_CRYPTO_ARGON2_INVALID_HASH")
             );
 
+            let oversized_claims_text = format!(r#"{{"x":"{}"}}"#, "a".repeat(MAX_JWT_BYTES));
+            // SAFETY: the text outlives every call it is lent to below.
             let oversized_claims =
-                CString::new(format!(r#"{{"x":"{}"}}"#, "a".repeat(MAX_JWT_BYTES))).unwrap();
+                TyrusString::lend(&oversized_claims_text).expect("within the limit");
             let secret = TyrusString::literal("0123456789abcdef0123456789abcdef");
-            assert!(tyrus_crypto_jwt_sign(
-                oversized_claims.as_ptr(),
-                secret.borrow(),
-                TyrusString::null(),
-            )
-            .is_null());
+            assert!(
+                tyrus_crypto_jwt_sign(oversized_claims.borrow(), secret.borrow(), ptr::null(),)
+                    .is_null()
+            );
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
             );
-            let oversized_token = CString::new("a".repeat(MAX_JWT_BYTES + 1)).unwrap();
+            let oversized_token_text = "a".repeat(MAX_JWT_BYTES + 1);
+            // SAFETY: the text outlives every call it is lent to below.
+            let oversized_token =
+                TyrusString::lend(&oversized_token_text).expect("within the limit");
             assert!(tyrus_crypto_jwt_verify(
-                oversized_token.as_ptr(),
+                oversized_token.borrow(),
                 secret.borrow(),
                 ptr::null(),
             )
@@ -2679,7 +2687,7 @@ mod tests {
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
             );
-            assert!(tyrus_crypto_jwt_decode_unverified(oversized_token.as_ptr()).is_null());
+            assert!(tyrus_crypto_jwt_decode_unverified(oversized_token.borrow()).is_null());
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INPUT_TOO_LARGE")
@@ -2885,7 +2893,7 @@ mod tests {
             );
             assert!(text.is_null());
             let error = tyrus_crypto_take_error();
-            assert_eq!(CStr::from_ptr(error), c"ERR_CRYPTO_INVALID_UTF8");
+            assert_eq!(error.as_str(), "ERR_CRYPTO_INVALID_UTF8");
             free(encrypted.data.cast());
         }
     }
@@ -3048,13 +3056,12 @@ mod tests {
 
     #[test]
     fn jwt_sign_verify_and_unverified_decode_are_explicit() {
-        let payload = CString::new(r#"{"sub":"user-42"}"#).unwrap();
+        let payload = TyrusString::literal(r#"{"sub":"user-42"}"#);
         let secret = TyrusString::literal("0123456789abcdef0123456789abcdef");
         unsafe {
-            let token =
-                tyrus_crypto_jwt_sign(payload.as_ptr(), secret.borrow(), TyrusString::null());
-            let verified = tyrus_crypto_jwt_verify(token, secret.borrow(), ptr::null());
-            let decoded = tyrus_crypto_jwt_decode_unverified(token);
+            let token = tyrus_crypto_jwt_sign(payload.borrow(), secret.borrow(), ptr::null());
+            let verified = tyrus_crypto_jwt_verify(token.borrow(), secret.borrow(), ptr::null());
+            let decoded = tyrus_crypto_jwt_decode_unverified(token.borrow());
             assert!(take_string(verified).contains(r#""sub":"user-42""#));
             assert!(take_string(decoded).contains(r#""sub":"user-42""#));
             token.release();
@@ -3063,7 +3070,7 @@ mod tests {
 
     #[test]
     fn jwt_ffi_options_round_trip_preserves_claims() {
-        let payload = CString::new(r#"{"role":"admin"}"#).unwrap();
+        let payload = TyrusString::literal(r#"{"role":"admin"}"#);
         let secret = TyrusString::literal("0123456789abcdef0123456789abcdef");
         let algorithm = TyrusString::literal("HS384");
         let audience = TyrusString::literal("tyrus-api");
@@ -3092,7 +3099,7 @@ mod tests {
         };
         let algorithm_pointers = [algorithm.borrow()];
         let algorithms = TyrusArray {
-            data: algorithm_pointers.as_ptr().cast::<u8>().cast_mut(),
+            data: algorithm_pointers.as_ptr().cast_mut().cast::<u8>(),
             length: algorithm_pointers.len(),
             capacity: algorithm_pointers.len(),
         };
@@ -3105,14 +3112,15 @@ mod tests {
             subject: &subject_pointer,
         };
         unsafe {
-            let token = tyrus_crypto_jwt_sign(payload.as_ptr(), secret.borrow(), &sign_options);
+            let token = tyrus_crypto_jwt_sign(payload.borrow(), secret.borrow(), &sign_options);
             assert!(
                 !token.is_null(),
                 "JWT signing failed: {:?}",
                 take_crypto_error()
             );
 
-            let verified = tyrus_crypto_jwt_verify(token, secret.borrow(), &verify_options);
+            let verified =
+                tyrus_crypto_jwt_verify(token.borrow(), secret.borrow(), &verify_options);
             assert!(
                 !verified.is_null(),
                 "JWT verification failed: {:?}",
@@ -3125,7 +3133,7 @@ mod tests {
             assert!(verified.contains(r#""jti":"token-42""#));
             assert!(verified.contains(r#""sub":"user-42""#));
 
-            let decoded = tyrus_crypto_jwt_decode_unverified(token);
+            let decoded = tyrus_crypto_jwt_decode_unverified(token.borrow());
             assert!(
                 !decoded.is_null(),
                 "JWT decoding failed: {:?}",
@@ -3190,12 +3198,16 @@ mod tests {
                 Some("ERR_CRYPTO_JWT_INVALID_CLAIMS")
             );
 
-            assert!(tyrus_crypto_jwt_sign(TyrusString::null(), secret.borrow(), ptr::null()).is_null());
+            assert!(
+                tyrus_crypto_jwt_sign(TyrusString::null(), secret.borrow(), ptr::null()).is_null()
+            );
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INVALID_PAYLOAD")
             );
-            assert!(tyrus_crypto_jwt_sign(payload.borrow(), TyrusString::null(), ptr::null()).is_null());
+            assert!(
+                tyrus_crypto_jwt_sign(payload.borrow(), TyrusString::null(), ptr::null()).is_null()
+            );
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_INVALID_KEY")
@@ -3211,14 +3223,20 @@ mod tests {
                 Some("ERR_CRYPTO_JWT_INVALID_ALGORITHM")
             );
 
-            assert!(tyrus_crypto_jwt_verify(TyrusString::null(), secret.borrow(), ptr::null()).is_null());
+            assert!(
+                tyrus_crypto_jwt_verify(TyrusString::null(), secret.borrow(), ptr::null())
+                    .is_null()
+            );
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_MALFORMED")
             );
-            assert!(
-                tyrus_crypto_jwt_verify_with_jwks(ptr::null(), ptr::null(), ptr::null()).is_null()
-            );
+            assert!(tyrus_crypto_jwt_verify_with_jwks(
+                TyrusString::null(),
+                TyrusString::null(),
+                ptr::null()
+            )
+            .is_null());
             assert_eq!(
                 take_crypto_error().as_deref(),
                 Some("ERR_CRYPTO_JWT_MALFORMED")
@@ -3230,13 +3248,18 @@ mod tests {
             );
 
             assert_eq!(
-                take_promise_string(tyrus_crypto_jwt_fetch_jwks(TyrusString::null(), ptr::null(),)),
+                take_promise_string(tyrus_crypto_jwt_fetch_jwks(
+                    TyrusString::null(),
+                    ptr::null(),
+                )),
                 Err("ERR_CRYPTO_JWKS_INVALID_URL".to_string())
             );
-            let oversized_url = CString::new("x".repeat(2049)).unwrap();
+            let oversized_url_text = "x".repeat(2049);
+            // SAFETY: the text outlives the call it is lent to.
+            let oversized_url = TyrusString::lend(&oversized_url_text).expect("within the limit");
             assert_eq!(
                 take_promise_string(tyrus_crypto_jwt_fetch_jwks(
-                    oversized_url.as_ptr(),
+                    oversized_url.borrow(),
                     ptr::null(),
                 )),
                 Err("ERR_CRYPTO_JWKS_INVALID_URL".to_string())
@@ -3729,7 +3752,7 @@ mod tests {
         let algorithm = TyrusString::literal("RS256");
         let algorithm_pointers = [algorithm.borrow()];
         let algorithms = TyrusArray {
-            data: algorithm_pointers.as_ptr().cast::<u8>().cast_mut(),
+            data: algorithm_pointers.as_ptr().cast_mut().cast::<u8>(),
             length: 1,
             capacity: 1,
         };
@@ -3741,11 +3764,16 @@ mod tests {
             max_age: ptr::null(),
             subject: ptr::null(),
         };
-        let token = crate::strings::alloc_string(token);
-        let jwks_ffi = CString::new(jwks.clone()).unwrap();
+        // SAFETY: `token` outlives the calls it is lent to.
+        let token_value = unsafe { TyrusString::lend(&token) }.expect("within the limit");
+        // SAFETY: `jwks` outlives the call it is lent to.
+        let jwks_ffi = unsafe { TyrusString::lend(&jwks) }.expect("within the limit");
         unsafe {
-            let claims =
-                tyrus_crypto_jwt_verify_with_jwks(token.borrow(), jwks_ffi.as_ptr(), &ffi_options);
+            let claims = tyrus_crypto_jwt_verify_with_jwks(
+                token_value.borrow(),
+                jwks_ffi.borrow(),
+                &ffi_options,
+            );
             assert!(
                 !claims.is_null(),
                 "JWKS FFI failed: {:?}",
@@ -3758,7 +3786,7 @@ mod tests {
             r#"{{"keys":[{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","alg":"RS256","kid":"active-key"}},{{"kty":"RSA","n":"{RSA_MODULUS}","e":"AQAB","alg":"RS256","kid":"active-key"}}]}}"#
         );
         assert_eq!(
-            verify_jwt_with_jwks(token.to_str().unwrap(), &duplicate, &verify_options).unwrap_err(),
+            verify_jwt_with_jwks(&token, &duplicate, &verify_options).unwrap_err(),
             c"ERR_CRYPTO_JWKS_DUPLICATE_KID"
         );
     }
@@ -3843,7 +3871,7 @@ mod tests {
         set_crypto_error(c"ERR_CRYPTO_TEST");
         unsafe {
             let error = tyrus_crypto_take_error();
-            assert_eq!(CStr::from_ptr(error), c"ERR_CRYPTO_TEST");
+            assert_eq!(error.as_str(), "ERR_CRYPTO_TEST");
         }
         assert!(tyrus_crypto_take_error().is_null());
     }

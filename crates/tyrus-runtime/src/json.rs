@@ -443,28 +443,28 @@ mod tests {
 
     #[test]
     fn reads_flat_json_fields() {
-        let body = CString::new(r#"{"name":"Ada","age":42,"active":true}"#).unwrap();
+        let body = TyrusString::literal(r#"{"name":"Ada","age":42,"active":true}"#);
         let name_key = TyrusString::literal("name");
         let age_key = TyrusString::literal("age");
         let active_key = TyrusString::literal("active");
-        let mut name = ptr::null();
+        let mut name = TyrusString::null();
         let mut age = 0_i64;
         let mut active = false;
 
         unsafe {
             assert_eq!(
-                tyrus_json_get_string(body.as_ptr(), name_key.borrow(), &mut name),
+                tyrus_json_get_string(body.borrow(), name_key.borrow(), &mut name),
                 0
             );
-            assert_eq!(text(&name).unwrap(), "Ada");
+            assert_eq!(name.as_str(), "Ada");
             name.release();
             assert_eq!(
-                tyrus_json_get_i64(body.as_ptr(), age_key.borrow(), &mut age),
+                tyrus_json_get_i64(body.borrow(), age_key.borrow(), &mut age),
                 0
             );
             assert_eq!(age, 42);
             assert_eq!(
-                tyrus_json_get_bool(body.as_ptr(), active_key.borrow(), &mut active),
+                tyrus_json_get_bool(body.borrow(), active_key.borrow(), &mut active),
                 0
             );
             assert!(active);
@@ -498,20 +498,19 @@ mod tests {
 
     #[test]
     fn parses_a_document_once_and_checks_field_ranges() {
-        let body = CString::new(
+        let body = TyrusString::literal(
             r#"{"name":"Ada","active":true,"attempts":2147483647,"subjectId":18446744073709551615,"ratio":1.5}"#,
-        )
-        .unwrap();
+        );
         let name_key = TyrusString::literal("name");
         let active_key = TyrusString::literal("active");
         let attempts_key = TyrusString::literal("attempts");
         let subject_id_key = TyrusString::literal("subjectId");
         let ratio_key = TyrusString::literal("ratio");
         let mut status = -1;
-        let document = unsafe { tyrus_json_document_parse(body.as_ptr(), &mut status) };
+        let document = unsafe { tyrus_json_document_parse(body.borrow(), &mut status) };
         assert_eq!(status, JSON_OK);
         assert!(!document.is_null());
-        let mut name = ptr::null();
+        let mut name = TyrusString::null();
         let mut active = false;
         let mut attempts = 0_i32;
         let mut subject_id = 0_u64;
@@ -537,12 +536,12 @@ mod tests {
                 tyrus_json_document_get_f32(document, ratio_key.borrow(), &mut ratio),
                 JSON_OK
             );
-            assert_eq!(text(&name).unwrap(), "Ada");
+            assert_eq!(name.as_str(), "Ada");
             assert!(active);
             assert_eq!(attempts, i32::MAX);
             assert_eq!(subject_id, u64::MAX);
             assert_eq!(ratio, 1.5);
-            drop(CString::from_raw(name.cast_mut()));
+            name.release();
             tyrus_json_document_free(document);
         }
     }
@@ -555,10 +554,10 @@ mod tests {
         assert!(document.is_null());
         assert_eq!(status, JSON_TYPE_ERROR);
 
-        let body = CString::new(r#"{"value":2147483648}"#).unwrap();
+        let body = TyrusString::literal(r#"{"value":2147483648}"#);
         let value_key = TyrusString::literal("value");
         let missing_key = TyrusString::literal("missing");
-        let document = unsafe { tyrus_json_document_parse(body.as_ptr(), &mut status) };
+        let document = unsafe { tyrus_json_document_parse(body.borrow(), &mut status) };
         let mut value = 0_i32;
         unsafe {
             assert_eq!(

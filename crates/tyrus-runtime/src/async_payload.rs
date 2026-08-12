@@ -1,6 +1,6 @@
 //! Destructors for compiler-boxed asynchronous payloads.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use tyrus_string::TyrusString;
 
 #[repr(C)]
@@ -119,10 +119,9 @@ pub unsafe extern "C" fn tyrus_drop_async_string(value: *mut c_void) {
     if value.is_null() {
         return;
     }
-    let string = *(value.cast::<*mut c_char>());
-    if !string.is_null() {
-        free(string.cast());
-    }
+    // Releasing the payload's string is the ownership bit's decision; the box
+    // around it is still raw memory.
+    (*value.cast::<TyrusString>()).borrow().release();
     free(value);
 }
 
@@ -145,11 +144,9 @@ pub unsafe extern "C" fn tyrus_drop_async_string_array(value: *mut c_void) {
     }
     let array = &*value.cast::<TyrusArray>();
     if !array.data.is_null() {
-        let strings = std::slice::from_raw_parts_mut(array.data.cast::<*mut c_char>(), array.len);
+        let strings = std::slice::from_raw_parts_mut(array.data.cast::<TyrusString>(), array.len);
         for string in strings {
-            if !string.is_null() {
-                free((*string).cast());
-            }
+            std::mem::replace(string, TyrusString::null()).release();
         }
         free(array.data);
     }
@@ -159,7 +156,6 @@ pub unsafe extern "C" fn tyrus_drop_async_string_array(value: *mut c_void) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::CStr;
 
     #[test]
     fn aggregate_error_is_deep_cloned_for_an_async_catch_binding() {
@@ -168,21 +164,11 @@ mod tests {
                 crate::promise::rejected_aggregate(vec!["first".to_string(), "second".to_string()]);
             let aggregate = tyrus_promise_clone_aggregate_error(promise);
             crate::tyrus_promise_free(promise);
-            assert_eq!(
-                CStr::from_ptr((*aggregate).message).to_str().unwrap(),
-                "All promises were rejected"
-            );
+            assert_eq!((*aggregate).message.as_str(), "All promises were rejected");
             assert_eq!((*aggregate).errors.len, 2);
+            assert_eq!((*(*aggregate).errors.data).message.as_str(), "first");
             assert_eq!(
-                CStr::from_ptr((*(*aggregate).errors.data).message)
-                    .to_str()
-                    .unwrap(),
-                "first"
-            );
-            assert_eq!(
-                CStr::from_ptr((*(*aggregate).errors.data.add(1)).message)
-                    .to_str()
-                    .unwrap(),
+                (*(*aggregate).errors.data.add(1)).message.as_str(),
                 "second"
             );
             tyrus_drop_async_aggregate_error(aggregate);

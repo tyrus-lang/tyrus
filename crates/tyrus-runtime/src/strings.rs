@@ -394,7 +394,7 @@ pub unsafe extern "C" fn tyrus_regex_exec(
         return 0;
     };
     let count = captures.len();
-    let element_size = std::mem::size_of::<*const c_char>();
+    let element_size = std::mem::size_of::<TyrusString>();
     let bytes = count.checked_mul(element_size).unwrap_or(0);
     let data = if bytes > 0 {
         let ptr = alloc_raw(bytes);
@@ -450,7 +450,7 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         return 0;
     };
     let outer_array_size = std::mem::size_of::<TyrusArray>();
-    let element_ptr_size = std::mem::size_of::<*const c_char>();
+    let element_ptr_size = std::mem::size_of::<TyrusString>();
     let mut match_arrays: Vec<TyrusArray> = Vec::new();
     for captures in regex.captures_iter(&input) {
         let count = captures.len();
@@ -1223,10 +1223,10 @@ mod tests {
             let inner = &*inner_arrays.add(match_index);
             let slots = inner.data as *mut TyrusString;
             for slot_index in 0..inner.length {
-                drop(CString::from_raw(*slots.add(slot_index)));
+                (*slots.add(slot_index)).borrow().release();
             }
             if !inner.data.is_null() {
-                let size = inner.length * std::mem::size_of::<*const c_char>();
+                let size = inner.length * std::mem::size_of::<TyrusString>();
                 std::alloc::dealloc(
                     inner.data,
                     std::alloc::Layout::from_size_align(size, 1).unwrap(),
@@ -1257,23 +1257,20 @@ mod tests {
         unsafe {
             let inner: &TyrusArray = &*(out.data as *const TyrusArray);
             assert_eq!(inner.length, 1, "each match has 1 group");
-            let s = CStr::from_ptr(*(inner.data as *const TyrusString))
-                .to_str()
-                .unwrap();
+            let s = (*(inner.data as *const TyrusString)).as_str();
             assert_eq!(s, "hello");
             let inner2: &TyrusArray = &*((out.data as *const TyrusArray).add(1));
             assert_eq!(inner2.length, 1);
-            let s2 = CStr::from_ptr(*(inner2.data as *const TyrusString))
-                .to_str()
-                .unwrap();
+            let s2 = (*(inner2.data as *const TyrusString)).as_str();
             assert_eq!(s2, "world");
             free_regex_exec_all_result(&out);
         }
     }
 
-    fn owned(ptr: *mut c_char) -> String {
-        let text = unsafe { ptr.as_str() }.to_string();
-        unsafe { drop(CString::from_raw(ptr)) };
+    /// Reads back a string the runtime produced, and releases it.
+    fn owned(value: TyrusString) -> String {
+        let text = unsafe { value.as_str() }.to_string();
+        unsafe { value.release() };
         text
     }
 
@@ -1351,9 +1348,7 @@ mod tests {
             unsafe { tyrus_regex_replace(pattern.borrow(), input.borrow(), replacement.borrow()) };
         let s = unsafe { result.as_str() };
         assert_eq!(s, "abcXdef456");
-        unsafe {
-            unsafe { result.release() };
-        };
+        unsafe { result.release() };
     }
 
     #[test]
@@ -1365,9 +1360,7 @@ mod tests {
             unsafe { tyrus_regex_replace(pattern.borrow(), input.borrow(), replacement.borrow()) };
         let s = unsafe { result.as_str() };
         assert_eq!(s, "abcdef");
-        unsafe {
-            unsafe { result.release() };
-        };
+        unsafe { result.release() };
     }
 
     #[test]
@@ -1408,10 +1401,10 @@ mod tests {
             // `tyrus_regex_split` forgets a `Vec<*const c_char>` (not an
             // `alloc_raw` buffer) whose slots are owned `CString`s from
             // `alloc_string`'s `into_raw`.
-            let reclaimed: Vec<*const c_char> =
+            let reclaimed: Vec<TyrusString> =
                 Vec::from_raw_parts(out.data as *mut TyrusString, out.length, out.capacity);
             for slot in reclaimed {
-                free(slot.cast());
+                slot.release();
             }
         }
     }
@@ -1423,9 +1416,7 @@ mod tests {
         let result = unsafe { tyrus_regex_new(pattern.borrow(), flags.borrow()) };
         let s = unsafe { result.as_str() };
         assert_eq!(s, "(?im)hello");
-        unsafe {
-            unsafe { result.release() };
-        };
+        unsafe { result.release() };
     }
 
     #[test]
@@ -1435,9 +1426,7 @@ mod tests {
         let result = unsafe { tyrus_regex_new(pattern.borrow(), flags.borrow()) };
         let s = unsafe { result.as_str() };
         assert_eq!(s, "(?im)hello");
-        unsafe {
-            unsafe { result.release() };
-        };
+        unsafe { result.release() };
     }
 
     #[test]

@@ -176,7 +176,7 @@ mod tests {
     use super::*;
     // Only the tests build C strings directly now; the module itself allocates
     // through `alloc_string`.
-    use std::ffi::CString;
+
     use std::ptr;
 
     #[test]
@@ -225,7 +225,8 @@ mod tests {
         };
         let issues = [issue(), issue(), issue()];
 
-        let described = unsafe { tyrus_validation_error_describe(TyrusString::null(), issues.as_ptr(), 3) };
+        let described =
+            unsafe { tyrus_validation_error_describe(TyrusString::null(), issues.as_ptr(), 3) };
         let text = unsafe { described.as_str() };
         assert_eq!(
             text,
@@ -237,8 +238,16 @@ mod tests {
     #[test]
     fn collects_transfers_and_releases_multiple_issues() {
         tyrus_validation_issues_begin();
-        tyrus_validation_issue_add(ptr::null(), ptr::null(), ptr::null());
-        tyrus_validation_issue_add(ptr::null(), ptr::null(), ptr::null());
+        tyrus_validation_issue_add(
+            TyrusString::null(),
+            TyrusString::null(),
+            TyrusString::null(),
+        );
+        tyrus_validation_issue_add(
+            TyrusString::null(),
+            TyrusString::null(),
+            TyrusString::null(),
+        );
         assert_eq!(tyrus_validation_issues_count(), 2);
         let issues = tyrus_validation_issues_take();
         assert!(!issues.is_null());

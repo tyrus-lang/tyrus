@@ -118,7 +118,7 @@ pub unsafe extern "C" fn tyrus_set_values(set: *const TyrusSet, output: *mut Tyr
     };
     let length = set.order.len();
     let element_size = if set.kind == 1 {
-        std::mem::size_of::<*const c_char>()
+        std::mem::size_of::<TyrusString>()
     } else {
         set.elem_size
     };
@@ -191,7 +191,7 @@ mod tests {
     #[test]
     fn hashes_strings_by_content() {
         unsafe {
-            let set = tyrus_set_new(std::mem::size_of::<*const c_char>(), 1);
+            let set = tyrus_set_new(std::mem::size_of::<TyrusString>(), 1);
             let a = TyrusString::literal("alpha");
             let a_again = TyrusString::literal("alpha");
             let b = TyrusString::literal("beta");
@@ -210,15 +210,15 @@ mod tests {
             };
             tyrus_set_values(set, &mut array);
             assert_eq!(array.length, 2);
-            let slots = array.data.cast::<*const c_char>();
+            let slots = array.data.cast::<TyrusString>();
             // Insertion order is preserved.
-            assert_eq!(text(*slots).unwrap(), "alpha");
-            assert_eq!(text(*slots.add(1)).unwrap(), "beta");
+            assert_eq!(text(&*slots).unwrap(), "alpha");
+            assert_eq!(text(&*slots.add(1)).unwrap(), "beta");
             // String-kind output owns one `CString` per slot (from
             // `tyrus_set_values`'s `into_raw`), which must be reclaimed
             // before the backing `malloc` buffer itself.
             for index in 0..array.length {
-                drop(CString::from_raw(*slots.add(index) as *mut c_char));
+                (*slots.add(index)).borrow().release();
             }
             libc::free(array.data.cast());
             tyrus_set_free(set);

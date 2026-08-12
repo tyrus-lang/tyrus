@@ -9,14 +9,14 @@ use crate::{
     tyrus_promise_propagate_failure, tyrus_promise_reject_pending, tyrus_promise_retain,
     tyrus_promise_state, TYRUS_PROMISE_FULFILLED,
 };
-use std::ffi::{c_char, c_void, CString};
+use std::ffi::c_void;
 use std::sync::Arc;
 use tyrus_string::TyrusString;
 
 pub type TyrusThenCallback =
     Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut TyrusPromise>;
 pub type TyrusCatchCallback =
-    Option<unsafe extern "C" fn(*const c_char, *mut c_void) -> *mut TyrusPromise>;
+    Option<unsafe extern "C" fn(TyrusString, *mut c_void) -> *mut TyrusPromise>;
 pub type TyrusFinallyCallback = Option<unsafe extern "C" fn(*mut c_void) -> *mut TyrusPromise>;
 pub type TyrusDropContext = Option<unsafe extern "C" fn(*mut c_void)>;
 
@@ -153,13 +153,11 @@ unsafe extern "C" fn run_chain(context: *mut c_void) {
                 transfer_or_propagate(chain.source, chain.output);
                 return;
             };
-            let message = CString::new(promise_error_string(chain.source))
-                .unwrap_or_else(|_| CString::new("Promise rejected").expect("no NUL"));
-            adopt(
-                chain.clone(),
-                callback(message.as_ptr(), chain.context),
-                false,
-            );
+            let message = promise_error_string(chain.source);
+            // SAFETY: `message` outlives the callback it is lent to. The
+            // callback only reads it, per the ownership rule.
+            let lent = unsafe { TyrusString::lend(&message) }.unwrap_or_else(TyrusString::null);
+            adopt(chain.clone(), callback(lent, chain.context), false);
         }
         ChainCallback::Finally(callback) => {
             let Some(callback) = callback else {
@@ -250,7 +248,7 @@ mod tests {
         TYRUS_PROMISE_CANCELLED, TYRUS_PROMISE_FULFILLED, TYRUS_PROMISE_PENDING,
         TYRUS_PROMISE_REJECTED,
     };
-    use std::ffi::CStr;
+
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Barrier;
 
@@ -364,9 +362,7 @@ mod tests {
                 TYRUS_PROMISE_REJECTED
             );
             assert_eq!(
-                CStr::from_ptr(crate::tyrus_promise_error_message(rejected_target))
-                    .to_str()
-                    .unwrap(),
+                crate::tyrus_promise_error_message(rejected_target).as_str(),
                 "boom"
             );
             tyrus_promise_free(rejected_target);

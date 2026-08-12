@@ -2342,7 +2342,6 @@ pub extern "C" fn tyrus_temporal_plain_time_add_duration(
 
 #[cfg(test)]
 mod tests {
-    use tyrus_string::TyrusString;
     use super::{
         tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
         tyrus_temporal_instant_from_epoch_milliseconds,
@@ -2367,7 +2366,7 @@ mod tests {
         tyrus_temporal_zoned_date_time_to_instant, tyrus_temporal_zoned_date_time_to_string,
         tyrus_temporal_zoned_date_time_until, Duration,
     };
-    use std::ffi::CStr;
+    use tyrus_string::TyrusString;
 
     #[test]
     fn exposes_paris_from_the_shared_catalog() {
@@ -2377,9 +2376,7 @@ mod tests {
             if pointer.is_null() {
                 return false;
             }
-            let name = unsafe { CStr::from_ptr(pointer) }
-                .to_string_lossy()
-                .into_owned();
+            let name = unsafe { pointer.as_str() }.to_owned();
             unsafe { pointer.release() };
             name == "Europe/Paris"
         });
@@ -2398,13 +2395,10 @@ mod tests {
         };
         unsafe { super::tyrus_temporal_take_error(&mut taken) };
         assert_eq!(
-            unsafe { CStr::from_ptr(taken.code) }.to_str().unwrap(),
+            unsafe { taken.code.as_str() },
             "ERR_TEMPORAL_INVALID_TIME_ZONE"
         );
-        assert_eq!(
-            unsafe { CStr::from_ptr(taken.message) }.to_str().unwrap(),
-            "unknown IANA time zone"
-        );
+        assert_eq!(unsafe { taken.message.as_str() }, "unknown IANA time zone");
     }
 
     #[test]
@@ -2730,10 +2724,7 @@ mod tests {
             };
             unsafe { super::tyrus_temporal_take_error(&mut error) };
             assert!(!error.code.is_null());
-            unsafe { CStr::from_ptr(error.code) }
-                .to_str()
-                .unwrap()
-                .to_string()
+            unsafe { error.code.as_str() }.to_string()
         }
 
         let invalid_date = super::PlainDate {
@@ -2857,7 +2848,7 @@ mod tests {
         };
         unsafe { super::tyrus_temporal_take_error(&mut error) };
         assert_eq!(
-            unsafe { CStr::from_ptr(error.code) }.to_str().unwrap(),
+            unsafe { error.code.as_str() },
             "ERR_TEMPORAL_INVALID_ZONED_DATE_TIME"
         );
     }

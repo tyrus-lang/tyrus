@@ -1380,11 +1380,13 @@ mod tests {
         assert!((0..=4).contains(&tyrus_os_arch()));
     }
 
-    fn owned_string(pointer: *mut c_char) -> String {
-        assert!(!pointer.is_null());
-        unsafe { std::ffi::CString::from_raw(pointer) }
-            .to_string_lossy()
-            .into_owned()
+    /// Reads back a string the runtime produced, and releases it: the test
+    /// asked for it, so the test owns it.
+    fn owned_string(value: TyrusString) -> String {
+        assert!(!value.is_null());
+        let text = unsafe { value.as_str() }.to_owned();
+        unsafe { value.release() };
+        text
     }
 
     #[test]
@@ -1417,15 +1419,15 @@ mod tests {
         if pointer.is_null() {
             return None;
         }
-        let inner = unsafe { *(pointer as *mut TyrusString) };
+        let inner = unsafe { (*(pointer as *mut TyrusString)).borrow() };
         let result = if inner.is_null() {
             None
         } else {
-            Some(
-                unsafe { std::ffi::CString::from_raw(inner) }
-                    .to_string_lossy()
-                    .into_owned(),
-            )
+            Some({
+                let text = unsafe { inner.as_str() }.to_owned();
+                unsafe { inner.borrow().release() };
+                text
+            })
         };
         unsafe { libc::free(pointer as *mut std::ffi::c_void) };
         result
@@ -1513,7 +1515,7 @@ mod tests {
         let cpus =
             unsafe { std::slice::from_raw_parts(array.data as *const CpuInfo, array.length) };
         for cpu in cpus {
-            assert!(!owned_string(cpu.model).is_empty());
+            assert!(!owned_string(cpu.model.borrow()).is_empty());
         }
         unsafe {
             drop(Vec::from_raw_parts(
@@ -1663,14 +1665,14 @@ mod tests {
         let fonts =
             unsafe { std::slice::from_raw_parts(array.data as *const FontInfo, array.length) };
         for font in fonts {
-            let name = owned_string(font.name);
-            let style = owned_string(font.style);
+            let name = owned_string(font.name.borrow());
+            let style = owned_string(font.style.borrow());
             assert!(!name.is_empty());
             assert!(style == "normal" || style == "italic" || style == "oblique");
             // `path` may legitimately be empty (an embedded font), so it is
             // not asserted non-empty here — just that reading it back does
             // not crash.
-            let _ = owned_string(font.path);
+            let _ = owned_string(font.path.borrow());
         }
         unsafe {
             drop(Vec::from_raw_parts(

@@ -1,18 +1,17 @@
 use super::*;
 use axum::body::to_bytes;
-use std::ffi::CStr;
 use tower::ServiceExt;
 use tyrus_string::TyrusString;
 
-static HEALTH_BODY: &[u8] = b"{ \"status\": \"ok\" }\0";
-static NOT_FOUND_BODY: &[u8] = b"{ \"error\": \"not found\" }\0";
+static HEALTH_BODY_TEXT: &str = "{ \"status\": \"ok\" }";
+static NOT_FOUND_BODY_TEXT: &str = "{ \"error\": \"not found\" }";
 
 unsafe extern "C" fn health_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = TyrusString::literal("ok");
+    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
     ptr::null_mut()
 }
 
@@ -21,7 +20,7 @@ unsafe extern "C" fn cookie_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = TyrusString::literal("ok");
+    (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
     let name = TyrusString::literal("session");
     let value = TyrusString::literal("abc");
     assert_eq!(
@@ -67,11 +66,11 @@ unsafe extern "C" fn not_found_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 404;
-    (*response).body = NOT_FOUND_BODY.as_ptr().cast();
+    (*response).body = TyrusString::literal(NOT_FOUND_BODY_TEXT);
     ptr::null_mut()
 }
 
-static FORBIDDEN_BODY: &[u8] = b"{ \"error\": \"forbidden\" }\0";
+static FORBIDDEN_BODY_TEXT: &str = "{ \"error\": \"forbidden\" }";
 
 unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpResponse) -> i32 {
     // Produces no response: the chain continues.
@@ -80,7 +79,7 @@ unsafe extern "C" fn allow_pre_handler(_: *const HttpRequest, _: *mut HttpRespon
 
 unsafe extern "C" fn deny_pre_handler(_: *const HttpRequest, response: *mut HttpResponse) -> i32 {
     (*response).status = 403;
-    (*response).body = FORBIDDEN_BODY.as_ptr().cast();
+    (*response).body = TyrusString::literal(FORBIDDEN_BODY_TEXT);
     // Produced a response: short-circuit the chain.
     1
 }
@@ -90,15 +89,15 @@ unsafe extern "C" fn echo_request_parts_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     let request = &*request;
-    let params = CStr::from_ptr(request.params).to_str().unwrap();
-    let query = CStr::from_ptr(request.query).to_str().unwrap();
-    let headers = CStr::from_ptr(request.headers).to_str().unwrap();
-    let cookies = CStr::from_ptr(request.cookies).to_str().unwrap();
+    let params = request.params.as_str();
+    let query = request.query.as_str();
+    let headers = request.headers.as_str();
+    let cookies = request.cookies.as_str();
     let body = format!(
         "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
     );
     (*response).status = 200;
-    (*response).body = crate::strings::alloc_string(body);
+    (*response).body = crate::strings::alloc_string(&body);
     ptr::null_mut()
 }
 
@@ -116,7 +115,7 @@ unsafe extern "C" fn delayed_health_handler(
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             (*response).status = 200;
-            (*response).body = TyrusString::literal("ok");
+            (*response).body = TyrusString::literal(HEALTH_BODY_TEXT);
             tyrus_promise_fulfill(promise, ptr::null_mut(), None);
             tyrus_promise_free(promise);
         }
@@ -124,7 +123,7 @@ unsafe extern "C" fn delayed_health_handler(
     promise
 }
 
-fn native_array(values: &[*const c_char]) -> TyrusStringArray {
+fn native_array(values: &[TyrusString]) -> TyrusStringArray {
     TyrusStringArray {
         data: values.as_ptr(),
         length: values.len(),
