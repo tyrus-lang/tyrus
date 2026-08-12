@@ -2342,6 +2342,7 @@ pub extern "C" fn tyrus_temporal_plain_time_add_duration(
 
 #[cfg(test)]
 mod tests {
+    use tyrus_string::TyrusString;
     use super::{
         tyrus_temporal_duration_from_fields, tyrus_temporal_duration_total,
         tyrus_temporal_instant_from_epoch_milliseconds,

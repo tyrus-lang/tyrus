@@ -12,7 +12,7 @@ unsafe extern "C" fn health_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = HEALTH_BODY.as_ptr().cast();
+    (*response).body = TyrusString::literal("ok");
     ptr::null_mut()
 }
 
@@ -21,7 +21,7 @@ unsafe extern "C" fn cookie_handler(
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
     (*response).status = 200;
-    (*response).body = HEALTH_BODY.as_ptr().cast();
+    (*response).body = TyrusString::literal("ok");
     let name = TyrusString::literal("session");
     let value = TyrusString::literal("abc");
     assert_eq!(
@@ -116,7 +116,7 @@ unsafe extern "C" fn delayed_health_handler(
         let promise = promise_address as *mut TyrusPromise;
         unsafe {
             (*response).status = 200;
-            (*response).body = HEALTH_BODY.as_ptr().cast();
+            (*response).body = TyrusString::literal("ok");
             tyrus_promise_fulfill(promise, ptr::null_mut(), None);
             tyrus_promise_free(promise);
         }

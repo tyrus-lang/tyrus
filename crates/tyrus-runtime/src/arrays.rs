@@ -1398,8 +1398,8 @@ mod tests {
                 std::slice::from_raw_parts(cloned.data.cast::<TyrusString>(), cloned.length);
             assert_ne!(cloned_values[0], source_values[0]);
             assert_ne!(cloned_values[1], source_values[1]);
-            assert_eq!(CStr::from_ptr(cloned_values[0]).to_bytes(), b"alpha");
-            assert_eq!(CStr::from_ptr(cloned_values[1]).to_bytes(), b"beta");
+            assert_eq!(cloned_values[0].as_bytes(), b"alpha");
+            assert_eq!(cloned_values[1].as_bytes(), b"beta");
             tyrus_array_drop_string_contents(&mut cloned);
         }
         assert!(cloned.data.is_null());
@@ -1494,8 +1494,8 @@ mod tests {
             );
             let after = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
             assert_eq!(after, &[last_pointer, first_pointer]);
-            assert_eq!(CStr::from_ptr(after[0]).to_bytes(), b"last");
-            assert_eq!(CStr::from_ptr(after[1]).to_bytes(), b"first");
+            assert_eq!(after[0].as_bytes(), b"last");
+            assert_eq!(after[1].as_bytes(), b"first");
             tyrus_array_drop_string_contents(&mut array);
         }
     }
@@ -1520,16 +1520,16 @@ mod tests {
             );
             let filled = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
             assert_ne!(filled[1], filled[2]);
-            assert_eq!(CStr::from_ptr(filled[1]).to_bytes(), b"fill");
-            assert_eq!(CStr::from_ptr(filled[2]).to_bytes(), b"fill");
+            assert_eq!(filled[1].as_bytes(), b"fill");
+            assert_eq!(filled[2].as_bytes(), b"fill");
             assert_eq!(
                 tyrus_array_copy_within_owned_strings(&mut array, 1, 0, 2),
                 0
             );
             let copied = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
-            assert_eq!(CStr::from_ptr(copied[0]).to_bytes(), b"alpha");
-            assert_eq!(CStr::from_ptr(copied[1]).to_bytes(), b"alpha");
-            assert_eq!(CStr::from_ptr(copied[2]).to_bytes(), b"fill");
+            assert_eq!(copied[0].as_bytes(), b"alpha");
+            assert_eq!(copied[1].as_bytes(), b"alpha");
+            assert_eq!(copied[2].as_bytes(), b"fill");
             assert_ne!(copied[0], copied[1]);
             tyrus_array_drop_string_contents(&mut array);
         }
@@ -1577,7 +1577,7 @@ mod tests {
             assert_eq!(values[1].as_bytes(), b"inserted");
             assert_eq!(values[2].as_bytes(), b"last");
             assert_ne!(values[1], inserted.borrow());
-            assert_eq!(CStr::from_ptr(removed_values[0]).to_bytes(), b"middle");
+            assert_eq!(removed_values[0].as_bytes(), b"middle");
             assert!(values.iter().all(|value| *value != removed_values[0]));
             tyrus_array_drop_string_contents(&mut removed);
             tyrus_array_drop_string_contents(&mut array);

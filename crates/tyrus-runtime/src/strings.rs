@@ -1318,11 +1318,11 @@ mod tests {
             let inner: &TyrusArray = &*(out.data as *const TyrusArray);
             assert_eq!(inner.length, 3, "match has 3 groups");
             let ptrs = inner.data as *const TyrusString;
-            let s0 = *ptrs.as_str();
+            let s0 = (*ptrs).as_str();
             assert_eq!(s0, "a=1");
-            let s1 = *ptrs.add(1).as_str();
+            let s1 = (*ptrs.add(1)).as_str();
             assert_eq!(s1, "a");
-            let s2 = *ptrs.add(2).as_str();
+            let s2 = (*ptrs.add(2)).as_str();
             assert_eq!(s2, "1");
             free_regex_exec_all_result(&out);
         }
@@ -1399,11 +1399,11 @@ mod tests {
         assert_eq!(out.length, 3);
         unsafe {
             let ptrs = out.data as *const TyrusString;
-            let s0 = *ptrs.as_str();
+            let s0 = (*ptrs).as_str();
             assert_eq!(s0, "hello");
-            let s1 = *ptrs.add(1).as_str();
+            let s1 = (*ptrs.add(1)).as_str();
             assert_eq!(s1, "world");
-            let s2 = *ptrs.add(2).as_str();
+            let s2 = (*ptrs.add(2)).as_str();
             assert_eq!(s2, "foo");
             // `tyrus_regex_split` forgets a `Vec<*const c_char>` (not an
             // `alloc_raw` buffer) whose slots are owned `CString`s from

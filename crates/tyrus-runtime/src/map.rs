@@ -242,7 +242,7 @@ mod tests {
 
     unsafe fn insert_str_i32(map: *mut TyrusMap, key: &str, value: i32) {
         let key = crate::strings::alloc_string(key);
-        let key_ptr = key.as_ptr();
+        let key_ptr = key.borrow();
         tyrus_map_insert(
             map,
             (&key_ptr as *const TyrusString).cast(),

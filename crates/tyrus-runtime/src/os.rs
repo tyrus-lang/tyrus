@@ -1434,9 +1434,9 @@ mod tests {
     #[test]
     fn user_info_matches_the_individual_accessors() {
         let mut info = UserInfo {
-            username: std::ptr::null_mut(),
-            homedir: std::ptr::null_mut(),
-            shell: std::ptr::null_mut(),
+            username: TyrusString::null(),
+            homedir: TyrusString::null(),
+            shell: TyrusString::null(),
         };
         unsafe { tyrus_os_user_info(&mut info) };
         assert_eq!(
@@ -1577,7 +1577,7 @@ mod tests {
 
     #[test]
     fn cpu_temp_defaults_to_celsius_and_is_absent_or_sane() {
-        let pointer = unsafe { tyrus_os_cpu_temp(std::ptr::null()) };
+        let pointer = unsafe { tyrus_os_cpu_temp(TyrusString::null()) };
         if pointer.is_null() {
             return;
         }
@@ -1590,7 +1590,7 @@ mod tests {
 
     #[test]
     fn cpu_temp_fahrenheit_is_32_degrees_above_freezing_relationship() {
-        let celsius_ptr = unsafe { tyrus_os_cpu_temp(std::ptr::null()) };
+        let celsius_ptr = unsafe { tyrus_os_cpu_temp(TyrusString::null()) };
         let fahrenheit_unit = TyrusString::literal("fahrenheit");
         let fahrenheit_ptr = unsafe { tyrus_os_cpu_temp(fahrenheit_unit.borrow()) };
         if celsius_ptr.is_null() || fahrenheit_ptr.is_null() {

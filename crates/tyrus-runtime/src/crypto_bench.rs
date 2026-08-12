@@ -50,7 +50,7 @@ pub fn sha256(data: &[u8]) -> Vec<u8> {
         capacity: 0,
     };
     unsafe {
-        tyrus_crypto_digest_sha256(data.as_ptr(), data.len(), &mut output);
+        tyrus_crypto_digest_sha256(data.borrow(), data.len(), &mut output);
         take_array(output)
     }
 }
@@ -63,9 +63,9 @@ pub fn hmac_sha256(data: &[u8], key: &[u8]) -> Vec<u8> {
     };
     unsafe {
         tyrus_crypto_hmac_sha256(
-            data.as_ptr(),
+            data.borrow(),
             data.len(),
-            key.as_ptr(),
+            key.borrow(),
             key.len(),
             &mut output,
         );
@@ -93,9 +93,9 @@ pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
     };
     unsafe {
         tyrus_crypto_cipher_aes_encrypt(
-            data.as_ptr(),
+            data.borrow(),
             data.len(),
-            key.as_ptr(),
+            key.borrow(),
             key.len(),
             aad.as_ptr(),
             aad.len(),
@@ -109,7 +109,7 @@ pub fn aes_round_trip(data: &[u8], aad: &[u8]) -> Vec<u8> {
         tyrus_crypto_cipher_aes_decrypt_bytes(
             encrypted.data,
             encrypted.length,
-            key.as_ptr(),
+            key.borrow(),
             key.len(),
             aad.as_ptr(),
             aad.len(),

@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn detects_structured_validation_issues() {
         let error = TyrusValidationError {
-            message: ptr::null(),
+            message: TyrusString::null(),
             issues: ptr::null(),
             issue_count: 1,
         };
@@ -204,7 +204,7 @@ mod tests {
             message: message.borrow(),
         };
 
-        let described = unsafe { tyrus_validation_error_describe(ptr::null(), &issue, 1) };
+        let described = unsafe { tyrus_validation_error_describe(TyrusString::null(), &issue, 1) };
         let text = unsafe { described.as_str() };
         assert_eq!(
             text,
@@ -218,14 +218,14 @@ mod tests {
         let target = TyrusString::literal("username");
         let validator = TyrusString::literal("@minLength(3)");
         let message = TyrusString::literal("value must be at least 3 characters");
-        let issue = TyrusValidationIssue {
+        let issue = || TyrusValidationIssue {
             target: target.borrow(),
             validator: validator.borrow(),
             message: message.borrow(),
         };
-        let issues = [issue, issue, issue];
+        let issues = [issue(), issue(), issue()];
 
-        let described = unsafe { tyrus_validation_error_describe(ptr::null(), issues.as_ptr(), 3) };
+        let described = unsafe { tyrus_validation_error_describe(TyrusString::null(), issues.as_ptr(), 3) };
         let text = unsafe { described.as_str() };
         assert_eq!(
             text,

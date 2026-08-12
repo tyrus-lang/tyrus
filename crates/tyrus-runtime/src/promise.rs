@@ -642,7 +642,8 @@ mod tests {
         let promise = unsafe { tyrus_promise_reject(message.borrow()) };
         unsafe {
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_REJECTED);
-            let actual = tyrus_promise_error_message(promise).as_str();
+            let reason = tyrus_promise_error_message(promise);
+        let actual = reason.as_str();
             assert_eq!(actual, "failed");
             tyrus_promise_free(promise);
         }
@@ -655,7 +656,8 @@ mod tests {
         unsafe {
             assert_eq!(tyrus_promise_cancel_pending(promise, message.borrow()), 1);
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_CANCELLED);
-            let actual = tyrus_promise_error_message(promise).as_str();
+            let reason = tyrus_promise_error_message(promise);
+        let actual = reason.as_str();
             assert_eq!(actual, "shutdown");
             tyrus_promise_free(promise);
         }
