@@ -1242,7 +1242,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 Type::Char => "'a'".to_string(),
                 Type::Regex => "/pattern/".to_string(),
                 Type::Str => "\"text\"".to_string(),
-                Type::Optional(_) => "null".to_string(),
+                Type::Optional(_) => "None".to_string(),
                 Type::Ref(_) => format!("&{param_name}"),
                 Type::MutRef(_) => format!("&mut {param_name}"),
                 Type::Function { .. } => "callback".to_string(),

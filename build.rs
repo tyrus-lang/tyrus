@@ -27,12 +27,21 @@ fn find_staticlib() -> Option<std::path::PathBuf> {
 }
 
 fn main() {
+    // Keep `tyrus-runtime` as a build dependency as well as a normal runtime
+    // dependency. Cargo builds build dependencies before executing this script,
+    // which guarantees that the staticlib searched below exists even in a
+    // completely clean target directory. Without that ordering, the first
+    // build only exported host symbols but linked no runtime objects, and MCJIT
+    // jumped through a null address for the first generated `tyrus_*` call.
     // The LLVM MCJIT engine resolves symbols via dlsym(3) at runtime, but the
     // tyrus-runtime C ABI functions (tyrus_*) are not referenced by any Rust
     // code, so the linker never includes them from the rlib. To make them
     // available to JIT-compiled code, we extract all object files from the
     // tyrus-runtime staticlib and link each one directly.
-    if let Some(ref staticlib) = find_staticlib() {
+    let staticlib = find_staticlib().expect(
+        "tyrus-runtime staticlib is required for JIT symbol resolution; keep it in [build-dependencies]",
+    );
+    {
         // Without this, Cargo only reruns this script when a file inside
         // this crate's own package changes -- it has no way to know this
         // script also reads `libtyrus_runtime.a`, a build artifact of a
@@ -45,6 +54,9 @@ fn main() {
         println!("cargo:rerun-if-changed={}", staticlib.display());
         let out_dir = std::env::var("OUT_DIR").unwrap();
         let extract_dir = std::path::Path::new(&out_dir).join("runtime_objects");
+        if extract_dir.exists() {
+            std::fs::remove_dir_all(&extract_dir).unwrap();
+        }
         std::fs::create_dir_all(&extract_dir).unwrap();
         let status = std::process::Command::new("ar")
             .args(["x", &staticlib.to_string_lossy()])

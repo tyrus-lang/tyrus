@@ -118,5 +118,8 @@ zeroize.workspace = true
 rexpect = "0.5"
 libc = "0.2"
 
+[build-dependencies]
+tyrus-runtime = { path = "crates/tyrus-runtime" }
+
 [profile.release]
 opt-level = 3

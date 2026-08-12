@@ -4243,7 +4243,8 @@ impl Parser {
                     | ExprKind::FloatLit(_)
                     | ExprKind::StrLit(_)
                     | ExprKind::BoolLit(_)
-                    | ExprKind::Null => Ok(MatchPattern::Lit(expr)),
+                    | ExprKind::Null
+                    | ExprKind::None => Ok(MatchPattern::Lit(expr)),
                     _ => Err(
                         "Expected pattern (wildcard _, binding, destructure, literal, or range)"
                             .to_string(),

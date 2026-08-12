@@ -51,6 +51,21 @@ fn accepts_none_as_explicit_optional_absence() {
 }
 
 #[test]
+fn accepts_none_as_an_optional_match_pattern() {
+    assert_well_typed(
+        r#"
+            const describe = (value: string?): void => {
+                match (value) {
+                    None => { console.log("missing"); }
+                    _ => { console.log("present"); }
+                }
+            };
+            describe(None);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_well_typed_language_constructs() {
     assert_well_typed(
         r#"

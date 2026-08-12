@@ -902,7 +902,7 @@ pub(super) fn keyword_completion_items() -> Vec<CompletionItem> {
             ("async", "async function marker"),
             ("await", "await a Promise<T>"),
             ("new", "constructor expression"),
-            ("null", "null literal"),
+            ("None", "explicit optional absence"),
             ("true", "boolean literal"),
             ("false", "boolean literal"),
         ]

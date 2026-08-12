@@ -14664,8 +14664,8 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
             matches!(literal.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
         }
         Type::F32 | Type::F64 | Type::F128 => matches!(literal.kind(), ExprKind::FloatLit(_)),
-        Type::Never => matches!(literal.kind(), ExprKind::Null),
-        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null),
+        Type::Never => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
+        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
         _ => false,
     }
 }
@@ -14720,6 +14720,10 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
             kind: ExprKind::Null,
             ..
         }) => Some("null".to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::None,
+            ..
+        }) => Some("None".to_string()),
         MatchPattern::Wildcard => Some("_".to_string()),
         MatchPattern::Array(_) | MatchPattern::Or(_) => None,
         MatchPattern::Lit(_) => None,

@@ -2063,7 +2063,7 @@ fn completes_keywords_literals_and_types() {
         "readonly",
         "of",
         "new",
-        "null",
+        "None",
         "true",
         "async",
         "await",

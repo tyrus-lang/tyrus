@@ -631,7 +631,7 @@ pub fn analyze_with_context(source: &str, context: AnalyzeContext) -> DocumentAn
                     "check `{name}` before use: `if ({name}) {{ ... }}`"
                 ));
             } else {
-                help.push("check the optional value against `null` before using it".to_string());
+                help.push("check the optional value with `if (value)` before using it".to_string());
             }
         }
         if diagnostic.code == "E0308" {
