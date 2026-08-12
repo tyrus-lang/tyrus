@@ -2260,6 +2260,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "none"
+        },
+        {
+          "type": "SYMBOL",
           "name": "match_object_pattern"
         },
         {
@@ -2860,6 +2864,10 @@
         {
           "type": "SYMBOL",
           "name": "null"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "none"
         }
       ]
     },
@@ -3770,6 +3778,10 @@
         {
           "type": "SYMBOL",
           "name": "null"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "none"
         },
         {
           "type": "SYMBOL",
@@ -5853,6 +5865,10 @@
     "null": {
       "type": "STRING",
       "value": "null"
+    },
+    "none": {
+      "type": "STRING",
+      "value": "None"
     }
   },
   "extras": [
@@ -5907,5 +5923,6 @@
     "_expression",
     "_type",
     "primary_expression"
-  ]
+  ],
+  "reserved": {}
 }
