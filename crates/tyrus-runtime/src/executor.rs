@@ -355,10 +355,13 @@ mod tests {
         let promise = tyrus_promise_pending();
         unsafe {
             assert_eq!(
-                tyrus_tasks_cancel(promise, c"Cancelled by caller".as_ptr()),
+                tyrus_tasks_cancel(promise, TyrusString::literal("Cancelled by caller")),
                 1
             );
-            assert_eq!(tyrus_tasks_cancel(promise, c"Ignored".as_ptr()), 0);
+            assert_eq!(
+                tyrus_tasks_cancel(promise, TyrusString::literal("Ignored")),
+                0
+            );
             assert_eq!(
                 crate::tyrus_promise_state(promise),
                 crate::TYRUS_PROMISE_CANCELLED

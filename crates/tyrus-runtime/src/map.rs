@@ -75,8 +75,11 @@ impl TyrusMap {
             let bytes = pick(key);
             let slot = data.add(index * stride);
             if as_strings {
-                let owned = CString::new(bytes.clone()).unwrap_or_default();
-                *slot.cast::<*const c_char>() = owned.into_raw();
+                let text = String::from_utf8_lossy(&bytes);
+                std::ptr::write(
+                    slot.cast::<TyrusString>(),
+                    crate::strings::alloc_string(&text),
+                );
             } else {
                 std::ptr::copy_nonoverlapping(bytes.as_ptr(), slot, element_size);
             }
@@ -217,7 +220,7 @@ mod tests {
     /// `malloc` copy owned by the caller.
     unsafe fn free_value(ptr: *mut u8) {
         if !ptr.is_null() {
-            libc::free(ptr.cast());
+            libc::ptr.release();
         }
     }
 
@@ -238,7 +241,7 @@ mod tests {
     }
 
     unsafe fn insert_str_i32(map: *mut TyrusMap, key: &str, value: i32) {
-        let key = CString::new(key).unwrap();
+        let key = crate::strings::alloc_string(key);
         let key_ptr = key.as_ptr();
         tyrus_map_insert(
             map,
@@ -263,15 +266,15 @@ mod tests {
             insert_str_i32(map, "b", 2);
             assert_eq!(tyrus_map_size(map), 2);
 
-            let present = CString::new("a").unwrap();
-            let present_ptr = present.as_ptr();
+            let present = TyrusString::literal("a");
+            let present_ptr = present.borrow();
             let value = tyrus_map_get(map, (&present_ptr as *const TyrusString).cast());
             assert!(!value.is_null());
             assert_eq!(*value.cast::<i32>(), 1);
             free_value(value);
 
-            let absent = CString::new("z").unwrap();
-            let absent_ptr = absent.as_ptr();
+            let absent = TyrusString::literal("z");
+            let absent_ptr = absent.borrow();
             assert!(tyrus_map_get(map, (&absent_ptr as *const TyrusString).cast()).is_null());
             assert!(tyrus_map_has(
                 map,
@@ -290,8 +293,8 @@ mod tests {
             insert_str_i32(map, "a", 9);
             assert_eq!(tyrus_map_size(map), 2);
 
-            let key = CString::new("a").unwrap();
-            let key_ptr = key.as_ptr();
+            let key = TyrusString::literal("a");
+            let key_ptr = key.borrow();
             let value = tyrus_map_get(map, (&key_ptr as *const TyrusString).cast());
             assert_eq!(*value.cast::<i32>(), 9);
             free_value(value);

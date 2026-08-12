@@ -1,6 +1,8 @@
 use super::*;
 use axum::body::to_bytes;
+use std::ffi::CStr;
 use tower::ServiceExt;
+use tyrus_string::TyrusString;
 
 static HEALTH_BODY: &[u8] = b"{ \"status\": \"ok\" }\0";
 static NOT_FOUND_BODY: &[u8] = b"{ \"error\": \"not found\" }\0";
@@ -20,14 +22,14 @@ unsafe extern "C" fn cookie_handler(
 ) -> *mut TyrusPromise {
     (*response).status = 200;
     (*response).body = HEALTH_BODY.as_ptr().cast();
-    let name = CString::new("session").unwrap();
-    let value = CString::new("abc").unwrap();
+    let name = TyrusString::literal("session");
+    let value = TyrusString::literal("abc");
     assert_eq!(
-        tyrus_http_reply_set_cookie(response, name.as_ptr(), value.as_ptr()),
+        tyrus_http_reply_set_cookie(response, name.borrow(), value.borrow()),
         0
     );
-    let preview = CString::new("preview").unwrap();
-    assert_eq!(tyrus_http_reply_clear_cookie(response, preview.as_ptr()), 0);
+    let preview = TyrusString::literal("preview");
+    assert_eq!(tyrus_http_reply_clear_cookie(response, preview.borrow()), 0);
     ptr::null_mut()
 }
 
@@ -35,10 +37,10 @@ unsafe extern "C" fn expected_error_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let error = CString::new("not_found").unwrap();
-    let message = CString::new("User not found").unwrap();
+    let error = TyrusString::literal("not_found");
+    let message = TyrusString::literal("User not found");
     assert_eq!(
-        tyrus_http_reply_error(response, 404, error.as_ptr(), message.as_ptr()),
+        tyrus_http_reply_error(response, 404, error.borrow(), message.borrow()),
         0
     );
     ptr::null_mut()
@@ -55,8 +57,8 @@ unsafe extern "C" fn validation_error_handler(
     _: *const HttpRequest,
     response: *mut HttpResponse,
 ) -> *mut TyrusPromise {
-    let message = CString::new("Invalid request body").unwrap();
-    tyrus_http_set_validation_error(response, 400, message.as_ptr());
+    let message = TyrusString::literal("Invalid request body");
+    tyrus_http_set_validation_error(response, 400, message.borrow());
     ptr::null_mut()
 }
 
@@ -96,7 +98,7 @@ unsafe extern "C" fn echo_request_parts_handler(
         "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
     );
     (*response).status = 200;
-    (*response).body = CString::new(body).unwrap().into_raw();
+    (*response).body = crate::strings::alloc_string(body);
     ptr::null_mut()
 }
 
@@ -133,12 +135,12 @@ fn native_array(values: &[*const c_char]) -> TyrusStringArray {
 #[tokio::test]
 async fn dispatches_registered_routes_and_fallbacks() {
     let router = tyrus_http_router_new();
-    let health = CString::new("/health").unwrap();
+    let health = TyrusString::literal("/health");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                health.as_ptr(),
+                health.borrow(),
                 Some(health_handler),
                 -1,
                 std::ptr::null(),
@@ -186,12 +188,12 @@ async fn dispatches_registered_routes_and_fallbacks() {
 #[tokio::test]
 async fn waits_for_async_handler_before_finalizing_response() {
     let router = tyrus_http_router_new();
-    let path = CString::new("/async-health").unwrap();
+    let path = TyrusString::literal("/async-health");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                path.as_ptr(),
+                path.borrow(),
                 Some(delayed_health_handler),
                 -1,
                 ptr::null(),
@@ -219,14 +221,14 @@ async fn waits_for_async_handler_before_finalizing_response() {
 #[tokio::test]
 async fn enforces_per_route_body_limit() {
     let router = tyrus_http_router_new();
-    let limited = CString::new("/limited").unwrap();
-    let default = CString::new("/default").unwrap();
+    let limited = TyrusString::literal("/limited");
+    let default = TyrusString::literal("/default");
     unsafe {
         // 10-byte limit on `/limited`; server default (-1) on `/default`.
         assert_eq!(
             tyrus_http_router_post(
                 router,
-                limited.as_ptr(),
+                limited.borrow(),
                 Some(health_handler),
                 10,
                 std::ptr::null(),
@@ -237,7 +239,7 @@ async fn enforces_per_route_body_limit() {
         assert_eq!(
             tyrus_http_router_post(
                 router,
-                default.as_ptr(),
+                default.borrow(),
                 Some(health_handler),
                 -1,
                 std::ptr::null(),
@@ -281,8 +283,8 @@ async fn enforces_per_route_body_limit() {
 #[tokio::test]
 async fn pre_handler_chain_short_circuits() {
     let router = tyrus_http_router_new();
-    let denied = CString::new("/denied").unwrap();
-    let allowed = CString::new("/allowed").unwrap();
+    let denied = TyrusString::literal("/denied");
+    let allowed = TyrusString::literal("/allowed");
     // `/denied`: allow then deny — the deny preHandler produces a 403 and the
     // handler never runs. `/allowed`: allow passes through, so the handler runs.
     let deny_chain: [HttpPreHandler; 2] = [allow_pre_handler, deny_pre_handler];
@@ -291,7 +293,7 @@ async fn pre_handler_chain_short_circuits() {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                denied.as_ptr(),
+                denied.borrow(),
                 Some(health_handler),
                 -1,
                 deny_chain.as_ptr(),
@@ -302,7 +304,7 @@ async fn pre_handler_chain_short_circuits() {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                allowed.as_ptr(),
+                allowed.borrow(),
                 Some(health_handler),
                 -1,
                 allow_chain.as_ptr(),
@@ -350,12 +352,12 @@ async fn pre_handler_chain_short_circuits() {
 #[tokio::test]
 async fn exposes_route_request_parts_as_json() {
     let router = tyrus_http_router_new();
-    let route = CString::new("/users/:id").unwrap();
+    let route = TyrusString::literal("/users/:id");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                route.as_ptr(),
+                route.borrow(),
                 Some(echo_request_parts_handler),
                 -1,
                 std::ptr::null(),
@@ -391,12 +393,12 @@ async fn exposes_route_request_parts_as_json() {
 #[tokio::test]
 async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
     let router = tyrus_http_router_new();
-    let route = CString::new("/cookies").unwrap();
+    let route = TyrusString::literal("/cookies");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                route.as_ptr(),
+                route.borrow(),
                 Some(cookie_handler),
                 -1,
                 std::ptr::null(),
@@ -434,12 +436,12 @@ async fn sends_reply_cookie_metadata_as_set_cookie_headers() {
 #[tokio::test]
 async fn sends_reply_error_as_standard_json() {
     let router = tyrus_http_router_new();
-    let route = CString::new("/expected-error").unwrap();
+    let route = TyrusString::literal("/expected-error");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                route.as_ptr(),
+                route.borrow(),
                 Some(expected_error_handler),
                 -1,
                 std::ptr::null(),
@@ -472,12 +474,12 @@ async fn sends_reply_error_as_standard_json() {
 #[tokio::test]
 async fn hides_unexpected_handler_errors_behind_internal_server_error() {
     let router = tyrus_http_router_new();
-    let route = CString::new("/unexpected").unwrap();
+    let route = TyrusString::literal("/unexpected");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                route.as_ptr(),
+                route.borrow(),
                 Some(invalid_response_handler),
                 -1,
                 std::ptr::null(),
@@ -510,12 +512,12 @@ async fn hides_unexpected_handler_errors_behind_internal_server_error() {
 #[tokio::test]
 async fn sends_http_validation_errors_as_standard_json() {
     let router = tyrus_http_router_new();
-    let route = CString::new("/validation-error").unwrap();
+    let route = TyrusString::literal("/validation-error");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                route.as_ptr(),
+                route.borrow(),
                 Some(validation_error_handler),
                 -1,
                 std::ptr::null(),
@@ -548,16 +550,16 @@ async fn sends_http_validation_errors_as_standard_json() {
 #[tokio::test]
 async fn handles_cors_preflight_requests() {
     let router = tyrus_http_router_new();
-    let health = CString::new("/health").unwrap();
-    let origin = CString::new("http://localhost:5173").unwrap();
-    let get = CString::new("GET").unwrap();
-    let post = CString::new("POST").unwrap();
-    let options = CString::new("OPTIONS").unwrap();
-    let content_type = CString::new("Content-Type").unwrap();
-    let authorization = CString::new("Authorization").unwrap();
-    let origins = [origin.as_ptr()];
-    let methods = [get.as_ptr(), post.as_ptr(), options.as_ptr()];
-    let allowed_headers = [content_type.as_ptr(), authorization.as_ptr()];
+    let health = TyrusString::literal("/health");
+    let origin = TyrusString::literal("http://localhost:5173");
+    let get = TyrusString::literal("GET");
+    let post = TyrusString::literal("POST");
+    let options = TyrusString::literal("OPTIONS");
+    let content_type = TyrusString::literal("Content-Type");
+    let authorization = TyrusString::literal("Authorization");
+    let origins = [origin.borrow()];
+    let methods = [get.borrow(), post.borrow(), options.borrow()];
+    let allowed_headers = [content_type.borrow(), authorization.borrow()];
     let cors = CorsOptions {
         origin: native_array(&origins),
         methods: native_array(&methods),
@@ -570,7 +572,7 @@ async fn handles_cors_preflight_requests() {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                health.as_ptr(),
+                health.borrow(),
                 Some(health_handler),
                 -1,
                 std::ptr::null(),
@@ -620,8 +622,8 @@ async fn handles_cors_preflight_requests() {
 #[test]
 fn rejects_credentialed_wildcard_cors() {
     let router = tyrus_http_router_new();
-    let wildcard = CString::new("*").unwrap();
-    let wildcard_values = [wildcard.as_ptr()];
+    let wildcard = TyrusString::literal("*");
+    let wildcard_values = [wildcard.borrow()];
     let cors = CorsOptions {
         origin: native_array(&wildcard_values),
         methods: native_array(&wildcard_values),
@@ -639,12 +641,12 @@ fn rejects_credentialed_wildcard_cors() {
 #[test]
 fn rejects_routes_without_an_absolute_path() {
     let router = tyrus_http_router_new();
-    let invalid = CString::new("health").unwrap();
+    let invalid = TyrusString::literal("health");
     unsafe {
         assert_eq!(
             tyrus_http_router_get(
                 router,
-                invalid.as_ptr(),
+                invalid.borrow(),
                 Some(health_handler),
                 -1,
                 std::ptr::null(),

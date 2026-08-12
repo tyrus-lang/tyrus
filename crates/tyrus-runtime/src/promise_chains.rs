@@ -154,7 +154,7 @@ unsafe extern "C" fn run_chain(context: *mut c_void) {
                 return;
             };
             let message = CString::new(promise_error_string(chain.source))
-                .unwrap_or_else(|_| CString::new("Promise rejected").unwrap());
+                .unwrap_or_else(|_| CString::new("Promise rejected").expect("no NUL"));
             adopt(
                 chain.clone(),
                 callback(message.as_ptr(), chain.context),
@@ -275,7 +275,7 @@ mod tests {
     }
 
     unsafe extern "C" fn recover(message: TyrusString, context: *mut c_void) -> *mut TyrusPromise {
-        assert_eq!(CStr::from_ptr(message).to_str().unwrap(), "boom");
+        assert_eq!(message.as_str(), "boom");
         let calls = &*context.cast::<AtomicUsize>();
         calls.fetch_add(1, Ordering::SeqCst);
         tyrus_promise_resolve(Box::into_raw(Box::new(7_i32)).cast(), Some(drop_i32))
@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn direct_adoption_preserves_rejection_and_cancellation() {
         unsafe {
-            let rejected = tyrus_promise_reject(c"boom".as_ptr());
+            let rejected = tyrus_promise_reject(TyrusString::literal("boom"));
             let rejected_target = tyrus_promise_pending();
             assert_eq!(tyrus_promise_adopt(rejected, rejected_target), 1);
             assert_eq!(
@@ -375,7 +375,10 @@ mod tests {
             let cancelled = tyrus_promise_pending();
             let cancelled_target = tyrus_promise_pending();
             assert_eq!(tyrus_promise_adopt(cancelled, cancelled_target), 1);
-            assert_eq!(tyrus_promise_cancel_pending(cancelled, c"stop".as_ptr()), 1);
+            assert_eq!(
+                tyrus_promise_cancel_pending(cancelled, TyrusString::literal("stop")),
+                1
+            );
             assert_eq!(
                 tyrus_promise_state(cancelled_target),
                 TYRUS_PROMISE_CANCELLED
@@ -390,7 +393,7 @@ mod tests {
         let recover_calls = AtomicUsize::new(0);
         let finally_calls = AtomicUsize::new(0);
         unsafe {
-            let rejected = tyrus_promise_reject(c"boom".as_ptr());
+            let rejected = tyrus_promise_reject(TyrusString::literal("boom"));
             let recovered = tyrus_promise_catch(
                 rejected,
                 Some(recover),

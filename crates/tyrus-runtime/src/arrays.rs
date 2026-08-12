@@ -1210,13 +1210,13 @@ mod tests {
     /// them distinct.
     #[test]
     fn string_elements_are_compared_by_their_text_and_not_their_address() {
-        let first = CString::new("ada").unwrap();
-        let second = CString::new("ada").unwrap();
-        let third = CString::new("grace").unwrap();
-        assert_ne!(first.as_ptr(), second.as_ptr(), "two distinct allocations");
+        let first = TyrusString::literal("ada");
+        let second = TyrusString::literal("ada");
+        let third = TyrusString::literal("grace");
+        assert_ne!(first.borrow(), second.borrow(), "two distinct allocations");
 
-        let duplicate = vec![first.as_ptr(), second.as_ptr()];
-        let distinct = vec![first.as_ptr(), third.as_ptr()];
+        let duplicate = vec![first.borrow(), second.borrow()];
+        let distinct = vec![first.borrow(), third.borrow()];
         let size = std::mem::size_of::<TyrusString>();
         let array = |values: &Vec<TyrusString>| TyrusArray {
             data: values.as_ptr() as *mut u8,
@@ -1349,11 +1349,11 @@ mod tests {
 
     #[test]
     fn validates_unique_string_arrays() {
-        let alpha = CString::new("alpha").unwrap();
-        let beta = CString::new("beta").unwrap();
-        let duplicate_alpha = CString::new("alpha").unwrap();
-        let unique = [alpha.as_ptr(), beta.as_ptr()];
-        let duplicate = [alpha.as_ptr(), duplicate_alpha.as_ptr()];
+        let alpha = TyrusString::literal("alpha");
+        let beta = TyrusString::literal("beta");
+        let duplicate_alpha = TyrusString::literal("alpha");
+        let unique = [alpha.borrow(), beta.borrow()];
+        let duplicate = [alpha.borrow(), duplicate_alpha.borrow()];
         let unique_array = TyrusArray {
             data: unique.as_ptr() as *mut u8,
             length: unique.len(),
@@ -1378,9 +1378,9 @@ mod tests {
 
     #[test]
     fn clones_and_drops_string_array_contents_independently() {
-        let alpha = CString::new("alpha").unwrap();
-        let beta = CString::new("beta").unwrap();
-        let source_values = [alpha.as_ptr(), beta.as_ptr()];
+        let alpha = TyrusString::literal("alpha");
+        let beta = TyrusString::literal("beta");
+        let source_values = [alpha.borrow(), beta.borrow()];
         let source = TyrusArray {
             data: source_values.as_ptr() as *mut u8,
             length: source_values.len(),
@@ -1411,24 +1411,24 @@ mod tests {
 
     #[test]
     fn owned_string_growth_clones_values_and_preserves_order() {
-        let first = CString::new("first").unwrap();
-        let last = CString::new("last").unwrap();
+        let first = TyrusString::literal("first");
+        let last = TyrusString::literal("last");
         let mut array = TyrusArray {
             data: std::ptr::null_mut(),
             length: 0,
             capacity: 0,
         };
         unsafe {
-            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.borrow()), 1);
             assert_eq!(
-                tyrus_array_unshift_owned_string(&mut array, first.as_ptr()),
+                tyrus_array_unshift_owned_string(&mut array, first.borrow()),
                 2
             );
             let values = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
-            assert_ne!(values[0], first.as_ptr());
-            assert_ne!(values[1], last.as_ptr());
-            assert_eq!(CStr::from_ptr(values[0]).to_bytes(), b"first");
-            assert_eq!(CStr::from_ptr(values[1]).to_bytes(), b"last");
+            assert_ne!(values[0], first.borrow());
+            assert_ne!(values[1], last.borrow());
+            assert_eq!(values[0].as_bytes(), b"first");
+            assert_eq!(values[1].as_bytes(), b"last");
             tyrus_array_drop_string_contents(&mut array);
         }
         assert!(array.data.is_null());
@@ -1437,32 +1437,32 @@ mod tests {
 
     #[test]
     fn pop_and_shift_transfer_elements_into_optional_storage() {
-        let first = CString::new("first").unwrap();
-        let middle = CString::new("middle").unwrap();
-        let last = CString::new("last").unwrap();
+        let first = TyrusString::literal("first");
+        let middle = TyrusString::literal("middle");
+        let last = TyrusString::literal("last");
         let mut array = TyrusArray {
             data: std::ptr::null_mut(),
             length: 0,
             capacity: 0,
         };
         unsafe {
-            assert_eq!(tyrus_array_push_owned_string(&mut array, first.as_ptr()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, first.borrow()), 1);
             assert_eq!(
-                tyrus_array_push_owned_string(&mut array, middle.as_ptr()),
+                tyrus_array_push_owned_string(&mut array, middle.borrow()),
                 2
             );
-            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 3);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.borrow()), 3);
             let popped = tyrus_array_pop(&mut array, std::mem::size_of::<TyrusString>());
             let shifted = tyrus_array_shift(&mut array, std::mem::size_of::<TyrusString>());
             assert!(!popped.is_null());
             assert!(!shifted.is_null());
             let popped_string = *popped.cast::<TyrusString>();
             let shifted_string = *shifted.cast::<TyrusString>();
-            assert_eq!(CStr::from_ptr(popped_string).to_bytes(), b"last");
-            assert_eq!(CStr::from_ptr(shifted_string).to_bytes(), b"first");
+            assert_eq!(popped_string.as_bytes(), b"last");
+            assert_eq!(shifted_string.as_bytes(), b"first");
             assert_eq!(array.length, 1);
             let remaining = *array.data.cast::<TyrusString>();
-            assert_eq!(CStr::from_ptr(remaining).to_bytes(), b"middle");
+            assert_eq!(remaining.as_bytes(), b"middle");
             popped_string.release();
             shifted_string.release();
             popped.release();
@@ -1475,16 +1475,16 @@ mod tests {
 
     #[test]
     fn reverse_reorders_owned_strings_without_duplicating_pointers() {
-        let first = CString::new("first").unwrap();
-        let last = CString::new("last").unwrap();
+        let first = TyrusString::literal("first");
+        let last = TyrusString::literal("last");
         let mut array = TyrusArray {
             data: std::ptr::null_mut(),
             length: 0,
             capacity: 0,
         };
         unsafe {
-            assert_eq!(tyrus_array_push_owned_string(&mut array, first.as_ptr()), 1);
-            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 2);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, first.borrow()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.borrow()), 2);
             let before = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
             let first_pointer = before[0];
             let last_pointer = before[1];
@@ -1502,20 +1502,20 @@ mod tests {
 
     #[test]
     fn fill_and_copy_within_replace_owned_strings_with_independent_clones() {
-        let alpha = CString::new("alpha").unwrap();
-        let beta = CString::new("beta").unwrap();
-        let fill = CString::new("fill").unwrap();
+        let alpha = TyrusString::literal("alpha");
+        let beta = TyrusString::literal("beta");
+        let fill = TyrusString::literal("fill");
         let mut array = TyrusArray {
             data: std::ptr::null_mut(),
             length: 0,
             capacity: 0,
         };
         unsafe {
-            assert_eq!(tyrus_array_push_owned_string(&mut array, alpha.as_ptr()), 1);
-            assert_eq!(tyrus_array_push_owned_string(&mut array, beta.as_ptr()), 2);
-            assert_eq!(tyrus_array_push_owned_string(&mut array, alpha.as_ptr()), 3);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, alpha.borrow()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, beta.borrow()), 2);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, alpha.borrow()), 3);
             assert_eq!(
-                tyrus_array_fill_owned_string(&mut array, fill.as_ptr(), 1, 3),
+                tyrus_array_fill_owned_string(&mut array, fill.borrow(), 1, 3),
                 0
             );
             let filled = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
@@ -1537,10 +1537,10 @@ mod tests {
 
     #[test]
     fn splice_transfers_removed_owned_strings_and_clones_insertions() {
-        let first = CString::new("first").unwrap();
-        let middle = CString::new("middle").unwrap();
-        let last = CString::new("last").unwrap();
-        let inserted = CString::new("inserted").unwrap();
+        let first = TyrusString::literal("first");
+        let middle = TyrusString::literal("middle");
+        let last = TyrusString::literal("last");
+        let inserted = TyrusString::literal("inserted");
         let mut array = TyrusArray {
             data: std::ptr::null_mut(),
             length: 0,
@@ -1552,13 +1552,13 @@ mod tests {
             capacity: 0,
         };
         unsafe {
-            assert_eq!(tyrus_array_push_owned_string(&mut array, first.as_ptr()), 1);
+            assert_eq!(tyrus_array_push_owned_string(&mut array, first.borrow()), 1);
             assert_eq!(
-                tyrus_array_push_owned_string(&mut array, middle.as_ptr()),
+                tyrus_array_push_owned_string(&mut array, middle.borrow()),
                 2
             );
-            assert_eq!(tyrus_array_push_owned_string(&mut array, last.as_ptr()), 3);
-            let insertion = [inserted.as_ptr()];
+            assert_eq!(tyrus_array_push_owned_string(&mut array, last.borrow()), 3);
+            let insertion = [inserted.borrow()];
             assert_eq!(
                 tyrus_array_splice_owned_strings(
                     &mut array,
@@ -1573,10 +1573,10 @@ mod tests {
             let values = std::slice::from_raw_parts(array.data.cast::<TyrusString>(), array.length);
             let removed_values =
                 std::slice::from_raw_parts(removed.data.cast::<TyrusString>(), removed.length);
-            assert_eq!(CStr::from_ptr(values[0]).to_bytes(), b"first");
-            assert_eq!(CStr::from_ptr(values[1]).to_bytes(), b"inserted");
-            assert_eq!(CStr::from_ptr(values[2]).to_bytes(), b"last");
-            assert_ne!(values[1], inserted.as_ptr());
+            assert_eq!(values[0].as_bytes(), b"first");
+            assert_eq!(values[1].as_bytes(), b"inserted");
+            assert_eq!(values[2].as_bytes(), b"last");
+            assert_ne!(values[1], inserted.borrow());
             assert_eq!(CStr::from_ptr(removed_values[0]).to_bytes(), b"middle");
             assert!(values.iter().all(|value| *value != removed_values[0]));
             tyrus_array_drop_string_contents(&mut removed);
@@ -1698,21 +1698,21 @@ mod tests {
 
     #[test]
     fn count_equal_compares_strings_by_text_and_floats_as_numbers() {
-        let first = CString::new("ada").unwrap();
-        let second = CString::new("ada").unwrap();
-        let third = CString::new("grace").unwrap();
-        let strings = [first.as_ptr(), second.as_ptr(), third.as_ptr()];
+        let first = TyrusString::literal("ada");
+        let second = TyrusString::literal("ada");
+        let third = TyrusString::literal("grace");
+        let strings = [first.borrow(), second.borrow(), third.borrow()];
         let string_size = std::mem::size_of::<TyrusString>();
         let string_array = TyrusArray {
             data: strings.as_ptr() as *mut u8,
             length: strings.len(),
             capacity: strings.len(),
         };
-        let needle = CString::new("ada").unwrap();
+        let needle = TyrusString::literal("ada");
         // A `string` element is itself a pointer, so — matching how codegen
         // always passes `value` through a stack slot — the needle must be a
         // pointer *to* the `char*` slot, not the `char*` itself.
-        let needle_ptr = needle.as_ptr();
+        let needle_ptr = needle.borrow();
         let floats = [0.0_f64, -0.0, 1.5];
         let float_size = std::mem::size_of::<f64>();
         let float_array = TyrusArray {

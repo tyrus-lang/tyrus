@@ -2379,7 +2379,7 @@ mod tests {
             let name = unsafe { CStr::from_ptr(pointer) }
                 .to_string_lossy()
                 .into_owned();
-            unsafe { libc::free(pointer.cast()) };
+            unsafe { pointer.release() };
             name == "Europe/Paris"
         });
 
@@ -2388,12 +2388,12 @@ mod tests {
 
     #[test]
     fn rejects_unknown_timezone_with_a_stable_error() {
-        let name = std::ffi::CString::new("Europe/NotARealZone").unwrap();
-        assert_eq!(super::tyrus_temporal_timezone_from(name.as_ptr()), 0);
+        let name = TyrusString::literal("Europe/NotARealZone");
+        assert_eq!(super::tyrus_temporal_timezone_from(name.borrow()), 0);
 
         let mut taken = super::TemporalErrorTaken {
-            code: std::ptr::null_mut(),
-            message: std::ptr::null_mut(),
+            code: TyrusString::null(),
+            message: TyrusString::null(),
         };
         unsafe { super::tyrus_temporal_take_error(&mut taken) };
         assert_eq!(
@@ -2416,29 +2416,29 @@ mod tests {
     fn formats_an_instant_as_utc_iso_text() {
         let instant = tyrus_temporal_instant_from_epoch_milliseconds(0);
         let pointer = tyrus_temporal_instant_to_string(instant);
-        let text = unsafe { CStr::from_ptr(pointer) }.to_str().unwrap();
+        let text = unsafe { pointer.as_str() };
         assert_eq!(text, "1970-01-01T00:00:00Z");
-        unsafe { libc::free(pointer.cast()) };
+        unsafe { pointer.release() };
     }
 
     #[test]
     fn parses_an_iso_instant() {
-        let input = std::ffi::CString::new("2026-07-09T15:30:00Z").unwrap();
-        let instant = super::tyrus_temporal_instant_from(input.as_ptr());
+        let input = TyrusString::literal("2026-07-09T15:30:00Z");
+        let instant = super::tyrus_temporal_instant_from(input.borrow());
         assert_eq!(instant.seconds, 1_783_611_000);
         assert_eq!(instant.nanoseconds, 0);
     }
 
     #[test]
     fn parses_and_formats_a_zoned_date_time() {
-        let input = std::ffi::CString::new("2026-07-09T14:30:00-03:00[America/Sao_Paulo]").unwrap();
-        let zoned = tyrus_temporal_zoned_date_time_from(input.as_ptr());
+        let input = TyrusString::literal("2026-07-09T14:30:00-03:00[America/Sao_Paulo]");
+        let zoned = tyrus_temporal_zoned_date_time_from(input.borrow());
         let instant = tyrus_temporal_zoned_date_time_to_instant(zoned);
         assert_eq!(instant.seconds, 1_783_618_200);
         let pointer = tyrus_temporal_zoned_date_time_to_string(zoned);
-        let text = unsafe { CStr::from_ptr(pointer) }.to_str().unwrap();
+        let text = unsafe { pointer.as_str() };
         assert_eq!(text, "2026-07-09T14:30:00-03:00[America/Sao_Paulo]");
-        unsafe { libc::free(pointer.cast()) };
+        unsafe { pointer.release() };
         let converted = tyrus_temporal_instant_to_zoned_date_time(instant, zoned.time_zone);
         assert!(tyrus_temporal_zoned_date_time_equals(zoned, converted));
         let duration = Duration {
@@ -2455,23 +2455,21 @@ mod tests {
         };
         let later = tyrus_temporal_zoned_date_time_add_duration(zoned, duration);
         assert_eq!(tyrus_temporal_zoned_date_time_until(zoned, later).hours, 1);
-        let formatted = tyrus_temporal_zoned_date_time_format(later, c"yyyy-MM-dd HH:mm".as_ptr());
-        assert_eq!(
-            unsafe { CStr::from_ptr(formatted) }.to_str().unwrap(),
-            "2026-07-09 15:30"
-        );
-        unsafe { libc::free(formatted.cast()) };
+        let formatted =
+            tyrus_temporal_zoned_date_time_format(later, TyrusString::literal("yyyy-MM-dd HH:mm"));
+        assert_eq!(unsafe { formatted.as_str() }, "2026-07-09 15:30");
+        unsafe { formatted.release() };
     }
 
     #[test]
     fn parses_and_formats_plain_dates() {
-        let input = std::ffi::CString::new("2026-07-09").unwrap();
-        let date = tyrus_temporal_plain_date_from(input.as_ptr());
+        let input = TyrusString::literal("2026-07-09");
+        let date = tyrus_temporal_plain_date_from(input.borrow());
         assert_eq!((date.year, date.month, date.day), (2026, 7, 9));
         let pointer = tyrus_temporal_plain_date_to_string(date);
-        let text = unsafe { CStr::from_ptr(pointer) }.to_str().unwrap();
+        let text = unsafe { pointer.as_str() };
         assert_eq!(text, "2026-07-09");
-        unsafe { libc::free(pointer.cast()) };
+        unsafe { pointer.release() };
         assert!(tyrus_temporal_plain_date_equals(date, date));
         let next = tyrus_temporal_plain_date_add_days(date, 1);
         assert_eq!((next.year, next.month, next.day), (2026, 7, 10));
@@ -2482,8 +2480,8 @@ mod tests {
             (month_end.year, month_end.month, month_end.day),
             (2026, 8, 9)
         );
-        let january_end = std::ffi::CString::new("2026-01-31").unwrap();
-        let january_end = tyrus_temporal_plain_date_from(january_end.as_ptr());
+        let january_end = TyrusString::literal("2026-01-31");
+        let january_end = tyrus_temporal_plain_date_from(january_end.borrow());
         let february = tyrus_temporal_plain_date_add_months(january_end, 1);
         assert_eq!((february.year, february.month, february.day), (2026, 2, 28));
         let leap_day = tyrus_temporal_plain_date_add_years(date, -2);
@@ -2510,16 +2508,16 @@ mod tests {
         );
         assert_eq!(tyrus_temporal_plain_date_until(date, next).days, 1);
         assert_eq!(tyrus_temporal_plain_date_since(next, date).days, 1);
-        let input = std::ffi::CString::new("14:30:15.500").unwrap();
-        let time = tyrus_temporal_plain_time_from(input.as_ptr());
+        let input = TyrusString::literal("14:30:15.500");
+        let time = tyrus_temporal_plain_time_from(input.borrow());
         assert_eq!(
             (time.hour, time.minute, time.second, time.nanosecond),
             (14, 30, 15, 500_000_000)
         );
         let pointer = tyrus_temporal_plain_time_to_string(time);
-        let text = unsafe { CStr::from_ptr(pointer) }.to_str().unwrap();
+        let text = unsafe { pointer.as_str() };
         assert_eq!(text, "14:30:15.5");
-        unsafe { libc::free(pointer.cast()) };
+        unsafe { pointer.release() };
         assert!(tyrus_temporal_plain_time_equals(time, time));
         let wrapped = tyrus_temporal_plain_time_add_seconds(time, 36_000);
         assert_eq!((wrapped.hour, wrapped.minute, wrapped.second), (0, 30, 15));
@@ -2558,9 +2556,9 @@ mod tests {
         };
         let mut duration = duration_fields;
         unsafe { tyrus_temporal_duration_from_fields(&duration_fields, &mut duration) };
-        let unit = std::ffi::CString::new("minutes").unwrap();
+        let unit = TyrusString::literal("minutes");
         assert_eq!(
-            unsafe { tyrus_temporal_duration_total(&duration, unit.as_ptr()) },
+            unsafe { tyrus_temporal_duration_total(&duration, unit.borrow()) },
             90
         );
         let date_with_duration = tyrus_temporal_plain_date_add_duration(date, one_day);
@@ -2581,20 +2579,20 @@ mod tests {
 
     #[test]
     fn supports_advanced_difference_options_and_fixed_instant_arithmetic() {
-        let start_text = std::ffi::CString::new("2026-01-01").unwrap();
-        let end_text = std::ffi::CString::new("2026-03-01").unwrap();
-        let start = tyrus_temporal_plain_date_from(start_text.as_ptr());
-        let end = tyrus_temporal_plain_date_from(end_text.as_ptr());
-        let largest = std::ffi::CString::new("months").unwrap();
-        let smallest = std::ffi::CString::new("months").unwrap();
-        let mode = std::ffi::CString::new("trunc").unwrap();
+        let start_text = TyrusString::literal("2026-01-01");
+        let end_text = TyrusString::literal("2026-03-01");
+        let start = tyrus_temporal_plain_date_from(start_text.borrow());
+        let end = tyrus_temporal_plain_date_from(end_text.borrow());
+        let largest = TyrusString::literal("months");
+        let smallest = TyrusString::literal("months");
+        let mode = TyrusString::literal("trunc");
         let difference = super::tyrus_temporal_plain_date_until_with_options(
             start,
             end,
-            largest.as_ptr(),
-            smallest.as_ptr(),
+            largest.borrow(),
+            smallest.borrow(),
             1,
-            mode.as_ptr(),
+            mode.borrow(),
         );
         assert_eq!(difference.months, 2);
 
@@ -2621,10 +2619,10 @@ mod tests {
 
     #[test]
     fn supports_composite_and_partial_calendar_values() {
-        let date_time_text = std::ffi::CString::new("2026-07-09T14:30:15.500").unwrap();
+        let date_time_text = TyrusString::literal("2026-07-09T14:30:15.500");
         let mut date_time = super::invalid_plain_date_time();
         unsafe {
-            super::tyrus_temporal_plain_date_time_from(date_time_text.as_ptr(), &mut date_time)
+            super::tyrus_temporal_plain_date_time_from(date_time_text.borrow(), &mut date_time)
         };
         assert_eq!(
             date_time.date,
@@ -2644,11 +2642,8 @@ mod tests {
             }
         );
         let text = unsafe { super::tyrus_temporal_plain_date_time_to_string(&date_time) };
-        assert_eq!(
-            unsafe { CStr::from_ptr(text) }.to_str().unwrap(),
-            "2026-07-09T14:30:15.5"
-        );
-        unsafe { libc::free(text.cast()) };
+        assert_eq!(unsafe { text.as_str() }, "2026-07-09T14:30:15.5");
+        unsafe { text.release() };
         let duration = super::Duration {
             years: 0,
             months: 0,
@@ -2670,10 +2665,10 @@ mod tests {
         unsafe { super::tyrus_temporal_plain_date_time_until(&date_time, &later, &mut difference) };
         assert_eq!(difference.days, 1);
 
-        let year_month_text = std::ffi::CString::new("2026-07").unwrap();
+        let year_month_text = TyrusString::literal("2026-07");
         let mut year_month = super::PlainYearMonth { year: 0, month: 1 };
         unsafe {
-            super::tyrus_temporal_plain_year_month_from(year_month_text.as_ptr(), &mut year_month)
+            super::tyrus_temporal_plain_year_month_from(year_month_text.borrow(), &mut year_month)
         };
         let mut next_month = year_month;
         unsafe { super::tyrus_temporal_plain_year_month_add(&year_month, 6, &mut next_month) };
@@ -2684,10 +2679,10 @@ mod tests {
                 month: 1
             }
         );
-        let month_day_text = std::ffi::CString::new("02-29").unwrap();
+        let month_day_text = TyrusString::literal("02-29");
         let mut month_day = super::PlainMonthDay { month: 1, day: 1 };
         unsafe {
-            super::tyrus_temporal_plain_month_day_from(month_day_text.as_ptr(), &mut month_day)
+            super::tyrus_temporal_plain_month_day_from(month_day_text.borrow(), &mut month_day)
         };
         assert_eq!(
             super::tyrus_temporal_plain_month_day_to_plain_date(month_day, 2028),
@@ -2713,15 +2708,15 @@ mod tests {
             microseconds: 0,
             nanoseconds: 0,
         };
-        let unit = std::ffi::CString::new("hours").unwrap();
-        let mode = std::ffi::CString::new("halfExpand").unwrap();
+        let unit = TyrusString::literal("hours");
+        let mode = TyrusString::literal("halfExpand");
         let date = super::PlainDate {
             year: 2026,
             month: 7,
             day: 9,
         };
         let rounded =
-            super::tyrus_temporal_duration_round(duration, unit.as_ptr(), 1, mode.as_ptr(), date);
+            super::tyrus_temporal_duration_round(duration, unit.borrow(), 1, mode.borrow(), date);
         assert_eq!((rounded.hours, rounded.minutes), (2, 0));
     }
 
@@ -2729,8 +2724,8 @@ mod tests {
     fn rejects_truncating_fields_and_extreme_subtraction_without_panicking() {
         fn take_error_code() -> String {
             let mut error = super::TemporalErrorTaken {
-                code: std::ptr::null_mut(),
-                message: std::ptr::null_mut(),
+                code: TyrusString::null(),
+                message: TyrusString::null(),
             };
             unsafe { super::tyrus_temporal_take_error(&mut error) };
             assert!(!error.code.is_null());
@@ -2851,13 +2846,13 @@ mod tests {
 
     #[test]
     fn rejects_a_zoned_date_time_when_its_offset_disagrees_with_the_zone() {
-        let input = std::ffi::CString::new("2026-08-07T14:30:00+09:00[America/Sao_Paulo]").unwrap();
-        let result = super::tyrus_temporal_zoned_date_time_from(input.as_ptr());
+        let input = TyrusString::literal("2026-08-07T14:30:00+09:00[America/Sao_Paulo]");
+        let result = super::tyrus_temporal_zoned_date_time_from(input.borrow());
         assert_eq!(result.seconds, 0);
 
         let mut error = super::TemporalErrorTaken {
-            code: std::ptr::null_mut(),
-            message: std::ptr::null_mut(),
+            code: TyrusString::null(),
+            message: TyrusString::null(),
         };
         unsafe { super::tyrus_temporal_take_error(&mut error) };
         assert_eq!(

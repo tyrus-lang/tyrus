@@ -141,7 +141,7 @@ impl Drop for PromiseData {
 
 fn cstring_lossy(message: impl Into<String>) -> CString {
     let message = message.into().replace('\0', "\\0");
-    CString::new(message).unwrap_or_else(|_| CString::new("tyrus promise error").unwrap())
+    CString::new(message).unwrap_or_else(|_| CString::new("tyrus promise error").expect("no NUL"))
 }
 
 unsafe fn message_from_ptr(message: TyrusString, fallback: &str) -> String {
@@ -638,13 +638,11 @@ mod tests {
 
     #[test]
     fn rejected_promise_exposes_error_message() {
-        let message = CString::new("failed").unwrap();
-        let promise = unsafe { tyrus_promise_reject(message.as_ptr()) };
+        let message = TyrusString::literal("failed");
+        let promise = unsafe { tyrus_promise_reject(message.borrow()) };
         unsafe {
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_REJECTED);
-            let actual = CStr::from_ptr(tyrus_promise_error_message(promise))
-                .to_str()
-                .unwrap();
+            let actual = tyrus_promise_error_message(promise).as_str();
             assert_eq!(actual, "failed");
             tyrus_promise_free(promise);
         }
@@ -653,13 +651,11 @@ mod tests {
     #[test]
     fn cancelled_pending_promise_keeps_reason() {
         let promise = tyrus_promise_pending();
-        let message = CString::new("shutdown").unwrap();
+        let message = TyrusString::literal("shutdown");
         unsafe {
-            assert_eq!(tyrus_promise_cancel_pending(promise, message.as_ptr()), 1);
+            assert_eq!(tyrus_promise_cancel_pending(promise, message.borrow()), 1);
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_CANCELLED);
-            let actual = CStr::from_ptr(tyrus_promise_error_message(promise))
-                .to_str()
-                .unwrap();
+            let actual = tyrus_promise_error_message(promise).as_str();
             assert_eq!(actual, "shutdown");
             tyrus_promise_free(promise);
         }
@@ -737,9 +733,9 @@ mod tests {
     #[test]
     fn rejected_and_cancelled_states_propagate_without_aborting() {
         unsafe {
-            let rejected = tyrus_promise_reject(c"boom".as_ptr());
+            let rejected = tyrus_promise_reject(TyrusString::literal("boom"));
             let rejected_target = tyrus_promise_pending();
-            let cancelled = tyrus_promise_cancelled(c"stop".as_ptr());
+            let cancelled = tyrus_promise_cancelled(TyrusString::literal("stop"));
             let cancelled_target = tyrus_promise_pending();
             assert_eq!(
                 tyrus_promise_propagate_failure(rejected, rejected_target),
@@ -767,22 +763,16 @@ mod tests {
         unsafe {
             assert_eq!(tyrus_promise_state(promise), TYRUS_PROMISE_REJECTED);
             assert_eq!(
-                CStr::from_ptr(tyrus_promise_error_message(promise))
-                    .to_str()
-                    .unwrap(),
+                tyrus_promise_error_message(promise).as_str(),
                 "All promises were rejected"
             );
             assert_eq!(tyrus_promise_aggregate_error_count(promise), 2);
             assert_eq!(
-                CStr::from_ptr(tyrus_promise_aggregate_error_at(promise, 0))
-                    .to_str()
-                    .unwrap(),
+                tyrus_promise_aggregate_error_at(promise, 0).as_str(),
                 "first"
             );
             assert_eq!(
-                CStr::from_ptr(tyrus_promise_aggregate_error_at(promise, 1))
-                    .to_str()
-                    .unwrap(),
+                tyrus_promise_aggregate_error_at(promise, 1).as_str(),
                 "second"
             );
             assert!(tyrus_promise_aggregate_error_at(promise, 2).is_null());

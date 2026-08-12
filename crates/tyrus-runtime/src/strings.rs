@@ -44,8 +44,8 @@ pub(crate) fn alloc_string(value: &str) -> TyrusString {
 }
 
 fn panic_message(message: String) -> ! {
-    let message =
-        CString::new(message).unwrap_or_else(|_| CString::new("tyrus runtime error").unwrap());
+    let message = CString::new(message)
+        .unwrap_or_else(|_| CString::new("tyrus runtime error").expect("no NUL"));
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
@@ -415,13 +415,12 @@ pub unsafe extern "C" fn tyrus_regex_exec(
     // themselves, not the bytes they point to), since forgetting skips
     // freeing that spine along with skipping the (correctly avoided) double
     // free of the string bytes.
-    let ptrs: Vec<*mut c_char> = captures
+    let ptrs: Vec<TyrusString> = captures
         .iter()
         .map(|m| {
-            m.map_or(CString::new("").unwrap(), |m| {
-                CString::new(m.as_str()).unwrap()
+            m.map_or(TyrusString::literal(""), |m| {
+                crate::strings::alloc_string(m.as_str())
             })
-            .into_raw()
         })
         .collect();
     if count > 0 {
@@ -470,13 +469,12 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         // `mem::forget` to stay valid — unlike collecting `.as_ptr()`
         // borrows, which forced forgetting the whole `Vec<CString>` and
         // silently leaked its own backing allocation along with it.
-        let ptrs: Vec<*mut c_char> = captures
+        let ptrs: Vec<TyrusString> = captures
             .iter()
             .map(|m| {
-                m.map_or(CString::new("").unwrap(), |m| {
-                    CString::new(m.as_str()).unwrap()
+                m.map_or(TyrusString::literal(""), |m| {
+                    crate::strings::alloc_string(m.as_str())
                 })
-                .into_raw()
             })
             .collect();
         if count > 0 {
@@ -1063,15 +1061,19 @@ pub unsafe extern "C" fn tyrus_string_chars(s: TyrusString, out_array: *mut Tyru
 mod tests {
     use super::*;
 
-    fn cstr(value: &str) -> CString {
-        CString::new(value).unwrap()
+    /// Lends test text to the runtime. The text lives in the caller's scope,
+    /// which is all the borrow needs — and unlike the `CString` this replaces,
+    /// it cannot fail on text holding a NUL.
+    fn cstr(value: &str) -> TyrusString {
+        unsafe { TyrusString::lend(value) }.expect("test text is within the limit")
     }
 
     /// Reads back a string the runtime allocated, freeing it.
-    unsafe fn take_string(pointer: *mut c_char) -> String {
-        assert!(!pointer.is_null(), "runtime returned a null string");
-        let owned = unsafe { pointer.as_str() }.to_owned();
-        drop(CString::from_raw(pointer));
+    unsafe fn take_string(value: TyrusString) -> String {
+        assert!(!value.is_null(), "runtime returned a null string");
+        let owned = unsafe { value.as_str() }.to_owned();
+        // The test asked for it, so the test releases it.
+        unsafe { value.release() };
         owned
     }
 
@@ -1083,23 +1085,20 @@ mod tests {
     fn indexes_by_code_point_rather_than_utf8_byte() {
         let text = cstr("héllo");
         unsafe {
-            assert_eq!(tyrus_string_len(text.as_ptr()), 5);
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 1)), "é");
+            assert_eq!(tyrus_string_len(text.borrow()), 5);
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 1)), "é");
             // The byte index of `l` is 3; its code point index is 2.
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 2)), "l");
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 4)), "o");
-            assert_eq!(tyrus_string_char_code_at(text.as_ptr(), 1), 233);
-            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), 1, 3)), "él");
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 2)), "l");
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 4)), "o");
+            assert_eq!(tyrus_string_char_code_at(text.borrow(), 1), 233);
+            assert_eq!(take_string(tyrus_string_slice(text.borrow(), 1, 3)), "él");
             assert_eq!(
-                take_string(tyrus_string_substring(text.as_ptr(), 1, 3)),
+                take_string(tyrus_string_substring(text.borrow(), 1, 3)),
                 "él"
             );
+            assert_eq!(tyrus_string_index_of(text.borrow(), cstr("llo"), 0), 2);
             assert_eq!(
-                tyrus_string_index_of(text.as_ptr(), cstr("llo").as_ptr(), 0),
-                2
-            );
-            assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), cstr("l").as_ptr(), INDEX_UNSET),
+                tyrus_string_last_index_of(text.borrow(), cstr("l"), INDEX_UNSET),
                 3
             );
         }
@@ -1110,10 +1109,10 @@ mod tests {
     fn treats_an_astral_character_as_one_position() {
         let text = cstr("a🚀b");
         unsafe {
-            assert_eq!(tyrus_string_len(text.as_ptr()), 3);
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 1)), "🚀");
-            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), 1, 2)), "🚀");
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 2)), "b");
+            assert_eq!(tyrus_string_len(text.borrow()), 3);
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 1)), "🚀");
+            assert_eq!(take_string(tyrus_string_slice(text.borrow(), 1, 2)), "🚀");
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 2)), "b");
         }
     }
 
@@ -1123,12 +1122,12 @@ mod tests {
     fn clamps_out_of_range_indexes_instead_of_panicking() {
         let text = cstr("héllo");
         unsafe {
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 5)), "");
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), 99)), "");
-            assert_eq!(tyrus_string_char_code_at(text.as_ptr(), 99), -1);
-            assert_eq!(take_string(tyrus_string_char_at(text.as_ptr(), -1)), "o");
-            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), -2, 99)), "lo");
-            assert_eq!(take_string(tyrus_string_slice(text.as_ptr(), 3, 1)), "");
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 5)), "");
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), 99)), "");
+            assert_eq!(tyrus_string_char_code_at(text.borrow(), 99), -1);
+            assert_eq!(take_string(tyrus_string_char_at(text.borrow(), -1)), "o");
+            assert_eq!(take_string(tyrus_string_slice(text.borrow(), -2, 99)), "lo");
+            assert_eq!(take_string(tyrus_string_slice(text.borrow(), 3, 1)), "");
         }
     }
 
@@ -1140,11 +1139,11 @@ mod tests {
         let text = cstr("hello");
         unsafe {
             assert_eq!(
-                take_string(tyrus_string_slice(text.as_ptr(), 1, INDEX_UNSET)),
+                take_string(tyrus_string_slice(text.borrow(), 1, INDEX_UNSET)),
                 "ello"
             );
             assert_eq!(
-                take_string(tyrus_string_substring(text.as_ptr(), 1, INDEX_UNSET)),
+                take_string(tyrus_string_substring(text.borrow(), 1, INDEX_UNSET)),
                 "ello"
             );
         }
@@ -1161,40 +1160,34 @@ mod tests {
         unsafe {
             // Omitted: the whole string, so the last match.
             assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), INDEX_UNSET),
+                tyrus_string_last_index_of(text.borrow(), needle.borrow(), INDEX_UNSET),
                 3
             );
             // Negative: only a match starting at zero qualifies.
             assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), -1),
+                tyrus_string_last_index_of(text.borrow(), needle.borrow(), -1),
                 0
             );
             assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), -99),
+                tyrus_string_last_index_of(text.borrow(), needle.borrow(), -99),
                 0
             );
             // A needle that cannot start at zero is not found at all.
-            assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), cstr("b").as_ptr(), -1),
-                -1
-            );
+            assert_eq!(tyrus_string_last_index_of(text.borrow(), cstr("b"), -1), -1);
             // An explicit zero agrees with the negative case.
             assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), 0),
+                tyrus_string_last_index_of(text.borrow(), needle.borrow(), 0),
                 0
             );
             // Positions in between still work.
             assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), needle.as_ptr(), 2),
+                tyrus_string_last_index_of(text.borrow(), needle.borrow(), 2),
                 0
             );
             // An empty needle clamps rather than searching.
+            assert_eq!(tyrus_string_last_index_of(text.borrow(), cstr(""), -1), 0);
             assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), cstr("").as_ptr(), -1),
-                0
-            );
-            assert_eq!(
-                tyrus_string_last_index_of(text.as_ptr(), cstr("").as_ptr(), INDEX_UNSET),
+                tyrus_string_last_index_of(text.borrow(), cstr(""), INDEX_UNSET),
                 6
             );
         }
@@ -1205,28 +1198,16 @@ mod tests {
     fn pads_by_code_point() {
         unsafe {
             assert_eq!(
-                take_string(tyrus_string_pad_start(
-                    cstr("é").as_ptr(),
-                    3,
-                    cstr("→").as_ptr()
-                )),
+                take_string(tyrus_string_pad_start(cstr("é"), 3, cstr("→"))),
                 "→→é"
             );
             assert_eq!(
-                take_string(tyrus_string_pad_end(
-                    cstr("é").as_ptr(),
-                    3,
-                    cstr("→").as_ptr()
-                )),
+                take_string(tyrus_string_pad_end(cstr("é"), 3, cstr("→"))),
                 "é→→"
             );
             // Already at or past the target length: returned unchanged.
             assert_eq!(
-                take_string(tyrus_string_pad_start(
-                    cstr("héllo").as_ptr(),
-                    3,
-                    cstr("0").as_ptr()
-                )),
+                take_string(tyrus_string_pad_start(cstr("héllo"), 3, cstr("0"))),
                 "héllo"
             );
         }
@@ -1270,7 +1251,7 @@ mod tests {
             length: 0,
             capacity: 0,
         };
-        let result = unsafe { tyrus_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        let result = unsafe { tyrus_regex_exec_all(pattern.borrow(), input.borrow(), &mut out) };
         assert!(result > 0, "expected matches, got {result}");
         assert_eq!(out.length, 2, "expected 2 matches");
         unsafe {
@@ -1291,7 +1272,7 @@ mod tests {
     }
 
     fn owned(ptr: *mut c_char) -> String {
-        let text = unsafe { CStr::from_ptr(ptr) }.to_str().unwrap().to_string();
+        let text = unsafe { ptr.as_str() }.to_string();
         unsafe { drop(CString::from_raw(ptr)) };
         text
     }
@@ -1330,18 +1311,18 @@ mod tests {
             length: 0,
             capacity: 0,
         };
-        let result = unsafe { tyrus_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        let result = unsafe { tyrus_regex_exec_all(pattern.borrow(), input.borrow(), &mut out) };
         assert!(result > 0, "expected matches, got {result}");
         assert_eq!(out.length, 2, "expected 2 matches");
         unsafe {
             let inner: &TyrusArray = &*(out.data as *const TyrusArray);
             assert_eq!(inner.length, 3, "match has 3 groups");
             let ptrs = inner.data as *const TyrusString;
-            let s0 = CStr::from_ptr(*ptrs).to_str().unwrap();
+            let s0 = *ptrs.as_str();
             assert_eq!(s0, "a=1");
-            let s1 = CStr::from_ptr(*ptrs.add(1)).to_str().unwrap();
+            let s1 = *ptrs.add(1).as_str();
             assert_eq!(s1, "a");
-            let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
+            let s2 = *ptrs.add(2).as_str();
             assert_eq!(s2, "1");
             free_regex_exec_all_result(&out);
         }
@@ -1356,7 +1337,7 @@ mod tests {
             length: 0,
             capacity: 0,
         };
-        let result = unsafe { tyrus_regex_exec_all(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        let result = unsafe { tyrus_regex_exec_all(pattern.borrow(), input.borrow(), &mut out) };
         assert_eq!(result, 0);
         assert_eq!(out.length, 0);
     }
@@ -1367,11 +1348,11 @@ mod tests {
         let input = cstr("abc123def456");
         let replacement = cstr("X");
         let result =
-            unsafe { tyrus_regex_replace(pattern.as_ptr(), input.as_ptr(), replacement.as_ptr()) };
-        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+            unsafe { tyrus_regex_replace(pattern.borrow(), input.borrow(), replacement.borrow()) };
+        let s = unsafe { result.as_str() };
         assert_eq!(s, "abcXdef456");
         unsafe {
-            let _ = CString::from_raw(result);
+            unsafe { result.release() };
         };
     }
 
@@ -1381,11 +1362,11 @@ mod tests {
         let input = cstr("abcdef");
         let replacement = cstr("X");
         let result =
-            unsafe { tyrus_regex_replace(pattern.as_ptr(), input.as_ptr(), replacement.as_ptr()) };
-        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+            unsafe { tyrus_regex_replace(pattern.borrow(), input.borrow(), replacement.borrow()) };
+        let s = unsafe { result.as_str() };
         assert_eq!(s, "abcdef");
         unsafe {
-            let _ = CString::from_raw(result);
+            unsafe { result.release() };
         };
     }
 
@@ -1393,7 +1374,7 @@ mod tests {
     fn regex_search_returns_first_match_position() {
         let pattern = cstr(r"\d+");
         let input = cstr("abc123def");
-        let result = unsafe { tyrus_string_search_regex(input.as_ptr(), pattern.as_ptr()) };
+        let result = unsafe { tyrus_string_search_regex(input.borrow(), pattern.borrow()) };
         assert_eq!(result, 3);
     }
 
@@ -1401,7 +1382,7 @@ mod tests {
     fn regex_search_no_match_returns_negative_one() {
         let pattern = cstr(r"\d+");
         let input = cstr("abcdef");
-        let result = unsafe { tyrus_string_search_regex(input.as_ptr(), pattern.as_ptr()) };
+        let result = unsafe { tyrus_string_search_regex(input.borrow(), pattern.borrow()) };
         assert_eq!(result, -1);
     }
 
@@ -1414,15 +1395,15 @@ mod tests {
             length: 0,
             capacity: 0,
         };
-        unsafe { tyrus_regex_split(pattern.as_ptr(), input.as_ptr(), &mut out) };
+        unsafe { tyrus_regex_split(pattern.borrow(), input.borrow(), &mut out) };
         assert_eq!(out.length, 3);
         unsafe {
             let ptrs = out.data as *const TyrusString;
-            let s0 = CStr::from_ptr(*ptrs).to_str().unwrap();
+            let s0 = *ptrs.as_str();
             assert_eq!(s0, "hello");
-            let s1 = CStr::from_ptr(*ptrs.add(1)).to_str().unwrap();
+            let s1 = *ptrs.add(1).as_str();
             assert_eq!(s1, "world");
-            let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
+            let s2 = *ptrs.add(2).as_str();
             assert_eq!(s2, "foo");
             // `tyrus_regex_split` forgets a `Vec<*const c_char>` (not an
             // `alloc_raw` buffer) whose slots are owned `CString`s from
@@ -1430,7 +1411,7 @@ mod tests {
             let reclaimed: Vec<*const c_char> =
                 Vec::from_raw_parts(out.data as *mut TyrusString, out.length, out.capacity);
             for slot in reclaimed {
-                drop(CString::from_raw(slot as *mut c_char));
+                free(slot.cast());
             }
         }
     }
@@ -1439,11 +1420,11 @@ mod tests {
     fn regex_new_compiles_pattern_and_flags() {
         let pattern = cstr("hello");
         let flags = cstr("im");
-        let result = unsafe { tyrus_regex_new(pattern.as_ptr(), flags.as_ptr()) };
-        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+        let result = unsafe { tyrus_regex_new(pattern.borrow(), flags.borrow()) };
+        let s = unsafe { result.as_str() };
         assert_eq!(s, "(?im)hello");
         unsafe {
-            let _ = CString::from_raw(result);
+            unsafe { result.release() };
         };
     }
 
@@ -1451,11 +1432,11 @@ mod tests {
     fn regex_new_deduplicates_flags() {
         let pattern = cstr("hello");
         let flags = cstr("iim");
-        let result = unsafe { tyrus_regex_new(pattern.as_ptr(), flags.as_ptr()) };
-        let s = unsafe { CStr::from_ptr(result).to_str().unwrap() };
+        let result = unsafe { tyrus_regex_new(pattern.borrow(), flags.borrow()) };
+        let s = unsafe { result.as_str() };
         assert_eq!(s, "(?im)hello");
         unsafe {
-            let _ = CString::from_raw(result);
+            unsafe { result.release() };
         };
     }
 
@@ -1472,22 +1453,22 @@ mod tests {
         let slug_pattern = cstr("^[a-z0-9-]+$");
         let invalid_pattern = cstr("(?=release).*");
         unsafe {
-            assert_eq!(tyrus_string_is_email(email.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_email(invalid_email.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_email(invalid_email_double_at.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_email(invalid_email_bad_domain.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_url(url.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_url(invalid_url.as_ptr()), 0);
+            assert_eq!(tyrus_string_is_email(email.borrow()), 1);
+            assert_eq!(tyrus_string_is_email(invalid_email.borrow()), 0);
+            assert_eq!(tyrus_string_is_email(invalid_email_double_at.borrow()), 0);
+            assert_eq!(tyrus_string_is_email(invalid_email_bad_domain.borrow()), 0);
+            assert_eq!(tyrus_string_is_url(url.borrow()), 1);
+            assert_eq!(tyrus_string_is_url(invalid_url.borrow()), 0);
             assert_eq!(
-                tyrus_string_matches_regex(slug.as_ptr(), slug_pattern.as_ptr()),
+                tyrus_string_matches_regex(slug.borrow(), slug_pattern.borrow()),
                 1
             );
             assert_eq!(
-                tyrus_string_matches_regex(invalid_slug.as_ptr(), slug_pattern.as_ptr()),
+                tyrus_string_matches_regex(invalid_slug.borrow(), slug_pattern.borrow()),
                 0
             );
             assert_eq!(
-                tyrus_string_matches_regex(slug.as_ptr(), invalid_pattern.as_ptr()),
+                tyrus_string_matches_regex(slug.borrow(), invalid_pattern.borrow()),
                 0
             );
         }
@@ -1499,12 +1480,12 @@ mod tests {
         let ipv4 = cstr("127.0.0.1");
         let ipv6 = cstr("::1");
         unsafe {
-            assert_eq!(tyrus_string_is_uuid(uuid.as_ptr(), 7), 1);
-            assert_eq!(tyrus_string_is_uuid(uuid.as_ptr(), 4), 0);
-            assert_eq!(tyrus_string_is_ip(ipv4.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_ipv4(ipv4.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_ipv6(ipv4.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_ipv6(ipv6.as_ptr()), 1);
+            assert_eq!(tyrus_string_is_uuid(uuid.borrow(), 7), 1);
+            assert_eq!(tyrus_string_is_uuid(uuid.borrow(), 4), 0);
+            assert_eq!(tyrus_string_is_ip(ipv4.borrow()), 1);
+            assert_eq!(tyrus_string_is_ipv4(ipv4.borrow()), 1);
+            assert_eq!(tyrus_string_is_ipv6(ipv4.borrow()), 0);
+            assert_eq!(tyrus_string_is_ipv6(ipv6.borrow()), 1);
         }
     }
 
@@ -1522,17 +1503,17 @@ mod tests {
         let invalid_cnpj_digits = cstr("AB.CDE.F12/3456-81");
         let invalid_cnpj_suffix = cstr("AB.CDE.F12/3456-AA");
         unsafe {
-            assert_eq!(tyrus_string_is_cep(cep.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cpf(cpf.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cpf(cpf_compact.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cpf(invalid_cpf_digits.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_cpf(invalid_cpf_repeated.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_cnpj(cnpj.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cnpj(cnpj_compact.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cnpj(alphanumeric_cnpj.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cnpj(alphanumeric_cnpj_compact.as_ptr()), 1);
-            assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_digits.as_ptr()), 0);
-            assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_suffix.as_ptr()), 0);
+            assert_eq!(tyrus_string_is_cep(cep.borrow()), 1);
+            assert_eq!(tyrus_string_is_cpf(cpf.borrow()), 1);
+            assert_eq!(tyrus_string_is_cpf(cpf_compact.borrow()), 1);
+            assert_eq!(tyrus_string_is_cpf(invalid_cpf_digits.borrow()), 0);
+            assert_eq!(tyrus_string_is_cpf(invalid_cpf_repeated.borrow()), 0);
+            assert_eq!(tyrus_string_is_cnpj(cnpj.borrow()), 1);
+            assert_eq!(tyrus_string_is_cnpj(cnpj_compact.borrow()), 1);
+            assert_eq!(tyrus_string_is_cnpj(alphanumeric_cnpj.borrow()), 1);
+            assert_eq!(tyrus_string_is_cnpj(alphanumeric_cnpj_compact.borrow()), 1);
+            assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_digits.borrow()), 0);
+            assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_suffix.borrow()), 0);
         }
     }
 
@@ -1545,19 +1526,19 @@ mod tests {
         let empty_haystack = cstr("");
         unsafe {
             assert_eq!(
-                tyrus_string_count_occurrences(banana.as_ptr(), an.as_ptr()),
+                tyrus_string_count_occurrences(banana.borrow(), an.borrow()),
                 2
             );
             assert_eq!(
-                tyrus_string_count_occurrences(banana.as_ptr(), xx.as_ptr()),
+                tyrus_string_count_occurrences(banana.borrow(), xx.borrow()),
                 0
             );
             assert_eq!(
-                tyrus_string_count_occurrences(banana.as_ptr(), empty_needle.as_ptr()),
+                tyrus_string_count_occurrences(banana.borrow(), empty_needle.borrow()),
                 0
             );
             assert_eq!(
-                tyrus_string_count_occurrences(empty_haystack.as_ptr(), an.as_ptr()),
+                tyrus_string_count_occurrences(empty_haystack.borrow(), an.borrow()),
                 0
             );
         }
@@ -1570,7 +1551,7 @@ mod tests {
         let aaa = cstr("aaa");
         let aa = cstr("aa");
         unsafe {
-            assert_eq!(tyrus_string_count_occurrences(aaa.as_ptr(), aa.as_ptr()), 1);
+            assert_eq!(tyrus_string_count_occurrences(aaa.borrow(), aa.borrow()), 1);
         }
     }
 }

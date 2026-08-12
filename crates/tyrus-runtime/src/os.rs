@@ -5,6 +5,7 @@
 //! to the user as `OsPlatform`/`OsArch` members.
 
 use super::types::TyrusArray;
+use std::ffi::CString;
 use std::ffi::{c_char, CStr};
 use tyrus_string::TyrusString;
 
@@ -475,7 +476,7 @@ fn invalid_cpu_temp_unit(unit: &str) -> ! {
     let message = std::ffi::CString::new(format!(
         "os.cpuTemp: invalid unit `{unit}` (expected \"celsius\" or \"fahrenheit\")"
     ))
-    .unwrap_or_else(|_| std::ffi::CString::new("os.cpuTemp: invalid unit").unwrap());
+    .unwrap_or_else(|_| CString::new("os.cpuTemp: invalid unit").expect("no NUL"));
     unsafe { crate::tyrus_panic(message.as_ptr()) }
 }
 
@@ -1485,8 +1486,8 @@ mod tests {
 
     #[test]
     fn app_data_dir_includes_the_app_name() {
-        let app = std::ffi::CString::new("tyrus-os-test").unwrap();
-        let dir = owned_string(unsafe { tyrus_os_app_data_dir(app.as_ptr()) });
+        let app = TyrusString::literal("tyrus-os-test");
+        let dir = owned_string(unsafe { tyrus_os_app_data_dir(app.borrow()) });
         assert!(!dir.is_empty());
         assert!(dir.contains("tyrus-os-test"));
     }
@@ -1590,8 +1591,8 @@ mod tests {
     #[test]
     fn cpu_temp_fahrenheit_is_32_degrees_above_freezing_relationship() {
         let celsius_ptr = unsafe { tyrus_os_cpu_temp(std::ptr::null()) };
-        let fahrenheit_unit = std::ffi::CString::new("fahrenheit").unwrap();
-        let fahrenheit_ptr = unsafe { tyrus_os_cpu_temp(fahrenheit_unit.as_ptr()) };
+        let fahrenheit_unit = TyrusString::literal("fahrenheit");
+        let fahrenheit_ptr = unsafe { tyrus_os_cpu_temp(fahrenheit_unit.borrow()) };
         if celsius_ptr.is_null() || fahrenheit_ptr.is_null() {
             return;
         }

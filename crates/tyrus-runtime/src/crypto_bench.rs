@@ -152,8 +152,8 @@ pub fn argon2id(password: &[u8]) -> String {
 }
 
 pub fn jwt_hs256_round_trip(payload: &str) -> String {
-    let payload = CString::new(payload).unwrap();
-    let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
+    let payload = crate::strings::alloc_string(payload);
+    let secret = TyrusString::literal("0123456789abcdef0123456789abcdef");
     unsafe {
         let token =
             crate::crypto::tyrus_crypto_jwt_sign(payload.as_ptr(), secret.as_ptr(), ptr::null());
@@ -161,8 +161,8 @@ pub fn jwt_hs256_round_trip(payload: &str) -> String {
         let verified = crate::crypto::tyrus_crypto_jwt_verify(token, secret.as_ptr(), ptr::null());
         assert!(!verified.is_null());
         let result = unsafe { verified.as_str() }.to_owned();
-        free(token.cast());
-        free(verified.cast());
+        token.release();
+        verified.release();
         result
     }
 }

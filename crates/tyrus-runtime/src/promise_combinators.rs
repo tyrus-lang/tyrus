@@ -605,7 +605,7 @@ mod tests {
 
             let settled_inputs = [
                 resolved(42),
-                crate::tyrus_promise_reject(c"expected".as_ptr()),
+                crate::tyrus_promise_reject(TyrusString::literal("expected")),
             ];
             let settled = tyrus_promise_all_settled_typed(
                 settled_inputs.as_ptr(),
@@ -626,8 +626,8 @@ mod tests {
             assert_eq!(*first.add(16).cast::<i32>(), 42);
             assert_eq!(*second, 1);
             let reason = *second.add(16).cast::<*mut std::ffi::c_char>();
-            assert_eq!(CStr::from_ptr(reason).to_str().unwrap(), "expected");
-            drop(CString::from_raw(reason));
+            assert_eq!(reason.as_str(), "expected");
+            unsafe { reason.release() };
             free(array.data);
             tyrus_promise_free(settled);
             for input in settled_inputs {
@@ -688,13 +688,11 @@ mod tests {
             let second = tyrus_promise_pending();
             let inputs = [first, second];
             let output = tyrus_promise_any(inputs.as_ptr(), inputs.len());
-            tyrus_promise_reject_pending(second, c"second".as_ptr());
-            tyrus_promise_reject_pending(first, c"first".as_ptr());
+            tyrus_promise_reject_pending(second, TyrusString::literal("second"));
+            tyrus_promise_reject_pending(first, TyrusString::literal("first"));
             assert_eq!(tyrus_promise_state(output), TYRUS_PROMISE_REJECTED);
             assert_eq!(
-                CStr::from_ptr(tyrus_promise_error_message(output))
-                    .to_str()
-                    .unwrap(),
+                tyrus_promise_error_message(output).as_str(),
                 "All promises were rejected"
             );
             assert_eq!(crate::tyrus_promise_aggregate_error_count(output), 2);
@@ -721,7 +719,7 @@ mod tests {
         unsafe {
             let fulfilled = resolved(7);
             let rejected = tyrus_promise_pending();
-            tyrus_promise_reject_pending(rejected, c"nope".as_ptr());
+            tyrus_promise_reject_pending(rejected, TyrusString::literal("nope"));
             let inputs = [fulfilled, rejected];
             let output = tyrus_promise_all_settled(inputs.as_ptr(), inputs.len());
             assert_eq!(tyrus_promise_state(output), TYRUS_PROMISE_FULFILLED);
@@ -763,9 +761,7 @@ mod tests {
             let output = tyrus_promise_all(ptr::null(), MAX_COMBINATOR_INPUTS + 1);
             assert_eq!(tyrus_promise_state(output), TYRUS_PROMISE_REJECTED);
             assert_eq!(
-                CStr::from_ptr(tyrus_promise_error_message(output))
-                    .to_str()
-                    .unwrap(),
+                tyrus_promise_error_message(output).as_str(),
                 "Promise combinator input is too large"
             );
             tyrus_promise_free(output);

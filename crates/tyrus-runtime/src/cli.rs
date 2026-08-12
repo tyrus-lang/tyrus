@@ -90,8 +90,8 @@ pub struct IntegerOpts {
 }
 
 fn cli_panic(message: String) -> ! {
-    let message =
-        CString::new(message).unwrap_or_else(|_| CString::new("tyrus runtime error").unwrap());
+    let message = CString::new(message)
+        .unwrap_or_else(|_| CString::new("tyrus runtime error").expect("no NUL"));
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
@@ -452,8 +452,8 @@ mod tests {
         // Optional `string?` fields are boxed by codegen: the struct holds a
         // pointer to the string pointer. A single-pointer read (the previous bug)
         // would treat the address bytes as text and drop the value.
-        let owned = CString::new("Confirm password").unwrap();
-        let inner: TyrusString = owned.as_ptr();
+        let owned = TyrusString::literal("Confirm password");
+        let inner: TyrusString = owned.borrow();
         let boxed: OptStr = &inner as *const TyrusString;
         assert_eq!(
             unsafe { optional_text(boxed) },

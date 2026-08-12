@@ -88,7 +88,7 @@ mod tests {
                 1
             );
             assert_eq!(
-                tyrus_promise_capability_reject(capability, c"late".as_ptr()),
+                tyrus_promise_capability_reject(capability, TyrusString::literal("late")),
                 0
             );
             tyrus_promise_capability_free(capability);

@@ -134,8 +134,11 @@ pub unsafe extern "C" fn tyrus_set_values(set: *const TyrusSet, output: *mut Tyr
     for (index, entry) in set.order.iter().enumerate() {
         let slot = data.add(index * element_size);
         if set.kind == 1 {
-            let owned = CString::new(entry.clone()).unwrap_or_default();
-            *slot.cast::<*const c_char>() = owned.into_raw();
+            let text = String::from_utf8_lossy(entry);
+            std::ptr::write(
+                slot.cast::<TyrusString>(),
+                crate::strings::alloc_string(&text),
+            );
         } else {
             std::ptr::copy_nonoverlapping(entry.as_ptr(), slot, set.elem_size);
         }
@@ -189,12 +192,12 @@ mod tests {
     fn hashes_strings_by_content() {
         unsafe {
             let set = tyrus_set_new(std::mem::size_of::<*const c_char>(), 1);
-            let a = CString::new("alpha").unwrap();
-            let a_again = CString::new("alpha").unwrap();
-            let b = CString::new("beta").unwrap();
-            let a_ptr = a.as_ptr();
-            let a2_ptr = a_again.as_ptr();
-            let b_ptr = b.as_ptr();
+            let a = TyrusString::literal("alpha");
+            let a_again = TyrusString::literal("alpha");
+            let b = TyrusString::literal("beta");
+            let a_ptr = a.borrow();
+            let a2_ptr = a_again.borrow();
+            let b_ptr = b.borrow();
             tyrus_set_add(set, (&a_ptr as *const TyrusString).cast());
             tyrus_set_add(set, (&a2_ptr as *const TyrusString).cast());
             tyrus_set_add(set, (&b_ptr as *const TyrusString).cast());

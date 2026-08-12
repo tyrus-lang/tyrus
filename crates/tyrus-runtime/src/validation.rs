@@ -195,43 +195,43 @@ mod tests {
     fn an_uncaught_validation_error_names_the_field_and_the_rule() {
         // The abort line used to read `uncaught exception: <error>`, which said
         // that validation failed but not which field, which rule, or why.
-        let target = CString::new("age").unwrap();
-        let validator = CString::new("@min(18)").unwrap();
-        let message = CString::new("value must be at least 18").unwrap();
+        let target = TyrusString::literal("age");
+        let validator = TyrusString::literal("@min(18)");
+        let message = TyrusString::literal("value must be at least 18");
         let issue = TyrusValidationIssue {
-            target: target.as_ptr(),
-            validator: validator.as_ptr(),
-            message: message.as_ptr(),
+            target: target.borrow(),
+            validator: validator.borrow(),
+            message: message.borrow(),
         };
 
         let described = unsafe { tyrus_validation_error_describe(ptr::null(), &issue, 1) };
-        let text = unsafe { CStr::from_ptr(described) }.to_str().unwrap();
+        let text = unsafe { described.as_str() };
         assert_eq!(
             text,
             "ValidationError: `@min(18)` failed for `age`: value must be at least 18"
         );
-        unsafe { drop(CString::from_raw(described as *mut c_char)) };
+        unsafe { described.release() };
     }
 
     #[test]
     fn an_uncaught_validation_error_counts_the_issues_it_does_not_print() {
-        let target = CString::new("username").unwrap();
-        let validator = CString::new("@minLength(3)").unwrap();
-        let message = CString::new("value must be at least 3 characters").unwrap();
+        let target = TyrusString::literal("username");
+        let validator = TyrusString::literal("@minLength(3)");
+        let message = TyrusString::literal("value must be at least 3 characters");
         let issue = TyrusValidationIssue {
-            target: target.as_ptr(),
-            validator: validator.as_ptr(),
-            message: message.as_ptr(),
+            target: target.borrow(),
+            validator: validator.borrow(),
+            message: message.borrow(),
         };
         let issues = [issue, issue, issue];
 
         let described = unsafe { tyrus_validation_error_describe(ptr::null(), issues.as_ptr(), 3) };
-        let text = unsafe { CStr::from_ptr(described) }.to_str().unwrap();
+        let text = unsafe { described.as_str() };
         assert_eq!(
             text,
             "ValidationError: `@minLength(3)` failed for `username`: value must be at least 3 characters (and 2 more issues)"
         );
-        unsafe { drop(CString::from_raw(described as *mut c_char)) };
+        unsafe { described.release() };
     }
 
     #[test]
