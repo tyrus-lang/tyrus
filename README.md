@@ -952,8 +952,8 @@ Borrow a value without transferring ownership:
 // Immutable borrow — multiple allowed simultaneously
 const name: string = "tyrus";
 const r: &string = &name;
-console.log(name);  // OK — name still owns the value
-console.log(r);     // OK — reading through the borrow
+console.log(name); // OK — name still owns the value
+console.log(r); // OK — reading through the borrow
 
 // Mutable borrow — only one allowed, no other borrows may exist
 let counter: i32 = 0;
@@ -965,27 +965,28 @@ Temporary borrows end at the end of the statement, while borrows stored in a bin
 
 ```typescript
 let name: string = "Ada";
-console.log(&name);   // temporary borrow ends here
-name = "Grace";       // OK
+console.log(&name); // temporary borrow ends here
+name = "Grace"; // OK
 
 if (true) {
     const borrowed: &string = &name;
     console.log(borrowed);
 }
-                   // stored borrow ends here
-name = "Linus";       // OK
+// stored borrow ends here
+name = "Linus"; // OK
 ```
 
 Reference lifetimes are inferred. A reference cannot outlive the value it points to, and the compiler rejects references that escape a local scope:
 
 ```typescript
 const identity = (name: &string): &string => {
-    return name;      // OK — returns a reference received from the caller
+    return name; // OK — returns a reference received from the caller
 };
 
 const bad = (): &string => {
     const name: string = "Ada";
-    return &name;     // ERROR: cannot return reference to local variable `name`
+
+    return &name; // ERROR: cannot return reference to local variable `name`
 };
 ```
 

@@ -301,13 +301,13 @@ pub unsafe extern "C" fn tyrus_graph_add_edge(
 
 /// Removes `node` and every edge incident to it (incoming and outgoing).
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *const u8) {
+pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *const u8) -> bool {
     let graph = &mut *graph;
     let Some(key) = graph.canonical_node_key(node) else {
-        return;
+        return false;
     };
     let Some(removed_id) = graph.node_index.remove(&key) else {
-        return;
+        return false;
     };
     for adjacency in graph.adjacency.iter_mut() {
         adjacency.retain(|edge| edge.to != removed_id);
@@ -326,6 +326,7 @@ pub unsafe extern "C" fn tyrus_graph_remove_node(graph: *mut TyrusGraph, node: *
             }
         }
     }
+    true
 }
 
 /// Removes the directed edge `source -> target`, returning whether it existed.
@@ -750,7 +751,8 @@ mod tests {
             );
             assert_eq!(tyrus_graph_edge_count(graph), 4);
 
-            tyrus_graph_remove_node(graph, node_ptr(&mut b));
+            assert!(tyrus_graph_remove_node(graph, node_ptr(&mut b)));
+            assert!(!tyrus_graph_remove_node(graph, node_ptr(&mut b)));
             assert_eq!(tyrus_graph_node_count(graph), 2);
             assert_eq!(
                 tyrus_graph_edge_count(graph),

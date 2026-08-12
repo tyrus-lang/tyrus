@@ -5852,3 +5852,106 @@ const main = (): void => {
     );
     assert!(output.stderr.is_empty());
 }
+
+#[test]
+fn graph_full_api_string_nodes() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const g = Graph<string, i32>();
+    g.addNode("a");
+    g.addNode("b");
+    g.addNode("c");
+    g.addEdge("a", "b", 1);
+    g.addEdge("b", "c", 2);
+    g.addEdge("a", "c", 3);
+    console.log(g.nodeCount(), g.edgeCount());
+    console.log("assert:", 3, 3);
+    console.log(g.isEmpty());
+    console.log("assert:", false);
+    console.log(g.hasNode("a"), g.hasNode("d"));
+    console.log("assert:", true, false);
+    console.log(g.hasEdge("a", "b"), g.hasEdge("b", "a"), g.hasEdge("a", "d"));
+    console.log("assert:", true, false, false);
+    console.log(g.edge("a", "b") ?? 0);
+    console.log("assert:", 1);
+    console.log(g.edge("b", "a") ?? 0);
+    console.log("assert:", 0);
+    console.log(g.degree("a"), g.degree("b"), g.degree("d"));
+    console.log("assert:", 2, 1, 0);
+    const nb = g.neighbors("a");
+    console.log(nb.length, nb[0], nb[1]);
+    console.log("assert:", 2, "b c");
+    const none = g.neighbors("d");
+    console.log(none.length);
+    console.log("assert:", 0);
+    const nodes = g.nodes();
+    console.log(nodes.length, nodes[0], nodes[1], nodes[2]);
+    console.log("assert:", 3, "a b c");
+    console.log(g.removeEdge("a", "b"));
+    console.log("assert:", true);
+    console.log(g.removeEdge("a", "b"));
+    console.log("assert:", false);
+    console.log(g.hasEdge("a", "b"), g.edge("a", "b") ?? 0, g.edgeCount());
+    console.log("assert:", false, 0, 2);
+    console.log(g.removeNode("b"));
+    console.log("assert:", true);
+    console.log(g.removeNode("b"));
+    console.log("assert:", false);
+    console.log(g.nodeCount(), g.edgeCount(), g.hasNode("b"));
+    console.log("assert:", 2, 1, false);
+    const rev = g.reverse();
+    console.log(rev.nodeCount(), rev.edgeCount());
+    console.log("assert:", 2, 1);
+    console.log(rev.hasEdge("c", "a"), rev.hasEdge("a", "c"));
+    console.log("assert:", true, false);
+    console.log(g.toString());
+    console.log("assert:", 'Graph { "a" -> "c" [label="3"] }');
+    console.log(g.toDot());
+    console.log("assert:", 'digraph {\n    "a" -> "c" [label="3"];\n}');
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3 3\nassert: 3 3\n\
+         false\nassert: false\n\
+         true false\nassert: true false\n\
+         true false false\nassert: true false false\n\
+         1\nassert: 1\n0\nassert: 0\n\
+         2 1 0\nassert: 2 1 0\n\
+         2 b c\nassert: 2 b c\n\
+         0\nassert: 0\n\
+         3 a b c\nassert: 3 a b c\n\
+         true\nassert: true\nfalse\nassert: false\n\
+         false 0 2\nassert: false 0 2\n\
+         true\nassert: true\nfalse\nassert: false\n\
+         2 1 false\nassert: 2 1 false\n\
+         2 1\nassert: 2 1\n\
+         true false\nassert: true false\n\
+         Graph { \"a\" -> \"c\" [label=\"3\"] }\nassert: Graph { \"a\" -> \"c\" [label=\"3\"] }\n\
+         digraph {\n    \"a\" -> \"c\" [label=\"3\"];\n}\n\
+         \nassert: digraph {\n    \"a\" -> \"c\" [label=\"3\"];\n}\n"
+    );
+    assert!(output.stderr.is_empty());
+}
