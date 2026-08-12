@@ -23,6 +23,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    /// Used only by the tests below, to release the raw byte buffers the crypto
+    /// entry points hand back. A `string` is not released this way any more:
+    /// that goes through the ownership bit.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn free(pointer: *mut c_void);
 }
 
@@ -181,22 +185,6 @@ unsafe fn write_array(output: *mut TyrusArray, data: &[u8]) {
         length: data.len(),
         capacity: data.len(),
     };
-}
-
-fn string_to_cstr(s: String) -> *mut c_char {
-    let value = match CString::new(s) {
-        Ok(value) => value,
-        Err(_) => crypto_error!(c"ERR_CRYPTO_INVALID_NUL", ptr::null_mut()),
-    };
-    let bytes = value.as_bytes_with_nul();
-    unsafe {
-        let allocation = crypto_malloc(bytes.len()).cast::<c_char>();
-        if allocation.is_null() {
-            crypto_error!(c"ERR_CRYPTO_ALLOCATION_FAILED", ptr::null_mut());
-        }
-        ptr::copy_nonoverlapping(bytes.as_ptr().cast::<c_char>(), allocation, bytes.len());
-        allocation
-    }
 }
 
 unsafe fn fulfill_string(promise: *mut promise::TyrusPromise, value: String) {
