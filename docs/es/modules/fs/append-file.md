@@ -16,4 +16,6 @@ description: Añade datos a un archivo de forma asíncrona mediante el módulo n
 
 Si el archivo no puede añadirse, la promise devuelta se rechaza con un `FsError`. Trátelo con `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/append-file/error-handling.md -->
+:::

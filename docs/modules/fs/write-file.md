@@ -16,7 +16,9 @@ description: Write UTF-8 files asynchronously through the native tyrus:fs module
 
 If the file cannot be written, the returned promise is rejected with an `FsError`. Catch it with `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../.fragments/modules/fs/write-file/error-handling.md -->
+:::
 
 ## Copy a File
 

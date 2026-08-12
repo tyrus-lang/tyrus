@@ -59,4 +59,6 @@ Erasing works by writing `\r` (return to column 0) followed by the ANSI "clear t
 
 `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved. They lex as ordinary identifiers, not language keywords, but a declaration reusing one of these names -- a function, variable, type, parameter, catch binding, import alias, or destructured name -- is rejected (`E0003`), exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file:
 
+::: danger error
 <!-- @include: ../.fragments/language/console-print/reserved-names.md -->
+:::

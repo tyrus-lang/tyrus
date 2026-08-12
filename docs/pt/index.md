@@ -140,7 +140,9 @@ features:
 </div>
 <div>
 
+::: danger error
 <!-- @include: ../.fragments/home/type-error.md -->
+:::
 
 </div>
 </section>

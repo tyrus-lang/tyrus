@@ -54,7 +54,9 @@ Passing an `i64` where an `i32` is expected requires an explicit narrowing conve
 
 <!-- @include: ../.fragments/language/types/narrowing-example.md -->
 
+::: danger error
 <!-- @include: ../.fragments/language/types/narrowing-error.md -->
+:::
 
 ## Numeric Constants
 

@@ -290,8 +290,12 @@ Las cadenas funcionan de forma nativa con el tipo `Regex`:
 ::: danger Los literales de cadena no son `char`
 Un literal de cadena de múltiples caracteres no puede asignarse a `char`:
 
+::: danger error
 <!-- @include: ../../.fragments/language/strings/error-char.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/strings/error-char-output.md -->
+:::
 
 :::

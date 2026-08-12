@@ -15,7 +15,9 @@ description: Read UTF-8 files asynchronously through the native tyrus:fs module.
 
 If the file cannot be read, the returned promise is rejected with an `FsError`. The error has a stable `code` field (e.g. `ERR_FS_READ_FAILED`, `ERR_FS_NOT_FOUND`) and a human-readable `message`. Catch it with `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../.fragments/modules/fs/read-file/error-handling.md -->
+:::
 
 ## With Explicit Types
 

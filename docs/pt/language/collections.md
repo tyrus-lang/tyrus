@@ -17,8 +17,12 @@ Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
 :::
 
+::: danger error
 <!-- @include: ../../.fragments/language/collections/const-mutate-error.md -->
+:::
+::: danger error
 <!-- @include: ../../.fragments/language/collections/error-code-frame.md -->
+:::
 
 ## Métodos Funcionais
 

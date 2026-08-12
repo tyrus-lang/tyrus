@@ -74,6 +74,10 @@ Vuelve todo campo opcional — quien llama puede proporcionar cualquier subconju
 
 <!-- @include: ../../.fragments/language/objects/type-utilities/partial.md -->
 
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/partial-error.md -->
+:::
+
 #### `Required<T>`
 
 Vuelve todo campo opcional en obligatorio — todos los campos deben ser proporcionados.

@@ -16,7 +16,9 @@ description: Escribe archivos UTF-8 de forma asíncrona mediante el módulo nati
 
 Si el archivo no puede escribirse, la promise devuelta se rechaza con un `FsError`. Trátelo con `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/write-file/error-handling.md -->
+:::
 
 ## Copiar un archivo
 

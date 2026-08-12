@@ -16,7 +16,9 @@ description: Escreve arquivos UTF-8 de forma síncrona pelo módulo nativo tyrus
 
 Se o arquivo não puder ser escrito, `writeFileSync` lança um `FsError` com um campo `code` estável. Trate-o com `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/write-file-sync/error-handling.md -->
+:::
 
 ## Copiar um arquivo
 

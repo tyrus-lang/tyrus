@@ -27,7 +27,9 @@ Compiler and linter diagnostics appear as squiggles in the editor and in the Pro
 
 Set `tyrus.diagnostics.highlightWholeLine` to `false` in `settings.json` to disable the full-line background without changing diagnostics. Alternatively, press `Ctrl+,`, search for `tyrus`, find **Tyrus › Diagnostics: Highlight Whole Line**, and clear the checkbox.
 
+::: danger error
 <!-- @include: ../.fragments/tooling/diagnostics.md -->
+:::
 
 Expected editor feedback:
 

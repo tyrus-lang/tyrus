@@ -74,6 +74,10 @@ Makes every field optional — the caller can provide any subset.
 
 <!-- @include: ../.fragments/language/objects/type-utilities/partial.md -->
 
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/partial-error.md -->
+:::
+
 #### `Required<T>`
 
 Turns every optional field into a mandatory one — all fields must be provided.

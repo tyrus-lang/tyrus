@@ -54,7 +54,9 @@ Passar um `i64` onde um `i32` é esperado exige conversão explícita de narrowi
 
 <!-- @include: ../../.fragments/language/types/narrowing-example.md -->
 
+::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-error.md -->
+:::
 
 ## Constantes numéricas
 

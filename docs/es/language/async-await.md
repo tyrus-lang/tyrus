@@ -51,17 +51,23 @@ Usa `try`/`catch`/`finally` para manejar rechazos async.
 
 Cuando un `finally` suspensivo, incluido uno anidado recursivamente dentro de bucles y ramas, comienza con un `return`, `break`, `continue` o `throw` pendiente, el frame asíncrono conserva esa completion hasta que termina el cleanup. Una completion producida dentro de `finally` reemplaza la pendiente, y el rechazo de una operación de cleanup esperada tiene prioridad. Cada `finally` se ejecuta exactamente una vez.
 
+::: danger error
 <!-- @include: ../../.fragments/language/async-await/error-handling.md -->
+:::
 
 Un `throw` dentro de una función async rechaza el Promise que retorna.
 
+::: danger error
 <!-- @include: ../../.fragments/language/async-await/throw-async.md -->
+:::
 
 ## AggregateError
 
 Cuando múltiples operaciones fallan, `AggregateError` agrupa todas las razones de rechazo.
 
+::: danger error
 <!-- @include: ../../.fragments/language/async-await/aggregate-error.md -->
+:::
 
 ## Promise.resolve y Promise.reject
 

@@ -15,7 +15,9 @@ description: Lee archivos UTF-8 de forma asíncrona mediante el módulo nativo t
 
 Si el archivo no puede leerse, la promise devuelta se rechaza con un `FsError`. El error tiene un campo `code` estable (ej: `ERR_FS_READ_FAILED`, `ERR_FS_NOT_FOUND`) y un `message` legible. Trátelo con `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/read-file/error-handling.md -->
+:::
 
 ## Con tipos explícitos
 

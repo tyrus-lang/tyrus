@@ -290,8 +290,12 @@ Strings work natively with the `Regex` type:
 ::: danger String literals are not `char`
 A multi-character string literal cannot be assigned to `char`:
 
+::: danger error
 <!-- @include: ../.fragments/language/strings/error-char.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/strings/error-char-output.md -->
+:::
 
 :::

@@ -51,17 +51,23 @@ Use `try`/`catch`/`finally` to handle async rejections.
 
 When a suspending `finally`, including one nested recursively inside loops and branches, is entered with a pending `return`, `break`, `continue`, or `throw`, the async frame preserves that completion until cleanup finishes. A completion produced inside `finally` replaces the pending one, and rejection from an awaited cleanup operation takes precedence. Each `finally` executes exactly once.
 
+::: danger error
 <!-- @include: ../.fragments/language/async-await/error-handling.md -->
+:::
 
 A `throw` inside an async function rejects its returned Promise.
 
+::: danger error
 <!-- @include: ../.fragments/language/async-await/throw-async.md -->
+:::
 
 ## AggregateError
 
 When multiple operations fail, `AggregateError` groups all rejection reasons.
 
+::: danger error
 <!-- @include: ../.fragments/language/async-await/aggregate-error.md -->
+:::
 
 ## Promise.resolve and Promise.reject
 

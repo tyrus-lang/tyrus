@@ -27,7 +27,9 @@ Diagnósticos do compilador e do linter aparecem como squiggles no editor e no p
 
 Defina `tyrus.diagnostics.highlightWholeLine` como `false` no `settings.json` para desativar o fundo da linha inteira sem alterar os diagnósticos. Como alternativa, pressione `Ctrl+,`, pesquise `tyrus`, localize **Tyrus › Diagnostics: Highlight Whole Line** e desmarque a caixa.
 
+::: danger error
 <!-- @include: ../../.fragments/tooling/diagnostics.md -->
+:::
 
 Feedback esperado no editor:
 

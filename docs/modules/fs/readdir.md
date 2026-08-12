@@ -21,4 +21,6 @@ Reads the contents of a directory and returns an array of `DirEntry` objects.
 
 ## Error handling
 
+::: danger error
 <!-- @include: ../../.fragments/modules/fs/readdir/error-handling.md -->
+:::

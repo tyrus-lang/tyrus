@@ -16,7 +16,9 @@ description: Read UTF-8 files synchronously through the native tyrus:fs module.
 
 If the file cannot be read, `readFileSync` throws an `FsError` with a stable `code` field (e.g. `ERR_FS_READ_FAILED`, `ERR_FS_NOT_FOUND`) and a human-readable `message`. Catch it with `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../.fragments/modules/fs/read-file-sync/error-handling.md -->
+:::
 
 ## With Explicit Types
 

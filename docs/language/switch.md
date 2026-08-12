@@ -25,9 +25,13 @@ With `"admin"`, this prints both `privileged` and `authenticated`. `continue` in
 
 The linter reports repeated cases because the second branch is unreachable.
 
+::: danger error
 <!-- @include: ../.fragments/language/switch/duplicate-case.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/switch/duplicate-case-error.md -->
+:::
 
 ## Switch vs Match
 

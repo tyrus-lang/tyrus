@@ -16,7 +16,9 @@ description: Escreve arquivos UTF-8 de forma assíncrona pelo módulo nativo tyr
 
 Se o arquivo não puder ser escrito, a promise retornada é rejeitada com um `FsError`. Trate-a com `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/write-file/error-handling.md -->
+:::
 
 ## Copiar um arquivo
 

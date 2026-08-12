@@ -16,4 +16,6 @@ description: Acrescenta dados a um arquivo de forma assíncrona pelo módulo nat
 
 Se o arquivo não puder ser acrescentado, a promise retornada é rejeitada com um `FsError`. Trate-a com `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/append-file/error-handling.md -->
+:::

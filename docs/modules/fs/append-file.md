@@ -16,4 +16,6 @@ description: Append data to a file asynchronously through the native tyrus:fs mo
 
 If the file cannot be appended to, the returned promise is rejected with an `FsError`. Catch it with `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../.fragments/modules/fs/append-file/error-handling.md -->
+:::

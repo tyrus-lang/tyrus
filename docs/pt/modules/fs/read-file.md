@@ -15,7 +15,9 @@ description: Lê arquivos UTF-8 de forma assíncrona pelo módulo nativo tyrus:f
 
 Se o arquivo não puder ser lido, a promise retornada é rejeitada com um `FsError`. O erro possui um campo `code` estável (ex: `ERR_FS_READ_FAILED`, `ERR_FS_NOT_FOUND`) e uma `message` legível. Trate-o com `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/read-file/error-handling.md -->
+:::
 
 ## Com tipos explícitos
 

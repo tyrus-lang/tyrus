@@ -59,4 +59,6 @@ Borrar funciona escribiendo `\r` (vuelve a la columna 0) seguido del escape ANSI
 
 `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` y `assertThrows` son reservados. Lexan como identificadores comunes, no como keywords del lenguaje, pero una declaración que reutilice uno de estos nombres -- función, variable, tipo, parámetro, catch binding, alias de import o nombre desestructurado -- es rechazada (`E0003`), exactamente igual que una keyword reservada de verdad, como `const` o `throw`. Esto garantiza que la misma llamada siempre signifique lo mismo, en todo archivo:
 
+::: danger error
 <!-- @include: ../../.fragments/language/console-print/reserved-names.md -->
+:::

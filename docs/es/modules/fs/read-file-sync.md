@@ -16,7 +16,9 @@ description: Lee archivos UTF-8 de forma síncrona mediante el módulo nativo ty
 
 Si el archivo no puede leerse, `readFileSync` lanza un `FsError` con un campo `code` estable (ej: `ERR_FS_READ_FAILED`, `ERR_FS_NOT_FOUND`) y un `message` legible. Trátelo con `try`/`catch`:
 
+::: danger error
 <!-- @include: ../../../.fragments/modules/fs/read-file-sync/error-handling.md -->
+:::
 
 ## Con tipos explícitos
 
