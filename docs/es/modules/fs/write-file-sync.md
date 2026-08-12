@@ -11,10 +11,7 @@ description: Escribe archivos UTF-8 de forma síncrona mediante el módulo nativ
 
 ## Firma
 
-```typescript
-function writeFileSync(path: string, data: string): void
-    throws FsError
-```
+<SignatureBlock>writeFileSync(path: string, data: string): void throws FsError</SignatureBlock>
 
 ## Tratamiento de errores
 

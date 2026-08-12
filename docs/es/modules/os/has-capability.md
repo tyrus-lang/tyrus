@@ -11,9 +11,7 @@ description: Verifica si una capacidad del sistema está disponible mediante el 
 
 ## Firma
 
-```tyrus
-hasCapability(cap: SystemCapability): boolean
-```
+<SignatureBlock>hasCapability(cap: SystemCapability): boolean</SignatureBlock>
 
 Responde "¿se puede saber?"/"¿esto funcionaría?" sin activar el efecto real — verificar `Notification` no muestra una notificación, verificar `SleepPrevention` no inicia un proceso inhibidor.
 

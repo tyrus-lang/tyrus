@@ -11,10 +11,7 @@ description: Lee archivos UTF-8 de forma síncrona mediante el módulo nativo ty
 
 ## Firma
 
-```typescript
-function readFileSync(path: string): string
-    throws FsError
-```
+<SignatureBlock>readFileSync(path: string): string throws FsError</SignatureBlock>
 
 ## Tratamiento de errores
 

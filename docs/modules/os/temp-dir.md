@@ -11,6 +11,4 @@ description: Read the system's temporary directory through the native tyrus:os m
 
 ## Signature
 
-```tyrus
-tempDir(): string
-```
+<SignatureBlock>tempDir(): string</SignatureBlock>

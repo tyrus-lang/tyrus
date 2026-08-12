@@ -41,217 +41,217 @@ Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` c
 
 | Categoría | Métodos |
 | --- | --- |
-| Conversión de mayúsculas/minúsculas | [`@toUpperCase()`](#touppercase), [`@toLowerCase()`](#tolowercase) |
-| Eliminación de espacios | [`@trim()`](#trim), [`@trimStart()`](#trimstart), [`@trimEnd()`](#trimend) |
-| Búsqueda | [`@includes()`](#includes), [`@startsWith()`](#startswith), [`@endsWith()`](#endswith), [`@indexOf()`](#indexof), [`@lastIndexOf()`](#lastindexof), [`@search()`](#search) |
-| Rebanado y extracción | [`@slice()`](#slice), [`@substring()`](#substring), [`@charAt()`](#charat), [`@charCodeAt()`](#charcodeat) |
-| Transformación | [`@replace()`](#replace), [`@repeat()`](#repeat), [`@padStart()`](#padstart), [`@padEnd()`](#padend), [`@concat()`](#concat), [`@split()`](#split) |
-| Coincidencia de patrones | [`@match()`](#match), [`@matchAll()`](#matchall) |
-| Iteración | [`@chars()`](#chars) |
+| Conversión de mayúsculas/minúsculas | [`toUpperCase()`](#touppercase), [`toLowerCase()`](#tolowercase) |
+| Eliminación de espacios | [`trim()`](#trim), [`trimStart()`](#trimstart), [`trimEnd()`](#trimend) |
+| Búsqueda | [`includes()`](#includes), [`startsWith()`](#startswith), [`endsWith()`](#endswith), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof), [`search()`](#search) |
+| Rebanado y extracción | [`slice()`](#slice), [`substring()`](#substring), [`charAt()`](#charat), [`charCodeAt()`](#charcodeat) |
+| Transformación | [`replace()`](#replace), [`repeat()`](#repeat), [`padStart()`](#padstart), [`padEnd()`](#padend), [`concat()`](#concat), [`split()`](#split) |
+| Coincidencia de patrones | [`match()`](#match), [`matchAll()`](#matchall) |
+| Iteración | [`chars()`](#chars) |
 
 ### Conversión de mayúsculas/minúsculas
 
-#### `@toUpperCase()`
+#### `toUpperCase()`
 
 Devuelve la cadena con todos los caracteres en mayúscula.
 
-<SignatureBlock>@toUpperCase(): string</SignatureBlock>
+<SignatureBlock>toUpperCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toUpperCase.md -->
 
-#### `@toLowerCase()`
+#### `toLowerCase()`
 
 Devuelve la cadena con todos los caracteres en minúscula.
 
-<SignatureBlock>@toLowerCase(): string</SignatureBlock>
+<SignatureBlock>toLowerCase(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/toLowerCase.md -->
 
 ### Eliminación de espacios
 
-#### `@trim()`
+#### `trim()`
 
 Elimina espacios en blanco de ambos extremos de la cadena.
 
-<SignatureBlock>@trim(): string</SignatureBlock>
+<SignatureBlock>trim(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trim.md -->
 
-#### `@trimStart()`
+#### `trimStart()`
 
 Elimina espacios en blanco del inicio de la cadena.
 
-<SignatureBlock>@trimStart(): string</SignatureBlock>
+<SignatureBlock>trimStart(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimStart.md -->
 
-#### `@trimEnd()`
+#### `trimEnd()`
 
 Elimina espacios en blanco del final de la cadena.
 
-<SignatureBlock>@trimEnd(): string</SignatureBlock>
+<SignatureBlock>trimEnd(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/trimEnd.md -->
 
 ### Búsqueda
 
-#### `@includes()`
+#### `includes()`
 
 Comprueba si la cadena contiene una subcadena.
 
-<SignatureBlock>@includes(search: string): boolean</SignatureBlock>
+<SignatureBlock>includes(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/includes.md -->
 
-#### `@startsWith()`
+#### `startsWith()`
 
 Comprueba si la cadena comienza con una subcadena.
 
-<SignatureBlock>@startsWith(search: string): boolean</SignatureBlock>
+<SignatureBlock>startsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/startsWith.md -->
 
-#### `@endsWith()`
+#### `endsWith()`
 
 Comprueba si la cadena termina con una subcadena.
 
-<SignatureBlock>@endsWith(search: string): boolean</SignatureBlock>
+<SignatureBlock>endsWith(search: string): boolean</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/endsWith.md -->
 
-#### `@indexOf()`
+#### `indexOf()`
 
 Devuelve el índice de la primera aparición de una subcadena, o `-1`.
 
-<SignatureBlock>@indexOf(search: string, start?: i64): i64</SignatureBlock>
+<SignatureBlock>indexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/indexOf.md -->
 
-#### `@lastIndexOf()`
+#### `lastIndexOf()`
 
 Devuelve el índice de la última aparición de una subcadena, o `-1`.
 
-<SignatureBlock>@lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
+<SignatureBlock>lastIndexOf(search: string, start?: i64): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/lastIndexOf.md -->
 
-#### `@search()`
+#### `search()`
 
 Busca un patrón usando una expresión regular y devuelve el índice de la coincidencia.
 
-<SignatureBlock>@search(pattern: Regex): i64</SignatureBlock>
+<SignatureBlock>search(pattern: Regex): i64</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/search.md -->
 
 ### Rebanado y extracción
 
-#### `@slice()`
+#### `slice()`
 
 Extrae una sección de la cadena y la devuelve como una nueva cadena.
 
-<SignatureBlock>@slice(start?: i64, end?: i64): string</SignatureBlock>
+<SignatureBlock>slice(start?: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/slice.md -->
 
-#### `@substring()`
+#### `substring()`
 
 Devuelve una subcadena a partir de un índice dado.
 
-<SignatureBlock>@substring(start: i64, end?: i64): string</SignatureBlock>
+<SignatureBlock>substring(start: i64, end?: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/substring.md -->
 
-#### `@charAt()`
+#### `charAt()`
 
 Devuelve el carácter en un índice especificado.
 
-<SignatureBlock>@charAt(index: i64): string</SignatureBlock>
+<SignatureBlock>charAt(index: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charAt.md -->
 
-#### `@charCodeAt()`
+#### `charCodeAt()`
 
 Devuelve el código Unicode del carácter en un índice especificado.
 
-<SignatureBlock>@charCodeAt(index: i64): u32</SignatureBlock>
+<SignatureBlock>charCodeAt(index: i64): u32</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/charCodeAt.md -->
 
 ### Transformación
 
-#### `@replace()`
+#### `replace()`
 
 Reemplaza una subcadena o patrón con una cadena de reemplazo.
 
-<SignatureBlock>@replace(search: string | Regex, replacement: string): string</SignatureBlock>
+<SignatureBlock>replace(search: string | Regex, replacement: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/replace.md -->
 
-#### `@repeat()`
+#### `repeat()`
 
 Devuelve una nueva cadena con la original repetida un número dado de veces.
 
-<SignatureBlock>@repeat(count: i64): string</SignatureBlock>
+<SignatureBlock>repeat(count: i64): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/repeat.md -->
 
-#### `@padStart()`
+#### `padStart()`
 
 Rellena el inicio de la cadena con un carácter de relleno hasta alcanzar una longitud objetivo.
 
-<SignatureBlock>@padStart(targetLength: i64, fill?: string): string</SignatureBlock>
+<SignatureBlock>padStart(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padStart.md -->
 
-#### `@padEnd()`
+#### `padEnd()`
 
 Rellena el final de la cadena con un carácter de relleno hasta alcanzar una longitud objetivo.
 
-<SignatureBlock>@padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
+<SignatureBlock>padEnd(targetLength: i64, fill?: string): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/padEnd.md -->
 
-#### `@concat()`
+#### `concat()`
 
 Concatena la cadena con una o más cadenas.
 
-<SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
+<SignatureBlock>concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/concat.md -->
 
-#### `@split()`
+#### `split()`
 
 Divide la cadena en un array de subcadenas usando un separador.
 
-<SignatureBlock>@split(separator: string | Regex): string[]</SignatureBlock>
+<SignatureBlock>split(separator: string | Regex): string[]</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/split.md -->
 
 ### Coincidencia de patrones
 
-#### `@match()`
+#### `match()`
 
 Compara la cadena con una expresión regular y devuelve grupos capturados.
 
-<SignatureBlock>@match(pattern: Regex): string[]?</SignatureBlock>
+<SignatureBlock>match(pattern: Regex): string[]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/match.md -->
 
-#### `@matchAll()`
+#### `matchAll()`
 
 Encuentra todas las coincidencias de una expresión regular en la cadena.
 
-<SignatureBlock>@matchAll(pattern: Regex): string[][]?</SignatureBlock>
+<SignatureBlock>matchAll(pattern: Regex): string[][]?</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/matchAll.md -->
 
 ### Iteración
 
-#### `@chars()`
+#### `chars()`
 
 Itera sobre los caracteres de la cadena.
 
-<SignatureBlock>@chars(): Iterable&lt;string&gt;</SignatureBlock>
+<SignatureBlock>chars(): Iterable&lt;string&gt;</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/chars.md -->
 
@@ -259,13 +259,25 @@ Itera sobre los caracteres de la cadena.
 
 ### parseInt
 
+Analiza una cadena y devuelve un entero opcional. Devuelve vacío cuando la entrada no es una representación válida de entero.
+
+<SignatureBlock>parseInt(value: string): i64?</SignatureBlock>
+
 <!-- @include: ../../.fragments/language/strings/parseInt.md -->
 
 ### parseFloat
 
+Analiza una cadena y devuelve un número de punto flotante opcional. Devuelve vacío cuando la entrada no es una representación válida de flotante.
+
+<SignatureBlock>parseFloat(value: string): f64?</SignatureBlock>
+
 <!-- @include: ../../.fragments/language/strings/parseFloat.md -->
 
 ### toString
+
+Convierte un valor a su representación de cadena.
+
+<SignatureBlock>toString(): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/toString.md -->
 

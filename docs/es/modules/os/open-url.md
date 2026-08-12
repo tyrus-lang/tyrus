@@ -11,9 +11,7 @@ description: Abre una URL con el manejador predeterminado de la plataforma media
 
 ## Firma
 
-```tyrus
-openUrl(url: string): void throws OsError
-```
+<SignatureBlock>openUrl(url: string): void throws OsError</SignatureBlock>
 
 Lanza `OsError` (`code: "ERR_OS_NO_HANDLER"`) si no hay ninguna aplicación registrada para abrir `url`.
 

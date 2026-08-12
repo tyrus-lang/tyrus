@@ -11,9 +11,7 @@ description: Escribe texto en el portapapeles del sistema mediante el módulo na
 
 ## Firma
 
-```tyrus
-clipboardWrite(text: string): void
-```
+<SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
 
 ::: tip Sin portapapeles, sin error
 En una máquina headless (un runner de CI, un contenedor, un servidor sin sesión gráfica), esto es un no-op silencioso en lugar de un error — no hay servicio de portapapeles al que escribir.

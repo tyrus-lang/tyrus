@@ -11,9 +11,7 @@ description: Mova um caminho para a lixeira da plataforma através do módulo na
 
 ## Assinatura
 
-```tyrus
-trash(path: string): void throws OsError
-```
+<SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
 
 Lança `OsError` (`code: "ERR_OS_TRASH_FAILED"`) se `path` não existe ou não pode ser movido para a lixeira.
 

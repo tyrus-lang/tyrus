@@ -11,9 +11,7 @@ description: Detect whether the desktop is in dark mode through the native tyrus
 
 ## Signature
 
-```tyrus
-isDarkMode(): boolean
-```
+<SignatureBlock>isDarkMode(): boolean</SignatureBlock>
 
 ::: tip Best effort
 Relies on the platform having a queryable dark-mode setting (the Windows registry, macOS's `AppleInterfaceStyle`, or a Linux desktop portal/GNOME setting). Where none is reachable — a headless machine, an unsupported desktop — this conservatively returns `false` (light) rather than aborting the program.

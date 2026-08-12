@@ -16,8 +16,6 @@ console.error(styleText("cyan", banner));
 
 ## Signature
 
-```tyrus
-figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string
-```
+<SignatureBlock>figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string</SignatureBlock>
 
 The optional font must be a supported string literal. Unknown fonts and runtime font variables are reported by diagnostics.

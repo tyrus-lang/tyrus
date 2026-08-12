@@ -11,9 +11,7 @@ description: Lee un directorio de datos específico de aplicación mediante el m
 
 ## Firma
 
-```tyrus
-appDataDir(app: string): string
-```
+<SignatureBlock>appDataDir(app: string): string</SignatureBlock>
 
 ::: tip Nunca falla el programa
 Recurre a una cadena vacía si no puede determinarse, en lugar de abortar el programa.

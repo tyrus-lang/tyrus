@@ -11,9 +11,7 @@ description: Write text to the system clipboard through the native tyrus:os modu
 
 ## Signature
 
-```tyrus
-clipboardWrite(text: string): void
-```
+<SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
 
 ::: tip No clipboard, no error
 On a headless machine (a CI runner, a container, a server with no display session) this is a silent no-op rather than an error — there is no clipboard service to write to.

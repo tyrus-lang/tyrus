@@ -11,9 +11,7 @@ description: Read the active user's login name through the native tyrus:os modul
 
 ## Signature
 
-```tyrus
-userName(): string
-```
+<SignatureBlock>userName(): string</SignatureBlock>
 
 ::: tip Never fails the program
 Falls back to `"unknown"` if it cannot be determined, rather than aborting the program.

@@ -11,9 +11,7 @@ description: Read the kernel release/build version through the native tyrus:os m
 
 ## Signature
 
-```tyrus
-release(): string
-```
+<SignatureBlock>release(): string</SignatureBlock>
 
 ::: tip Never fails the program
 Falls back to `"unknown"` if the operating system does not report a release version, rather than aborting the program.

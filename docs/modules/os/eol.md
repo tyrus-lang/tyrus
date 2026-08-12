@@ -11,9 +11,7 @@ description: The native line-ending constant from the native tyrus:os module.
 
 ## Signature
 
-```tyrus
-EOL: string
-```
+<SignatureBlock>EOL: string</SignatureBlock>
 
 ::: tip A constant, not a function call
 Unlike every other export of `tyrus:os`, `EOL` is a plain value, not a function — write `EOL`, not `EOL()`. It resolves to a fixed value when the compiler itself was built, so referencing it never involves a runtime lookup.

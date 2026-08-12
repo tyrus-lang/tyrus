@@ -11,9 +11,7 @@ description: Inibe a suspensão automática do sistema/tela através do módulo 
 
 ## Assinatura
 
-```tyrus
-preventSleep(): void throws OsError
-```
+<SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
 
 Idempotente: chamar isso novamente enquanto a suspensão já está inibida é um sucesso sem efeito.
 

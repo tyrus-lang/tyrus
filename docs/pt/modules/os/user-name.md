@@ -11,9 +11,7 @@ description: Leia o nome de login do usuário ativo através do módulo nativo t
 
 ## Assinatura
 
-```tyrus
-userName(): string
-```
+<SignatureBlock>userName(): string</SignatureBlock>
 
 ::: tip Nunca falha o programa
 Cai para `"unknown"` se não puder ser determinado, em vez de abortar o programa.

@@ -11,8 +11,6 @@ description: Leia o texto atual da área de transferência do sistema através d
 
 ## Assinatura
 
-```tyrus
-clipboardRead(): string?
-```
+<SignatureBlock>clipboardRead(): string?</SignatureBlock>
 
 Devolve ausência — não um erro — se a área de transferência está vazia, contém conteúdo que não é texto (uma imagem, uma lista de arquivos), ou não pode ser alcançada (sem serviço de área de transferência, ex.: uma máquina headless). Veja [`clipboardWrite`](./clipboard-write.md) para uma ressalva relacionada de timing específica do X11 ao ler de volta um valor que este mesmo programa acabou de escrever.

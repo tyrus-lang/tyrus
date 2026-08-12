@@ -11,9 +11,7 @@ description: Leia o diretório de configuração do usuário através do módulo
 
 ## Assinatura
 
-```tyrus
-configDir(): string
-```
+<SignatureBlock>configDir(): string</SignatureBlock>
 
 ::: tip Nunca falha o programa
 Cai para uma string vazia se não puder ser determinado, em vez de abortar o programa.

@@ -11,9 +11,7 @@ description: Reverse preventSleep through the native tyrus:os module.
 
 ## Signature
 
-```tyrus
-allowSleep(): void throws OsError
-```
+<SignatureBlock>allowSleep(): void throws OsError</SignatureBlock>
 
 Idempotent: calling this with nothing inhibited is a no-op success, matching `preventSleep`'s own idempotence.
 

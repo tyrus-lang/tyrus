@@ -11,8 +11,6 @@ description: Lee la memoria libre del sistema mediante el módulo nativo tyrus:o
 
 ## Firma
 
-```tyrus
-freeMem(): u64
-```
+<SignatureBlock>freeMem(): u64</SignatureBlock>
 
 Consulta también [`totalMem`](./total-mem.md).

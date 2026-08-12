@@ -11,10 +11,7 @@ description: Añade datos a un archivo de forma asíncrona mediante el módulo n
 
 ## Firma
 
-```typescript
-function appendFile(path: string, data: string): Promise<void>
-    throws FsError
-```
+<SignatureBlock>appendFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
 
 ## Tratamiento de errores
 

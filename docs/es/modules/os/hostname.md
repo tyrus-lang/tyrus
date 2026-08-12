@@ -11,9 +11,7 @@ description: Lee el hostname de red de la máquina mediante el módulo nativo ty
 
 ## Firma
 
-```tyrus
-hostname(): string
-```
+<SignatureBlock>hostname(): string</SignatureBlock>
 
 ::: tip Nunca falla el programa
 Recurre a `"unknown"` si el sistema operativo no reporta un hostname, en lugar de abortar el programa.

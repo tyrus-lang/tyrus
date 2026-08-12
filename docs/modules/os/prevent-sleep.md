@@ -11,9 +11,7 @@ description: Inhibit automatic system/display sleep through the native tyrus:os 
 
 ## Signature
 
-```tyrus
-preventSleep(): void throws OsError
-```
+<SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
 
 Idempotent: calling this again while sleep is already inhibited is a no-op success.
 

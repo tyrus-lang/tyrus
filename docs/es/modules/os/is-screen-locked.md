@@ -11,9 +11,7 @@ description: Detecta si el salvapantallas/pantalla de bloqueo está activo media
 
 ## Firma
 
-```tyrus
-isScreenLocked(): boolean
-```
+<SignatureBlock>isScreenLocked(): boolean</SignatureBlock>
 
 ::: tip Mejor esfuerzo, solo Linux por ahora
 Consulta la interfaz D-Bus de salvapantallas de freedesktop (`org.freedesktop.ScreenSaver.GetActive`, implementada por GNOME, KDE y la mayoría de los demás salvapantallas/bloqueadores de Linux). Devuelve `false` en cualquier otra plataforma, o cuando el servicio de salvapantallas por D-Bus no se puede alcanzar — una máquina headless, sin bus de sesión.

@@ -11,8 +11,6 @@ description: Toque o bell do terminal para chamar a atenção do usuário atrav�
 
 ## Assinatura
 
-```tyrus
-requestAttention(critical: boolean): void
-```
+<SignatureBlock>requestAttention(critical: boolean): void</SignatureBlock>
 
 `critical` toca o bell três vezes em vez de uma.

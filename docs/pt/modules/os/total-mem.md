@@ -11,8 +11,6 @@ description: Leia a memória total do sistema através do módulo nativo tyrus:o
 
 ## Assinatura
 
-```tyrus
-totalMem(): u64
-```
+<SignatureBlock>totalMem(): u64</SignatureBlock>
 
 Veja também [`freeMem`](./free-mem.md).

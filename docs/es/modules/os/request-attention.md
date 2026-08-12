@@ -11,8 +11,6 @@ description: Suena el bell de la terminal para pedir la atención del usuario me
 
 ## Firma
 
-```tyrus
-requestAttention(critical: boolean): void
-```
+<SignatureBlock>requestAttention(critical: boolean): void</SignatureBlock>
 
 `critical` suena el bell tres veces en vez de una.

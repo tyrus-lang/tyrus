@@ -11,9 +11,7 @@ description: Abra uma URL com o manipulador padrão da plataforma através do m�
 
 ## Assinatura
 
-```tyrus
-openUrl(url: string): void throws OsError
-```
+<SignatureBlock>openUrl(url: string): void throws OsError</SignatureBlock>
 
 Lança `OsError` (`code: "ERR_OS_NO_HANDLER"`) se nenhum aplicativo está registrado para abrir `url`.
 

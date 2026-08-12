@@ -11,9 +11,7 @@ description: Mueve una ruta a la papelera de la plataforma mediante el módulo n
 
 ## Firma
 
-```tyrus
-trash(path: string): void throws OsError
-```
+<SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
 
 Lanza `OsError` (`code: "ERR_OS_TRASH_FAILED"`) si `path` no existe o no se puede mover a la papelera.
 

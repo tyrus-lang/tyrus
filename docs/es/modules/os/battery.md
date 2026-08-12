@@ -11,9 +11,7 @@ description: Lee información de batería mediante el módulo nativo tyrus:os.
 
 ## Firma
 
-```tyrus
-battery(): BatteryInfo?
-```
+<SignatureBlock>battery(): BatteryInfo?</SignatureBlock>
 
 ### Campos de BatteryInfo
 

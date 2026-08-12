@@ -11,10 +11,7 @@ description: Lê arquivos UTF-8 de forma síncrona pelo módulo nativo tyrus:fs.
 
 ## Assinatura
 
-```typescript
-function readFileSync(path: string): string
-    throws FsError
-```
+<SignatureBlock>readFileSync(path: string): string throws FsError</SignatureBlock>
 
 ## Tratamento de erros
 

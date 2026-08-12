@@ -11,9 +11,7 @@ description: Lee la versión de release/build del kernel mediante el módulo nat
 
 ## Firma
 
-```tyrus
-release(): string
-```
+<SignatureBlock>release(): string</SignatureBlock>
 
 ::: tip Nunca falla el programa
 Recurre a `"unknown"` si el sistema operativo no reporta una versión de release, en lugar de abortar el programa.

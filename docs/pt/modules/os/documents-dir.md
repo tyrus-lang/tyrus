@@ -11,9 +11,7 @@ description: Leia o diretório de documentos do usuário através do módulo nat
 
 ## Assinatura
 
-```tyrus
-documentsDir(): string?
-```
+<SignatureBlock>documentsDir(): string?</SignatureBlock>
 
 ::: tip Ausência é um resultado válido
 Um sistema headless (servidor, container, CI) comumente não tem diretório de documentos nenhum — isso é um resultado normal, não uma falha.

@@ -11,9 +11,7 @@ description: Abre el explorador de archivos de la plataforma en el directorio de
 
 ## Firma
 
-```tyrus
-revealInFolder(path: string): void
-```
+<SignatureBlock>revealInFolder(path: string): void</SignatureBlock>
 
 ::: tip Mejor esfuerzo, no una selección garantizada
 A diferencia de una integración nativa con Explorer/Finder, esto no garantiza que `path` termine preseleccionado — ningún crate cross-platform expone eso, y el mecanismo de "seleccionar en el explorador de archivos" de cada escritorio es una opción de línea de comandos diferente y no documentada. En una máquina headless, o si no hay explorador de archivos registrado, esto es un no-op silencioso en lugar de un error.

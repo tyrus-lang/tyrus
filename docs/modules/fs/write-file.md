@@ -11,10 +11,7 @@ description: Write UTF-8 files asynchronously through the native tyrus:fs module
 
 ## Signature
 
-```typescript
-function writeFile(path: string, data: string): Promise<void>
-    throws FsError
-```
+<SignatureBlock>writeFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
 
 ## Error Handling
 

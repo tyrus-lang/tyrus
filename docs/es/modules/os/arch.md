@@ -11,9 +11,7 @@ description: Identifica la arquitectura de CPU objetivo mediante el módulo nati
 
 ## Firma
 
-```tyrus
-arch(): OsArch
-```
+<SignatureBlock>arch(): OsArch</SignatureBlock>
 
 ### Miembros de OsArch
 

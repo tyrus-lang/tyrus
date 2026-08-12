@@ -11,9 +11,7 @@ description: Lee el subtag de idioma del locale actual mediante el módulo nativ
 
 ## Firma
 
-```tyrus
-language(): string
-```
+<SignatureBlock>language(): string</SignatureBlock>
 
 ::: tip Nunca falla el programa
 Recurre a `"und"` — el subtag estándar de "locale indeterminado" — si el locale reportado por el SO no puede leerse, en lugar de abortar el programa.

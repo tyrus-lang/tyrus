@@ -11,9 +11,7 @@ description: List logical CPU cores through the native tyrus:os module.
 
 ## Signature
 
-```tyrus
-cpus(): CpuInfo[]
-```
+<SignatureBlock>cpus(): CpuInfo[]</SignatureBlock>
 
 ### CpuInfo Fields
 

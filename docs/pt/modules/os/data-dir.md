@@ -11,9 +11,7 @@ description: Leia o diretório de dados do usuário através do módulo nativo t
 
 ## Assinatura
 
-```tyrus
-dataDir(): string
-```
+<SignatureBlock>dataDir(): string</SignatureBlock>
 
 ::: tip Nunca falha o programa
 Cai para uma string vazia se não puder ser determinado, em vez de abortar o programa.

@@ -11,9 +11,7 @@ description: Lista las interfaces de red activas y sus direcciones IP locales me
 
 ## Firma
 
-```tyrus
-networkInterfaces(): NetworkInterface[]
-```
+<SignatureBlock>networkInterfaces(): NetworkInterface[]</SignatureBlock>
 
 ### Campos de NetworkInterface
 

@@ -11,10 +11,7 @@ description: Append data to a file asynchronously through the native tyrus:fs mo
 
 ## Signature
 
-```typescript
-function appendFile(path: string, data: string): Promise<void>
-    throws FsError
-```
+<SignatureBlock>appendFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
 
 ## Error Handling
 

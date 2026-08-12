@@ -11,10 +11,7 @@ description: Lee archivos UTF-8 de forma asíncrona mediante el módulo nativo t
 
 ## Firma
 
-```typescript
-function readFile(path: string): Promise<string>
-    throws FsError
-```
+<SignatureBlock>readFile(path: string): Promise&lt;string&gt; throws FsError</SignatureBlock>
 
 ## Tratamiento de errores
 

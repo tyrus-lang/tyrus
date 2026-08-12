@@ -11,9 +11,7 @@ description: List active network interfaces and their local IP addresses through
 
 ## Signature
 
-```tyrus
-networkInterfaces(): NetworkInterface[]
-```
+<SignatureBlock>networkInterfaces(): NetworkInterface[]</SignatureBlock>
 
 ### NetworkInterface Fields
 

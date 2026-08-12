@@ -16,10 +16,9 @@ const text: string = decodeUtf8(bytes);
 
 ## Assinaturas
 
-```tyrus
-encodeUtf8(s: string): u8[]
-decodeUtf8(bytes: u8[]): string
-```
+<SignatureBlock>encodeUtf8(s: string): u8[]</SignatureBlock>
+
+<SignatureBlock>decodeUtf8(bytes: u8[]): string</SignatureBlock>
 
 ::: warning Limite de entrada
 Entradas gerais de crypto são limitadas a 64 MiB.

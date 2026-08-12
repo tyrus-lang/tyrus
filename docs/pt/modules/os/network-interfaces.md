@@ -11,9 +11,7 @@ description: Liste as interfaces de rede ativas e seus endereços IP locais atra
 
 ## Assinatura
 
-```tyrus
-networkInterfaces(): NetworkInterface[]
-```
+<SignatureBlock>networkInterfaces(): NetworkInterface[]</SignatureBlock>
 
 ### Campos de NetworkInterface
 

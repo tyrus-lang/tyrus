@@ -11,9 +11,7 @@ description: Check whether a system capability is available through the native t
 
 ## Signature
 
-```tyrus
-hasCapability(cap: SystemCapability): boolean
-```
+<SignatureBlock>hasCapability(cap: SystemCapability): boolean</SignatureBlock>
 
 Answers "can I find out?"/"would this work?" without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
 

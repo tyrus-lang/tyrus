@@ -26,6 +26,4 @@ return reply.error(HttpError.NotFound("User not found"));
 | `InternalServerError` | `(message: string) => HttpError` |
 | `custom` | `(status: HttpStatus, errorCode: string, message: string) => HttpError` |
 
-```tyrus
-const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");
-```
+<SignatureBlock>const error = HttpError.custom(HttpStatus.TooManyRequests, "rate_limit", "Too many requests");</SignatureBlock>

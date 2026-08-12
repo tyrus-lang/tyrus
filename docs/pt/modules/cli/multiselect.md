@@ -18,6 +18,4 @@ const features: string[] = multiselect({
 
 ## Assinatura
 
-```tyrus
-multiselect(options: MultiSelectOptions): string[]
-```
+<SignatureBlock>multiselect(options: MultiSelectOptions): string[]</SignatureBlock>

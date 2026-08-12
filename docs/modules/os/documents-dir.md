@@ -11,9 +11,7 @@ description: Read the user's documents directory through the native tyrus:os mod
 
 ## Signature
 
-```tyrus
-documentsDir(): string?
-```
+<SignatureBlock>documentsDir(): string?</SignatureBlock>
 
 ::: tip Absence is a valid outcome
 A headless system (a server, a container, CI) commonly has no documents directory at all — that is a normal result, not a failure.

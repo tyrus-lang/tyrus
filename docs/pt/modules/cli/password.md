@@ -19,6 +19,4 @@ const secret: string = password({
 
 ## Assinatura
 
-```tyrus
-password(options: PasswordOptions): string
-```
+<SignatureBlock>password(options: PasswordOptions): string</SignatureBlock>

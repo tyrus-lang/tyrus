@@ -11,9 +11,7 @@ description: Identifica el sistema operativo objetivo mediante el módulo nativo
 
 ## Firma
 
-```tyrus
-platform(): OsPlatform
-```
+<SignatureBlock>platform(): OsPlatform</SignatureBlock>
 
 ### Miembros de OsPlatform
 

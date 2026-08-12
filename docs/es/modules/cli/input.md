@@ -19,6 +19,4 @@ const name: string = input({
 
 ## Firma
 
-```tyrus
-input(options: InputOptions): string
-```
+<SignatureBlock>input(options: InputOptions): string</SignatureBlock>

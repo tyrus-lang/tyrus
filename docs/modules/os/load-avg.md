@@ -11,9 +11,7 @@ description: Read the system load averages through the native tyrus:os module.
 
 ## Signature
 
-```tyrus
-loadAvg(): f64[]
-```
+<SignatureBlock>loadAvg(): f64[]</SignatureBlock>
 
 ::: tip Always exactly 3 values
 On Windows, which has no concept of a load average, all three are `0.0`.

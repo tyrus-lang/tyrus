@@ -30,9 +30,7 @@ app.listen(3333);
 
 ## Signature
 
-```tyrus
-createRouter(): HttpRouter
-```
+<SignatureBlock>createRouter(): HttpRouter</SignatureBlock>
 
 ## Route Patterns
 

@@ -11,9 +11,7 @@ description: Read the POSIX-style operating system name through the native tyrus
 
 ## Signature
 
-```tyrus
-systemName(): string
-```
+<SignatureBlock>systemName(): string</SignatureBlock>
 
 ::: tip Not the Linux distribution name
 `systemName` is deliberately the kernel's own POSIX name, not the Linux distribution name (e.g. never `"Ubuntu"` or `"Linux Mint"`) — matching Node's `os.type()`. Falls back to `"unknown"` if the operating system does not report a value, rather than aborting the program.

@@ -11,9 +11,7 @@ description: Read an application-specific data directory through the native tyru
 
 ## Signature
 
-```tyrus
-appDataDir(app: string): string
-```
+<SignatureBlock>appDataDir(app: string): string</SignatureBlock>
 
 ::: tip Never fails the program
 Falls back to an empty string if it cannot be determined, rather than aborting the program.

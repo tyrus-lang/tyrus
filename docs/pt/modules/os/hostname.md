@@ -11,9 +11,7 @@ description: Leia o hostname de rede da máquina através do módulo nativo tyru
 
 ## Assinatura
 
-```tyrus
-hostname(): string
-```
+<SignatureBlock>hostname(): string</SignatureBlock>
 
 ::: tip Nunca falha o programa
 Cai para `"unknown"` se o sistema operacional não reportar um hostname, em vez de abortar o programa.

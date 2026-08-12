@@ -11,9 +11,7 @@ description: Detecta si la sesión del usuario actual está bloqueada mediante e
 
 ## Firma
 
-```tyrus
-isSessionLocked(): boolean
-```
+<SignatureBlock>isSessionLocked(): boolean</SignatureBlock>
 
 ::: tip Mejor esfuerzo, solo Linux por ahora
 Consulta la propiedad `LockedHint` por sesión de `systemd-logind` mediante `loginctl` — la marca de bloqueo a nivel de sesión que rastrea todo escritorio que registra una sesión con `logind` (GNOME, KDE y la mayoría de los demás en Linux). Devuelve `false` en cualquier otra plataforma, o cuando el estado de la sesión no se puede alcanzar.

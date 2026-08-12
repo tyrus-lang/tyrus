@@ -11,9 +11,7 @@ description: Verifica se um caminho existe pelo módulo nativo tyrus:fs.
 
 ## Assinatura
 
-```typescript
-function exists(path: string): boolean
-```
+<SignatureBlock>exists(path: string): boolean</SignatureBlock>
 
 ## Observações
 

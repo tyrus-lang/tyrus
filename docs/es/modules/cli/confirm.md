@@ -20,6 +20,4 @@ const ok: boolean = confirm({
 
 ## Firma
 
-```tyrus
-confirm(options: ConfirmOptions): boolean
-```
+<SignatureBlock>confirm(options: ConfirmOptions): boolean</SignatureBlock>

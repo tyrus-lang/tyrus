@@ -11,9 +11,7 @@ description: Leia o nome do sistema operacional no padrão POSIX através do mó
 
 ## Assinatura
 
-```tyrus
-systemName(): string
-```
+<SignatureBlock>systemName(): string</SignatureBlock>
 
 ::: tip Não é o nome da distribuição Linux
 `systemName` deliberadamente é o nome POSIX do próprio kernel, não o nome da distribuição Linux (nunca `"Ubuntu"` ou `"Linux Mint"`, por exemplo) — equivalente ao `os.type()` do Node. Cai para `"unknown"` se o sistema operacional não reportar um valor, em vez de abortar o programa.

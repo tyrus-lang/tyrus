@@ -11,9 +11,7 @@ description: Identify the target CPU architecture through the native tyrus:os mo
 
 ## Signature
 
-```tyrus
-arch(): OsArch
-```
+<SignatureBlock>arch(): OsArch</SignatureBlock>
 
 ### OsArch Members
 

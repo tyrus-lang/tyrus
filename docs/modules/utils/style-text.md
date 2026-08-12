@@ -17,9 +17,7 @@ console.error(styleText.bold.red("failed"));
 
 ## Signature
 
-```tyrus
-styleText(format, text): string
-```
+<SignatureBlock>styleText(format, text): string</SignatureBlock>
 
 The compiler recognizes multiple call shapes. Style names must be string literals or static style members so invalid styles are reported at compile time.
 

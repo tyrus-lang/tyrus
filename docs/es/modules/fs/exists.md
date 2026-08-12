@@ -11,9 +11,7 @@ description: Verifica si una ruta existe mediante el módulo nativo tyrus:fs.
 
 ## Firma
 
-```typescript
-function exists(path: string): boolean
-```
+<SignatureBlock>exists(path: string): boolean</SignatureBlock>
 
 ## Observaciones
 

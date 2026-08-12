@@ -11,9 +11,7 @@ description: Leia as médias de carga do sistema através do módulo nativo tyru
 
 ## Assinatura
 
-```tyrus
-loadAvg(): f64[]
-```
+<SignatureBlock>loadAvg(): f64[]</SignatureBlock>
 
 ::: tip Sempre exatamente 3 valores
 No Windows, que não tem o conceito de média de carga, os três são `0.0`.

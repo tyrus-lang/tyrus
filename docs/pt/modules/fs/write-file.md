@@ -11,10 +11,7 @@ description: Escreve arquivos UTF-8 de forma assíncrona pelo módulo nativo tyr
 
 ## Assinatura
 
-```typescript
-function writeFile(path: string, data: string): Promise<void>
-    throws FsError
-```
+<SignatureBlock>writeFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
 
 ## Tratamento de erros
 

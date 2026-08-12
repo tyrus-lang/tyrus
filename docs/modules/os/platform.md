@@ -11,9 +11,7 @@ description: Identify the target operating system through the native tyrus:os mo
 
 ## Signature
 
-```tyrus
-platform(): OsPlatform
-```
+<SignatureBlock>platform(): OsPlatform</SignatureBlock>
 
 ### OsPlatform Members
 

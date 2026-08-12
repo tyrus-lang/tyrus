@@ -11,9 +11,7 @@ description: Revierte preventSleep mediante el módulo nativo tyrus:os.
 
 ## Firma
 
-```tyrus
-allowSleep(): void throws OsError
-```
+<SignatureBlock>allowSleep(): void throws OsError</SignatureBlock>
 
 Idempotente: llamar a esto sin nada inhibido es un éxito sin efecto, en el mismo espíritu que la idempotencia de `preventSleep`.
 

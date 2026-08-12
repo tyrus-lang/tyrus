@@ -11,10 +11,7 @@ description: Escribe archivos UTF-8 de forma asíncrona mediante el módulo nati
 
 ## Firma
 
-```typescript
-function writeFile(path: string, data: string): Promise<void>
-    throws FsError
-```
+<SignatureBlock>writeFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
 
 ## Tratamiento de errores
 

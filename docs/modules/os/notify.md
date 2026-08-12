@@ -11,9 +11,7 @@ description: Show a native desktop notification through the native tyrus:os modu
 
 ## Signature
 
-```tyrus
-notify(title: string, body: string, options?: NotifyOptions): void
-```
+<SignatureBlock>notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
 
 `options` defaults to the platform's own defaults for every field when omitted.
 

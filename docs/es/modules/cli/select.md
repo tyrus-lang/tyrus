@@ -18,6 +18,4 @@ const target: string = select({
 
 ## Firma
 
-```tyrus
-select(options: SelectOptions): string
-```
+<SignatureBlock>select(options: SelectOptions): string</SignatureBlock>

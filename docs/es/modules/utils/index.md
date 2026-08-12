@@ -9,9 +9,7 @@ description: Helpers nativos de texto expuestos por tyrus.
 
 ## Imports
 
-```tyrus
-import { figlet, styleText } from "tyrus:utils";
-```
+<SignatureBlock>import { figlet, styleText } from "tyrus:utils";</SignatureBlock>
 
 ## Ítems exportados
 

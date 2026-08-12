@@ -11,9 +11,7 @@ description: Leia o login, diretório home e shell do usuário ativo através do
 
 ## Assinatura
 
-```tyrus
-userInfo(): UserInfo
-```
+<SignatureBlock>userInfo(): UserInfo</SignatureBlock>
 
 ### Campos de UserInfo
 

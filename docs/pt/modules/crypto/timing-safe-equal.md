@@ -17,8 +17,6 @@ const equal: boolean = timingSafeEqual(a, b);
 
 ## Assinatura
 
-```tyrus
-timingSafeEqual(a: string | u8[], b: string | u8[]): boolean
-```
+<SignatureBlock>timingSafeEqual(a: string | u8[], b: string | u8[]): boolean</SignatureBlock>
 
 Tamanhos diferentes retornam `false` imediatamente; a função não oculta o tamanho dos dados.

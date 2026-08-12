@@ -9,9 +9,7 @@ description: Native interactive terminal prompt helpers for tyrus command-line p
 
 ## Imports
 
-```tyrus
-import { confirm, input, integer, multiselect, number, password, select } from "tyrus:cli";
-```
+<SignatureBlock>import { confirm, input, integer, multiselect, number, password, select } from "tyrus:cli";</SignatureBlock>
 
 ## Exported Items
 

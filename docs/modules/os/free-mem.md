@@ -11,8 +11,6 @@ description: Read the free system memory through the native tyrus:os module.
 
 ## Signature
 
-```tyrus
-freeMem(): u64
-```
+<SignatureBlock>freeMem(): u64</SignatureBlock>
 
 See also [`totalMem`](./total-mem.md).

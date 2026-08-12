@@ -16,8 +16,6 @@ console.error(styleText("cyan", banner));
 
 ## Assinatura
 
-```tyrus
-figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string
-```
+<SignatureBlock>figlet(text: string, font?: "standard" | "small" | "big" | "slant"): string</SignatureBlock>
 
 A fonte opcional deve ser uma string literal suportada. Fontes desconhecidas e variáveis de fonte em runtime são reportadas por diagnósticos.

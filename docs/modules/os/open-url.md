@@ -11,9 +11,7 @@ description: Open a URL with the platform's default handler through the native t
 
 ## Signature
 
-```tyrus
-openUrl(url: string): void throws OsError
-```
+<SignatureBlock>openUrl(url: string): void throws OsError</SignatureBlock>
 
 Throws `OsError` (`code: "ERR_OS_NO_HANDLER"`) if no application is registered to open `url`.
 

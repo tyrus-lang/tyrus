@@ -11,6 +11,4 @@ description: Lee el directorio temporal del sistema mediante el módulo nativo t
 
 ## Firma
 
-```tyrus
-tempDir(): string
-```
+<SignatureBlock>tempDir(): string</SignatureBlock>

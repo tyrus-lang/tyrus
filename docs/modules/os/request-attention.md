@@ -11,8 +11,6 @@ description: Ring the terminal bell to request the user's attention through the 
 
 ## Signature
 
-```tyrus
-requestAttention(critical: boolean): void
-```
+<SignatureBlock>requestAttention(critical: boolean): void</SignatureBlock>
 
 `critical` rings the bell three times instead of once.

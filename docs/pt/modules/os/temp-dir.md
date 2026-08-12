@@ -11,6 +11,4 @@ description: Leia o diretório temporário do sistema através do módulo nativo
 
 ## Assinatura
 
-```tyrus
-tempDir(): string
-```
+<SignatureBlock>tempDir(): string</SignatureBlock>

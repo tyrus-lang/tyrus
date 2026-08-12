@@ -20,6 +20,4 @@ const workers: i64 = integer({
 
 ## Firma
 
-```tyrus
-integer(options: IntegerOptions): i64
-```
+<SignatureBlock>integer(options: IntegerOptions): i64</SignatureBlock>

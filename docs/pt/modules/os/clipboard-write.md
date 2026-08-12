@@ -11,9 +11,7 @@ description: Escreva texto na área de transferência do sistema através do mó
 
 ## Assinatura
 
-```tyrus
-clipboardWrite(text: string): void
-```
+<SignatureBlock>clipboardWrite(text: string): void</SignatureBlock>
 
 ::: tip Sem área de transferência, sem erro
 Numa máquina headless (um runner de CI, um container, um servidor sem sessão gráfica), isto é um no-op silencioso em vez de um erro — não há serviço de área de transferência pra escrever.

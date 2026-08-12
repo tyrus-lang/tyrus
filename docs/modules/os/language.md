@@ -11,9 +11,7 @@ description: Read the current locale's language subtag through the native tyrus:
 
 ## Signature
 
-```tyrus
-language(): string
-```
+<SignatureBlock>language(): string</SignatureBlock>
 
 ::: tip Never fails the program
 Falls back to `"und"` — the standard "undetermined locale" subtag — if the OS-reported locale cannot be read, rather than aborting the program.

@@ -17,9 +17,7 @@ console.error(styleText.bold.red("failed"));
 
 ## Firma
 
-```tyrus
-styleText(format, text): string
-```
+<SignatureBlock>styleText(format, text): string</SignatureBlock>
 
 El compilador reconoce múltiples formas de llamada. Los nombres de estilo deben ser string literals o miembros estáticos de estilo para que estilos inválidos se reporten en tiempo de compilación.
 

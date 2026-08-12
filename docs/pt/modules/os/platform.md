@@ -11,9 +11,7 @@ description: Identifique o sistema operacional alvo através do módulo nativo t
 
 ## Assinatura
 
-```tyrus
-platform(): OsPlatform
-```
+<SignatureBlock>platform(): OsPlatform</SignatureBlock>
 
 ### Membros de OsPlatform
 

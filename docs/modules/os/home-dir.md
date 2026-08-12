@@ -11,9 +11,7 @@ description: Read the user's home directory through the native tyrus:os module.
 
 ## Signature
 
-```tyrus
-homeDir(): string
-```
+<SignatureBlock>homeDir(): string</SignatureBlock>
 
 ::: tip Never fails the program
 Falls back to an empty string if it cannot be determined, rather than aborting the program.

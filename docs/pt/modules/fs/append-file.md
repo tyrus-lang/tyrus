@@ -11,10 +11,7 @@ description: Acrescenta dados a um arquivo de forma assíncrona pelo módulo nat
 
 ## Assinatura
 
-```typescript
-function appendFile(path: string, data: string): Promise<void>
-    throws FsError
-```
+<SignatureBlock>appendFile(path: string, data: string): Promise&lt;void&gt; throws FsError</SignatureBlock>
 
 ## Tratamento de erros
 

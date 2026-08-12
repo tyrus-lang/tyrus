@@ -11,8 +11,6 @@ description: Suspend execution without blocking executor threads through tyrus:t
 
 ## Signature
 
-```tyrus
-sleep(ms: u64): Promise<void>
-```
+<SignatureBlock>sleep(ms: u64): Promise&lt;void&gt;</SignatureBlock>
 
 It must be consumed with `await`, returned, or stored for an explicit later await.

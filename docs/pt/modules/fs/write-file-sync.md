@@ -11,10 +11,7 @@ description: Escreve arquivos UTF-8 de forma síncrona pelo módulo nativo tyrus
 
 ## Assinatura
 
-```typescript
-function writeFileSync(path: string, data: string): void
-    throws FsError
-```
+<SignatureBlock>writeFileSync(path: string, data: string): void throws FsError</SignatureBlock>
 
 ## Tratamento de erros
 

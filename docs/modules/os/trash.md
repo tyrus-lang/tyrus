@@ -11,9 +11,7 @@ description: Move a path to the platform trash or recycle bin through the native
 
 ## Signature
 
-```tyrus
-trash(path: string): void throws OsError
-```
+<SignatureBlock>trash(path: string): void throws OsError</SignatureBlock>
 
 Throws `OsError` (`code: "ERR_OS_TRASH_FAILED"`) if `path` does not exist or cannot be moved to the trash.
 

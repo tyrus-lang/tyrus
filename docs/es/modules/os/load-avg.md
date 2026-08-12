@@ -11,9 +11,7 @@ description: Lee los promedios de carga del sistema mediante el módulo nativo t
 
 ## Firma
 
-```tyrus
-loadAvg(): f64[]
-```
+<SignatureBlock>loadAvg(): f64[]</SignatureBlock>
 
 ::: tip Siempre exactamente 3 valores
 En Windows, que no tiene el concepto de promedio de carga, los tres son `0.0`.

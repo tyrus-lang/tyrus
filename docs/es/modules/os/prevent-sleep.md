@@ -11,9 +11,7 @@ description: Inhibe la suspensión automática del sistema/pantalla mediante el 
 
 ## Firma
 
-```tyrus
-preventSleep(): void throws OsError
-```
+<SignatureBlock>preventSleep(): void throws OsError</SignatureBlock>
 
 Idempotente: llamar a esto de nuevo mientras la suspensión ya está inhibida es un éxito sin efecto.
 

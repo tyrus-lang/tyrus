@@ -11,10 +11,7 @@ description: Read UTF-8 files asynchronously through the native tyrus:fs module.
 
 ## Signature
 
-```typescript
-function readFile(path: string): Promise<string>
-    throws FsError
-```
+<SignatureBlock>readFile(path: string): Promise&lt;string&gt; throws FsError</SignatureBlock>
 
 ## Error Handling
 

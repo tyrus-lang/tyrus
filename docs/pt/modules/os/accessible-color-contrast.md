@@ -11,9 +11,7 @@ description: Verifica se um par de cores de primeiro plano/fundo atende às dire
 
 ## Assinatura
 
-```tyrus
-accessibleColorContrast(fg: Color, bg: Color): boolean
-```
+<SignatureBlock>accessibleColorContrast(fg: Color, bg: Color): boolean</SignatureBlock>
 
 Retorna se `fg`/`bg` atingem a proporção de contraste WCAG 2.x de `4.5:1` — o limiar AA para texto de tamanho normal. A proporção é calculada a partir da luminância relativa de cada cor (`(L1 + 0.05) / (L2 + 0.05)`, `L1` sendo a mais clara das duas), então qual argumento é primeiro plano versus fundo não muda o resultado.
 

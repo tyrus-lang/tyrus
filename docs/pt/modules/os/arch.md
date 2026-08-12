@@ -11,9 +11,7 @@ description: Identifique a arquitetura de CPU alvo através do módulo nativo ty
 
 ## Assinatura
 
-```tyrus
-arch(): OsArch
-```
+<SignatureBlock>arch(): OsArch</SignatureBlock>
 
 ### Membros de OsArch
 

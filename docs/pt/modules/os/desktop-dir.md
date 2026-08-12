@@ -11,9 +11,7 @@ description: Leia o diretório da área de trabalho do usuário através do mód
 
 ## Assinatura
 
-```tyrus
-desktopDir(): string?
-```
+<SignatureBlock>desktopDir(): string?</SignatureBlock>
 
 ::: tip Ausência é um resultado válido
 Um sistema headless (servidor, container, CI) comumente não tem diretório de área de trabalho nenhum — isso é um resultado normal, não uma falha.

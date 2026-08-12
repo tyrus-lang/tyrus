@@ -17,8 +17,6 @@ const equal: boolean = timingSafeEqual(a, b);
 
 ## Signature
 
-```tyrus
-timingSafeEqual(a: string | u8[], b: string | u8[]): boolean
-```
+<SignatureBlock>timingSafeEqual(a: string | u8[], b: string | u8[]): boolean</SignatureBlock>
 
 Different lengths return `false` immediately; the function does not conceal data length.

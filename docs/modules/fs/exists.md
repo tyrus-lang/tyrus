@@ -11,9 +11,7 @@ description: Check whether a path exists through the native tyrus:fs module.
 
 ## Signature
 
-```typescript
-function exists(path: string): boolean
-```
+<SignatureBlock>exists(path: string): boolean</SignatureBlock>
 
 ## Notes
 

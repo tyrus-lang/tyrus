@@ -11,9 +11,7 @@ description: Lista as fontes instaladas no sistema através do módulo nativo ty
 
 ## Assinatura
 
-```tyrus
-systemFonts(): FontInfo[]
-```
+<SignatureBlock>systemFonts(): FontInfo[]</SignatureBlock>
 
 Retorna um `FontInfo` por face de fonte — uma família com variantes regular/bold/italic/bold-italic contribui com uma entrada por variante, não uma por família.
 

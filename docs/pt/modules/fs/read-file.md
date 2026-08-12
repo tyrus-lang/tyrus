@@ -11,10 +11,7 @@ description: Lê arquivos UTF-8 de forma assíncrona pelo módulo nativo tyrus:f
 
 ## Assinatura
 
-```typescript
-function readFile(path: string): Promise<string>
-    throws FsError
-```
+<SignatureBlock>readFile(path: string): Promise&lt;string&gt; throws FsError</SignatureBlock>
 
 ## Tratamento de erros
 

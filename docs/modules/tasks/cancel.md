@@ -11,8 +11,6 @@ description: Cooperatively cancel a pending Promise through tyrus:tasks.
 
 ## Signature
 
-```tyrus
-cancel<T>(promise: Promise<T>, reason: string): boolean
-```
+<SignatureBlock>cancel&lt;T&gt;(promise: Promise&lt;T&gt;, reason: string): boolean</SignatureBlock>
 
 It returns `true` only for the call that performs the transition; awaiting the cancelled Promise propagates `reason` through the normal asynchronous error path.

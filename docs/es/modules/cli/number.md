@@ -18,6 +18,4 @@ const ratio: f64 = number({
 
 ## Firma
 
-```tyrus
-number(options: NumberOptions): f64
-```
+<SignatureBlock>number(options: NumberOptions): f64</SignatureBlock>

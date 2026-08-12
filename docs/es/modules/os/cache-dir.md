@@ -11,9 +11,7 @@ description: Lee el directorio de caché del usuario mediante el módulo nativo 
 
 ## Firma
 
-```tyrus
-cacheDir(): string
-```
+<SignatureBlock>cacheDir(): string</SignatureBlock>
 
 ::: tip Nunca falla el programa
 Recurre a una cadena vacía si no puede determinarse, en lugar de abortar el programa.

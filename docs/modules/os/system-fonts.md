@@ -11,9 +11,7 @@ description: List the fonts installed on the system through the native tyrus:os 
 
 ## Signature
 
-```tyrus
-systemFonts(): FontInfo[]
-```
+<SignatureBlock>systemFonts(): FontInfo[]</SignatureBlock>
 
 Returns one `FontInfo` per font face — a family with regular/bold/italic/bold-italic variants contributes one entry per variant, not one per family.
 

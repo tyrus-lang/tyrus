@@ -11,9 +11,7 @@ description: Leia a temperatura da CPU através do módulo nativo tyrus:os.
 
 ## Assinatura
 
-```tyrus
-cpuTemp(unit?: "celsius" | "fahrenheit"): f32?
-```
+<SignatureBlock>cpuTemp(unit?: "celsius" | "fahrenheit"): f32?</SignatureBlock>
 
 `unit` assume `"celsius"` por padrão quando omitido. Passar qualquer valor diferente de `"celsius"` ou `"fahrenheit"` é um erro de tipo em tempo de compilação.
 

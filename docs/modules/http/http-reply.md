@@ -27,8 +27,6 @@ export function showUser(reply: HttpReply<UserResponse>): void {
 
 ## Usage
 
-```tyrus
-reply.status(status: HttpStatus).send(body: T): void
-```
+<SignatureBlock>reply.status(status: HttpStatus).send(body: T): void</SignatureBlock>
 
 `controller-must-send-response` validates that controller success paths send a response.

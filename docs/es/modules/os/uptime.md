@@ -11,9 +11,7 @@ description: Lee el uptime del sistema mediante el módulo nativo tyrus:os.
 
 ## Firma
 
-```tyrus
-uptime(): u64
-```
+<SignatureBlock>uptime(): u64</SignatureBlock>
 
 ::: tip No es el uptime del proceso actual
 Esto es el uptime del sistema, no del programa en ejecución. Para cuánto tiempo lleva ejecutándose el proceso actual, usa [`process.uptime()`](../../docs/environment.md).

@@ -11,10 +11,7 @@ description: Write UTF-8 files synchronously through the native tyrus:fs module.
 
 ## Signature
 
-```typescript
-function writeFileSync(path: string, data: string): void
-    throws FsError
-```
+<SignatureBlock>writeFileSync(path: string, data: string): void throws FsError</SignatureBlock>
 
 ## Error Handling
 

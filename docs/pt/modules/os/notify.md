@@ -11,9 +11,7 @@ description: Mostre uma notificação nativa do sistema através do módulo nati
 
 ## Assinatura
 
-```tyrus
-notify(title: string, body: string, options?: NotifyOptions): void
-```
+<SignatureBlock>notify(title: string, body: string, options?: NotifyOptions): void</SignatureBlock>
 
 `options` assume os padrões da própria plataforma para cada campo quando omitido.
 

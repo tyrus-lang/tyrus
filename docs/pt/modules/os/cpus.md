@@ -11,9 +11,7 @@ description: Liste os núcleos lógicos de CPU através do módulo nativo tyrus:
 
 ## Assinatura
 
-```tyrus
-cpus(): CpuInfo[]
-```
+<SignatureBlock>cpus(): CpuInfo[]</SignatureBlock>
 
 ### Campos de CpuInfo
 

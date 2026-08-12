@@ -11,9 +11,7 @@ description: Lee el nombre de login del usuario activo mediante el módulo nativ
 
 ## Firma
 
-```tyrus
-userName(): string
-```
+<SignatureBlock>userName(): string</SignatureBlock>
 
 ::: tip Nunca falla el programa
 Recurre a `"unknown"` si no puede determinarse, en lugar de abortar el programa.

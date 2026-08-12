@@ -11,9 +11,7 @@ description: Read the machine's network hostname through the native tyrus:os mod
 
 ## Signature
 
-```tyrus
-hostname(): string
-```
+<SignatureBlock>hostname(): string</SignatureBlock>
 
 ::: tip Never fails the program
 Falls back to `"unknown"` if the operating system does not report a hostname, rather than aborting the program.

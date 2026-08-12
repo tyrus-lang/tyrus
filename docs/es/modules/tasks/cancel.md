@@ -11,8 +11,6 @@ description: Cancela cooperativamente una Promise pendiente a través de tyrus:t
 
 ## Firma
 
-```tyrus
-cancel<T>(promise: Promise<T>, reason: string): boolean
-```
+<SignatureBlock>cancel&lt;T&gt;(promise: Promise&lt;T&gt;, reason: string): boolean</SignatureBlock>
 
 Retorna `true` solamente para la llamada que realiza la transición; esperar la Promise cancelada propaga `reason` por el flujo normal de error async.

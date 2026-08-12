@@ -11,9 +11,7 @@ description: Leia a versão de release/build do kernel através do módulo nativ
 
 ## Assinatura
 
-```tyrus
-release(): string
-```
+<SignatureBlock>release(): string</SignatureBlock>
 
 ::: tip Nunca falha o programa
 Cai para `"unknown"` se o sistema operacional não reportar uma versão de release, em vez de abortar o programa.
