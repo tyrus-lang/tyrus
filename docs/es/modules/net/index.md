@@ -22,6 +22,20 @@ description: APIs nativas de direcciones, resolución de nombres, TCP y UDP así
 
 El texto de dirección inválido devuelve un opcional ausente en las funciones de parsing. Los fallos de resolución rechazan con `NetError`, cuyo `code` estable identifica el fallo y cuyo `message` es legible.
 
+## Contrato y soporte
+
+Los handles de red son tipos importados explícitos. Los métodos toman prestado el handle, por lo que el socket permanece utilizable hasta `close()`; cerrarlo interrumpe el I/O pendiente y las operaciones posteriores rechazan con `ERR_NET_CLOSED`. Las operaciones TCP y UDP pueden ejecutarse de forma concurrente, pero cada operación del socket se serializa mediante el handle. `NetworkInterface` continúa siendo proporcionada por `tyrus:os` para evitar un tipo duplicado de interfaz de red.
+
+| Código | Significado |
+|------|---------|
+| `ERR_NET_INVALID_ADDRESS` | El texto de la dirección no es válido. |
+| `ERR_NET_TIMEOUT` | La operación superó su timeout. |
+| `ERR_NET_PERMISSION` | El sistema operativo o sandbox denegó la operación. |
+| `ERR_NET_CLOSED` | El socket fue cerrado. |
+| `ERR_NET_UNSUPPORTED` | La plataforma actual no tiene implementación para la operación. |
+
+La matriz inicial de soporte es Linux para parsing de direcciones, resolución, TCP, UDP, ping y traceroute; macOS y Windows admiten parsing de direcciones, resolución, TCP y UDP, mientras que los sondeos ICMP rechazan con `ERR_NET_UNSUPPORTED` hasta que sus backends nativos estén disponibles.
+
 ## TCP
 
 `tcpConnect(address, timeoutMs?)` devuelve `Promise<TcpStream>`. `tcpListen(address, timeoutMs?)` devuelve `Promise<TcpListener>`. El timeout opcional se expresa en milisegundos.
@@ -59,13 +73,13 @@ Cerrar un socket UDP hace que las operaciones posteriores rechacen con `ERR_NET_
 
 ## Sondeos de red
 
-`supportsIcmp()` informa si el backend ICMP está permitido por la plataforma y el entorno de ejecución actuales. `ping` y `traceroute` rechazan con `ERR_NET_UNSUPPORTED` cuando devuelve `false`; nunca sustituyen ICMP por una conexión TCP.
+En Linux, `supportsIcmp()` informa si el entorno de ejecución actual permite sockets para ping y traceroute ICMP. `ping` envía una solicitud ICMP Echo; `traceroute` envía sondeos UDP con TTL creciente e informa los saltos IPv4 que responden, usando `"*"` para un salto que no responde antes del timeout. Las demás plataformas devuelven `false` y rechazan los sondeos con `ERR_NET_UNSUPPORTED`; los sondeos nunca sustituyen ICMP por una conexión TCP.
 
 | Elemento | Firma | Finalidad |
 |------|------------|---------|
 | `supportsIcmp` | `() => boolean` | Informa si los sondeos ICMP están disponibles. |
 | `ping` | `(address: string, timeoutMs?: u64) => Promise<u64> throws NetError` | Mide un sondeo ICMP y devuelve el tiempo de ida y vuelta en milisegundos cuando hay soporte. |
-| `traceroute` | `(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Informa los saltos que responden cuando hay soporte. |
+| `traceroute` | `(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Informa hasta 30 saltos IPv4 cuando hay soporte. |
 
 ## Ejemplo
 

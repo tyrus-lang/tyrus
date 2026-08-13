@@ -5,7 +5,7 @@ use tyrus_core::ast::{expr_display, lit_display, ExprKind};
 use tyrus_core::doc_comments::DocComment;
 
 pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
-    if module == "tyrus:crypto" || module == "tyrus:math" {
+    if module == "tyrus:crypto" || module == "tyrus:math" || module == "tyrus:net" {
         return tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty);
     }
     match (module, name) {
@@ -578,6 +578,23 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:http", "HttpError") => {
             Some("HttpError.BadRequest(message: string) | HttpError.custom(status: HttpStatus, errorCode: string, message: string)")
         }
+        ("tyrus:net", "udpBind") => Some("(address: string) => Promise<UdpSocket> throws NetError"),
+        ("tyrus:net", "UdpSocket") => Some("type UdpSocket"),
+        ("tyrus:net", "UdpPacket") => Some("type UdpPacket { data: u8[], address: string }"),
+        ("tyrus:net", "ping") => Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError"),
+        ("tyrus:net", "traceroute") => Some("(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError"),
+        ("tyrus:net", "supportsIcmp") => Some("() => boolean"),
+        ("tyrus:net", "tcpListen") => Some("(address: string, timeoutMs?: u64) => Promise<TcpListener> throws NetError"),
+        ("tyrus:net", "TcpListener") => Some("type TcpListener"),
+        ("tyrus:net", "tcpConnect") => Some("(address: string, timeoutMs?: u64) => Promise<TcpStream> throws NetError"),
+        ("tyrus:net", "TcpStream") => Some("type TcpStream"),
+        ("tyrus:net", "resolve") => Some("(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError"),
+        ("tyrus:net", "reverseLookup") => Some("(address: string, timeoutMs?: u64) => Promise<string> throws NetError"),
+        ("tyrus:net", "parseIpAddress") => Some("(value: string) => IpAddress?"),
+        ("tyrus:net", "parseSocketAddress") => Some("(value: string) => SocketAddress?"),
+        ("tyrus:net", "NetError") => Some("type NetError { code: string, message: string }"),
+        ("tyrus:net", "IpAddress") => Some("type IpAddress"),
+        ("tyrus:net", "SocketAddress") => Some("type SocketAddress"),
         ("tyrus:utils", "styleText") => {
             Some("styleText(format, text) | styleText.<style>...(text) — ANSI text styling")
         }
@@ -808,6 +825,18 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:http", "HttpStatus") => &[][..],
         ("tyrus:http", "HttpReply") => &[][..],
         ("tyrus:http", "HttpError") => &[][..],
+        ("tyrus:net", "udpBind") => &["address"][..],
+        ("tyrus:net", "ping" | "traceroute") => &["address", "timeoutMs"][..],
+        ("tyrus:net", "supportsIcmp") => &[][..],
+        ("tyrus:net", "tcpListen" | "tcpConnect") => &["address", "timeoutMs"][..],
+        ("tyrus:net", "resolve") => &["host", "timeoutMs"][..],
+        ("tyrus:net", "reverseLookup") => &["address", "timeoutMs"][..],
+        ("tyrus:net", "parseIpAddress" | "parseSocketAddress") => &["value"][..],
+        (
+            "tyrus:net",
+            "UdpSocket" | "UdpPacket" | "TcpListener" | "TcpStream" | "NetError" | "IpAddress"
+            | "SocketAddress",
+        ) => &[][..],
         ("tyrus:utils", "styleText") => &[][..],
         ("tyrus:utils", "figlet") => &["text", "font"][..],
         (

@@ -22,6 +22,20 @@ description: Native address, name resolution, asynchronous TCP and UDP APIs, and
 
 Invalid address text returns an absent optional from the parsing functions. Resolution failures reject with `NetError`, whose stable `code` identifies the failure and whose `message` is human-readable.
 
+## Contract and support
+
+Network handles are explicit imported types. Methods borrow their handle, so a socket remains usable until `close()`; closing it interrupts pending I/O and later operations reject with `ERR_NET_CLOSED`. TCP and UDP operations may run concurrently, with each socket operation serialized by the handle. `NetworkInterface` remains provided by `tyrus:os` to avoid a duplicate network-interface type.
+
+| Code | Meaning |
+|------|---------|
+| `ERR_NET_INVALID_ADDRESS` | The address text is invalid. |
+| `ERR_NET_TIMEOUT` | The operation exceeded its timeout. |
+| `ERR_NET_PERMISSION` | The operating system or sandbox denied the operation. |
+| `ERR_NET_CLOSED` | The socket was closed. |
+| `ERR_NET_UNSUPPORTED` | The current platform has no implementation for the operation. |
+
+The initial support matrix is Linux for address parsing, resolution, TCP, UDP, ping, and traceroute; macOS and Windows support address parsing, resolution, TCP, and UDP, while ICMP probes reject with `ERR_NET_UNSUPPORTED` until their native backends are available.
+
 ## TCP
 
 `tcpConnect(address, timeoutMs?)` returns `Promise<TcpStream>`. `tcpListen(address, timeoutMs?)` returns `Promise<TcpListener>`. The optional timeout is expressed in milliseconds.
@@ -59,13 +73,13 @@ Closing a UDP socket makes later operations reject with `ERR_NET_CLOSED`. A time
 
 ## Network probes
 
-`supportsIcmp()` reports whether the current platform and execution environment permit the ICMP backend. `ping` and `traceroute` reject with `ERR_NET_UNSUPPORTED` when it returns `false`; they never replace ICMP with a TCP connection.
+On Linux, `supportsIcmp()` reports whether the current execution environment permits both ICMP ping and traceroute sockets. `ping` sends one ICMP Echo request; `traceroute` sends UDP probes with increasing TTL values and reports responding IPv4 hops, using `"*"` for a hop that does not respond before the timeout. Other platforms currently return `false` and reject probes with `ERR_NET_UNSUPPORTED`; probes never replace ICMP with a TCP connection.
 
 | Item | Signature | Purpose |
 |------|-----------|---------|
 | `supportsIcmp` | `() => boolean` | Reports whether ICMP probes are available. |
 | `ping` | `(address: string, timeoutMs?: u64) => Promise<u64> throws NetError` | Measures one ICMP probe and returns its round-trip time in milliseconds when supported. |
-| `traceroute` | `(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Reports responding hops when supported. |
+| `traceroute` | `(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Reports up to 30 IPv4 hops when supported. |
 
 ## Example
 

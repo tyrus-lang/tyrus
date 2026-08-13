@@ -299,29 +299,6 @@ pub unsafe extern "C" fn tyrus_net_udp_socket_free(handle: *mut c_void) {
         drop(Box::from_raw(handle.cast::<UdpSocketHandle>()));
     }
 }
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_ping(
-    _address: *const c_char,
-    _timeout_ms: *const u64,
-) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    reject(promise, "ERR_NET_UNSUPPORTED");
-    promise
-}
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_traceroute(
-    _address: *const c_char,
-    _timeout_ms: *const u64,
-) -> *mut TyrusPromise {
-    let promise = crate::tyrus_promise_pending();
-    reject(promise, "ERR_NET_UNSUPPORTED");
-    promise
-}
-
-#[no_mangle]
-pub extern "C" fn tyrus_net_supports_icmp() -> bool {
-    false
-}
 
 #[cfg(test)]
 mod tests {
@@ -508,11 +485,10 @@ mod tests {
     }
 
     #[test]
-    fn probes_report_unavailable_capability_without_faking_success() {
-        assert!(!tyrus_net_supports_icmp());
-        let address = std::ffi::CString::new("127.0.0.1").unwrap();
-        let ping = unsafe { tyrus_net_ping(address.as_ptr(), std::ptr::null()) };
-        let trace = unsafe { tyrus_net_traceroute(address.as_ptr(), std::ptr::null()) };
+    fn probes_reject_invalid_destinations_with_structured_errors() {
+        let address = std::ffi::CString::new("not a host\n").unwrap();
+        let ping = unsafe { crate::tyrus_net_ping(address.as_ptr(), std::ptr::null()) };
+        let trace = unsafe { crate::tyrus_net_traceroute(address.as_ptr(), std::ptr::null()) };
         for promise in [ping, trace] {
             unsafe { crate::wait_until_settled(promise) };
             assert_eq!(
@@ -521,7 +497,7 @@ mod tests {
                         .to_str()
                         .unwrap()
                 },
-                "ERR_NET_UNSUPPORTED"
+                "ERR_NET_RESOLVE"
             );
             assert_eq!(
                 unsafe {
@@ -529,7 +505,7 @@ mod tests {
                         .to_str()
                         .unwrap()
                 },
-                "the network probe is unavailable"
+                "the probe destination could not be resolved"
             );
             unsafe { crate::tyrus_promise_free(promise) };
         }
