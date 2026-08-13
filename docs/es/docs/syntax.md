@@ -50,7 +50,7 @@ Las APIs nativas de runtime se importan por nombres de módulo estables `tyrus:*
 ## Valores Predeterminados de Seguridad
 
 - Las variables deben inicializarse antes del uso.
-- `null` se representa mediante tipos opcionales como `string?`.
+- La ausencia se representa explícitamente con `None` y con tipos opcionales como `string?`; `null` nunca es un valor.
 - Los valores non-Copy siguen reglas de ownership y move.
 
 ## Diferencias Intencionales con TypeScript

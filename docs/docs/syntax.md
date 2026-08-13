@@ -50,7 +50,7 @@ Native runtime APIs are imported through stable `tyrus:*` module names when the 
 ## Safety Defaults
 
 - Variables must be initialized before use.
-- `null` is represented through optional types like `string?`.
+- Absence is represented explicitly by `None` and by optional types like `string?`; `null` is never a value.
 - Non-Copy values follow ownership and move rules.
 
 ## Intentional TypeScript Differences

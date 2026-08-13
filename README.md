@@ -1028,11 +1028,16 @@ const size: usize? = name?.length;
 if (name) {
     const present: string = name;
 }
+
+match (name) {
+    None => { console.log("missing"); }
+    present => { console.log(present); }
+}
 ```
 
 Forced unwrap (`name!`) is rejected. Check nullable values explicitly with `if (value)` before using them, or provide a fallback with `??`.
 
-`let message: string;` is valid deferred initialization, but `let message = null;` is rejected. Reading a variable before it has a value is rejected at compile time.
+`let message: string;` is valid deferred initialization, but `let message = None;` is rejected without an optional type annotation. Reading a variable before it has a value is rejected at compile time.
 
 ### Deferred initialization (`let x: T;`)
 
@@ -1827,7 +1832,7 @@ When the keys are open (`Record<string, T>` instead of a literal-key union), the
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `m["k"]` | Read the value at a key. | `T?` (`null` when absent) |
+| `m["k"]` | Read the value at a key. | `T?` (`None` when absent) |
 | `m["k"] = v` | Insert or overwrite an entry. | — |
 | `m.size` | Number of entries. | `usize` |
 | `m.has("k")` | Whether the key is present. | `boolean` |
@@ -1883,7 +1888,7 @@ for (const value of seen) {
 |-----------|--------------|--------|
 | `new Map<K, V>()` / `new Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
-| `m.get(k)` | Read a value. | `V?` (`null` when absent) |
+| `m.get(k)` | Read a value. | `V?` (`None` when absent) |
 | `m.getOrInsert(k, v)` | Return a mutable reference to the value, inserting `v` only when the key is absent. The fallback is lazy. | `&mut V` |
 | `m.has(k)` / `m.delete(k)` | Test or remove a key. | `boolean` |
 | `m.size` | Number of entries. | `usize` |
@@ -2439,8 +2444,8 @@ console.log(email.lastIndex); // 0
 | Signature | Returns | Description |
 |-----------|---------|-------------|
 | `test(str: string)` | `boolean` | Whether the pattern matches anywhere in `str` |
-| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `null` if none |
-| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `null` if none |
+| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `None` if none |
+| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `None` if none |
 | `toString()` | `string` | String representation of the regex pattern |
 
 `exec()` returns `string[]?` because matching can fail. The returned array contains the full match at index `0`, followed by capture groups.
@@ -2651,7 +2656,7 @@ Array capacity cannot currently be assigned or reserved explicitly. A literal st
 
 ### Conversions and parsing
 
-Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`null` when the text does not parse), keeping tyrus null-safe instead of producing `NaN`.
+Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`None` when the text does not parse), keeping tyrus safe instead of producing `NaN`.
 
 | Function | What it does | Result |
 |----------|--------------|--------|
@@ -2665,7 +2670,7 @@ const label: string = (42).toString();     // "42"
 const flag: string = String(true);         // "true"
 const port: i64? = parseInt("8080/tcp");    // 8080 (leading integer)
 const ratio: f64? = parseFloat("3.5e2!");   // 350.0
-const strict: f64? = Number("2.5abc");      // null — whole string must parse
+const strict: f64? = Number("2.5abc");      // None — whole string must parse
 console.log(port ?? -1);
 ```
 
