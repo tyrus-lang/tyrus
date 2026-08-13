@@ -205,6 +205,16 @@ pub const GRAPH_REVERSE_TARGET: &str = "__tyrus_algorithm_graph_reverse";
 pub const GRAPH_TO_DOT_TARGET: &str = "__tyrus_algorithm_graph_to_dot";
 pub const GRAPH_TO_STRING_TARGET: &str = "__tyrus_algorithm_graph_to_string";
 
+pub const BFS_TARGET: &str = "__tyrus_algorithm_bfs";
+pub const DFS_TARGET: &str = "__tyrus_algorithm_dfs";
+pub const IDDFS_TARGET: &str = "__tyrus_algorithm_iddfs";
+pub const DIJKSTRA_TARGET: &str = "__tyrus_algorithm_dijkstra";
+pub const A_STAR_TARGET: &str = "__tyrus_algorithm_a_star";
+pub const BELLMAN_FORD_TARGET: &str = "__tyrus_algorithm_bellman_ford";
+pub const FLOYD_WARSHALL_TARGET: &str = "__tyrus_algorithm_floyd_warshall";
+pub const SPFA_TARGET: &str = "__tyrus_algorithm_spfa";
+pub const JOHNSON_TARGET: &str = "__tyrus_algorithm_johnson";
+
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
 /// ABI boundary; the tags drive identity and rendering of the raw bytes.
@@ -1557,6 +1567,106 @@ pub fn bloom_filter_interface_fields() -> Vec<Field> {
     ]
 }
 
+// ─── AlgorithmError interface fields ───
+//
+// `AlgorithmError` is thrown by path algorithms that can fail recoverably:
+// `bellmanFord`/`spfa` reject negative-weight cycles (`ERR_ALGORITHM_NEGATIVE_CYCLE`).
+// `code` is a stable identifier compared without parsing `message`.
+
+pub fn algorithm_error_fields() -> Vec<Field> {
+    vec![
+        algorithm_field("code", Type::Str),
+        algorithm_field("message", Type::Str),
+    ]
+}
+
+// ─── Path algorithm input/output type helpers ───
+//
+// Every path algorithm accepts either a plain adjacency/edge structure or a
+// `Graph` handle as its first argument; the second arm makes the parameter a
+// union so both call shapes type-check. Returns stay index-based (`usize`) and
+// distances are `i32` for both forms.
+
+/// `usize[][]` — adjacency list: `adj[v]` holds the neighbors of vertex `v`.
+fn unweighted_adjacency() -> Type {
+    Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))
+}
+
+/// `(usize, i32)[][]` — weighted adjacency: `adj[v]` holds `(neighbor, weight)`.
+fn weighted_adjacency() -> Type {
+    Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(vec![
+        Type::Usize,
+        Type::I32,
+    ])))))
+}
+
+/// `(i32?)[][]` — weight matrix: `m[u][v]` is the edge weight or absent.
+fn weight_matrix() -> Type {
+    Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+        Type::I32,
+    ))))))
+}
+
+/// Any `Graph<N, i32>` handle — accepted alongside the plain array forms.
+fn any_weighted_graph() -> Type {
+    Type::Graph(Box::new(Type::Infer), Box::new(Type::I32))
+}
+
+fn path_input(plain: Type) -> Type {
+    Type::Union(vec![plain, any_weighted_graph()])
+}
+
+fn usize_array() -> Type {
+    Type::Array(Box::new(Type::Usize))
+}
+
+fn i32_array() -> Type {
+    Type::Array(Box::new(Type::I32))
+}
+
+fn optional_i32_array() -> Type {
+    Type::Array(Box::new(Type::Optional(Box::new(Type::I32))))
+}
+
+/// `[path, distance]` — the shortest path and its total weight, absent when the
+/// destination is unreachable.
+fn path_with_distance() -> Type {
+    Type::Optional(Box::new(Type::Tuple(vec![usize_array(), Type::I32])))
+}
+
+/// `[distances, previous]` — distance from `start` per vertex and the previous
+/// vertex on a shortest path (absent for `start` itself).
+fn distances_with_previous() -> Type {
+    Type::Tuple(vec![i32_array(), Type::Array(Box::new(Type::Optional(Box::new(Type::Usize))))])
+}
+
+/// The recoverable failure a path algorithm can report.
+fn algorithm_error() -> Type {
+    Type::Named("AlgorithmError".to_string())
+}
+
+/// One top-level path algorithm export shared by all nine entries.
+fn path_algorithm_export(
+    target: &str,
+    params: Vec<Type>,
+    ret: Type,
+    throws: bool,
+) -> ExportInfo {
+    ExportInfo {
+        target: target.to_string(),
+        ty: Type::Function { params, ret: Box::new(ret) },
+        interface_fields: None,
+        behavior_info: None,
+        type_alias_ty: None,
+        enum_info: None,
+        throws: if throws {
+            vec![algorithm_error()]
+        } else {
+            vec![]
+        },
+    }
+}
+
 // ─── Algorithm namespace exports ───
 
 pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
@@ -1699,6 +1809,114 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 ret: Box::new(Type::Named("BloomFilter".to_string())),
             },
             interface_fields: Some(bloom_filter_interface_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    // ─── Path algorithms ───
+    //
+    // `bfs`/`dfs`/`iddfs` return the order in which vertices are visited;
+    // `dijkstra`/`aStar` return the shortest path and its total weight (absent
+    // when the destination is unreachable); `bellmanFord`/`spfa` return the
+    // distances and previous-vertex arrays for every vertex and throw
+    // `AlgorithmError` on a negative-weight cycle; `floydWarshall`/`johnson`
+    // return the all-pairs shortest-path matrix. Every algorithm accepts either
+    // the plain array form or a `Graph<N, i32>` handle, sharing index-based
+    // results and `i32` distances for both forms.
+    builtins.insert(
+        "bfs".to_string(),
+        path_algorithm_export(
+            BFS_TARGET,
+            vec![path_input(unweighted_adjacency()), Type::Usize],
+            usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "dfs".to_string(),
+        path_algorithm_export(
+            DFS_TARGET,
+            vec![path_input(unweighted_adjacency()), Type::Usize],
+            usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "iddfs".to_string(),
+        path_algorithm_export(
+            IDDFS_TARGET,
+            vec![path_input(unweighted_adjacency()), Type::Usize, Type::Usize],
+            usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "dijkstra".to_string(),
+        path_algorithm_export(
+            DIJKSTRA_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize, Type::Usize],
+            path_with_distance(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "aStar".to_string(),
+        path_algorithm_export(
+            A_STAR_TARGET,
+            vec![
+                path_input(weighted_adjacency()),
+                Type::Usize,
+                Type::Usize,
+                i32_array(),
+            ],
+            path_with_distance(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "bellmanFord".to_string(),
+        path_algorithm_export(
+            BELLMAN_FORD_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize],
+            distances_with_previous(),
+            true,
+        ),
+    );
+    builtins.insert(
+        "floydWarshall".to_string(),
+        path_algorithm_export(
+            FLOYD_WARSHALL_TARGET,
+            vec![path_input(weight_matrix())],
+            weight_matrix(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "spfa".to_string(),
+        path_algorithm_export(
+            SPFA_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize],
+            distances_with_previous(),
+            true,
+        ),
+    );
+    builtins.insert(
+        "johnson".to_string(),
+        path_algorithm_export(
+            JOHNSON_TARGET,
+            vec![path_input(weighted_adjacency())],
+            weight_matrix(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "AlgorithmError".to_string(),
+        ExportInfo {
+            target: "AlgorithmError".to_string(),
+            ty: algorithm_error(),
+            interface_fields: Some(algorithm_error_fields()),
             behavior_info: None,
             type_alias_ty: None,
             enum_info: None,
@@ -1973,6 +2191,7 @@ pub fn algorithm_interface_fields() -> Vec<(String, Vec<Field>)> {
         ("Hld".to_string(), hld_interface_fields()),
         ("Centroid".to_string(), centroid_interface_fields()),
         ("BloomFilter".to_string(), bloom_filter_interface_fields()),
+        ("AlgorithmError".to_string(), algorithm_error_fields()),
     ]
 }
 

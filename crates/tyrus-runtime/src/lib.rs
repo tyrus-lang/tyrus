@@ -58,6 +58,7 @@ mod math;
 mod os;
 mod panic;
 mod path;
+mod paths;
 mod print_lock;
 mod process;
 mod promise;

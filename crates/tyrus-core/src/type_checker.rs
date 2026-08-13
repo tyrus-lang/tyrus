@@ -15417,6 +15417,20 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
                         false
                     }
                 }
+                // A `Graph` parameter is generic over its node type, so an
+                // expected `Graph(Infer, i32)` accepts any `Graph<N, i32>`
+                // handle (path algorithms share index-based results) but
+                // rejects weights that do not fit the `i32` distance type.
+                Type::Graph(expected_node, expected_weight) => match actual {
+                    Type::Graph(actual_node, actual_weight) => {
+                        is_assignable(expected_node, &ValueType::Known((**actual_node).clone()))
+                            && is_assignable(
+                                expected_weight,
+                                &ValueType::Known((**actual_weight).clone()),
+                            )
+                    }
+                    _ => false,
+                },
                 _ => {
                     transparent_type(expected) == transparent_type(actual)
                         || is_lit_assignable_to(actual, expected)

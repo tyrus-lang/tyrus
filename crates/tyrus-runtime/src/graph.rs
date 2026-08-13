@@ -58,12 +58,37 @@ pub struct TyrusGraph {
     weight_tag: u8,
 }
 
-struct Edge {
-    to: usize,
-    weight: Vec<u8>,
+pub(crate) struct Edge {
+    pub(crate) to: usize,
+    pub(crate) weight: Vec<u8>,
 }
 
 impl TyrusGraph {
+    /// Number of nodes, in insertion order — the index base the path
+    /// algorithms share with `nodes()`/`edgesSources()`/`edgesTargets()`.
+    pub(crate) fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// Edges per node, indexed by node id in insertion order.
+    pub(crate) fn adjacency(&self) -> &[Vec<Edge>] {
+        &self.adjacency
+    }
+
+    /// The `i32` weight of an edge. Path algorithms restrict weights to `i32`
+    /// at the type level, so the stored bytes must be exactly four and either
+    /// signed or unsigned; anything else is a compiler/runtime contract breach.
+    pub(crate) fn weight_as_i32(&self, weight: &[u8]) -> i32 {
+        let bytes: [u8; 4] = weight
+            .try_into()
+            .unwrap_or_else(|_| panic!("tyrus runtime error: Graph weight is not an i32"));
+        match self.weight_tag {
+            GRAPH_TAG_SIGNED => i32::from_le_bytes(bytes),
+            GRAPH_TAG_UNSIGNED => u32::from_le_bytes(bytes) as i32,
+            _ => panic!("tyrus runtime error: Graph weight is not an i32"),
+        }
+    }
+
     /// Canonical byte key for a node-slot pointer: string content for string
     /// nodes, raw node bytes otherwise.
     unsafe fn canonical_node_key(&self, node: *const u8) -> Option<Vec<u8>> {
