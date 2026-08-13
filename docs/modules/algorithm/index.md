@@ -23,6 +23,13 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `Graph<N, W>` | Directed weighted graph with automatic node creation and DOT rendering | [Graph](./graph) |
 | `bfs` | Breadth-first graph traversal returning vertex visit order | [bfs](./bfs) |
 | `dfs` | Iterative depth-first graph traversal returning vertex visit order | [dfs](./dfs) |
+| `iddfs` | Iterative-deepening depth-first traversal | [iddfs](./iddfs) |
+| `dijkstra` | Shortest path with non-negative weights | [dijkstra](./dijkstra) |
+| `aStar` | Heuristic shortest-path search | [aStar](./a-star) |
+| `bellmanFord` | Single-source shortest paths with negative weights | [bellmanFord](./bellman-ford) |
+| `floydWarshall` | All-pairs shortest paths for dense graphs | [floydWarshall](./floyd-warshall) |
+| `spfa` | Queue-based shortest paths with negative weights | [spfa](./spfa) |
+| `johnson` | All-pairs shortest paths for sparse graphs | [johnson](./johnson) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

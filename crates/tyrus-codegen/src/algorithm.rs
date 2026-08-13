@@ -3,6 +3,563 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    fn emit_path_array_argument(
+        &mut self,
+        expr: &Expr,
+        ty: &Type,
+        name: &str,
+    ) -> Result<(BasicValueEnum<'ctx>, BasicValueEnum<'ctx>), String> {
+        let array = self.emit_expr_as(expr, ty)?.into_struct_value();
+        let data = self
+            .builder
+            .build_extract_value(array, 0, &format!("{name}.data"))
+            .map_err(|e| e.to_string())?;
+        let length = self
+            .builder
+            .build_extract_value(array, 1, &format!("{name}.length"))
+            .map_err(|e| e.to_string())?;
+        Ok((data, length))
+    }
+
+    fn emit_path_result_optional(
+        &mut self,
+        result: PointerValue<'ctx>,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let path_ty = Type::Tuple(vec![Type::Array(Box::new(Type::Usize)), Type::I32]);
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: path result is not inside a function".to_string())?;
+        let present = self
+            .context
+            .append_basic_block(function, &format!("{name}.present"));
+        let absent = self
+            .context
+            .append_basic_block(function, &format!("{name}.absent"));
+        let merge = self
+            .context
+            .append_basic_block(function, &format!("{name}.merge"));
+        let is_present = self
+            .builder
+            .build_is_not_null(result, &format!("{name}.present"))
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(is_present, present, absent)
+            .map_err(|e| e.to_string())?;
+
+        self.builder.position_at_end(absent);
+        let null = pointer.const_null();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let absent_end = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(present);
+        let loaded = self
+            .builder
+            .build_load(self.llvm_type(&path_ty), result, &format!("{name}.value"))
+            .map_err(|e| e.to_string())?;
+        let boxed = self.emit_optional_box(loaded, &path_ty)?;
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[result.into()], &format!("{name}.free"))
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let present_end = self.builder.get_insert_block().unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(pointer, &format!("{name}.optional"))
+            .map_err(|e| e.to_string())?;
+        phi.add_incoming(&[(&null, absent_end), (&boxed, present_end)]);
+        let value = phi.as_basic_value();
+        self.record_owned_native_result_with(
+            value,
+            Type::Optional(Box::new(path_ty)),
+            crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+        );
+        Ok(value)
+    }
+
+    fn emit_algorithm_error_guard(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[pointer.into(), pointer.into()], false);
+        let slot = self
+            .builder
+            .build_alloca(taken_ty, "algorithm.error.taken")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(slot, taken_ty.const_zero())
+            .map_err(|e| e.to_string())?;
+        let take = self.declare_libc_fn("tyrus_algorithm_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[slot.into()], "algorithm.error.take")
+            .map_err(|e| e.to_string())?;
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, slot, 0, "algorithm.error.code.field")
+            .map_err(|e| e.to_string())?;
+        let code = self
+            .builder
+            .build_load(pointer, code_field, "algorithm.error.code")
+            .map_err(|e| e.to_string())?
+            .into_pointer_value();
+        let failed = self
+            .builder
+            .build_is_not_null(code, "algorithm.error.present")
+            .map_err(|e| e.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: algorithm call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "algorithm.error");
+        let success = self.context.append_basic_block(function, "algorithm.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|e| e.to_string())?;
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, slot, 1, "algorithm.error.message.field")
+            .map_err(|e| e.to_string())?;
+        let message = self
+            .builder
+            .build_load(pointer, message_field, "algorithm.error.message")
+            .map_err(|e| e.to_string())?;
+        let error_ty = Type::Named("AlgorithmError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_ty).into_struct_type().const_zero(),
+                code,
+                0,
+                "algorithm.error.value.code",
+            )
+            .map_err(|e| e.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "algorithm.error.value.message")
+            .map_err(|e| e.to_string())?;
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message));
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.emit_throw_value_in_async(
+            error.into_struct_value().into(),
+            super::statements::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+        self.builder.position_at_end(success);
+        Ok(())
+    }
+
+    fn emit_path_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer graph path input type")?;
+        let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
+        let start = if args.len() > 1 {
+            Some(self.emit_expr_as(&args[1], &Type::Usize)?)
+        } else {
+            None
+        };
+        let end = if args.len() > 2 {
+            Some(self.emit_expr_as(&args[2], &Type::Usize)?)
+        } else {
+            None
+        };
+        let (runtime_name, result_ty) = match target {
+            tyrus_core::algorithm::IDDFS_TARGET => {
+                ("tyrus_algorithm_iddfs", Type::Array(Box::new(Type::Usize)))
+            }
+            tyrus_core::algorithm::DIJKSTRA_TARGET | tyrus_core::algorithm::A_STAR_TARGET => (
+                if target == tyrus_core::algorithm::DIJKSTRA_TARGET {
+                    "tyrus_algorithm_dijkstra"
+                } else {
+                    "tyrus_algorithm_a_star"
+                },
+                Type::Optional(Box::new(Type::Tuple(vec![
+                    Type::Array(Box::new(Type::Usize)),
+                    Type::I32,
+                ]))),
+            ),
+            tyrus_core::algorithm::BELLMAN_FORD_TARGET | tyrus_core::algorithm::SPFA_TARGET => (
+                if target == tyrus_core::algorithm::BELLMAN_FORD_TARGET {
+                    "tyrus_algorithm_bellman_ford"
+                } else {
+                    "tyrus_algorithm_spfa"
+                },
+                Type::Tuple(vec![
+                    Type::Array(Box::new(Type::I32)),
+                    Type::Array(Box::new(Type::Optional(Box::new(Type::Usize)))),
+                ]),
+            ),
+            tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+            | tyrus_core::algorithm::JOHNSON_TARGET => (
+                if target == tyrus_core::algorithm::FLOYD_WARSHALL_TARGET {
+                    "tyrus_algorithm_floyd_warshall"
+                } else {
+                    "tyrus_algorithm_johnson"
+                },
+                Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+                    Type::I32,
+                )))))),
+            ),
+            _ => return Err("error: unknown graph path algorithm".into()),
+        };
+
+        if matches!(target, tyrus_core::algorithm::IDDFS_TARGET) {
+            let output = self
+                .builder
+                .build_alloca(self.llvm_type(&result_ty), "path.iddfs.output")
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_store(output, self.llvm_type(&result_ty).const_zero())
+                .map_err(|e| e.to_string())?;
+            let call_args = if graph_input {
+                let graph = self.emit_expr(&args[0])?;
+                vec![
+                    graph.into(),
+                    start.unwrap().into(),
+                    self.emit_expr_as(&args[2], &Type::Usize)?.into(),
+                    output.into(),
+                ]
+            } else {
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
+                vec![
+                    data,
+                    length,
+                    start.unwrap().into(),
+                    self.emit_expr_as(&args[2], &Type::Usize)?.into(),
+                    output.into(),
+                ]
+            };
+            let fn_name = if graph_input {
+                format!("{runtime_name}_graph")
+            } else {
+                runtime_name.to_string()
+            };
+            let params = if graph_input {
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                ]
+            } else {
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                ]
+            };
+            let fn_val = self.declare_libc_fn(&fn_name, &params, None);
+            let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                call_args.into_iter().map(Into::into).collect();
+            self.builder
+                .build_call(fn_val, &metadata_args, "path.iddfs")
+                .map_err(|e| e.to_string())?;
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&result_ty), output, "path.iddfs.result")
+                .map_err(|e| e.to_string())?;
+            self.record_owned_native_result(value, result_ty);
+            return Ok(value);
+        }
+
+        if matches!(
+            target,
+            tyrus_core::algorithm::DIJKSTRA_TARGET | tyrus_core::algorithm::A_STAR_TARGET
+        ) {
+            let call_result = if graph_input {
+                let graph = self.emit_expr(&args[0])?;
+                let mut call_args = vec![graph.into(), start.unwrap().into(), end.unwrap().into()];
+                let params = if target == tyrus_core::algorithm::A_STAR_TARGET {
+                    let h_ty = Type::Array(Box::new(Type::I32));
+                    let (h_data, h_len) =
+                        self.emit_path_array_argument(&args[3], &h_ty, "path.heuristic")?;
+                    call_args.push(h_data);
+                    call_args.push(h_len);
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ]
+                } else {
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ]
+                };
+                let name = if target == tyrus_core::algorithm::A_STAR_TARGET {
+                    "tyrus_algorithm_a_star_graph"
+                } else {
+                    "tyrus_algorithm_dijkstra_graph"
+                };
+                let fn_val = self.declare_libc_fn(name, &params, Some(pointer.into()));
+                let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                    call_args.into_iter().map(Into::into).collect();
+                self.builder
+                    .build_call(fn_val, &metadata_args, "path.shortest")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: shortest path did not return a value")?
+                    .into_pointer_value()
+            } else {
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
+                let mut call_args = vec![data, length, start.unwrap().into(), end.unwrap().into()];
+                let params = if target == tyrus_core::algorithm::A_STAR_TARGET {
+                    let h_ty = Type::Array(Box::new(Type::I32));
+                    let (h_data, h_len) =
+                        self.emit_path_array_argument(&args[3], &h_ty, "path.heuristic")?;
+                    call_args.insert(
+                        2,
+                        self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                            .into(),
+                    );
+                    call_args.push(h_data);
+                    call_args.push(h_len);
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ]
+                } else {
+                    call_args.insert(
+                        2,
+                        self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                            .into(),
+                    );
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                    ]
+                };
+                let name = if target == tyrus_core::algorithm::A_STAR_TARGET {
+                    "tyrus_algorithm_a_star"
+                } else {
+                    "tyrus_algorithm_dijkstra"
+                };
+                let fn_val = self.declare_libc_fn(name, &params, Some(pointer.into()));
+                let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                    call_args.into_iter().map(Into::into).collect();
+                self.builder
+                    .build_call(fn_val, &metadata_args, "path.shortest")
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: shortest path did not return a value")?
+                    .into_pointer_value()
+            };
+            return self.emit_path_result_optional(call_result, "path.shortest.result");
+        }
+
+        if matches!(
+            target,
+            tyrus_core::algorithm::BELLMAN_FORD_TARGET | tyrus_core::algorithm::SPFA_TARGET
+        ) {
+            let distances_ty = Type::Array(Box::new(Type::I32));
+            let previous_ty = Type::Array(Box::new(Type::Optional(Box::new(Type::Usize))));
+            let distances = self
+                .builder
+                .build_alloca(self.llvm_type(&distances_ty), "path.distances.output")
+                .map_err(|e| e.to_string())?;
+            let previous = self
+                .builder
+                .build_alloca(self.llvm_type(&previous_ty), "path.previous.output")
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_store(distances, self.llvm_type(&distances_ty).const_zero())
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_store(previous, self.llvm_type(&previous_ty).const_zero())
+                .map_err(|e| e.to_string())?;
+            let mut call_args = Vec::new();
+            let params;
+            let fn_name;
+            if graph_input {
+                call_args.extend([
+                    self.emit_expr(&args[0])?,
+                    start.clone().ok_or("error: missing graph source vertex")?,
+                    distances.into(),
+                    previous.into(),
+                ]);
+                params = vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                    pointer.into(),
+                ];
+                fn_name = format!("{runtime_name}_graph");
+            } else {
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
+                call_args.extend([
+                    data,
+                    length,
+                    self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                        .into(),
+                    start.clone().ok_or("error: missing source vertex")?,
+                    distances.into(),
+                    previous.into(),
+                ]);
+                params = vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                    pointer.into(),
+                ];
+                fn_name = runtime_name.to_string();
+            }
+            let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                call_args.into_iter().map(Into::into).collect();
+            let fn_val = self.declare_libc_fn(&fn_name, &params, None);
+            self.builder
+                .build_call(fn_val, &metadata_args, "path.single_source")
+                .map_err(|e| e.to_string())?;
+            self.emit_algorithm_error_guard()?;
+            let distance_value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&distances_ty),
+                    distances,
+                    "path.distances.result",
+                )
+                .map_err(|e| e.to_string())?;
+            let previous_value = self
+                .builder
+                .build_load(
+                    self.llvm_type(&previous_ty),
+                    previous,
+                    "path.previous.result",
+                )
+                .map_err(|e| e.to_string())?;
+            let tuple = self
+                .builder
+                .build_insert_value(
+                    self.llvm_type(&result_ty).into_struct_type().const_zero(),
+                    distance_value,
+                    0,
+                    "path.single_source.distances",
+                )
+                .map_err(|e| e.to_string())?;
+            let tuple = self
+                .builder
+                .build_insert_value(tuple, previous_value, 1, "path.single_source.previous")
+                .map_err(|e| e.to_string())?
+                .into_struct_value();
+            self.record_owned_native_result(tuple.into(), result_ty);
+            return Ok(tuple.into());
+        }
+
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "path.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let is_matrix = matches!(target, tyrus_core::algorithm::FLOYD_WARSHALL_TARGET)
+            || (graph_input && matches!(target, tyrus_core::algorithm::JOHNSON_TARGET));
+        let graph = if graph_input {
+            Some(self.emit_expr(&args[0])?)
+        } else {
+            None
+        };
+        let mut call_args = Vec::new();
+        let params;
+        let fn_name;
+        if graph_input {
+            call_args.push(graph.unwrap());
+            params = vec![pointer.into(), pointer.into()];
+            fn_name = format!("{runtime_name}_graph");
+        } else if is_matrix {
+            let matrix_ty = Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+                Type::I32,
+            ))))));
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &matrix_ty, "path.matrix")?;
+            call_args.extend([data, length, output.into()]);
+            params = vec![pointer.into(), self.usize_type().into(), pointer.into()];
+            fn_name = runtime_name.to_string();
+        } else {
+            let (data, length) = self.emit_path_array_argument(&args[0], &input_ty, "path.adj")?;
+            call_args.extend([
+                data,
+                length,
+                self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                    .into(),
+                output.into(),
+            ]);
+            params = vec![
+                pointer.into(),
+                self.usize_type().into(),
+                self.usize_type().into(),
+                pointer.into(),
+            ];
+            fn_name = runtime_name.to_string();
+        }
+        if graph_input {
+            if is_matrix {
+                call_args.push(output.into());
+            }
+        }
+        let fn_val = self.declare_libc_fn(&fn_name, &params, None);
+        let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(fn_val, &metadata_args, "path.algorithm")
+            .map_err(|e| e.to_string())?;
+        if matches!(
+            target,
+            tyrus_core::algorithm::BELLMAN_FORD_TARGET
+                | tyrus_core::algorithm::SPFA_TARGET
+                | tyrus_core::algorithm::JOHNSON_TARGET
+        ) {
+            self.emit_algorithm_error_guard()?;
+        }
+        let value = self
+            .builder
+            .build_load(self.llvm_type(&result_ty), output, "path.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(value, result_ty);
+        Ok(value)
+    }
     pub(super) fn emit_algorithm_static_method(
         &mut self,
         object: &Expr,
@@ -308,6 +865,19 @@ impl<'ctx> Codegen<'ctx> {
         value_type: Option<&Type>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        if matches!(
+            target,
+            tyrus_core::algorithm::IDDFS_TARGET
+                | tyrus_core::algorithm::DIJKSTRA_TARGET
+                | tyrus_core::algorithm::A_STAR_TARGET
+                | tyrus_core::algorithm::BELLMAN_FORD_TARGET
+                | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+                | tyrus_core::algorithm::SPFA_TARGET
+                | tyrus_core::algorithm::JOHNSON_TARGET
+        ) {
+            return self.emit_path_algorithm_call(target, args);
+        }
 
         let result = match target {
             // bfs/dfs(adj, start) -> usize[]

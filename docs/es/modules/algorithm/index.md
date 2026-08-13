@@ -23,6 +23,13 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `Graph<N, W>` | Grafo dirigido ponderado con creación automática de nodos y renderizado DOT | [Graph](./graph) |
 | `bfs` | Recorrido de grafo en anchura que devuelve el orden de visita de los vértices | [bfs](./bfs) |
 | `dfs` | Recorrido de grafo en profundidad iterativa que devuelve el orden de visita de los vértices | [dfs](./dfs) |
+| `iddfs` | Recorrido en profundidad con profundización iterativa | [iddfs](./iddfs) |
+| `dijkstra` | Ruta más corta con pesos no negativos | [dijkstra](./dijkstra) |
+| `aStar` | Búsqueda de ruta más corta con heurística | [aStar](./a-star) |
+| `bellmanFord` | Rutas más cortas desde un origen con pesos negativos | [bellmanFord](./bellman-ford) |
+| `floydWarshall` | Rutas más cortas entre todos los pares para grafos densos | [floydWarshall](./floyd-warshall) |
+| `spfa` | Rutas más cortas basadas en cola con pesos negativos | [spfa](./spfa) |
+| `johnson` | Rutas más cortas entre todos los pares para grafos dispersos | [johnson](./johnson) |
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

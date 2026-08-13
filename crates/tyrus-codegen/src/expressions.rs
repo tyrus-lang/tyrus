@@ -6517,7 +6517,15 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
-                    tyrus_core::algorithm::BFS_TARGET | tyrus_core::algorithm::DFS_TARGET => {
+                    tyrus_core::algorithm::BFS_TARGET
+                    | tyrus_core::algorithm::DFS_TARGET
+                    | tyrus_core::algorithm::IDDFS_TARGET
+                    | tyrus_core::algorithm::DIJKSTRA_TARGET
+                    | tyrus_core::algorithm::A_STAR_TARGET
+                    | tyrus_core::algorithm::BELLMAN_FORD_TARGET
+                    | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+                    | tyrus_core::algorithm::SPFA_TARGET
+                    | tyrus_core::algorithm::JOHNSON_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }
