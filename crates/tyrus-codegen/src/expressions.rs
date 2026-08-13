@@ -2437,48 +2437,68 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap());
                     }
                     "__tyrus_net_resolve" => {
-                        if args.len() != 1 {
+                        if !(args.len() == 1 || args.len() == 2) {
                             return Err(format!(
-                                "error: `resolve` expects 1 argument, found {}",
+                                "error: `resolve` expects 1 or 2 arguments, found {}",
                                 args.len()
                             ));
                         }
                         let host = self
                             .emit_expr_as(&args[0], &Type::Str)?
                             .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let resolve = self.declare_libc_fn(
                             "tyrus_net_resolve",
-                            &[pointer.into()],
+                            &[pointer.into(), pointer.into()],
                             Some(pointer.into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(resolve, &[host.into()], "net.resolve")
+                            .build_call(resolve, &[host.into(), timeout.into()], "net.resolve")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
                     "__tyrus_net_reverseLookup" => {
-                        if args.len() != 1 {
+                        if !(args.len() == 1 || args.len() == 2) {
                             return Err(format!(
-                                "error: `reverseLookup` expects 1 argument, found {}",
+                                "error: `reverseLookup` expects 1 or 2 arguments, found {}",
                                 args.len()
                             ));
                         }
                         let address = self
                             .emit_expr_as(&args[0], &Type::Str)?
                             .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let reverse = self.declare_libc_fn(
                             "tyrus_net_reverse_lookup",
-                            &[pointer.into()],
+                            &[pointer.into(), pointer.into()],
                             Some(pointer.into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(reverse, &[address.into()], "net.reverseLookup")
+                            .build_call(
+                                reverse,
+                                &[address.into(), timeout.into()],
+                                "net.reverseLookup",
+                            )
                             .unwrap()
                             .try_as_basic_value()
                             .basic()

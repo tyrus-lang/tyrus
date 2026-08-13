@@ -17,8 +17,8 @@ description: Native address, name resolution, asynchronous TCP and UDP APIs, and
 |------|-----------|---------|
 | `parseIpAddress` | `(value: string) => IpAddress?` | Parses an IPv4 or IPv6 address without performing I/O. |
 | `parseSocketAddress` | `(value: string) => SocketAddress?` | Parses an address with a port, including bracketed IPv6 notation. |
-| `resolve` | `(host: string) => Promise<string[]> throws NetError` | Resolves a host through the system resolver. |
-| `reverseLookup` | `(address: string) => Promise<string> throws NetError` | Performs reverse name lookup for an address. |
+| `resolve` | `(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Resolves a host through the system resolver. |
+| `reverseLookup` | `(address: string, timeoutMs?: u64) => Promise<string> throws NetError` | Performs reverse name lookup for an address. |
 
 Invalid address text returns an absent optional from the parsing functions. Resolution failures reject with `NetError`, whose stable `code` identifies the failure and whose `message` is human-readable.
 

@@ -17,8 +17,8 @@ description: APIs nativas de direcciones, resolución de nombres, TCP y UDP así
 |----------|-------|-----------|
 | `parseIpAddress` | `(value: string) => IpAddress?` | Analiza una dirección IPv4 o IPv6 sin realizar I/O. |
 | `parseSocketAddress` | `(value: string) => SocketAddress?` | Analiza una dirección con puerto, incluida la notación IPv6 entre corchetes. |
-| `resolve` | `(host: string) => Promise<string[]> throws NetError` | Resuelve un host mediante el resolvedor del sistema. |
-| `reverseLookup` | `(address: string) => Promise<string> throws NetError` | Realiza una búsqueda inversa de nombre para una dirección. |
+| `resolve` | `(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Resuelve un host mediante el resolvedor del sistema. |
+| `reverseLookup` | `(address: string, timeoutMs?: u64) => Promise<string> throws NetError` | Realiza una búsqueda inversa de nombre para una dirección. |
 
 El texto de dirección inválido devuelve un opcional ausente en las funciones de parsing. Los fallos de resolución rechazan con `NetError`, cuyo `code` estable identifica el fallo y cuyo `message` es legible.
 

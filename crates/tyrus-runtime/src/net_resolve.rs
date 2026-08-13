@@ -7,6 +7,12 @@ use crate::types::TyrusArray;
 use std::ffi::{c_char, CStr};
 use std::net::{IpAddr, ToSocketAddrs};
 
+unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
+    timeout_ms
+        .as_ref()
+        .map(|value| std::time::Duration::from_millis(*value))
+}
+
 fn promise_rejection(promise: *mut TyrusPromise, code: &'static str) {
     let message = alloc_string(code);
     unsafe { crate::tyrus_promise_reject_pending(promise, message) };
@@ -134,7 +140,10 @@ unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) 
 /// Resolves a host through the operating system resolver without blocking the
 /// async executor. The promise fulfills with unique textual IPv4/IPv6 results.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_net_resolve(host: *const c_char) -> *mut TyrusPromise {
+pub unsafe extern "C" fn tyrus_net_resolve(
+    host: *const c_char,
+    timeout_ms: *const u64,
+) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     let Ok(host) = (if host.is_null() {
         Err(())
@@ -153,10 +162,22 @@ pub unsafe extern "C" fn tyrus_net_resolve(host: *const c_char) -> *mut TyrusPro
         });
         return promise;
     };
+    let timeout = timeout_duration(timeout_ms);
     crate::tyrus_promise_retain(promise);
     let address = promise as usize;
     executor().spawn(async move {
-        let result = tokio::task::spawn_blocking(move || resolve_host(&host)).await;
+        let lookup = tokio::task::spawn_blocking(move || resolve_host(&host));
+        let result = if let Some(timeout) = timeout {
+            match tokio::time::timeout(timeout, lookup).await {
+                Ok(result) => result,
+                Err(_) => {
+                    reject_and_free(address, "ERR_NET_TIMEOUT").await;
+                    return;
+                }
+            }
+        } else {
+            lookup.await
+        };
         let promise = address as *mut TyrusPromise;
         match result {
             Ok(Ok(values)) => fulfill_string_array(promise, values),
@@ -168,10 +189,19 @@ pub unsafe extern "C" fn tyrus_net_resolve(host: *const c_char) -> *mut TyrusPro
     promise
 }
 
+async fn reject_and_free(address: usize, code: &'static str) {
+    let promise = address as *mut TyrusPromise;
+    promise_rejection(promise, code);
+    unsafe { crate::tyrus_promise_free(promise) };
+}
+
 /// Performs a reverse lookup through the platform name service without
 /// blocking the async executor.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_net_reverse_lookup(address: *const c_char) -> *mut TyrusPromise {
+pub unsafe extern "C" fn tyrus_net_reverse_lookup(
+    address: *const c_char,
+    timeout_ms: *const u64,
+) -> *mut TyrusPromise {
     let promise = crate::tyrus_promise_pending();
     let Ok(address) = (if address.is_null() {
         Err(())
@@ -190,10 +220,22 @@ pub unsafe extern "C" fn tyrus_net_reverse_lookup(address: *const c_char) -> *mu
         });
         return promise;
     };
+    let timeout = timeout_duration(timeout_ms);
     crate::tyrus_promise_retain(promise);
     let promise_address = promise as usize;
     executor().spawn(async move {
-        let result = tokio::task::spawn_blocking(move || reverse_ip(&address)).await;
+        let lookup = tokio::task::spawn_blocking(move || reverse_ip(&address));
+        let result = if let Some(timeout) = timeout {
+            match tokio::time::timeout(timeout, lookup).await {
+                Ok(result) => result,
+                Err(_) => {
+                    reject_and_free(promise_address, "ERR_NET_TIMEOUT").await;
+                    return;
+                }
+            }
+        } else {
+            lookup.await
+        };
         let promise = promise_address as *mut TyrusPromise;
         match result {
             Ok(Ok(name)) => unsafe {
@@ -222,7 +264,7 @@ mod tests {
     #[test]
     fn resolves_localhost_without_blocking_the_calling_thread() {
         let host = CString::new("localhost").unwrap();
-        let promise = unsafe { tyrus_net_resolve(host.as_ptr()) };
+        let promise = unsafe { tyrus_net_resolve(host.as_ptr(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(promise) };
         let payload = unsafe { tyrus_promise_await(promise) };
         assert!(!payload.is_null());
@@ -232,7 +274,8 @@ mod tests {
     #[test]
     fn rejects_invalid_reverse_lookup_addresses() {
         let address = CString::new("not-an-ip").unwrap();
-        let promise = unsafe { super::tyrus_net_reverse_lookup(address.as_ptr()) };
+        let promise =
+            unsafe { super::tyrus_net_reverse_lookup(address.as_ptr(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(promise) };
         assert_eq!(
             unsafe { crate::tyrus_promise_state(promise) },

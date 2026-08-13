@@ -510,6 +510,11 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:net',
+          collapsed: true,
+          items: [{ text: t.guideOverview, link: withLocale('/modules/net/') }]
+        },
+        {
           text: 'tyrus:cli',
           collapsed: true,
           items: [

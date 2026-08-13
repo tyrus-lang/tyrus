@@ -12139,7 +12139,14 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
         "__tyrus_fs_search" => 1,
         "tcpConnect" | "tcpListen" | "__tyrus_net_tcpConnect" | "__tyrus_net_tcpListen" => 1,
-        "ping" | "traceroute" | "__tyrus_net_ping" | "__tyrus_net_traceroute" => 1,
+        "resolve"
+        | "reverseLookup"
+        | "__tyrus_net_resolve"
+        | "__tyrus_net_reverseLookup"
+        | "ping"
+        | "traceroute"
+        | "__tyrus_net_ping"
+        | "__tyrus_net_traceroute" => 1,
         _ => 0,
     }
 }

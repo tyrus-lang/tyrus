@@ -165,7 +165,7 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "__tyrus_net_resolve".to_string(),
                 ty: Function {
-                    params: vec![Str],
+                    params: vec![Str, Optional(Box::new(U64))],
                     ret: Box::new(Apply {
                         name: "Promise".to_string(),
                         args: vec![Array(Box::new(Str))],
@@ -183,7 +183,7 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "__tyrus_net_reverseLookup".to_string(),
                 ty: Function {
-                    params: vec![Str],
+                    params: vec![Str, Optional(Box::new(U64))],
                     ret: Box::new(Apply {
                         name: "Promise".to_string(),
                         args: vec![Str],
