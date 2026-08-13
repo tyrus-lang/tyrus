@@ -295,6 +295,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
             pending_owned_native_results: Vec::new(),
+            pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::new()],
             mutable_string_ownership: vec![HashMap::new()],
@@ -647,7 +648,7 @@ impl<'ctx> Codegen<'ctx> {
 
     /// Releases a value under its plan. The single place ownership turns into
     /// `free`, so a plan can never be silently ignored.
-    fn emit_owned_native_release(
+    pub(super) fn emit_owned_native_release(
         &mut self,
         value: BasicValueEnum<'ctx>,
         ty: &Type,
@@ -1449,7 +1450,24 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn discard_owned_native_result(&mut self) {
-        let pending = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` iterating an owned native result pushes a guard marking
+        // its pending entries as untouchable by the loop body's own expression
+        // statements; those entries are released once, by the loop's exit
+        // block. Without the guard the very first expression-statement in the
+        // body would drain the whole list, freeing the iterable's array mid
+        // loop. `pending_owned_native_guard` is empty outside a loop, so
+        // `split_off(0)` keeps the ordinary "drain everything" behaviour.
+        let guard = self
+            .pending_owned_native_guard
+            .last()
+            .map(|(_, guard)| *guard)
+            .unwrap_or(0);
+        // The guard records a length of the owned list. The conditional list is
+        // parallel but independent, so its entries can be fewer than `guard`;
+        // clamp, or `split_off` would panic on an empty list. Guarded entries
+        // are simply kept: the loop's exit block releases them with the rest.
+        let guard = guard.min(self.pending_owned_native_results.len());
+        let pending = self.pending_owned_native_results.split_off(guard);
         for (value, ty, plan) in pending {
             self.emit_owned_native_release(value, &ty, &plan);
         }
@@ -1457,7 +1475,10 @@ impl<'ctx> Codegen<'ctx> {
         // name, so never reaching `transfer_conditionally_owned_result` — is
         // discarded here the same way: released under its own runtime bit,
         // never unconditionally.
-        let conditional = std::mem::take(&mut self.pending_conditionally_owned_results);
+        let conditional_guard = guard.min(self.pending_conditionally_owned_results.len());
+        let conditional = self
+            .pending_conditionally_owned_results
+            .split_off(conditional_guard);
         for (value, ty, bit) in conditional {
             let Some(function) = self
                 .builder
@@ -1470,6 +1491,16 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Drains every pending result, ignoring any guard a surrounding `for...of`
+    /// installed. `return` uses this: a return out of a loop must release the
+    /// iterable's array rather than leaking it, because the loop's exit block
+    /// (where the guarded entries would otherwise be released) is unreachable
+    /// after the return.
+    pub(super) fn discard_all_owned_native_results(&mut self) {
+        self.pending_owned_native_guard.clear();
+        self.discard_owned_native_result();
+    }
+
     pub(super) fn transfer_owned_native_return(&mut self, value: BasicValueEnum<'ctx>) {
         if let Some(index) = self
             .pending_owned_native_results
@@ -1478,7 +1509,7 @@ impl<'ctx> Codegen<'ctx> {
         {
             self.pending_owned_native_results.remove(index);
         }
-        self.discard_owned_native_result();
+        self.discard_all_owned_native_results();
     }
 
     pub(super) fn load_var(&self, name: &str) -> Option<(PointerValue<'ctx>, Type)> {

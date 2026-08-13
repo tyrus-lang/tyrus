@@ -20,6 +20,7 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `SegmentTreeLazy` | Segment tree for range queries and range additions | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
 | `BloomFilter` | Probabilistic set membership with a configurable false-positive rate | [BloomFilter](./bloom-filter) |
+| `Graph<N, W>` | Directed weighted graph with automatic node creation and DOT rendering | [Graph](./graph) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

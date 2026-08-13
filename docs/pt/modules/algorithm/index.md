@@ -20,6 +20,7 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `SegmentTreeLazy` | Árvore de segmentos para consultas e adições por intervalo | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Conjunto de bits compacto com operações de conjunto | [BitSet](./bit-set) |
 | `BloomFilter` | Pertinência probabilística em conjuntos com taxa de falso positivo configurável | [BloomFilter](./bloom-filter) |
+| `Graph<N, W>` | Grafo direcionado com pesos, criação automática de nós e renderização DOT | [Graph](./graph) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

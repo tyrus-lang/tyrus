@@ -20,6 +20,7 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `SegmentTreeLazy` | Árbol de segmentos para consultas y sumas por intervalo | [SegmentTreeLazy](./segment-tree-lazy) |
 | `BitSet` | Conjunto de bits compacto con operaciones de conjunto | [BitSet](./bit-set) |
 | `BloomFilter` | Pertenencia probabilística a conjuntos con tasa de falso positivo configurable | [BloomFilter](./bloom-filter) |
+| `Graph<N, W>` | Grafo dirigido ponderado con creación automática de nodos y renderizado DOT | [Graph](./graph) |
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

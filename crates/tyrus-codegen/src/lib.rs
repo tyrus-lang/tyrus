@@ -103,6 +103,19 @@ pub struct Codegen<'ctx> {
     owned_native_vars: Vec<HashMap<String, ReleasePlan>>,
     /// Native temporaries awaiting transfer or end-of-expression cleanup.
     pending_owned_native_results: Vec<(BasicValueEnum<'ctx>, Type, ReleasePlan)>,
+    /// Stack of pending-list ranges protected by a statement that owns them.
+    /// `discard_owned_native_result` normally drains the whole pending list;
+    /// a `for...of` whose iterable is an owned native result (a direct
+    /// `for (const x of g.nodes())`) pushes `(start, guard)` here — the list
+    /// length before and after evaluating the iterable — so that
+    /// expression-statements inside the loop body only drain the entries they
+    /// created themselves, leaving the iterable's array alive until the
+    /// loop's exit block releases that `start..guard` range exactly once.
+    /// `return` clears the stack so a return out of the loop releases the
+    /// iterable instead of leaking it. `discard_owned_native_result` uses the
+    /// top `guard` as the split point, and an empty stack keeps the ordinary
+    /// "drain everything" behaviour.
+    pending_owned_native_guard: Vec<(usize, usize)>,
     /// A call result from a function in `fn_conditionally_owned_returns`,
     /// awaiting transfer to a binding, alongside the runtime bit — loaded from
     /// `tyrus.return.owned` right after the call — saying whether the callee

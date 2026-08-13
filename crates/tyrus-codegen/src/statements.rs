@@ -792,7 +792,7 @@ impl<'ctx> Codegen<'ctx> {
                     Some(e) => {
                         if matches!(self.return_types.last(), Some(Type::Void)) {
                             self.emit_expr(e)?;
-                            self.discard_owned_native_result();
+                            self.discard_all_owned_native_results();
                             self.emit_pending_finally(fn_val, false, None)?;
                             if self.current_block_terminated() {
                                 return Ok(());
@@ -828,6 +828,13 @@ impl<'ctx> Codegen<'ctx> {
                                 .unwrap();
                             self.emit_async_cleanup_source_expression(val, expected, e)?;
                             self.emit_owned_closure_cleanups(None)?;
+                            // Like every other `return` path, release any owned
+                            // native temporaries still pending — most notably
+                            // the array of a `for...of` whose iterable is an
+                            // owned native result and whose body returns before
+                            // the loop's exit block (where that array would
+                            // otherwise be released) is ever reached.
+                            self.discard_all_owned_native_results();
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
                             // A closure returned by borrow (a parameter) or by
@@ -1846,6 +1853,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A set iterates its values; a map iterates its `[K, V]` entries. Both
         // are materialized into an array and iterated the same way.
+        let pending_start = self.pending_owned_native_results.len();
         let (array, element_type, owns_materialized_array) =
             if let Some((array, element)) = self.emit_collection_iterable(iterable, &array_type)? {
                 (array.into_struct_value(), element, true)
@@ -1862,6 +1870,23 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
             };
+        // An owned native result the iterable expression produced — a direct
+        // `for (const node of g.nodes())` — is recorded as pending so that
+        // *something* releases the array. But the loop body is emitted inside
+        // this very statement, and any expression-statement in the body drains
+        // the whole pending list (`discard_owned_native_result`), which would
+        // free the iterable's array in the middle of the loop and then free it
+        // again when the enclosing statement finally released it: a double
+        // free, followed by the loop reading a freed buffer. A guard records
+        // how many pending entries belong to the iterable; the loop body's own
+        // expression statements only drain the entries they create themselves,
+        // and this statement releases the guarded entries exactly once, in the
+        // loop's single exit block. A `return` out of the loop clears the
+        // guard (`discard_all_owned_native_results`), releasing the iterable
+        // through the return path instead, because the exit block is
+        // unreachable there.
+        self.pending_owned_native_guard
+            .push((pending_start, self.pending_owned_native_results.len()));
         let element_llvm = self.llvm_type(&element_type);
         let data = self
             .builder
@@ -1880,6 +1905,15 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_call(free, &[data.into()], "forof.collection.free")
                 .map_err(|error| error.to_string())?;
+        }
+        let (pending_start, pending_guard) =
+            self.pending_owned_native_guard.pop().unwrap_or((0, 0));
+        let iterable_pending: Vec<_> = self
+            .pending_owned_native_results
+            .drain(pending_start..pending_guard)
+            .collect();
+        for (value, ty, plan) in iterable_pending {
+            self.emit_owned_native_release(value, &ty, &plan);
         }
         Ok(())
     }
