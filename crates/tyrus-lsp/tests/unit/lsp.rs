@@ -3176,6 +3176,37 @@ fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
 }
 
 #[test]
+fn constant_integer_overflow_publishes_the_operation_range_and_widens_the_annotation() {
+    let source =
+        "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let operation = source.find("i32.MAX + 1").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, operation..operation + "i32.MAX + 1".len())
+    );
+
+    let mut actions = Vec::new();
+    crate::server::push_widen_integer_annotation_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one code action");
+    };
+    assert_eq!(action.title, "Change type annotation to `i64`");
+}
+
+#[test]
 fn out_of_range_integer_literal_offers_no_quick_fix_without_an_annotation() {
     // A reassignment has no annotation to widen, so there is nothing
     // deterministic to offer.

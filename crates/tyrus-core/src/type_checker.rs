@@ -7943,8 +7943,22 @@ impl TypeChecker {
         let Some((min, max)) = integer_type_bounds(&expected) else {
             return;
         };
-        let Some(literal) = const_int_value(value) else {
+        let Some(constant) = integer_constant_value(value) else {
             return;
+        };
+        let literal = match constant {
+            Ok(value) => value,
+            Err(()) => {
+                self.error_at_with_help(
+                    "E0706",
+                    format!("integer constant expression overflows `{expected}`"),
+                    value.span,
+                    vec![format!(
+                        "keep the operation within the bounds of `{expected}`"
+                    )],
+                );
+                return;
+            }
         };
         if literal >= min && max.is_none_or(|max| literal <= max) {
             return;
@@ -7953,14 +7967,24 @@ impl TypeChecker {
             Some(max) => format!("values from {min} to {max}"),
             None => format!("values from {min} up"),
         };
-        let subject = narrowest_integer_type_for(literal, &expected).unwrap_or_default();
-        self.error_at_with_subject(
+        let value_kind = if is_integer_literal(value) {
+            "integer literal"
+        } else {
+            "integer constant result"
+        };
+        let mut help = Vec::new();
+        if let Some(wider) = narrowest_integer_type_for(literal, &expected) {
+            help.push(format!(
+                "the narrowest type that holds this value is `{wider}`; widen the type or change the value to fit"
+            ));
+        } else {
+            help.push(format!("keep the value within the bounds of `{expected}`"));
+        }
+        self.error_at_with_help(
             "E0706",
-            format!(
-                "integer literal `{literal}` does not fit in `{expected}`, which holds {bounds}"
-            ),
+            format!("{value_kind} `{literal}` does not fit in `{expected}`, which holds {bounds}"),
             value.span,
-            subject.to_string(),
+            help,
         );
     }
 
@@ -12740,6 +12764,74 @@ fn const_int_value(expr: &Expr) -> Option<i128> {
         },
         _ => None,
     }
+}
+
+/// Statically evaluate an integer expression when it consists only of integer
+/// literals, fixed-width integer bounds, and overflow-checkable arithmetic.
+/// `None` means that the expression depends on runtime state or cannot be
+/// represented by the signed evaluator (such as a valid `u128` literal);
+/// `Err` means an operation on representable values overflowed `i128` before
+/// it could be checked against its contextual integer type.
+fn integer_constant_value(expr: &Expr) -> Option<Result<i128, ()>> {
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(Ok(*value)),
+        ExprKind::UIntLit(value) => i128::try_from(*value).ok().map(Ok),
+        ExprKind::Neg(inner) => integer_constant_value(inner)
+            .map(|value| value.and_then(|value| value.checked_neg().ok_or(()))),
+        ExprKind::BitNot(inner) => {
+            integer_constant_value(inner).map(|value| value.map(|value| !value))
+        }
+        ExprKind::FieldAccess { object, field } => {
+            let ExprKind::Ident(type_name) = object.kind() else {
+                return None;
+            };
+            let ty = numeric_constant_type(type_name, field)?;
+            let (min, max) = integer_type_bounds(&ty)?;
+            match field.as_str() {
+                "MIN" => Some(Ok(min)),
+                "MAX" => max.map(Ok),
+                _ => None,
+            }
+        }
+        ExprKind::BinOp { op, left, right } => {
+            let left = integer_constant_value(left)?;
+            let right = integer_constant_value(right)?;
+            Some(left.and_then(|left| {
+                right.and_then(|right| {
+                    let value = match op {
+                        BinOp::Add => left.checked_add(right),
+                        BinOp::Sub => left.checked_sub(right),
+                        BinOp::Mul => left.checked_mul(right),
+                        BinOp::Div => left.checked_div(right),
+                        BinOp::Mod => left.checked_rem(right),
+                        BinOp::Pow => u32::try_from(right)
+                            .ok()
+                            .and_then(|power| left.checked_pow(power)),
+                        BinOp::BitAnd => Some(left & right),
+                        BinOp::BitOr => Some(left | right),
+                        BinOp::BitXor => Some(left ^ right),
+                        BinOp::Shl => u32::try_from(right)
+                            .ok()
+                            .and_then(|shift| left.checked_shl(shift)),
+                        BinOp::Shr => u32::try_from(right)
+                            .ok()
+                            .and_then(|shift| left.checked_shr(shift)),
+                        _ => return Err(()),
+                    };
+                    value.ok_or(())
+                })
+            }))
+        }
+        ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
+            integer_constant_value(value)
+        }
+        _ => None,
+    }
+}
+
+fn is_integer_literal(expr: &Expr) -> bool {
+    matches!(expr.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
+        || matches!(expr.kind(), ExprKind::Neg(inner) if matches!(inner.kind(), ExprKind::IntLit(_)))
 }
 
 fn value_type_to_type(value: &ValueType) -> Option<Type> {

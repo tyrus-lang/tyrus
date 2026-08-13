@@ -1986,6 +1986,11 @@ fn rejects_integer_literal_that_does_not_fit_its_annotation() {
 }
 
 #[test]
+fn rejects_constant_integer_expression_that_overflows_its_annotation() {
+    assert_error("const numberOverflow: i32 = i32.MAX + 1;", "E0706");
+}
+
+#[test]
 fn accepts_integer_literals_at_the_bounds_of_the_narrow_types() {
     let source = r#"
         const tiny: i8 = -128;

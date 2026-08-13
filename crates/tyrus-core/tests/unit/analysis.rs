@@ -2557,6 +2557,26 @@ fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
 }
 
 #[test]
+fn constant_integer_overflow_points_at_the_operation_and_suggests_a_wider_type() {
+    let source = "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "i32.MAX + 1");
+    assert!(diagnostic
+        .message
+        .contains("integer constant result `2147483648`"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
+}
+
+#[test]
 fn pointer_sized_types_have_no_min_or_max() {
     let source = "const main = (): void => {\n\
                   const limit: usize = usize.MAX;\n\
