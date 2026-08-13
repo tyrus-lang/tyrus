@@ -6858,11 +6858,16 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             };
-            if args.len() != expected.len() {
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
                     format!(
-                        "method `{method}` expects {} argument(s), but {} were provided",
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
                         expected.len(),
                         args.len()
                     ),
@@ -6913,11 +6918,16 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             };
-            if args.len() != expected.len() {
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
                     format!(
-                        "method `{method}` expects {} argument(s), but {} were provided",
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
                         expected.len(),
                         args.len()
                     ),
@@ -6931,8 +6941,11 @@ impl TypeChecker {
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpStream") {
             let expected = match method {
-                "read" => Some(vec![Type::U32]),
-                "write" => Some(vec![Type::Array(Box::new(Type::U8))]),
+                "read" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
+                "write" => Some(vec![
+                    Type::Array(Box::new(Type::U8)),
+                    Type::Optional(Box::new(Type::U64)),
+                ]),
                 "shutdown" => Some(Vec::new()),
                 "localAddress" => Some(Vec::new()),
                 "peerAddress" => Some(Vec::new()),
@@ -6950,11 +6963,16 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             };
-            if args.len() != expected.len() {
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
                     format!(
-                        "method `{method}` expects {} argument(s), but {} were provided",
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
                         expected.len(),
                         args.len()
                     ),
@@ -6987,7 +7005,7 @@ impl TypeChecker {
         }
         if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpListener") {
             let expected = match method {
-                "accept" => Some(Vec::<Type>::new()),
+                "accept" => Some(vec![Type::Optional(Box::new(Type::U64))]),
                 "localAddress" => Some(Vec::<Type>::new()),
                 "close" => Some(Vec::<Type>::new()),
                 _ => None,
@@ -7003,11 +7021,16 @@ impl TypeChecker {
                 }
                 return ValueType::Error;
             };
-            if args.len() != expected.len() {
+            let minimum = expected
+                .iter()
+                .rposition(|parameter| !matches!(parameter, Type::Optional(_)))
+                .map_or(0, |index| index + 1);
+            if args.len() < minimum || args.len() > expected.len() {
                 self.error(
                     "E0061",
                     format!(
-                        "method `{method}` expects {} argument(s), but {} were provided",
+                        "method `{method}` expects {} to {} argument(s), but {} were provided",
+                        minimum,
                         expected.len(),
                         args.len()
                     ),
@@ -12052,6 +12075,7 @@ fn native_optional_trailing_param_count(callee: &str) -> usize {
         "approxEqual" => 1,
         "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
         "__tyrus_fs_search" => 1,
+        "tcpConnect" | "tcpListen" | "__tyrus_net_tcpConnect" | "__tyrus_net_tcpListen" => 1,
         _ => 0,
     }
 }

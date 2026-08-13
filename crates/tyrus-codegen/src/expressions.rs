@@ -2485,7 +2485,7 @@ impl<'ctx> Codegen<'ctx> {
                             .unwrap());
                     }
                     "__tyrus_net_tcpConnect" => {
-                        if args.len() != 1 {
+                        if !(args.len() == 1 || args.len() == 2) {
                             return Err(format!(
                                 "error: `tcpConnect` expects 1 argument, found {}",
                                 args.len()
@@ -2494,22 +2494,34 @@ impl<'ctx> Codegen<'ctx> {
                         let address = self
                             .emit_expr_as(&args[0], &Type::Str)?
                             .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let connect = self.declare_libc_fn(
                             "tyrus_net_tcp_connect",
-                            &[pointer.into()],
+                            &[pointer.into(), pointer.into()],
                             Some(pointer.into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(connect, &[address.into()], "net.tcpConnect")
+                            .build_call(
+                                connect,
+                                &[address.into(), timeout.into()],
+                                "net.tcpConnect",
+                            )
                             .unwrap()
                             .try_as_basic_value()
                             .basic()
                             .unwrap());
                     }
                     "__tyrus_net_tcpListen" => {
-                        if args.len() != 1 {
+                        if !(args.len() == 1 || args.len() == 2) {
                             return Err(format!(
                                 "error: `tcpListen` expects 1 argument, found {}",
                                 args.len()
@@ -2518,15 +2530,23 @@ impl<'ctx> Codegen<'ctx> {
                         let address = self
                             .emit_expr_as(&args[0], &Type::Str)?
                             .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
                         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                         let listen = self.declare_libc_fn(
                             "tyrus_net_tcp_listen",
-                            &[pointer.into()],
+                            &[pointer.into(), pointer.into()],
                             Some(pointer.into()),
                         );
                         return Ok(self
                             .builder
-                            .build_call(listen, &[address.into()], "net.tcpListen")
+                            .build_call(listen, &[address.into(), timeout.into()], "net.tcpListen")
                             .unwrap()
                             .try_as_basic_value()
                             .basic()

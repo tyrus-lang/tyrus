@@ -12,7 +12,7 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "__tyrus_net_tcpListen".to_string(),
                 ty: Function {
-                    params: vec![Str],
+                    params: vec![Str, Optional(Box::new(U64))],
                     ret: Box::new(Apply {
                         name: "Promise".to_string(),
                         args: vec![Named("TcpListener".to_string())],
@@ -42,7 +42,7 @@ pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
             ExportInfo {
                 target: "__tyrus_net_tcpConnect".to_string(),
                 ty: Function {
-                    params: vec![Str],
+                    params: vec![Str, Optional(Box::new(U64))],
                     ret: Box::new(Apply {
                         name: "Promise".to_string(),
                         args: vec![Named("TcpStream".to_string())],

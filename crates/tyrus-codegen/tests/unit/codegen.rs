@@ -127,9 +127,9 @@ fn emits_net_tcp_stream_connect_read_write_and_close() {
         r#"
             import { NetError, TcpStream, tcpConnect } from "tyrus:net";
             async function exchange(): Promise<void> throws NetError {
-                const stream: TcpStream = await tcpConnect("127.0.0.1:1");
-                const sent: u64 = await stream.write([1, 2, 3]);
-                const received: u8[] = await stream.read(3);
+                const stream: TcpStream = await tcpConnect("127.0.0.1:1", 10);
+                const sent: u64 = await stream.write([1, 2, 3], 10);
+                const received: u8[] = await stream.read(3, 10);
                 console.log(sent, received.length);
                 await stream.shutdown();
                 console.log(stream.localAddress(), stream.peerAddress());
@@ -167,8 +167,8 @@ fn emits_net_tcp_listener_accept_and_close() {
         r#"
             import { NetError, TcpListener, TcpStream, tcpListen } from "tyrus:net";
             async function acceptOne(): Promise<void> throws NetError {
-                const listener: TcpListener = await tcpListen("127.0.0.1:0");
-                const stream: TcpStream = await listener.accept();
+                const listener: TcpListener = await tcpListen("127.0.0.1:0", 10);
+                const stream: TcpStream = await listener.accept(10);
                 console.log(listener.localAddress());
                 listener.close();
                 stream.close();

@@ -928,18 +928,27 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     return Ok(self.context.bool_type().const_zero().into());
                 }
-                "read" if args.len() == 1 => {
+                "read" if args.len() == 1 || args.len() == 2 => {
                     let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
                     let read = self.declare_libc_fn(
                         "tyrus_net_tcp_stream_read",
-                        &[pointer.into(), self.context.i32_type().into()],
+                        &[
+                            pointer.into(),
+                            self.context.i32_type().into(),
+                            pointer.into(),
+                        ],
                         Some(pointer.into()),
                     );
                     return Ok(self
                         .builder
                         .build_call(
                             read,
-                            &[stream.into(), max_bytes.into()],
+                            &[stream.into(), max_bytes.into(), timeout.into()],
                             "net.tcpStream.read",
                         )
                         .unwrap()
@@ -947,7 +956,7 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap());
                 }
-                "write" if args.len() == 1 => {
+                "write" if args.len() == 1 || args.len() == 2 => {
                     let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
                     let slot = self
                         .builder
@@ -955,14 +964,23 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
                     self.builder.build_store(slot, data).unwrap();
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
                     let write = self.declare_libc_fn(
                         "tyrus_net_tcp_stream_write",
-                        &[pointer.into(), pointer.into()],
+                        &[pointer.into(), pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
                     return Ok(self
                         .builder
-                        .build_call(write, &[stream.into(), slot.into()], "net.tcpStream.write")
+                        .build_call(
+                            write,
+                            &[stream.into(), slot.into(), timeout.into()],
+                            "net.tcpStream.write",
+                        )
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
@@ -1009,15 +1027,24 @@ impl<'ctx> Codegen<'ctx> {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let listener = self.emit_expr(object)?.into_pointer_value();
             match method {
-                "accept" if args.is_empty() => {
+                "accept" if args.is_empty() || args.len() == 1 => {
+                    let timeout = if args.len() == 1 {
+                        self.emit_expr_as(&args[0], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
                     let accept = self.declare_libc_fn(
                         "tyrus_net_tcp_listener_accept",
-                        &[pointer.into()],
+                        &[pointer.into(), pointer.into()],
                         Some(pointer.into()),
                     );
                     return Ok(self
                         .builder
-                        .build_call(accept, &[listener.into()], "net.tcpListener.accept")
+                        .build_call(
+                            accept,
+                            &[listener.into(), timeout.into()],
+                            "net.tcpListener.accept",
+                        )
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
