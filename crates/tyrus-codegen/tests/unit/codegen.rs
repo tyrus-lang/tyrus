@@ -1319,6 +1319,52 @@ fn closed_range_match_pattern_emits_signed_bounds_check() {
 }
 
 #[test]
+fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
+    let source = r#"
+        function main() {
+            const absent: i32? = None;
+            const present: i32? = 42;
+            match (absent) {
+                None => { console.log("absent"); }
+                value => { console.log(value); }
+            }
+            match (present) {
+                None => { console.log("missing"); }
+                value => { console.log(value); }
+            }
+        }
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-match-optional-none-{}", std::process::id()));
+    compile(
+        &program,
+        "match_optional_none",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("match.none.0"),
+        "expected optional None check:\n{ir}"
+    );
+    assert!(
+        ir.contains("icmp eq ptr"),
+        "expected pointer presence comparison:\n{ir}"
+    );
+    assert!(
+        ir.contains("match.binding.value.payload"),
+        "expected payload unboxing for the binding:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn inclusive_range_match_pattern_emits_a_le_upper_bound() {
     let source = r#"
         function main() {

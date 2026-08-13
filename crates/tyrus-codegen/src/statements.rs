@@ -203,7 +203,7 @@ impl<'ctx> Codegen<'ctx> {
                     // a leak and not a second corruption in the same file.
                     let value_is_boxed_here =
                         matches!(transparent_codegen_type(&ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null)
+                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
                             && !self
                                 .expr_type_hint(value)
                                 .map(|hint| self.resolve_type(&hint))
@@ -432,7 +432,7 @@ impl<'ctx> Codegen<'ctx> {
                     // entry to find and the box leaks every time.
                     let value_is_boxed_here =
                         matches!(transparent_codegen_type(&target_ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null)
+                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
                             && !self
                                 .expr_type_hint(value)
                                 .map(|hint| self.resolve_type(&hint))
@@ -2958,8 +2958,20 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<IntValue<'ctx>, String> {
         match pattern {
             MatchPattern::Lit(lit) => {
-                let case_val = self.emit_expr(lit)?;
-                let eq = if is_string_match {
+                let subject_ty = self
+                    .expr_type_hint(subject_expr)
+                    .map(|ty| self.resolve_type(&ty));
+                let is_optional_none_pattern =
+                    matches!(lit.kind(), ExprKind::Null | ExprKind::None)
+                        && subject_ty.as_ref().is_some_and(|ty| {
+                            matches!(transparent_codegen_type(ty), Type::Optional(_))
+                        });
+                let eq = if is_optional_none_pattern {
+                    self.builder
+                        .build_is_null(subject.into_pointer_value(), &format!("match.none.{index}"))
+                        .unwrap()
+                } else if is_string_match {
+                    let case_val = self.emit_expr(lit)?;
                     self.emit_string_equality(
                         subject.into_pointer_value(),
                         case_val.into_pointer_value(),
@@ -2967,6 +2979,7 @@ impl<'ctx> Codegen<'ctx> {
                     )?
                     .into_int_value()
                 } else {
+                    let case_val = self.emit_expr(lit)?;
                     self.builder
                         .build_int_compare(
                             IntPredicate::EQ,
@@ -2998,10 +3011,26 @@ impl<'ctx> Codegen<'ctx> {
                 let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
                     format!("error: cannot infer type for match binding `{name}`")
                 })?;
-                let resolved_ty = self.resolve_type(&subject_type);
+                let resolved_subject_ty = self.resolve_type(&subject_type);
+                let (resolved_ty, bound_value) =
+                    match transparent_codegen_type(&resolved_subject_ty) {
+                        Type::Optional(inner) => {
+                            let payload_ty = inner.as_ref().clone();
+                            let payload = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(&payload_ty),
+                                    subject.into_pointer_value(),
+                                    &format!("match.binding.{name}.payload"),
+                                )
+                                .unwrap();
+                            (payload_ty, payload)
+                        }
+                        _ => (resolved_subject_ty, subject),
+                    };
                 let llvm_ty = self.llvm_type(&resolved_ty);
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
-                self.builder.build_store(alloca, subject).unwrap();
+                self.builder.build_store(alloca, bound_value).unwrap();
                 self.store_var(name, alloca, resolved_ty);
 
                 if let Some(guard_expr) = guard {

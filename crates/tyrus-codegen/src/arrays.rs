@@ -99,7 +99,7 @@ impl<'ctx> Codegen<'ctx> {
                 // reached: every other field claim below starts from a
                 // value some *other* call already registered.
                 boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
-                    && !matches!(expression.kind(), ExprKind::Null)
+                    && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
                     && !self
                         .expr_type_hint(expression)
                         .map(|hint| self.resolve_type(&hint))

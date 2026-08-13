@@ -6635,7 +6635,7 @@ impl<'ctx> Codegen<'ctx> {
             // that fallback to find: both it and this function's own
             // discard freed the same pointer.
             let boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
-                && !matches!(expression.kind(), ExprKind::Null)
+                && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
                 && !self
                     .expr_type_hint(expression)
                     .map(|hint| self.resolve_type(&hint))
@@ -7189,7 +7189,9 @@ impl<'ctx> Codegen<'ctx> {
             {
                 self.emit_expr(expr)
             }
-            (_, Type::Optional(inner)) if !matches!(expr.kind(), ExprKind::Null) => {
+            (_, Type::Optional(inner))
+                if !matches!(expr.kind(), ExprKind::Null | ExprKind::None) =>
+            {
                 let value = self.emit_expr_as(expr, inner)?;
                 // The value being boxed may already carry its own pending
                 // registration (an object literal with an owned optional
