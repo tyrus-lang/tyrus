@@ -310,6 +310,87 @@ impl<'ctx> Codegen<'ctx> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
         let result = match target {
+            // bfs/dfs(adj, start) -> usize[]
+            tyrus_core::algorithm::BFS_TARGET | tyrus_core::algorithm::DFS_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: graph traversal expects 2 arguments".into());
+                }
+                let input_ty = self
+                    .expr_type_hint(&args[0])
+                    .ok_or("error: cannot infer graph traversal input type")?;
+                let output_ty = Type::Array(Box::new(Type::Usize));
+                let output = self
+                    .builder
+                    .build_alloca(self.llvm_type(&output_ty), "path.traversal.output")
+                    .map_err(|e| e.to_string())?;
+                self.builder
+                    .build_store(output, self.llvm_type(&output_ty).const_zero())
+                    .map_err(|e| e.to_string())?;
+                let start = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let runtime_name = if target == tyrus_core::algorithm::BFS_TARGET {
+                    "tyrus_algorithm_bfs"
+                } else {
+                    "tyrus_algorithm_dfs"
+                };
+                let result = match transparent_codegen_type(&input_ty) {
+                    Type::Graph(_, _) => {
+                        let graph = self.emit_expr(&args[0])?;
+                        let fn_val = self.declare_libc_fn(
+                            &format!("{runtime_name}_graph"),
+                            &[pointer.into(), self.usize_type().into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[graph.into(), start.into(), output.into()],
+                                "path.traversal",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        self.builder
+                            .build_load(self.llvm_type(&output_ty), output, "path.traversal.result")
+                            .map_err(|e| e.to_string())?
+                    }
+                    Type::Array(_) => {
+                        let adjacency = self.emit_expr_as(&args[0], &input_ty)?.into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(adjacency, 0, "path.adj.data")
+                            .map_err(|e| e.to_string())?;
+                        let length = self
+                            .builder
+                            .build_extract_value(adjacency, 1, "path.adj.length")
+                            .map_err(|e| e.to_string())?;
+                        let fn_val = self.declare_libc_fn(
+                            runtime_name,
+                            &[
+                                pointer.into(),
+                                self.usize_type().into(),
+                                self.usize_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[data.into(), length.into(), start.into(), output.into()],
+                                "path.traversal",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        self.builder
+                            .build_load(self.llvm_type(&output_ty), output, "path.traversal.result")
+                            .map_err(|e| e.to_string())?
+                    }
+                    _ => {
+                        return Err(
+                            "error: graph traversal requires an adjacency array or Graph".into(),
+                        )
+                    }
+                };
+                self.record_owned_native_result(result, output_ty);
+                result
+            }
             // UnionFind.new(size) -> *mut TyrusUnionFind
             tyrus_core::algorithm::UNION_FIND_NEW_TARGET => {
                 if args.len() != 1 {

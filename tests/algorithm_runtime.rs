@@ -65,6 +65,57 @@ impl Drop for AlgorithmProject {
     }
 }
 
+#[test]
+fn graph_traversals_support_arrays_and_graphs() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph, bfs, dfs } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const adjacency: usize[][] = [[1, 2], [3], [3], []];
+    const breadth: usize[] = bfs(adjacency, 0);
+    console.log(breadth[0], breadth[1], breadth[2], breadth[3]);
+    console.log("assert:", 0, 1, 2, 3);
+
+    const depth: usize[] = dfs(adjacency, 0);
+    console.log(depth[0], depth[1], depth[2], depth[3]);
+    console.log("assert:", 0, 1, 3, 2);
+
+    const graph = Graph<i32, i32>();
+    graph.addEdge(0, 1, 1);
+    graph.addEdge(0, 2, 1);
+    graph.addEdge(1, 3, 1);
+    const graphBreadth: usize[] = bfs(graph, 0);
+    console.log(graphBreadth[0], graphBreadth[1], graphBreadth[2], graphBreadth[3]);
+    console.log("assert:", 0, 1, 2, 3);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0 1 2 3\nassert: 0 1 2 3\n0 1 3 2\nassert: 0 1 3 2\n0 1 2 3\nassert: 0 1 2 3\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 // ─── UnionFind ───
 
 #[test]
