@@ -2491,6 +2491,7 @@ impl TypeChecker {
         let ty = self.resolve_type_annotation(ty);
         match &ty {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if name == "Error" => true,
             Type::Lit(_) => true,
             Type::Str => true,
@@ -6927,6 +6928,54 @@ impl TypeChecker {
                 self.check_expr(arg);
             }
             return optional_value_type(ValueType::Known(Type::Void), optional_receiver);
+        }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpStream") {
+            let expected = match method {
+                "read" => Some(vec![Type::U32]),
+                "write" => Some(vec![Type::Array(Box::new(Type::U8))]),
+                "close" => Some(Vec::new()),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `TcpStream`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for (index, arg) in args.iter().enumerate() {
+                let actual = self.check_expr(arg);
+                if let Some(expected) = expected.get(index) {
+                    self.require_assignable(expected, &actual, method, "E0308");
+                }
+            }
+            let result = match method {
+                "read" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Array(Box::new(Type::U8))],
+                },
+                "write" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::U64],
+                },
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
         }
         if let Some(reply_result) =
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)

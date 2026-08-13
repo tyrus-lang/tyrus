@@ -915,6 +915,63 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpStream")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let stream = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "close" if args.is_empty() => {
+                    let close =
+                        self.declare_libc_fn("tyrus_net_tcp_stream_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[stream.into()], "net.tcpStream.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                "read" if args.len() == 1 => {
+                    let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let read = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_read",
+                        &[pointer.into(), self.context.i32_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            read,
+                            &[stream.into(), max_bytes.into()],
+                            "net.tcpStream.read",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "write" if args.len() == 1 => {
+                    let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+                    let slot = self
+                        .builder
+                        .build_alloca(array_ty, "net.tcpStream.write.data")
+                        .unwrap();
+                    let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
+                    self.builder.build_store(slot, data).unwrap();
+                    let write = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_write",
+                        &[pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(write, &[stream.into(), slot.into()], "net.tcpStream.write")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                _ => {}
+            }
+        }
+
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
             return result;
         }

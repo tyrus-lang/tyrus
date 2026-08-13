@@ -2212,7 +2212,11 @@ impl<'ctx> Codegen<'ctx> {
                 )
                 .into(),
             Type::Named(name) => {
-                if name == "HttpRouter" || name == "DigestStream" || name == "FSWatcher" {
+                if name == "HttpRouter"
+                    || name == "DigestStream"
+                    || name == "FSWatcher"
+                    || name == "TcpStream"
+                {
                     return self
                         .context
                         .ptr_type(inkwell::AddressSpace::default())
@@ -14560,6 +14564,7 @@ impl<'ctx> Codegen<'ctx> {
         let ty = self.resolve_type(ty);
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name) if name == "TcpStream" => true,
             Type::Named(name) if name == "Error" => true,
             Type::Lit(_) => true,
             Type::Str => true,
@@ -15536,6 +15541,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Named(name) if name == "DigestStream" => {
                 self.builder.build_store(destination, value).unwrap();
             }
+            Type::Named(name) if name == "TcpStream" => {
+                self.builder.build_store(destination, value).unwrap();
+            }
             Type::Str => {
                 let strdup =
                     self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
@@ -16256,6 +16264,30 @@ impl<'ctx> Codegen<'ctx> {
                     &[pointer.into()],
                     None,
                 );
+                self.builder.build_call(free, &[value.into()], "").unwrap();
+                self.builder.build_unconditional_branch(next).unwrap();
+                self.builder.position_at_end(next);
+            }
+            Type::Named(name) if name == "TcpStream" => {
+                let value = self
+                    .builder
+                    .build_load(pointer, slot, "async.payload.drop.tcp.stream")
+                    .map_err(|error| error.to_string())?
+                    .into_pointer_value();
+                let release = self.context.append_basic_block(function, "drop.tcp.stream");
+                let next = self
+                    .context
+                    .append_basic_block(function, "drop.tcp.stream.next");
+                let present = self
+                    .builder
+                    .build_is_not_null(value, "async.payload.drop.tcp.stream.present")
+                    .unwrap();
+                self.builder
+                    .build_conditional_branch(present, release, next)
+                    .unwrap();
+                self.builder.position_at_end(release);
+                let free =
+                    self.declare_libc_fn("tyrus_net_tcp_stream_free", &[pointer.into()], None);
                 self.builder.build_call(free, &[value.into()], "").unwrap();
                 self.builder.build_unconditional_branch(next).unwrap();
                 self.builder.position_at_end(next);

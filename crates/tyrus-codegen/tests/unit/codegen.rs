@@ -115,6 +115,41 @@ fn emits_net_resolve_as_an_async_string_array_promise() {
 }
 
 #[test]
+fn emits_net_tcp_stream_connect_read_write_and_close() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-tcp-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, TcpStream, tcpConnect } from "tyrus:net";
+            async function exchange(): Promise<void> throws NetError {
+                const stream: TcpStream = await tcpConnect("127.0.0.1:1");
+                const sent: u64 = await stream.write([1, 2, 3]);
+                const received: u8[] = await stream.read(3);
+                console.log(sent, received.length);
+                stream.close();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-net-tcp-{}", std::process::id()));
+    compile(&program, "net_tcp", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_tcp_connect"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_read"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_write"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_close"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }
