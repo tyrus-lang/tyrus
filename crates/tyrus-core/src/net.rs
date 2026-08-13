@@ -8,6 +8,99 @@ use std::collections::HashMap;
 pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (
+            "udpBind".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_udpBind".to_string(),
+                ty: Function {
+                    params: vec![Str],
+                    ret: Box::new(Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Named("UdpSocket".to_string())],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Named("NetError".to_string())],
+            },
+        ),
+        (
+            "UdpSocket".to_string(),
+            ExportInfo {
+                target: "UdpSocket".to_string(),
+                ty: Named("UdpSocket".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "UdpPacket".to_string(),
+            ExportInfo {
+                target: "UdpPacket".to_string(),
+                ty: Named("UdpPacket".to_string()),
+                interface_fields: Some(builtin_interfaces::udp_packet_fields()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
+            "ping".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_ping".to_string(),
+                ty: Function {
+                    params: vec![Str, Optional(Box::new(U64))],
+                    ret: Box::new(Apply {
+                        name: "Promise".to_string(),
+                        args: vec![U64],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Named("NetError".to_string())],
+            },
+        ),
+        (
+            "traceroute".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_traceroute".to_string(),
+                ty: Function {
+                    params: vec![Str, Optional(Box::new(U64))],
+                    ret: Box::new(Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Array(Box::new(Str))],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Named("NetError".to_string())],
+            },
+        ),
+        (
+            "supportsIcmp".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_supportsIcmp".to_string(),
+                ty: Function {
+                    params: Vec::new(),
+                    ret: Box::new(Bool),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "tcpListen".to_string(),
             ExportInfo {
                 target: "__tyrus_net_tcpListen".to_string(),

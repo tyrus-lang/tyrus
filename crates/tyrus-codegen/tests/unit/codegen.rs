@@ -197,6 +197,51 @@ fn emits_net_tcp_listener_accept_and_close() {
 }
 
 #[test]
+fn emits_net_udp_and_capability_gated_probe_calls() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-udp-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, UdpPacket, UdpSocket, udpBind, ping, traceroute, supportsIcmp } from "tyrus:net";
+            async function probe(): Promise<void> throws NetError {
+                const socket: UdpSocket = await udpBind("127.0.0.1:0");
+                const sent: u64 = await socket.sendTo([1, 2, 3], "127.0.0.1:9", 10);
+                const packet: UdpPacket = await socket.receiveFrom(32, 10);
+                console.log(sent, packet.data.length, packet.address, socket.localAddress(), supportsIcmp());
+                socket.close();
+                await ping("127.0.0.1", 10);
+                await traceroute("127.0.0.1", 10);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-net-udp-{}", std::process::id()));
+    compile(&program, "net_udp", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "@tyrus_net_udp_bind",
+        "@tyrus_net_udp_send_to",
+        "@tyrus_net_udp_receive_from",
+        "@tyrus_net_udp_local_address",
+        "@tyrus_net_udp_close",
+        "@tyrus_net_supports_icmp",
+        "@tyrus_net_ping",
+        "@tyrus_net_traceroute",
+    ] {
+        assert!(ir.contains(symbol), "missing {symbol} in {ir}");
+    }
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }

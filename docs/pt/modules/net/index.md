@@ -1,15 +1,15 @@
 ---
 title: tyrus:net
-description: APIs nativas de endereços, resolução de nomes e TCP assíncrono.
+description: APIs nativas de endereços, resolução de nomes, TCP e UDP assíncronos e sondagens de rede condicionais à capacidade.
 ---
 
 # tyrus:net
 
-`tyrus:net` oferece parsing validado de endereços, resolução de nomes do sistema e comunicação TCP assíncrona para programas nativos.
+`tyrus:net` oferece parsing validado de endereços, resolução de nomes do sistema, comunicação TCP e UDP assíncrona e sondagens de rede condicionais à capacidade para programas nativos.
 
 ## Imports
 
-<SignatureBlock>import { NetError, TcpListener, TcpStream, tcpConnect, tcpListen, parseIpAddress, parseSocketAddress, resolve, reverseLookup } from "tyrus:net";</SignatureBlock>
+<SignatureBlock>import { NetError, TcpListener, TcpStream, UdpPacket, UdpSocket, tcpConnect, tcpListen, udpBind, ping, traceroute, supportsIcmp, parseIpAddress, parseSocketAddress, resolve, reverseLookup } from "tyrus:net";</SignatureBlock>
 
 ## Parsing e resolução de endereços
 
@@ -39,6 +39,31 @@ Texto de endereço inválido retorna um opcional ausente nas funções de parsin
 | `TcpListener.close` | `() => void` | Fecha o listener e acorda um accept pendente. |
 
 Fechar um stream ou listener faz operações posteriores rejeitarem com `ERR_NET_CLOSED` e interrompe leituras ou accepts pendentes sem bloquear o executor. Um timeout rejeita com `ERR_NET_TIMEOUT`; as demais falhas usam um código `ERR_NET_*` dedicado.
+
+## UDP
+
+`udpBind(address)` retorna `Promise<UdpSocket>`. `sendTo` envia um datagrama e retorna a quantidade de bytes enviados. `receiveFrom` retorna os bytes recebidos e o endereço do remetente; um datagrama maior que `maxBytes` é truncado nesse limite. O payload máximo de um datagrama é de 65.507 bytes.
+
+| Item | Assinatura | Finalidade |
+|------|------------|------------|
+| `UdpSocket.sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<u64>` | Envia um datagrama ao endereço de destino. |
+| `UdpSocket.receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<UdpPacket>` | Recebe um datagrama, truncando-o em `maxBytes`. |
+| `UdpSocket.localAddress` | `() => string` | Retorna o endereço associado ao socket. |
+| `UdpSocket.close` | `() => void` | Fecha o socket e acorda um receive pendente. |
+| `UdpPacket.data` | `u8[]` | Contém o payload do datagrama. |
+| `UdpPacket.address` | `string` | Contém o endereço do socket remetente. |
+
+Fechar um socket UDP faz as operações seguintes rejeitarem com `ERR_NET_CLOSED`. Um timeout rejeita com `ERR_NET_TIMEOUT`; entrada inválida, falhas de bind, alocação e recebimento usam códigos `ERR_NET_*` dedicados.
+
+## Sondagens de rede
+
+`supportsIcmp()` informa se o backend ICMP é permitido pela plataforma e pelo ambiente de execução atuais. `ping` e `traceroute` rejeitam com `ERR_NET_UNSUPPORTED` quando o resultado é `false`; eles nunca substituem ICMP por uma conexão TCP.
+
+| Item | Assinatura | Finalidade |
+|------|------------|------------|
+| `supportsIcmp` | `() => boolean` | Informa se sondagens ICMP estão disponíveis. |
+| `ping` | `(address: string, timeoutMs?: u64) => Promise<u64> throws NetError` | Mede uma sondagem ICMP e retorna o tempo de ida e volta em milissegundos quando há suporte. |
+| `traceroute` | `(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Informa os saltos que respondem quando há suporte. |
 
 ## Exemplo
 

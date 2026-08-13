@@ -1081,6 +1081,105 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "UdpSocket")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let socket = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "sendTo" if args.len() == 2 || args.len() == 3 => {
+                    let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+                    let slot = self
+                        .builder
+                        .build_alloca(array_ty, "net.udp.send.data")
+                        .unwrap();
+                    let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
+                    self.builder.build_store(slot, data).unwrap();
+                    let address = self
+                        .emit_expr_as(&args[1], &Type::Str)?
+                        .into_pointer_value();
+                    let timeout = if args.len() == 3 {
+                        self.emit_expr_as(&args[2], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let send = self.declare_libc_fn(
+                        "tyrus_net_udp_send_to",
+                        &[
+                            pointer.into(),
+                            pointer.into(),
+                            pointer.into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            send,
+                            &[socket.into(), slot.into(), address.into(), timeout.into()],
+                            "net.udp.sendTo",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "receiveFrom" if args.len() == 1 || args.len() == 2 => {
+                    let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let receive = self.declare_libc_fn(
+                        "tyrus_net_udp_receive_from",
+                        &[
+                            pointer.into(),
+                            self.context.i32_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            receive,
+                            &[socket.into(), max_bytes.into(), timeout.into()],
+                            "net.udp.receiveFrom",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" if args.is_empty() => {
+                    let address = self.declare_libc_fn(
+                        "tyrus_net_udp_local_address",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[socket.into()], "net.udp.localAddress")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "close" if args.is_empty() => {
+                    let close =
+                        self.declare_libc_fn("tyrus_net_udp_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[socket.into()], "net.udp.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
             return result;
         }

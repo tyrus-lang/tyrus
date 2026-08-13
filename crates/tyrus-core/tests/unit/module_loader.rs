@@ -176,6 +176,8 @@ fn exposes_tyrus_net_address_and_error_types() {
         "SocketAddress",
         "TcpStream",
         "TcpListener",
+        "UdpSocket",
+        "UdpPacket",
     ] {
         let (ty, fields, alias) = native_export_info("tyrus:net", export)
             .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
@@ -199,6 +201,13 @@ fn exposes_tyrus_net_address_and_error_types() {
     assert!(matches!(ty, Type::Function { .. }));
     assert!(fields.is_none());
     assert!(alias.is_none());
+    for export in ["udpBind", "ping", "traceroute", "supportsIcmp"] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        assert!(matches!(ty, Type::Function { .. }));
+        assert!(fields.is_none());
+        assert!(alias.is_none());
+    }
 }
 
 #[test]

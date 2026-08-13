@@ -123,6 +123,13 @@ pub fn socket_address_fields() -> Vec<Field> {
     ]
 }
 
+pub fn udp_packet_fields() -> Vec<Field> {
+    vec![
+        field("data", Type::Array(Box::new(Type::U8))),
+        field("address", Type::Str),
+    ]
+}
+
 pub fn temporal_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -433,6 +440,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("NetError".to_string(), net_error_fields());
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());
+    interfaces.insert("UdpPacket".to_string(), udp_packet_fields());
     interfaces.insert("TemporalError".to_string(), temporal_error_fields());
     interfaces.insert("Instant".to_string(), instant_fields());
     interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());
