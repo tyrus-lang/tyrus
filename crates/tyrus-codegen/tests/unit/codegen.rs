@@ -42,6 +42,40 @@ fn declaration_only_program_emits_a_no_op_main() {
 }
 
 #[test]
+fn emits_net_ip_address_parser_with_optional_owned_object_result() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-ip-address-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { IpAddress, parseIpAddress } from "tyrus:net";
+            function main(): void {
+                const value: IpAddress? = parseIpAddress("127.0.0.1");
+                if (value) {
+                    console.log(value.address);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-ip-address-{}",
+        std::process::id()
+    ));
+    compile(&program, "net_ip_address", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_parse_ip_address"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }

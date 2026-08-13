@@ -173,6 +173,10 @@ fn exposes_tyrus_net_address_and_error_types() {
         assert!(fields.is_some(), "missing fields for `{export}`");
         assert!(alias.is_none());
     }
+    let (ty, fields, alias) = native_export_info("tyrus:net", "parseIpAddress").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
     assert!(native_export_info("tyrus:net", "resolve").is_none());
 }
 

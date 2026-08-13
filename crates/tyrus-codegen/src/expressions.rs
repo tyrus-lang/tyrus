@@ -2666,6 +2666,35 @@ impl<'ctx> Codegen<'ctx> {
                         );
                         return Ok(result);
                     }
+                    "__tyrus_net_parseIpAddress" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `parseIpAddress` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_net_parse_ip_address",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[input.into()], "net.parseIpAddress")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Named("IpAddress".to_string()))),
+                        );
+                        return Ok(result);
+                    }
                     "__tyrus_os_cpuTemp" => {
                         if args.len() > 1 {
                             return Err(format!(
@@ -10846,6 +10875,9 @@ impl<'ctx> Codegen<'ctx> {
                             "BatteryInfo".to_string(),
                         )))),
                         "__tyrus_os_cpuTemp" => Some(Type::Optional(Box::new(Type::F32))),
+                        "__tyrus_net_parseIpAddress" => Some(Type::Optional(Box::new(
+                            Type::Named("IpAddress".to_string()),
+                        ))),
                         "__tyrus_os_notify"
                         | "__tyrus_os_requestAttention"
                         | "__tyrus_os_revealInFolder"

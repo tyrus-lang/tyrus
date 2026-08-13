@@ -1,12 +1,27 @@
 //! Shared definitions for the `tyrus:net` built-in module.
 
-use crate::ast::Type;
+use crate::ast::{Type, Type::*};
 use crate::builtin_interfaces;
 use crate::module_loader::ExportInfo;
 use std::collections::HashMap;
 
 pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
+        (
+            "parseIpAddress".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_parseIpAddress".to_string(),
+                ty: Function {
+                    params: vec![Str],
+                    ret: Box::new(Optional(Box::new(Named("IpAddress".to_string())))),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
         (
             "NetError".to_string(),
             ExportInfo {
