@@ -579,6 +579,42 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:algorithm',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/algorithm/') },
+            { text: 'UnionFind', link: withLocale('/modules/algorithm/union-find') },
+            { text: 'BinaryHeap', link: withLocale('/modules/algorithm/binary-heap') },
+            { text: 'BinomialHeap', link: withLocale('/modules/algorithm/binomial-heap') },
+            { text: 'Counter', link: withLocale('/modules/algorithm/counter') },
+            { text: 'Deque', link: withLocale('/modules/algorithm/deque') },
+            { text: 'FenwickTree', link: withLocale('/modules/algorithm/fenwick-tree') },
+            { text: 'SegmentTree', link: withLocale('/modules/algorithm/segment-tree') },
+            { text: 'SparseTable', link: withLocale('/modules/algorithm/sparse-table') },
+            { text: 'SegmentTreeLazy', link: withLocale('/modules/algorithm/segment-tree-lazy') },
+            { text: 'BitSet', link: withLocale('/modules/algorithm/bit-set') },
+            { text: 'BloomFilter', link: withLocale('/modules/algorithm/bloom-filter') },
+            { text: 'Graph', link: withLocale('/modules/algorithm/graph') },
+            { text: 'bfs', link: withLocale('/modules/algorithm/bfs') },
+            { text: 'dfs', link: withLocale('/modules/algorithm/dfs') },
+            { text: 'Trie', link: withLocale('/modules/algorithm/trie') },
+            { text: 'suffixArray', link: withLocale('/modules/algorithm/suffix-array') },
+            { text: 'SuffixTree', link: withLocale('/modules/algorithm/suffix-tree') },
+            { text: 'Lca', link: withLocale('/modules/algorithm/lca') },
+            { text: 'Hld', link: withLocale('/modules/algorithm/hld') },
+            { text: 'Centroid', link: withLocale('/modules/algorithm/centroid') },
+            { text: 'LinkedList', link: withLocale('/modules/algorithm/linked-list') },
+            { text: 'DoubleLinkedList', link: withLocale('/modules/algorithm/double-linked-list') },
+            { text: 'AvlTree', link: withLocale('/modules/algorithm/avl-tree') },
+            { text: 'RedBlackTree', link: withLocale('/modules/algorithm/red-black-tree') },
+            { text: 'SplayTree', link: withLocale('/modules/algorithm/splay-tree') },
+            { text: 'Treap', link: withLocale('/modules/algorithm/treap') },
+            { text: 'SortedSet', link: withLocale('/modules/algorithm/sorted-set') },
+            { text: 'SkipList', link: withLocale('/modules/algorithm/skip-list') },
+            { text: 'SortedMap', link: withLocale('/modules/algorithm/sorted-map') }
+          ]
+        },
+        {
           text: 'tyrus:net',
           collapsed: true,
           items: [

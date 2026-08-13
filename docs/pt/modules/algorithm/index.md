@@ -21,8 +21,8 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `BitSet` | Conjunto de bits compacto com operações de conjunto | [BitSet](./bit-set) |
 | `BloomFilter` | Pertinência probabilística em conjuntos com taxa de falso positivo configurável | [BloomFilter](./bloom-filter) |
 | `Graph<N, W>` | Grafo direcionado com pesos, criação automática de nós e renderização DOT | [Graph](./graph) |
-| `bfs` | Travessia de grafo em largura que retorna a ordem de visita dos nós | — |
-| `dfs` | Travessia de grafo em profundidade iterativa que retorna a ordem de visita dos nós | — |
+| `bfs` | Travessia de grafo em largura que retorna a ordem de visita dos nós | [bfs](./bfs) |
+| `dfs` | Travessia de grafo em profundidade iterativa que retorna a ordem de visita dos nós | [dfs](./dfs) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

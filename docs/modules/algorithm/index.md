@@ -21,8 +21,8 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
 | `BloomFilter` | Probabilistic set membership with a configurable false-positive rate | [BloomFilter](./bloom-filter) |
 | `Graph<N, W>` | Directed weighted graph with automatic node creation and DOT rendering | [Graph](./graph) |
-| `bfs` | Breadth-first graph traversal returning vertex visit order | — |
-| `dfs` | Iterative depth-first graph traversal returning vertex visit order | — |
+| `bfs` | Breadth-first graph traversal returning vertex visit order | [bfs](./bfs) |
+| `dfs` | Iterative depth-first graph traversal returning vertex visit order | [dfs](./dfs) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |
