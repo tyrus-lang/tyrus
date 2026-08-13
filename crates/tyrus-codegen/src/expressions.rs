@@ -7181,6 +7181,17 @@ impl<'ctx> Codegen<'ctx> {
             (_, Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner)) => {
                 self.emit_expr_as(expr, inner)
             }
+            (
+                Expr {
+                    kind: ExprKind::Null | ExprKind::None,
+                    ..
+                },
+                Type::Optional(_),
+            ) => Ok(self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .const_null()
+                .into()),
             (_, Type::Optional(_))
                 if self
                     .expr_type_hint(expr)

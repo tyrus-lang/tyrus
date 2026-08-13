@@ -9109,8 +9109,10 @@ fn lowers_explicit_none_returns_and_initializers_to_empty_optionals() {
     compile(&program, "explicit_none", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("store ptr null, ptr %optional_storage"),
-        "explicit `None` was not lowered to an empty optional payload"
+        ir.contains("@absent = global ptr null")
+            && ir.contains("store ptr null, ptr @absent")
+            && ir.contains("store ptr null, ptr %owned.return"),
+        "explicit `None` was not lowered directly to an empty optional pointer:\n{ir}"
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
     let _ = std::fs::remove_file(output);

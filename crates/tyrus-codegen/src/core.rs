@@ -15612,6 +15612,10 @@ impl<'ctx> Codegen<'ctx> {
             }
             Type::Optional(inner) => {
                 let source = value.into_pointer_value();
+                if source.is_null() {
+                    self.builder.build_store(destination, source).unwrap();
+                    return Ok(());
+                }
                 let function = self
                     .builder
                     .get_insert_block()
@@ -15862,6 +15866,9 @@ impl<'ctx> Codegen<'ctx> {
         ty: &Type,
         expression: &Expr,
     ) -> Result<(), String> {
+        if matches!(expression.kind(), ExprKind::Null | ExprKind::None) {
+            return Ok(());
+        }
         let ty = self.resolve_type(ty);
         // An exact pending entry is the authoritative ownership description of
         // this source. The clone now owns an independent copy, so release the
