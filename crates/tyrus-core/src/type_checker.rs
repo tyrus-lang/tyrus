@@ -5266,6 +5266,31 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
             BinOp::Eq | BinOp::Neq => {
+                if matches!(left.kind(), ExprKind::None) || matches!(right.kind(), ExprKind::None) {
+                    let optional = if matches!(left.kind(), ExprKind::None) {
+                        right
+                    } else {
+                        left
+                    };
+                    let help = if let ExprKind::Ident(name) = optional.kind() {
+                        format!(
+                            "use `if ({name})` to test presence or `if (!{name})` to test absence"
+                        )
+                    } else {
+                        "use presence narrowing with `if (value)` or `if (!value)`".to_string()
+                    };
+                    let none = if matches!(left.kind(), ExprKind::None) {
+                        left
+                    } else {
+                        right
+                    };
+                    self.error_at_with_help(
+                        "optional-presence-comparison",
+                        "optional presence cannot be compared with `None`".to_string(),
+                        none.span,
+                        vec![help],
+                    );
+                }
                 if value_type_is_decimal(&left_ty) != value_type_is_decimal(&right_ty) {
                     self.error(
                         "E0308",

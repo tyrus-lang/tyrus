@@ -9048,6 +9048,29 @@ fn produces_empty_optionals_as_null_pointers() {
 }
 
 #[test]
+fn lowers_explicit_none_returns_and_initializers_to_empty_optionals() {
+    let source = r#"
+        function findValue(): i32? {
+            return None;
+        }
+        const absent: i32? = None;
+        console.log(absent ?? 0);
+        console.log(findValue() ?? -1);
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-explicit-none-{}", std::process::id()));
+    compile(&program, "explicit_none", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("store ptr null, ptr %optional_storage"),
+        "explicit `None` was not lowered to an empty optional payload"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
 fn lowers_rest_parameters_to_a_single_array_argument() {
     // Rest parameters used to compile to fragile LLVM varargs (garbage values,
     // and invalid IR for the empty call). They now take a single array

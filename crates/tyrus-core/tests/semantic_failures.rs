@@ -913,6 +913,19 @@ fn rejects_non_exhaustive_optional_match_without_a_present_arm() {
 }
 
 #[test]
+fn rejects_comparing_optional_presence_with_none() {
+    let codes = error_codes(
+        r#"
+            const check = (value: string?): boolean => value === None;
+        "#,
+    );
+    assert!(
+        codes.contains(&"optional-presence-comparison"),
+        "unexpected codes: {codes:?}"
+    );
+}
+
+#[test]
 fn still_rejects_the_null_literal() {
     // The absence mechanisms never reintroduce a `null` value.
     let codes = error_codes("const f = (): i32? => { return null; };");
