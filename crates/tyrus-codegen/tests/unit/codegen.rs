@@ -131,6 +131,8 @@ fn emits_net_tcp_stream_connect_read_write_and_close() {
                 const sent: u64 = await stream.write([1, 2, 3]);
                 const received: u8[] = await stream.read(3);
                 console.log(sent, received.length);
+                await stream.shutdown();
+                console.log(stream.localAddress(), stream.peerAddress());
                 stream.close();
             }
         "#,
@@ -143,6 +145,9 @@ fn emits_net_tcp_stream_connect_read_write_and_close() {
     assert!(ir.contains("@tyrus_net_tcp_connect"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_stream_read"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_stream_write"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_shutdown"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_local_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_peer_address"), "{ir}");
     assert!(ir.contains("@tyrus_net_tcp_stream_close"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);

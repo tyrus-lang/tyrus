@@ -251,6 +251,64 @@ pub unsafe extern "C" fn tyrus_net_tcp_stream_write(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_net_tcp_stream_shutdown(handle: *mut c_void) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
+        reject(promise, "ERR_NET_CLOSED");
+        return promise;
+    };
+    if handle.closed.load(Ordering::Acquire) {
+        reject(promise, "ERR_NET_CLOSED");
+        return promise;
+    }
+    let stream = Arc::clone(&handle.stream);
+    crate::tyrus_promise_retain(promise);
+    let promise_address = promise as usize;
+    executor().spawn(async move {
+        let result = stream.lock().await.shutdown().await;
+        let promise = promise_address as *mut TyrusPromise;
+        match result {
+            Ok(()) => {
+                crate::tyrus_promise_fulfill(promise, std::ptr::null_mut(), None);
+            }
+            Err(_) => {
+                reject(promise, "ERR_NET_SHUTDOWN");
+            }
+        }
+        crate::tyrus_promise_free(promise);
+    });
+    promise
+}
+
+unsafe fn tcp_stream_address(handle: *mut c_void, peer: bool) -> *mut c_char {
+    let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() else {
+        return std::ptr::null_mut();
+    };
+    let Ok(stream) = handle.stream.try_lock() else {
+        return std::ptr::null_mut();
+    };
+    let address = if peer {
+        stream.peer_addr()
+    } else {
+        stream.local_addr()
+    };
+    address
+        .ok()
+        .map(|address| alloc_string(&address.to_string()))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_net_tcp_stream_local_address(handle: *mut c_void) -> *mut c_char {
+    tcp_stream_address(handle, false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_net_tcp_stream_peer_address(handle: *mut c_void) -> *mut c_char {
+    tcp_stream_address(handle, true)
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_net_tcp_stream_close(handle: *mut c_void) {
     if let Some(handle) = handle.cast::<TcpStreamHandle>().as_ref() {
         handle.closed.store(true, Ordering::Release);
@@ -403,6 +461,17 @@ mod tests {
         let bytes = unsafe { std::slice::from_raw_parts(output.data, output.length) };
         assert_eq!(bytes, b"ping");
         unsafe { crate::tyrus_promise_free(read) };
+        for address in [
+            unsafe { tyrus_net_tcp_stream_local_address(stream.cast()) },
+            unsafe { tyrus_net_tcp_stream_peer_address(stream.cast()) },
+        ] {
+            assert!(!address.is_null());
+            unsafe { drop(std::ffi::CString::from_raw(address)) };
+        }
+        let shutdown = unsafe { tyrus_net_tcp_stream_shutdown(stream.cast()) };
+        unsafe { crate::wait_until_settled(shutdown) };
+        assert!(unsafe { crate::tyrus_promise_await(shutdown) }.is_null());
+        unsafe { crate::tyrus_promise_free(shutdown) };
         unsafe { crate::tyrus_promise_free(accepted) };
         unsafe { tyrus_net_tcp_listener_close(handle.cast()) };
         unsafe { crate::tyrus_promise_free(listen) };

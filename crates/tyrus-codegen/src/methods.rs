@@ -968,6 +968,38 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap());
                 }
+                "shutdown" if args.is_empty() => {
+                    let shutdown = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_shutdown",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(shutdown, &[stream.into()], "net.tcpStream.shutdown")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" | "peerAddress" if args.is_empty() => {
+                    let symbol = if method == "localAddress" {
+                        "tyrus_net_tcp_stream_local_address"
+                    } else {
+                        "tyrus_net_tcp_stream_peer_address"
+                    };
+                    let address =
+                        self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                    let result = self
+                        .builder
+                        .build_call(address, &[stream.into()], "net.tcpStream.address")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
                 _ => {}
             }
         }

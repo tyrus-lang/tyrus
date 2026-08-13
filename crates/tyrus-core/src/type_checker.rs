@@ -6933,6 +6933,9 @@ impl TypeChecker {
             let expected = match method {
                 "read" => Some(vec![Type::U32]),
                 "write" => Some(vec![Type::Array(Box::new(Type::U8))]),
+                "shutdown" => Some(Vec::new()),
+                "localAddress" => Some(Vec::new()),
+                "peerAddress" => Some(Vec::new()),
                 "close" => Some(Vec::new()),
                 _ => None,
             };
@@ -6973,6 +6976,11 @@ impl TypeChecker {
                     name: "Promise".to_string(),
                     args: vec![Type::U64],
                 },
+                "shutdown" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
+                },
+                "localAddress" | "peerAddress" => Type::Str,
                 _ => Type::Void,
             };
             return optional_value_type(ValueType::Known(result), optional_receiver);
