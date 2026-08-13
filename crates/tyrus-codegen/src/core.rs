@@ -15346,6 +15346,7 @@ impl<'ctx> Codegen<'ctx> {
             self.store_var(binding, slot, resolved);
             return Ok(AsyncErrorCleanup {
                 pointer: aggregate,
+                extra_pointer: None,
                 aggregate: true,
             });
         }
@@ -15371,6 +15372,32 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
+        let net_code = if matches!(&resolved, Type::Named(name) if name == "NetError") {
+            let error_code = self.declare_libc_fn(
+                "tyrus_promise_error_code",
+                &[pointer.into()],
+                Some(pointer.into()),
+            );
+            let code = self
+                .builder
+                .build_call(error_code, &[dependency.into()], "async.error.code")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+            Some(
+                self.builder
+                    .build_call(strdup, &[code.into()], "async.error.code.clone")
+                    .unwrap()
+                    .try_as_basic_value()
+                    .basic()
+                    .unwrap()
+                    .into_pointer_value(),
+            )
+        } else {
+            None
+        };
         let value: BasicValueEnum<'ctx> = match &resolved {
             Type::Named(name) if name == "Error" => self
                 .builder
@@ -15386,6 +15413,20 @@ impl<'ctx> Codegen<'ctx> {
                 .into_struct_value()
                 .into(),
             Type::Str => owned_message.into(),
+            Type::Named(name) if name == "NetError" => {
+                let code =
+                    net_code.ok_or_else(|| "error: missing network error code".to_string())?;
+                let error_type = self.llvm_type(&resolved).into_struct_type();
+                let error = self
+                    .builder
+                    .build_insert_value(error_type.const_zero(), code, 0, "async.net.error.code")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_insert_value(error, owned_message, 1, "async.net.error.message")
+                    .map_err(|error| error.to_string())?
+                    .into_struct_value()
+                    .into()
+            }
             _ => {
                 return Err(format!(
                     "error: async catch binding `{binding}` must use `Error` until aggregate materialization is available"
@@ -15404,6 +15445,7 @@ impl<'ctx> Codegen<'ctx> {
         self.store_var(binding, slot, resolved);
         Ok(AsyncErrorCleanup {
             pointer: owned_message,
+            extra_pointer: net_code,
             aggregate: false,
         })
     }
@@ -15422,6 +15464,11 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(free, &[cleanup.pointer.into()], "")
             .unwrap();
+        if let Some(extra_pointer) = cleanup.extra_pointer {
+            self.builder
+                .build_call(free, &[extra_pointer.into()], "")
+                .unwrap();
+        }
     }
 
     pub(super) fn emit_active_async_catch_cleanup(
@@ -18734,6 +18781,7 @@ struct AsyncFrameParam {
 
 struct AsyncErrorCleanup<'ctx> {
     pointer: PointerValue<'ctx>,
+    extra_pointer: Option<PointerValue<'ctx>>,
     aggregate: bool,
 }
 

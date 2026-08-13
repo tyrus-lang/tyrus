@@ -27,8 +27,36 @@ pub struct TyrusUdpPacket {
 }
 
 fn reject(promise: *mut TyrusPromise, code: &'static str) {
-    let message = alloc_string(code);
-    unsafe { crate::tyrus_promise_reject_pending(promise, message) };
+    let (code, message) = match code {
+        "ERR_NET_CLOSED" => (c"ERR_NET_CLOSED", c"the UDP socket is closed"),
+        "ERR_NET_PERMISSION" => (
+            c"ERR_NET_PERMISSION",
+            c"the operating system denied the UDP operation",
+        ),
+        "ERR_NET_INVALID_TTL" => (c"ERR_NET_INVALID_TTL", c"UDP TTL must be between 1 and 255"),
+        "ERR_NET_OPTION" => (c"ERR_NET_OPTION", c"the UDP socket option is not supported"),
+        "ERR_NET_TIMEOUT" => (c"ERR_NET_TIMEOUT", c"the UDP operation timed out"),
+        "ERR_NET_INVALID_ADDRESS" => (
+            c"ERR_NET_INVALID_ADDRESS",
+            c"the network address is invalid",
+        ),
+        "ERR_NET_INVALID_DATA" => (c"ERR_NET_INVALID_DATA", c"the UDP datagram is invalid"),
+        "ERR_NET_ALLOCATION_FAILED" => (
+            c"ERR_NET_ALLOCATION_FAILED",
+            c"network memory allocation failed",
+        ),
+        "ERR_NET_BIND" => (c"ERR_NET_BIND", c"the UDP socket could not bind"),
+        "ERR_NET_SEND" => (c"ERR_NET_SEND", c"the UDP datagram could not be sent"),
+        "ERR_NET_RECEIVE" => (
+            c"ERR_NET_RECEIVE",
+            c"the UDP datagram could not be received",
+        ),
+        "ERR_NET_UNSUPPORTED" => (c"ERR_NET_UNSUPPORTED", c"the network probe is unavailable"),
+        _ => (c"ERR_NET", c"the network operation failed"),
+    };
+    unsafe {
+        crate::tyrus_promise_reject_pending_structured(promise, code.as_ptr(), message.as_ptr())
+    };
 }
 unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
     timeout_ms
@@ -314,7 +342,7 @@ mod tests {
         let Some(first_handle) = (unsafe { promise_handle(first) }) else {
             assert_eq!(
                 unsafe {
-                    CStr::from_ptr(crate::tyrus_promise_error_message(first))
+                    CStr::from_ptr(crate::tyrus_promise_error_code(first))
                         .to_str()
                         .unwrap()
                 },
@@ -334,7 +362,7 @@ mod tests {
         let Some(second_handle) = (unsafe { promise_handle(second) }) else {
             assert_eq!(
                 unsafe {
-                    CStr::from_ptr(crate::tyrus_promise_error_message(second))
+                    CStr::from_ptr(crate::tyrus_promise_error_code(second))
                         .to_str()
                         .unwrap()
                 },
@@ -403,7 +431,7 @@ mod tests {
         let Some(handle) = (unsafe { promise_handle(bind) }) else {
             assert_eq!(
                 unsafe {
-                    CStr::from_ptr(crate::tyrus_promise_error_message(bind))
+                    CStr::from_ptr(crate::tyrus_promise_error_code(bind))
                         .to_str()
                         .unwrap()
                 },
@@ -417,7 +445,7 @@ mod tests {
         unsafe { crate::wait_until_settled(receive) };
         assert_eq!(
             unsafe {
-                CStr::from_ptr(crate::tyrus_promise_error_message(receive))
+                CStr::from_ptr(crate::tyrus_promise_error_code(receive))
                     .to_str()
                     .unwrap()
             },
@@ -430,7 +458,7 @@ mod tests {
         unsafe { crate::wait_until_settled(pending) };
         assert_eq!(
             unsafe {
-                CStr::from_ptr(crate::tyrus_promise_error_message(pending))
+                CStr::from_ptr(crate::tyrus_promise_error_code(pending))
                     .to_str()
                     .unwrap()
             },
@@ -465,7 +493,7 @@ mod tests {
         let invalid_ttl = unsafe { tyrus_net_udp_set_ttl(handle.cast(), 0) };
         unsafe { crate::wait_until_settled(invalid_ttl) };
         assert_eq!(
-            unsafe { CStr::from_ptr(crate::tyrus_promise_error_message(invalid_ttl)) }
+            unsafe { CStr::from_ptr(crate::tyrus_promise_error_code(invalid_ttl)) }
                 .to_str()
                 .unwrap(),
             "ERR_NET_INVALID_TTL"
@@ -489,11 +517,19 @@ mod tests {
             unsafe { crate::wait_until_settled(promise) };
             assert_eq!(
                 unsafe {
-                    CStr::from_ptr(crate::tyrus_promise_error_message(promise))
+                    CStr::from_ptr(crate::tyrus_promise_error_code(promise))
                         .to_str()
                         .unwrap()
                 },
                 "ERR_NET_UNSUPPORTED"
+            );
+            assert_eq!(
+                unsafe {
+                    CStr::from_ptr(crate::tyrus_promise_error_message(promise))
+                        .to_str()
+                        .unwrap()
+                },
+                "the network probe is unavailable"
             );
             unsafe { crate::tyrus_promise_free(promise) };
         }

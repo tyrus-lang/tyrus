@@ -26,8 +26,35 @@ pub struct TcpListenerHandle {
 }
 
 fn reject(promise: *mut TyrusPromise, code: &'static str) {
-    let message = alloc_string(code);
-    unsafe { crate::tyrus_promise_reject_pending(promise, message) };
+    let (code, message) = match code {
+        "ERR_NET_CLOSED" => (c"ERR_NET_CLOSED", c"the TCP resource is closed"),
+        "ERR_NET_PERMISSION" => (
+            c"ERR_NET_PERMISSION",
+            c"the operating system denied the TCP operation",
+        ),
+        "ERR_NET_TIMEOUT" => (c"ERR_NET_TIMEOUT", c"the TCP operation timed out"),
+        "ERR_NET_INVALID_ADDRESS" => (
+            c"ERR_NET_INVALID_ADDRESS",
+            c"the network address is invalid",
+        ),
+        "ERR_NET_ALLOCATION_FAILED" => (
+            c"ERR_NET_ALLOCATION_FAILED",
+            c"network memory allocation failed",
+        ),
+        "ERR_NET_CONNECT" => (c"ERR_NET_CONNECT", c"the TCP connection failed"),
+        "ERR_NET_BIND" => (c"ERR_NET_BIND", c"the TCP listener could not bind"),
+        "ERR_NET_ACCEPT" => (
+            c"ERR_NET_ACCEPT",
+            c"the TCP listener could not accept a connection",
+        ),
+        "ERR_NET_READ" => (c"ERR_NET_READ", c"the TCP stream could not be read"),
+        "ERR_NET_WRITE" => (c"ERR_NET_WRITE", c"the TCP stream could not be written"),
+        "ERR_NET_SHUTDOWN" => (c"ERR_NET_SHUTDOWN", c"the TCP stream could not shut down"),
+        _ => (c"ERR_NET", c"the network operation failed"),
+    };
+    unsafe {
+        crate::tyrus_promise_reject_pending_structured(promise, code.as_ptr(), message.as_ptr())
+    };
 }
 
 unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration> {
@@ -670,7 +697,7 @@ mod tests {
             unsafe { crate::tyrus_promise_state(read) },
             crate::TYRUS_PROMISE_REJECTED
         );
-        let message = unsafe { crate::tyrus_promise_error_message(read) };
+        let message = unsafe { crate::tyrus_promise_error_code(read) };
         assert_eq!(
             unsafe { CStr::from_ptr(message).to_str().unwrap() },
             "ERR_NET_TIMEOUT"

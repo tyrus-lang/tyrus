@@ -14,8 +14,25 @@ unsafe fn timeout_duration(timeout_ms: *const u64) -> Option<std::time::Duration
 }
 
 fn promise_rejection(promise: *mut TyrusPromise, code: &'static str) {
-    let message = alloc_string(code);
-    unsafe { crate::tyrus_promise_reject_pending(promise, message) };
+    let (code, message) = match code {
+        "ERR_NET_INVALID_HOST" => (c"ERR_NET_INVALID_HOST", c"the host name is invalid"),
+        "ERR_NET_INVALID_ADDRESS" => (
+            c"ERR_NET_INVALID_ADDRESS",
+            c"the network address is invalid",
+        ),
+        "ERR_NET_RESOLVE" => (c"ERR_NET_RESOLVE", c"the host could not be resolved"),
+        "ERR_NET_REVERSE_LOOKUP" => (c"ERR_NET_REVERSE_LOOKUP", c"reverse name lookup failed"),
+        "ERR_NET_TIMEOUT" => (c"ERR_NET_TIMEOUT", c"name resolution timed out"),
+        "ERR_NET_UNSUPPORTED" => (c"ERR_NET_UNSUPPORTED", c"reverse lookup is unavailable"),
+        "ERR_NET_ALLOCATION_FAILED" => (
+            c"ERR_NET_ALLOCATION_FAILED",
+            c"network memory allocation failed",
+        ),
+        _ => (c"ERR_NET", c"the network operation failed"),
+    };
+    unsafe {
+        crate::tyrus_promise_reject_pending_structured(promise, code.as_ptr(), message.as_ptr())
+    };
 }
 
 fn resolve_host(host: &str) -> Result<Vec<String>, &'static str> {
@@ -281,7 +298,7 @@ mod tests {
             unsafe { crate::tyrus_promise_state(promise) },
             crate::TYRUS_PROMISE_REJECTED
         );
-        let message = unsafe { crate::tyrus_promise_error_message(promise) };
+        let message = unsafe { crate::tyrus_promise_error_code(promise) };
         let message = unsafe { std::ffi::CStr::from_ptr(message) };
         assert_eq!(message.to_str().unwrap(), "ERR_NET_INVALID_ADDRESS");
         unsafe { crate::tyrus_promise_free(promise) };
