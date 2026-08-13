@@ -162,6 +162,52 @@ fn exposes_tasks_sleep_as_a_native_promise_function() {
     assert_eq!(ty, crate::tasks::sleep_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "reverseLookup").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+}
+
+#[test]
+fn exposes_tyrus_net_address_and_error_types() {
+    for export in [
+        "NetError",
+        "IpAddress",
+        "SocketAddress",
+        "TcpStream",
+        "TcpListener",
+        "UdpSocket",
+        "UdpPacket",
+    ] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        assert_eq!(ty, Type::Named(export.to_string()));
+        assert!(fields.is_some(), "missing fields for `{export}`");
+        assert!(alias.is_none());
+    }
+    let (ty, fields, alias) = native_export_info("tyrus:net", "parseIpAddress").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "parseSocketAddress").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "resolve").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "tcpListen").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    for export in ["udpBind", "ping", "traceroute", "supportsIcmp"] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        assert!(matches!(ty, Type::Function { .. }));
+        assert!(fields.is_none());
+        assert!(alias.is_none());
+    }
 }
 
 #[test]

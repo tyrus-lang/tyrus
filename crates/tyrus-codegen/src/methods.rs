@@ -915,6 +915,305 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpStream")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let stream = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "close" if args.is_empty() => {
+                    let close =
+                        self.declare_libc_fn("tyrus_net_tcp_stream_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[stream.into()], "net.tcpStream.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                "read" if args.len() == 1 || args.len() == 2 => {
+                    let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let read = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_read",
+                        &[
+                            pointer.into(),
+                            self.context.i32_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            read,
+                            &[stream.into(), max_bytes.into(), timeout.into()],
+                            "net.tcpStream.read",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "write" if args.len() == 1 || args.len() == 2 => {
+                    let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+                    let slot = self
+                        .builder
+                        .build_alloca(array_ty, "net.tcpStream.write.data")
+                        .unwrap();
+                    let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
+                    self.builder.build_store(slot, data).unwrap();
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let write = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_write",
+                        &[pointer.into(), pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            write,
+                            &[stream.into(), slot.into(), timeout.into()],
+                            "net.tcpStream.write",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "shutdown" if args.is_empty() => {
+                    let shutdown = self.declare_libc_fn(
+                        "tyrus_net_tcp_stream_shutdown",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(shutdown, &[stream.into()], "net.tcpStream.shutdown")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" | "peerAddress" if args.is_empty() => {
+                    let symbol = if method == "localAddress" {
+                        "tyrus_net_tcp_stream_local_address"
+                    } else {
+                        "tyrus_net_tcp_stream_peer_address"
+                    };
+                    let address =
+                        self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                    let result = self
+                        .builder
+                        .build_call(address, &[stream.into()], "net.tcpStream.address")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let listener = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "accept" if args.is_empty() || args.len() == 1 => {
+                    let timeout = if args.len() == 1 {
+                        self.emit_expr_as(&args[0], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let accept = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_accept",
+                        &[pointer.into(), pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            accept,
+                            &[listener.into(), timeout.into()],
+                            "net.tcpListener.accept",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" if args.is_empty() => {
+                    let address = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_local_address",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[listener.into()], "net.tcpListener.localAddress")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "close" if args.is_empty() => {
+                    let close = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_close",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(close, &[listener.into()], "net.tcpListener.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "UdpSocket")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let socket = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "sendTo" if args.len() == 2 || args.len() == 3 => {
+                    let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U8)));
+                    let slot = self
+                        .builder
+                        .build_alloca(array_ty, "net.udp.send.data")
+                        .unwrap();
+                    let data = self.emit_expr_as(&args[0], &Type::Array(Box::new(Type::U8)))?;
+                    self.builder.build_store(slot, data).unwrap();
+                    let address = self
+                        .emit_expr_as(&args[1], &Type::Str)?
+                        .into_pointer_value();
+                    let timeout = if args.len() == 3 {
+                        self.emit_expr_as(&args[2], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let send = self.declare_libc_fn(
+                        "tyrus_net_udp_send_to",
+                        &[
+                            pointer.into(),
+                            pointer.into(),
+                            pointer.into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            send,
+                            &[socket.into(), slot.into(), address.into(), timeout.into()],
+                            "net.udp.sendTo",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "receiveFrom" if args.len() == 1 || args.len() == 2 => {
+                    let max_bytes = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let timeout = if args.len() == 2 {
+                        self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                    } else {
+                        pointer.const_null().into()
+                    };
+                    let receive = self.declare_libc_fn(
+                        "tyrus_net_udp_receive_from",
+                        &[
+                            pointer.into(),
+                            self.context.i32_type().into(),
+                            pointer.into(),
+                        ],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            receive,
+                            &[socket.into(), max_bytes.into(), timeout.into()],
+                            "net.udp.receiveFrom",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "setBroadcast" if args.len() == 1 => {
+                    let enabled = self.emit_expr_as(&args[0], &Type::Bool)?;
+                    let set_broadcast = self.declare_libc_fn(
+                        "tyrus_net_udp_set_broadcast",
+                        &[pointer.into(), self.context.bool_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            set_broadcast,
+                            &[socket.into(), enabled.into()],
+                            "net.udp.setBroadcast",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "setTtl" if args.len() == 1 => {
+                    let ttl = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let set_ttl = self.declare_libc_fn(
+                        "tyrus_net_udp_set_ttl",
+                        &[pointer.into(), self.context.i32_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(set_ttl, &[socket.into(), ttl.into()], "net.udp.setTtl")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" if args.is_empty() => {
+                    let address = self.declare_libc_fn(
+                        "tyrus_net_udp_local_address",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[socket.into()], "net.udp.localAddress")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "close" if args.is_empty() => {
+                    let close =
+                        self.declare_libc_fn("tyrus_net_udp_close", &[pointer.into()], None);
+                    self.builder
+                        .build_call(close, &[socket.into()], "net.udp.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
             return result;
         }

@@ -42,6 +42,246 @@ fn declaration_only_program_emits_a_no_op_main() {
 }
 
 #[test]
+fn emits_net_ip_address_parser_with_optional_owned_object_result() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-ip-address-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { IpAddress, parseIpAddress } from "tyrus:net";
+            import { SocketAddress, parseSocketAddress } from "tyrus:net";
+            function main(): void {
+                const value: IpAddress? = parseIpAddress("127.0.0.1");
+                if (value) {
+                    console.log(value.address);
+                }
+                const socket: SocketAddress? = parseSocketAddress("127.0.0.1:8080");
+                if (socket) {
+                    console.log(socket.ip.address, socket.port);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-ip-address-{}",
+        std::process::id()
+    ));
+    compile(&program, "net_ip_address", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_parse_ip_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_parse_socket_address"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_resolve_as_an_async_string_array_promise() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-resolve-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, resolve, reverseLookup } from "tyrus:net";
+            async function load(): Promise<void> throws NetError {
+                const addresses: string[] = await resolve("localhost");
+                console.log(addresses.length);
+                const name: string = await reverseLookup("127.0.0.1");
+                console.log(name);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-resolve-{}", std::process::id()));
+    compile(&program, "net_resolve", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_resolve"), "{ir}");
+    assert!(ir.contains("@tyrus_net_reverse_lookup"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_tcp_stream_connect_read_write_and_close() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-tcp-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, TcpStream, tcpConnect } from "tyrus:net";
+            async function exchange(): Promise<void> throws NetError {
+                const stream: TcpStream = await tcpConnect("127.0.0.1:1", 10);
+                const sent: u64 = await stream.write([1, 2, 3], 10);
+                const received: u8[] = await stream.read(3, 10);
+                console.log(sent, received.length);
+                await stream.shutdown();
+                console.log(stream.localAddress(), stream.peerAddress());
+                stream.close();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-net-tcp-{}", std::process::id()));
+    compile(&program, "net_tcp", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_tcp_connect"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_read"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_write"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_shutdown"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_local_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_peer_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_stream_close"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_tcp_listener_accept_and_close() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-listener-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, TcpListener, TcpStream, tcpListen } from "tyrus:net";
+            async function acceptOne(): Promise<void> throws NetError {
+                const listener: TcpListener = await tcpListen("127.0.0.1:0", 10);
+                const stream: TcpStream = await listener.accept(10);
+                console.log(listener.localAddress());
+                listener.close();
+                stream.close();
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-listener-{}", std::process::id()));
+    compile(
+        &program,
+        "net_tcp_listener",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_tcp_listen"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_listener_accept"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_listener_local_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_tcp_listener_close"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_net_udp_and_capability_gated_probe_calls() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-udp-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, UdpPacket, UdpSocket, udpBind, ping, traceroute, supportsIcmp } from "tyrus:net";
+            async function probe(): Promise<void> throws NetError {
+                const socket: UdpSocket = await udpBind("127.0.0.1:0");
+                const sent: u64 = await socket.sendTo([1, 2, 3], "127.0.0.1:9", 10);
+                const packet: UdpPacket = await socket.receiveFrom(32, 10);
+                await socket.setBroadcast(true);
+                await socket.setTtl(1);
+                console.log(sent, packet.data.length, packet.address, socket.localAddress(), supportsIcmp());
+                socket.close();
+                await ping("127.0.0.1", 10);
+                await traceroute("127.0.0.1", 10);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-net-udp-{}", std::process::id()));
+    compile(&program, "net_udp", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    for symbol in [
+        "@tyrus_net_udp_bind",
+        "@tyrus_net_udp_send_to",
+        "@tyrus_net_udp_receive_from",
+        "@tyrus_net_udp_set_broadcast",
+        "@tyrus_net_udp_set_ttl",
+        "@tyrus_net_udp_local_address",
+        "@tyrus_net_udp_close",
+        "@tyrus_net_supports_icmp",
+        "@tyrus_net_ping",
+        "@tyrus_net_traceroute",
+    ] {
+        assert!(ir.contains(symbol), "missing {symbol} in {ir}");
+    }
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn materializes_structured_net_error_bindings_in_async_catches() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-error-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, tcpConnect } from "tyrus:net";
+            async function connectOrReport(): Promise<void> throws NetError {
+                try {
+                    const stream = await tcpConnect("127.0.0.1:1", 1);
+                    stream.close();
+                } catch (error: NetError) {
+                    console.log(error.code, error.message);
+                }
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-error-{}", std::process::id()));
+    compile(&program, "net_error", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_promise_error_code"), "{ir}");
+    assert!(ir.contains("async.net.error.code"), "{ir}");
+    assert!(ir.contains("async.net.error.message"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }

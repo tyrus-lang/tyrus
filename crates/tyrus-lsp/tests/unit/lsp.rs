@@ -2520,6 +2520,28 @@ fn exposes_native_module_signatures() {
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
     assert_eq!(
+        native_import_type("tyrus:net", "ping").unwrap().to_string(),
+        "(string, u64?) => Promise<u64>"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:net", "UdpSocket"),
+        Some("type UdpSocket")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:net", "ping"),
+        Some("(address: string, timeoutMs?: u64) => Promise<u64> throws NetError")
+    );
+    assert_eq!(
+        crate::native::native_parameter_names("tyrus:net", "ping"),
+        Some(vec!["address".to_string(), "timeoutMs".to_string()])
+    );
+    assert_eq!(
+        native_import_type("tyrus:net", "NetError")
+            .unwrap()
+            .to_string(),
+        "NetError"
+    );
+    assert_eq!(
         native_import_type("tyrus:temporal", "PlainDate")
             .unwrap()
             .to_string(),

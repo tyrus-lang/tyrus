@@ -102,6 +102,34 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn net_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn ip_address_fields() -> Vec<Field> {
+    vec![
+        readonly_field("address", Type::Str),
+        readonly_field("family", Type::Str),
+    ]
+}
+
+pub fn socket_address_fields() -> Vec<Field> {
+    vec![
+        readonly_field("ip", Type::Named("IpAddress".to_string())),
+        readonly_field("port", Type::U16),
+    ]
+}
+
+pub fn udp_packet_fields() -> Vec<Field> {
+    vec![
+        field("data", Type::Array(Box::new(Type::U8))),
+        field("address", Type::Str),
+    ]
+}
+
 pub fn temporal_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -409,6 +437,10 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("NetError".to_string(), net_error_fields());
+    interfaces.insert("IpAddress".to_string(), ip_address_fields());
+    interfaces.insert("SocketAddress".to_string(), socket_address_fields());
+    interfaces.insert("UdpPacket".to_string(), udp_packet_fields());
     interfaces.insert("TemporalError".to_string(), temporal_error_fields());
     interfaces.insert("Instant".to_string(), instant_fields());
     interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());

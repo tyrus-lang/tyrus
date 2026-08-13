@@ -579,6 +579,24 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
           ]
         },
         {
+          text: 'tyrus:net',
+          collapsed: true,
+          items: [
+            { text: t.guideOverview, link: withLocale('/modules/net/') },
+            { text: 'parseIpAddress', link: withLocale('/modules/net/parse-ip-address') },
+            { text: 'parseSocketAddress', link: withLocale('/modules/net/parse-socket-address') },
+            { text: 'resolve', link: withLocale('/modules/net/resolve') },
+            { text: 'reverseLookup', link: withLocale('/modules/net/reverse-lookup') },
+            { text: 'udpBind', link: withLocale('/modules/net/udp-bind') },
+            { text: 'tcpConnect', link: withLocale('/modules/net/tcp-connect') },
+            { text: 'tcpListen', link: withLocale('/modules/net/tcp-listen') },
+            { text: 'supportsIcmp', link: withLocale('/modules/net/supports-icmp') },
+            { text: 'ping', link: withLocale('/modules/net/ping') },
+            { text: 'traceroute', link: withLocale('/modules/net/traceroute') },
+            { text: 'Types', link: withLocale('/modules/net/types') }
+          ]
+        },
+        {
           text: 'tyrus:cli',
           collapsed: true,
           items: [

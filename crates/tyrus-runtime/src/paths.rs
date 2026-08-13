@@ -238,7 +238,9 @@ fn a_star(
     if end >= n {
         panic_out_of_bounds("end");
     }
-    let h = if h.len() >= n { h } else {
+    let h = if h.len() >= n {
+        h
+    } else {
         // The heuristic may be shorter than the graph; missing entries are 0.
         if n == 0 {
             return None;
@@ -320,7 +322,10 @@ fn a_star_with_owned_h(
 
 /// Bellman-Ford single-source distances over possibly negative weights;
 /// `Err(NegativeCycle)` when a negative-weight cycle is reachable.
-fn bellman_ford(adj: &[Vec<(usize, i32)>], start: usize) -> Result<(Vec<i32>, Vec<Option<usize>>), NegativeCycle> {
+fn bellman_ford(
+    adj: &[Vec<(usize, i32)>],
+    start: usize,
+) -> Result<(Vec<i32>, Vec<Option<usize>>), NegativeCycle> {
     let n = adj.len();
     if start >= n {
         panic_out_of_bounds("start");
@@ -362,7 +367,10 @@ fn bellman_ford(adj: &[Vec<(usize, i32)>], start: usize) -> Result<(Vec<i32>, Ve
 
 /// SPFA: a queue-based Bellman-Ford. `Err(NegativeCycle)` when a negative
 /// cycle is reachable (a vertex is dequeued more than `n` times).
-fn spfa(adj: &[Vec<(usize, i32)>], start: usize) -> Result<(Vec<i32>, Vec<Option<usize>>), NegativeCycle> {
+fn spfa(
+    adj: &[Vec<(usize, i32)>],
+    start: usize,
+) -> Result<(Vec<i32>, Vec<Option<usize>>), NegativeCycle> {
     let n = adj.len();
     if start >= n {
         panic_out_of_bounds("start");
@@ -506,14 +514,13 @@ fn bellman_ford_from_edges(
 ///
 /// `rows` must be `adj_length` readable `TyrusArray`s whose `data` slices
 /// describe `usize` values.
-unsafe fn read_unweighted_adjacency(
-    rows: &[TyrusArray],
-) -> Vec<Vec<usize>> {
+unsafe fn read_unweighted_adjacency(rows: &[TyrusArray]) -> Vec<Vec<usize>> {
     let mut adjacency = Vec::with_capacity(rows.len());
     for row in rows {
         let mut neighbors = Vec::with_capacity(row.length);
         if !row.data.is_null() {
-            let values = unsafe { std::slice::from_raw_parts(row.data.cast::<usize>(), row.length) };
+            let values =
+                unsafe { std::slice::from_raw_parts(row.data.cast::<usize>(), row.length) };
             neighbors.extend_from_slice(values);
         }
         adjacency.push(neighbors);
@@ -559,7 +566,8 @@ unsafe fn read_weight_matrix(rows: &[TyrusArray]) -> Vec<Vec<Option<i32>>> {
     for row in rows {
         let mut values = Vec::with_capacity(row.length);
         if !row.data.is_null() {
-            let slots = unsafe { std::slice::from_raw_parts(row.data.cast::<*const i32>(), row.length) };
+            let slots =
+                unsafe { std::slice::from_raw_parts(row.data.cast::<*const i32>(), row.length) };
             for &slot in slots {
                 if slot.is_null() {
                     values.push(None);
@@ -1034,12 +1042,10 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford(
     let rows = unsafe { std::slice::from_raw_parts(adj_data, adj_length) };
     let adjacency = unsafe { read_weighted_adjacency(rows, tuple_stride) };
     match bellman_ford(&adjacency, start) {
-        Ok((dists, prev)) => {
-            unsafe {
-                fill_i32_array(out_dists, &dists);
-                fill_optional_usize_array(out_prev, &prev);
-            }
-        }
+        Ok((dists, prev)) => unsafe {
+            fill_i32_array(out_dists, &dists);
+            fill_optional_usize_array(out_prev, &prev);
+        },
         Err(NegativeCycle) => {
             set_algorithm_error(
                 c"ERR_ALGORITHM_NEGATIVE_CYCLE",
@@ -1068,12 +1074,10 @@ pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_graph(
     let graph = unsafe { graph.as_ref() }.expect("tyrus runtime error: null Graph handle");
     let adjacency = graph_weighted_adjacency(graph);
     match bellman_ford(&adjacency, start) {
-        Ok((dists, prev)) => {
-            unsafe {
-                fill_i32_array(out_dists, &dists);
-                fill_optional_usize_array(out_prev, &prev);
-            }
-        }
+        Ok((dists, prev)) => unsafe {
+            fill_i32_array(out_dists, &dists);
+            fill_optional_usize_array(out_prev, &prev);
+        },
         Err(NegativeCycle) => {
             set_algorithm_error(
                 c"ERR_ALGORITHM_NEGATIVE_CYCLE",
@@ -1107,12 +1111,10 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa(
     let rows = unsafe { std::slice::from_raw_parts(adj_data, adj_length) };
     let adjacency = unsafe { read_weighted_adjacency(rows, tuple_stride) };
     match spfa(&adjacency, start) {
-        Ok((dists, prev)) => {
-            unsafe {
-                fill_i32_array(out_dists, &dists);
-                fill_optional_usize_array(out_prev, &prev);
-            }
-        }
+        Ok((dists, prev)) => unsafe {
+            fill_i32_array(out_dists, &dists);
+            fill_optional_usize_array(out_prev, &prev);
+        },
         Err(NegativeCycle) => {
             set_algorithm_error(
                 c"ERR_ALGORITHM_NEGATIVE_CYCLE",
@@ -1141,12 +1143,10 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa_graph(
     let graph = unsafe { graph.as_ref() }.expect("tyrus runtime error: null Graph handle");
     let adjacency = graph_weighted_adjacency(graph);
     match spfa(&adjacency, start) {
-        Ok((dists, prev)) => {
-            unsafe {
-                fill_i32_array(out_dists, &dists);
-                fill_optional_usize_array(out_prev, &prev);
-            }
-        }
+        Ok((dists, prev)) => unsafe {
+            fill_i32_array(out_dists, &dists);
+            fill_optional_usize_array(out_prev, &prev);
+        },
         Err(NegativeCycle) => {
             set_algorithm_error(
                 c"ERR_ALGORITHM_NEGATIVE_CYCLE",
@@ -1305,11 +1305,7 @@ mod tests {
 
     #[test]
     fn bellman_ford_supports_negative_weights() {
-        let adj = vec![
-            vec![(1, 1)],
-            vec![(2, -3)],
-            vec![(0, 2)],
-        ];
+        let adj = vec![vec![(1, 1)], vec![(2, -3)], vec![(0, 2)]];
         let (dists, prev) = bellman_ford(&adj, 0).unwrap();
         assert_eq!(dists, vec![0, 1, -2]);
         assert_eq!(prev, vec![None, Some(0), Some(1)]);
@@ -1317,21 +1313,13 @@ mod tests {
 
     #[test]
     fn bellman_ford_detects_negative_cycle() {
-        let adj = vec![
-            vec![(1, 1)],
-            vec![(2, -3)],
-            vec![(0, -1)],
-        ];
+        let adj = vec![vec![(1, 1)], vec![(2, -3)], vec![(0, -1)]];
         assert!(bellman_ford(&adj, 0).is_err());
     }
 
     #[test]
     fn spfa_matches_bellman_ford() {
-        let adj = vec![
-            vec![(1, 1)],
-            vec![(2, -3)],
-            vec![(0, 2)],
-        ];
+        let adj = vec![vec![(1, 1)], vec![(2, -3)], vec![(0, 2)]];
         assert_eq!(spfa(&adj, 0).unwrap().0, vec![0, 1, -2]);
         let cycle = vec![vec![(1, 1)], vec![(2, -3)], vec![(0, -1)]];
         assert!(spfa(&cycle, 0).is_err());
@@ -1352,11 +1340,7 @@ mod tests {
 
     #[test]
     fn johnson_matches_floyd_warshall() {
-        let adj = vec![
-            vec![(1, 5), (2, 8)],
-            vec![(2, 2)],
-            vec![(0, 3)],
-        ];
+        let adj = vec![vec![(1, 5), (2, 8)], vec![(2, 2)], vec![(0, 3)]];
         let result = johnson(&adj).unwrap();
         assert_eq!(result[0][2], Some(7));
         assert_eq!(result[2][1], Some(8));
@@ -1365,11 +1349,7 @@ mod tests {
 
     #[test]
     fn johnson_detects_negative_cycle() {
-        let adj = vec![
-            vec![(1, 1)],
-            vec![(2, -3)],
-            vec![(0, -1)],
-        ];
+        let adj = vec![vec![(1, 1)], vec![(2, -3)], vec![(0, -1)]];
         assert!(johnson(&adj).is_err());
     }
 }

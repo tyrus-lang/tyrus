@@ -1624,10 +1624,6 @@ fn i32_array() -> Type {
     Type::Array(Box::new(Type::I32))
 }
 
-fn optional_i32_array() -> Type {
-    Type::Array(Box::new(Type::Optional(Box::new(Type::I32))))
-}
-
 /// `[path, distance]` — the shortest path and its total weight, absent when the
 /// destination is unreachable.
 fn path_with_distance() -> Type {
@@ -1637,7 +1633,10 @@ fn path_with_distance() -> Type {
 /// `[distances, previous]` — distance from `start` per vertex and the previous
 /// vertex on a shortest path (absent for `start` itself).
 fn distances_with_previous() -> Type {
-    Type::Tuple(vec![i32_array(), Type::Array(Box::new(Type::Optional(Box::new(Type::Usize))))])
+    Type::Tuple(vec![
+        i32_array(),
+        Type::Array(Box::new(Type::Optional(Box::new(Type::Usize)))),
+    ])
 }
 
 /// The recoverable failure a path algorithm can report.
@@ -1646,15 +1645,13 @@ fn algorithm_error() -> Type {
 }
 
 /// One top-level path algorithm export shared by all nine entries.
-fn path_algorithm_export(
-    target: &str,
-    params: Vec<Type>,
-    ret: Type,
-    throws: bool,
-) -> ExportInfo {
+fn path_algorithm_export(target: &str, params: Vec<Type>, ret: Type, throws: bool) -> ExportInfo {
     ExportInfo {
         target: target.to_string(),
-        ty: Type::Function { params, ret: Box::new(ret) },
+        ty: Type::Function {
+            params,
+            ret: Box::new(ret),
+        },
         interface_fields: None,
         behavior_info: None,
         type_alias_ty: None,

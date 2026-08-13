@@ -48,6 +48,7 @@ struct PromiseData {
 #[derive(Clone)]
 struct PromiseError {
     message: CString,
+    code: Option<CString>,
     errors: Vec<CString>,
 }
 
@@ -55,6 +56,15 @@ impl PromiseError {
     fn single(message: impl Into<String>) -> Self {
         Self {
             message: cstring_lossy(message),
+            code: None,
+            errors: Vec::new(),
+        }
+    }
+
+    fn structured(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            message: cstring_lossy(message),
+            code: Some(cstring_lossy(code)),
             errors: Vec::new(),
         }
     }
@@ -62,6 +72,7 @@ impl PromiseError {
     fn aggregate(messages: Vec<String>) -> Self {
         Self {
             message: cstring_lossy("All promises were rejected"),
+            code: None,
             errors: messages.into_iter().map(cstring_lossy).collect(),
         }
     }
@@ -309,6 +320,31 @@ pub unsafe extern "C" fn tyrus_promise_reject_pending(
     1
 }
 
+/// Reject a pending Promise with a stable error code and human-readable message.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_reject_pending_structured(
+    promise: *mut TyrusPromise,
+    code: *const c_char,
+    message: *const c_char,
+) -> i32 {
+    let promise_ref = promise_ref(promise);
+    let waiters = {
+        let mut data = promise_data(promise_ref);
+        if data.state != PromiseState::Pending {
+            return 0;
+        }
+        data.state = PromiseState::Rejected;
+        data.error = Some(PromiseError::structured(
+            message_from_ptr(code, "ERR_RUNTIME"),
+            message_from_ptr(message, "tyrus promise rejected"),
+        ));
+        std::mem::take(&mut data.waiters)
+    };
+    promise_ref.settled.notify_all();
+    wake_all(waiters);
+    1
+}
+
 /// Cancel a pending Promise. Returns 1 when the transition succeeds.
 ///
 /// # Safety
@@ -457,6 +493,17 @@ pub unsafe extern "C" fn tyrus_promise_error_message(
         .error
         .as_ref()
         .map(|error| error.message.as_ptr())
+        .unwrap_or(ptr::null())
+}
+
+/// Return the stable structured error code or null for an unstructured error.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_promise_error_code(promise: *const TyrusPromise) -> *const c_char {
+    promise_data(promise_ref(promise))
+        .error
+        .as_ref()
+        .and_then(|error| error.code.as_ref())
+        .map(|code| code.as_ptr())
         .unwrap_or(ptr::null())
 }
 

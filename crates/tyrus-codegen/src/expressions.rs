@@ -2439,6 +2439,223 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
+                    "__tyrus_net_resolve" => {
+                        if !(args.len() == 1 || args.len() == 2) {
+                            return Err(format!(
+                                "error: `resolve` expects 1 or 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let host = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let resolve = self.declare_libc_fn(
+                            "tyrus_net_resolve",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(resolve, &[host.into(), timeout.into()], "net.resolve")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_net_reverseLookup" => {
+                        if !(args.len() == 1 || args.len() == 2) {
+                            return Err(format!(
+                                "error: `reverseLookup` expects 1 or 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let address = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let reverse = self.declare_libc_fn(
+                            "tyrus_net_reverse_lookup",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                reverse,
+                                &[address.into(), timeout.into()],
+                                "net.reverseLookup",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_net_tcpConnect" => {
+                        if !(args.len() == 1 || args.len() == 2) {
+                            return Err(format!(
+                                "error: `tcpConnect` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let address = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let connect = self.declare_libc_fn(
+                            "tyrus_net_tcp_connect",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                connect,
+                                &[address.into(), timeout.into()],
+                                "net.tcpConnect",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_net_tcpListen" => {
+                        if !(args.len() == 1 || args.len() == 2) {
+                            return Err(format!(
+                                "error: `tcpListen` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let address = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let listen = self.declare_libc_fn(
+                            "tyrus_net_tcp_listen",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(listen, &[address.into(), timeout.into()], "net.tcpListen")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_net_udpBind" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `udpBind` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let address = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let bind = self.declare_libc_fn(
+                            "tyrus_net_udp_bind",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(bind, &[address.into()], "net.udpBind")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_net_ping" | "__tyrus_net_traceroute" => {
+                        if !(args.len() == 1 || args.len() == 2) {
+                            return Err(format!(
+                                "error: network probe expects 1 or 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let address = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let timeout = if args.len() == 2 {
+                            self.emit_expr_as(&args[1], &Type::Optional(Box::new(Type::U64)))?
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let symbol = if callee == "__tyrus_net_ping" {
+                            "tyrus_net_ping"
+                        } else {
+                            "tyrus_net_traceroute"
+                        };
+                        let probe = self.declare_libc_fn(
+                            symbol,
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(probe, &[address.into(), timeout.into()], "net.probe")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_net_supportsIcmp" => {
+                        if !args.is_empty() {
+                            return Err(format!(
+                                "error: `supportsIcmp` expects 0 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let symbol = self.declare_libc_fn(
+                            "tyrus_net_supports_icmp",
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(symbol, &[], "net.supportsIcmp")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
                     "__tyrus_os_platform" => {
@@ -2666,6 +2883,64 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(
                             result,
                             Type::Optional(Box::new(Type::Named("BatteryInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_net_parseIpAddress" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `parseIpAddress` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_net_parse_ip_address",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[input.into()], "net.parseIpAddress")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Named("IpAddress".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_net_parseSocketAddress" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `parseSocketAddress` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_net_parse_socket_address",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[input.into()], "net.parseSocketAddress")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Named("SocketAddress".to_string()))),
                         );
                         return Ok(result);
                     }
@@ -11134,6 +11409,7 @@ impl<'ctx> Codegen<'ctx> {
                 callee, type_args, ..
             } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
+                .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))
                 .or_else(|| {
                     (callee == tyrus_core::tasks::SLEEP_TARGET).then_some(Type::Apply {
                         name: "Promise".to_string(),
@@ -11141,6 +11417,48 @@ impl<'ctx> Codegen<'ctx> {
                     })
                 })
                 .or_else(|| self.algorithm_constructor_type(callee, type_args))
+                .or_else(|| {
+                    (callee == "__tyrus_net_resolve").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Array(Box::new(Type::Str))],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_reverseLookup").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Str],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_tcpConnect").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("TcpStream".to_string())],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_tcpListen").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("TcpListener".to_string())],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_udpBind").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("UdpSocket".to_string())],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_ping").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::U64],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_traceroute").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Array(Box::new(Type::Str))],
+                    })
+                })
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
                     self.load_var(callee)
@@ -11219,6 +11537,12 @@ impl<'ctx> Codegen<'ctx> {
                             "BatteryInfo".to_string(),
                         )))),
                         "__tyrus_os_cpuTemp" => Some(Type::Optional(Box::new(Type::F32))),
+                        "__tyrus_net_parseIpAddress" => Some(Type::Optional(Box::new(
+                            Type::Named("IpAddress".to_string()),
+                        ))),
+                        "__tyrus_net_parseSocketAddress" => Some(Type::Optional(Box::new(
+                            Type::Named("SocketAddress".to_string()),
+                        ))),
                         "__tyrus_os_notify"
                         | "__tyrus_os_requestAttention"
                         | "__tyrus_os_revealInFolder"
