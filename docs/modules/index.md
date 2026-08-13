@@ -14,6 +14,7 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | [`tyrus:fs`](./fs/) | Synchronous file reads and writes for native programs. |
 | [`tyrus:os`](./os/) | Cross-platform operating system identification: platform, architecture, hostname, locale. |
 | [`tyrus:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
+| [`tyrus:net`](./net/) | Address parsing, name resolution, and asynchronous TCP connections. |
 | [`tyrus:cli`](./cli/) | Interactive terminal prompt helpers. |
 | [`tyrus:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |
 | [`tyrus:crypto`](./crypto/) | Cryptographic primitives: digest, HMAC, AES-256-GCM, Argon2, JWT, and secure random. |
