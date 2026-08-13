@@ -15,10 +15,10 @@ description: APIs nativas de endereços, resolução de nomes, TCP e UDP assínc
 
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
-| `parseIpAddress` | `(value: string) => IpAddress?` | Faz parsing de um endereço IPv4 ou IPv6 sem realizar I/O. |
-| `parseSocketAddress` | `(value: string) => SocketAddress?` | Faz parsing de um endereço com porta, incluindo a notação IPv6 entre colchetes. |
-| `resolve` | `(host: string, timeoutMs?: u64) => Promise&lt;string[]> throws NetError` | Resolve um host pelo resolvedor do sistema. |
-| `reverseLookup` | `(address: string, timeoutMs?: u64) => Promise&lt;string> throws NetError` | Realiza resolução reversa de nome para um endereço. |
+| [`parseIpAddress`](./parse-ip-address.md) | `(value: string) => IpAddress?` | Faz parsing de um endereço IPv4 ou IPv6 sem realizar I/O. |
+| [`parseSocketAddress`](./parse-socket-address.md) | `(value: string) => SocketAddress?` | Faz parsing de um endereço com porta, incluindo a notação IPv6 entre colchetes. |
+| [`resolve`](./resolve.md) | `(host: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Resolve um host pelo resolvedor do sistema. |
+| [`reverseLookup`](./reverse-lookup.md) | `(address: string, timeoutMs?: u64) => Promise<string> throws NetError` | Realiza resolução reversa de nome para um endereço. |
 
 Texto de endereço inválido retorna um opcional ausente nas funções de parsing. Falhas de resolução rejeitam com `NetError`, cujo `code` estável identifica a falha e cuja `message` é legível.
 
@@ -38,17 +38,17 @@ A matriz inicial de suporte é Linux para parsing de endereços, resolução, TC
 
 ## TCP
 
-`tcpConnect(address, timeoutMs?)` retorna `Promise&lt;TcpStream>`. `tcpListen(address, timeoutMs?)` retorna `Promise&lt;TcpListener>`. O timeout opcional é expresso em milissegundos.
+`tcpConnect(address, timeoutMs?)` retorna `Promise<TcpStream>`. `tcpListen(address, timeoutMs?)` retorna `Promise<TcpListener>`. O timeout opcional é expresso em milissegundos.
 
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
-| `TcpStream.read` | `(maxBytes: u32, timeoutMs?: u64) => Promise&lt;u8[]>` | Lê até a quantidade solicitada de bytes; EOF é um array vazio. |
-| `TcpStream.write` | `(data: u8[], timeoutMs?: u64) => Promise&lt;u64>` | Escreve bytes e retorna a quantidade escrita, que pode ser menor que a entrada. |
-| `TcpStream.shutdown` | `() => Promise&lt;void>` | Desliga o lado de escrita do stream. |
+| `TcpStream.read` | `(maxBytes: u32, timeoutMs?: u64) => Promise<u8[]>` | Lê até a quantidade solicitada de bytes; EOF é um array vazio. |
+| `TcpStream.write` | `(data: u8[], timeoutMs?: u64) => Promise<u64>` | Escreve bytes e retorna a quantidade escrita, que pode ser menor que a entrada. |
+| `TcpStream.shutdown` | `() => Promise<void>` | Desliga o lado de escrita do stream. |
 | `TcpStream.localAddress` | `() => string` | Retorna o endereço local do socket. |
 | `TcpStream.peerAddress` | `() => string` | Retorna o endereço remoto do socket. |
 | `TcpStream.close` | `() => void` | Fecha o stream e acorda I/O pendente. |
-| `TcpListener.accept` | `(timeoutMs?: u64) => Promise&lt;TcpStream>` | Aceita a próxima conexão. |
+| `TcpListener.accept` | `(timeoutMs?: u64) => Promise<TcpStream>` | Aceita a próxima conexão. |
 | `TcpListener.localAddress` | `() => string` | Retorna o endereço do socket em escuta. |
 | `TcpListener.close` | `() => void` | Fecha o listener e acorda um accept pendente. |
 
@@ -56,14 +56,14 @@ Fechar um stream ou listener faz operações posteriores rejeitarem com `ERR_NET
 
 ## UDP
 
-`udpBind(address)` retorna `Promise&lt;UdpSocket>`. `sendTo` envia um datagrama e retorna a quantidade de bytes enviados. `receiveFrom` retorna os bytes recebidos e o endereço do remetente; um datagrama maior que `maxBytes` é truncado nesse limite. O payload máximo de um datagrama é de 65.507 bytes.
+`udpBind(address)` retorna `Promise<UdpSocket>`. `sendTo` envia um datagrama e retorna a quantidade de bytes enviados. `receiveFrom` retorna os bytes recebidos e o endereço do remetente; um datagrama maior que `maxBytes` é truncado nesse limite. O payload máximo de um datagrama é de 65.507 bytes.
 
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
-| `UdpSocket.sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise&lt;u64>` | Envia um datagrama ao endereço de destino. |
-| `UdpSocket.receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise&lt;UdpPacket>` | Recebe um datagrama, truncando-o em `maxBytes`. |
-| `UdpSocket.setBroadcast` | `(enabled: boolean) => Promise&lt;void> throws NetError` | Habilita ou desabilita o envio por broadcast. |
-| `UdpSocket.setTtl` | `(ttl: u32) => Promise&lt;void> throws NetError` | Define o valor de time-to-live do IP. |
+| `UdpSocket.sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<u64>` | Envia um datagrama ao endereço de destino. |
+| `UdpSocket.receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<UdpPacket>` | Recebe um datagrama, truncando-o em `maxBytes`. |
+| `UdpSocket.setBroadcast` | `(enabled: boolean) => Promise<void> throws NetError` | Habilita ou desabilita o envio por broadcast. |
+| `UdpSocket.setTtl` | `(ttl: u32) => Promise<void> throws NetError` | Define o valor de time-to-live do IP. |
 | `UdpSocket.localAddress` | `() => string` | Retorna o endereço associado ao socket. |
 | `UdpSocket.close` | `() => void` | Fecha o socket e acorda um receive pendente. |
 | `UdpPacket.data` | `u8[]` | Contém o payload do datagrama. |
@@ -77,18 +77,18 @@ No Linux, `supportsIcmp()` informa se o ambiente de execução atual permite soc
 
 | Item | Assinatura | Finalidade |
 |------|------------|------------|
-| `supportsIcmp` | `() => boolean` | Informa se sondagens ICMP estão disponíveis. |
-| `ping` | `(address: string, timeoutMs?: u64) => Promise&lt;u64> throws NetError` | Mede uma sondagem ICMP e retorna o tempo de ida e volta em milissegundos quando há suporte. |
-| `traceroute` | `(address: string, timeoutMs?: u64) => Promise&lt;string[]> throws NetError` | Informa até 30 saltos IPv4 quando há suporte. |
+| [`supportsIcmp`](./supports-icmp.md) | `() => boolean` | Informa se sondagens ICMP estão disponíveis. |
+| [`ping`](./ping.md) | `(address: string, timeoutMs?: u64) => Promise<u64> throws NetError` | Mede uma sondagem ICMP e retorna o tempo de ida e volta em milissegundos quando há suporte. |
+| [`traceroute`](./traceroute.md) | `(address: string, timeoutMs?: u64) => Promise<string[]> throws NetError` | Informa até 30 saltos IPv4 quando há suporte. |
 
 ## Exemplo
 
 ```tyrus
 import { NetError, TcpListener, tcpListen } from "tyrus:net";
 
-async function openListener(): Promise&lt;void> throws NetError {
+async function openListener(): Promise<void> throws NetError {
     const listener: TcpListener = await tcpListen("127.0.0.1:0", 1000);
-    console.log(listener.localAddress());
+    console.log(listener.localAddress()); // "127.0.0.1:random-port"
     listener.close();
 }
 ```
