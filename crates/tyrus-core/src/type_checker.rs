@@ -12836,6 +12836,16 @@ fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
                 ..
             },
         ) => true,
+        (
+            Expr {
+                kind: ExprKind::None,
+                ..
+            },
+            Expr {
+                kind: ExprKind::None,
+                ..
+            },
+        ) => true,
         _ => false,
     }
 }
@@ -14609,6 +14619,9 @@ fn is_narrowing_literal(expr: &Expr) -> bool {
             ..
         } | Expr {
             kind: ExprKind::Null,
+            ..
+        } | Expr {
+            kind: ExprKind::None,
             ..
         }
     )
