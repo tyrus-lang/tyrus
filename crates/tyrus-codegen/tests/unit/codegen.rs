@@ -53,10 +53,15 @@ fn emits_net_ip_address_parser_with_optional_owned_object_result() {
         root.join("main.tyr"),
         r#"
             import { IpAddress, parseIpAddress } from "tyrus:net";
+            import { SocketAddress, parseSocketAddress } from "tyrus:net";
             function main(): void {
                 const value: IpAddress? = parseIpAddress("127.0.0.1");
                 if (value) {
                     console.log(value.address);
+                }
+                const socket: SocketAddress? = parseSocketAddress("127.0.0.1:8080");
+                if (socket) {
+                    console.log(socket.ip.address, socket.port);
                 }
             }
         "#,
@@ -70,6 +75,7 @@ fn emits_net_ip_address_parser_with_optional_owned_object_result() {
     compile(&program, "net_ip_address", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_net_parse_ip_address"), "{ir}");
+    assert!(ir.contains("@tyrus_net_parse_socket_address"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
