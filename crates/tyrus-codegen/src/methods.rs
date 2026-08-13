@@ -972,6 +972,56 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "TcpListener")
+        {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let listener = self.emit_expr(object)?.into_pointer_value();
+            match method {
+                "accept" if args.is_empty() => {
+                    let accept = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_accept",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(accept, &[listener.into()], "net.tcpListener.accept")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "localAddress" if args.is_empty() => {
+                    let address = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_local_address",
+                        &[pointer.into()],
+                        Some(pointer.into()),
+                    );
+                    let result = self
+                        .builder
+                        .build_call(address, &[listener.into()], "net.tcpListener.localAddress")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap();
+                    self.record_owned_native_result(result, Type::Str);
+                    return Ok(result);
+                }
+                "close" if args.is_empty() => {
+                    let close = self.declare_libc_fn(
+                        "tyrus_net_tcp_listener_close",
+                        &[pointer.into()],
+                        None,
+                    );
+                    self.builder
+                        .build_call(close, &[listener.into()], "net.tcpListener.close")
+                        .unwrap();
+                    return Ok(self.context.bool_type().const_zero().into());
+                }
+                _ => {}
+            }
+        }
+
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
             return result;
         }

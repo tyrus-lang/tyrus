@@ -170,7 +170,13 @@ fn exposes_tasks_sleep_as_a_native_promise_function() {
 
 #[test]
 fn exposes_tyrus_net_address_and_error_types() {
-    for export in ["NetError", "IpAddress", "SocketAddress"] {
+    for export in [
+        "NetError",
+        "IpAddress",
+        "SocketAddress",
+        "TcpStream",
+        "TcpListener",
+    ] {
         let (ty, fields, alias) = native_export_info("tyrus:net", export)
             .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
         assert_eq!(ty, Type::Named(export.to_string()));
@@ -186,6 +192,10 @@ fn exposes_tyrus_net_address_and_error_types() {
     assert!(fields.is_none());
     assert!(alias.is_none());
     let (ty, fields, alias) = native_export_info("tyrus:net", "resolve").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "tcpListen").unwrap();
     assert!(matches!(ty, Type::Function { .. }));
     assert!(fields.is_none());
     assert!(alias.is_none());

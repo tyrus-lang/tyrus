@@ -2508,6 +2508,30 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
+                    "__tyrus_net_tcpListen" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `tcpListen` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let address = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let listen = self.declare_libc_fn(
+                            "tyrus_net_tcp_listen",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(listen, &[address.into()], "net.tcpListen")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
                     "__tyrus_os_platform" => {
@@ -10914,6 +10938,12 @@ impl<'ctx> Codegen<'ctx> {
                     (callee == "__tyrus_net_tcpConnect").then_some(Type::Apply {
                         name: "Promise".to_string(),
                         args: vec![Type::Named("TcpStream".to_string())],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_tcpListen").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Named("TcpListener".to_string())],
                     })
                 })
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))

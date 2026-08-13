@@ -6977,6 +6977,48 @@ impl TypeChecker {
             };
             return optional_value_type(ValueType::Known(result), optional_receiver);
         }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "TcpListener") {
+            let expected = match method {
+                "accept" => Some(Vec::<Type>::new()),
+                "localAddress" => Some(Vec::<Type>::new()),
+                "close" => Some(Vec::<Type>::new()),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `TcpListener`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            let result = match method {
+                "accept" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Named("TcpStream".to_string())],
+                },
+                "localAddress" => Type::Str,
+                _ => Type::Void,
+            };
+            return optional_value_type(ValueType::Known(result), optional_receiver);
+        }
         if let Some(reply_result) =
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)
         {

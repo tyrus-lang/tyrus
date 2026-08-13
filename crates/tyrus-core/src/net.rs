@@ -8,6 +8,36 @@ use std::collections::HashMap;
 pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (
+            "tcpListen".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_tcpListen".to_string(),
+                ty: Function {
+                    params: vec![Str],
+                    ret: Box::new(Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Named("TcpListener".to_string())],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Named("NetError".to_string())],
+            },
+        ),
+        (
+            "TcpListener".to_string(),
+            ExportInfo {
+                target: "TcpListener".to_string(),
+                ty: Named("TcpListener".to_string()),
+                interface_fields: Some(Vec::new()),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: Vec::new(),
+            },
+        ),
+        (
             "tcpConnect".to_string(),
             ExportInfo {
                 target: "__tyrus_net_tcpConnect".to_string(),
