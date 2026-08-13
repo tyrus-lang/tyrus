@@ -5,7 +5,7 @@ use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use crate::types::TyrusArray;
 use std::ffi::{c_char, CStr};
-use std::net::ToSocketAddrs;
+use std::net::{IpAddr, ToSocketAddrs};
 
 fn promise_rejection(promise: *mut TyrusPromise, code: &'static str) {
     let message = alloc_string(code);
@@ -25,6 +25,84 @@ fn resolve_host(host: &str) -> Result<Vec<String>, &'static str> {
         return Err("ERR_NET_RESOLVE");
     }
     Ok(addresses)
+}
+
+#[cfg(unix)]
+fn reverse_ip(address: &str) -> Result<String, &'static str> {
+    use std::mem::size_of;
+
+    let address = address
+        .parse::<IpAddr>()
+        .map_err(|_| "ERR_NET_INVALID_ADDRESS")?;
+    let mut host = [0 as c_char; 1025];
+    let (socket, length) = match address {
+        IpAddr::V4(address) => {
+            let socket = libc::sockaddr_in {
+                sin_family: libc::AF_INET as _,
+                sin_port: 0,
+                sin_addr: libc::in_addr {
+                    s_addr: u32::from_ne_bytes(address.octets()),
+                },
+                sin_zero: [0; 8],
+            };
+            let length = size_of::<libc::sockaddr_in>() as libc::socklen_t;
+            (socket, length)
+        }
+        IpAddr::V6(address) => {
+            let socket = libc::sockaddr_in6 {
+                sin6_family: libc::AF_INET6 as _,
+                sin6_port: 0,
+                sin6_flowinfo: 0,
+                sin6_addr: libc::in6_addr {
+                    s6_addr: address.octets(),
+                },
+                sin6_scope_id: 0,
+            };
+            let mut output = String::new();
+            let result = unsafe {
+                libc::getnameinfo(
+                    (&socket as *const libc::sockaddr_in6).cast(),
+                    size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                    host.as_mut_ptr(),
+                    host.len() as libc::socklen_t,
+                    std::ptr::null_mut(),
+                    0,
+                    libc::NI_NAMEREQD,
+                )
+            };
+            if result != 0 {
+                return Err("ERR_NET_REVERSE_LOOKUP");
+            }
+            let name = unsafe { CStr::from_ptr(host.as_ptr()) }
+                .to_str()
+                .map_err(|_| "ERR_NET_REVERSE_LOOKUP")?;
+            output.push_str(name);
+            return Ok(output);
+        }
+    };
+    let result = unsafe {
+        libc::getnameinfo(
+            (&socket as *const libc::sockaddr_in).cast(),
+            length,
+            host.as_mut_ptr(),
+            host.len() as libc::socklen_t,
+            std::ptr::null_mut(),
+            0,
+            libc::NI_NAMEREQD,
+        )
+    };
+    if result != 0 {
+        return Err("ERR_NET_REVERSE_LOOKUP");
+    }
+    unsafe { CStr::from_ptr(host.as_ptr()) }
+        .to_str()
+        .map(str::to_owned)
+        .map_err(|_| "ERR_NET_REVERSE_LOOKUP")
+}
+
+#[cfg(not(unix))]
+fn reverse_ip(_address: &str) -> Result<String, &'static str> {
+    Err("ERR_NET_UNSUPPORTED")
 }
 
 unsafe fn fulfill_string_array(promise: *mut TyrusPromise, values: Vec<String>) {
@@ -90,6 +168,51 @@ pub unsafe extern "C" fn tyrus_net_resolve(host: *const c_char) -> *mut TyrusPro
     promise
 }
 
+/// Performs a reverse lookup through the platform name service without
+/// blocking the async executor.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_net_reverse_lookup(address: *const c_char) -> *mut TyrusPromise {
+    let promise = crate::tyrus_promise_pending();
+    let Ok(address) = (if address.is_null() {
+        Err(())
+    } else {
+        CStr::from_ptr(address)
+            .to_str()
+            .map(str::to_owned)
+            .map_err(|_| ())
+    }) else {
+        crate::tyrus_promise_retain(promise);
+        let address = promise as usize;
+        executor().spawn(async move {
+            let promise = address as *mut TyrusPromise;
+            promise_rejection(promise, "ERR_NET_INVALID_ADDRESS");
+            crate::tyrus_promise_free(promise);
+        });
+        return promise;
+    };
+    crate::tyrus_promise_retain(promise);
+    let promise_address = promise as usize;
+    executor().spawn(async move {
+        let result = tokio::task::spawn_blocking(move || reverse_ip(&address)).await;
+        let promise = promise_address as *mut TyrusPromise;
+        match result {
+            Ok(Ok(name)) => unsafe {
+                let value = alloc_string(&name);
+                let slot = Box::into_raw(Box::new(value));
+                crate::tyrus_promise_fulfill_owned(
+                    promise,
+                    slot.cast(),
+                    Some(crate::async_payload::tyrus_drop_async_string),
+                );
+            },
+            Ok(Err(code)) => promise_rejection(promise, code),
+            Err(_) => promise_rejection(promise, "ERR_NET_REVERSE_LOOKUP"),
+        }
+        crate::tyrus_promise_free(promise);
+    });
+    promise
+}
+
 #[cfg(test)]
 mod tests {
     use super::tyrus_net_resolve;
@@ -104,5 +227,20 @@ mod tests {
         let payload = unsafe { tyrus_promise_await(promise) };
         assert!(!payload.is_null());
         unsafe { tyrus_promise_free(promise) };
+    }
+
+    #[test]
+    fn rejects_invalid_reverse_lookup_addresses() {
+        let address = CString::new("not-an-ip").unwrap();
+        let promise = unsafe { super::tyrus_net_reverse_lookup(address.as_ptr()) };
+        unsafe { crate::wait_until_settled(promise) };
+        assert_eq!(
+            unsafe { crate::tyrus_promise_state(promise) },
+            crate::TYRUS_PROMISE_REJECTED
+        );
+        let message = unsafe { crate::tyrus_promise_error_message(promise) };
+        let message = unsafe { std::ffi::CStr::from_ptr(message) };
+        assert_eq!(message.to_str().unwrap(), "ERR_NET_INVALID_ADDRESS");
+        unsafe { crate::tyrus_promise_free(promise) };
     }
 }

@@ -162,6 +162,10 @@ fn exposes_tasks_sleep_as_a_native_promise_function() {
     assert_eq!(ty, crate::tasks::sleep_type());
     assert!(fields.is_none());
     assert!(alias.is_none());
+    let (ty, fields, alias) = native_export_info("tyrus:net", "reverseLookup").unwrap();
+    assert!(matches!(ty, Type::Function { .. }));
+    assert!(fields.is_none());
+    assert!(alias.is_none());
 }
 
 #[test]

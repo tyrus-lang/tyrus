@@ -92,10 +92,12 @@ fn emits_net_resolve_as_an_async_string_array_promise() {
     std::fs::write(
         root.join("main.tyr"),
         r#"
-            import { NetError, resolve } from "tyrus:net";
+            import { NetError, resolve, reverseLookup } from "tyrus:net";
             async function load(): Promise<void> throws NetError {
                 const addresses: string[] = await resolve("localhost");
                 console.log(addresses.length);
+                const name: string = await reverseLookup("127.0.0.1");
+                console.log(name);
             }
         "#,
     )
@@ -106,6 +108,7 @@ fn emits_net_resolve_as_an_async_string_array_promise() {
     compile(&program, "net_resolve", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("@tyrus_net_resolve"), "{ir}");
+    assert!(ir.contains("@tyrus_net_reverse_lookup"), "{ir}");
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
