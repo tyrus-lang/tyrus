@@ -2961,6 +2961,12 @@ impl<'ctx> Codegen<'ctx> {
             self.emit_item(item)?;
         }
 
+        // A declaration-only entry file still represents a valid executable
+        // program. Emit the synthetic no-op entry point so the native linker
+        // always receives a `main` symbol.
+        if self.module.get_function("main").is_none() {
+            self.ensure_main_block()?;
+        }
         self.finish_main();
 
         if let Some(cleanup_name) = cleanup_name {

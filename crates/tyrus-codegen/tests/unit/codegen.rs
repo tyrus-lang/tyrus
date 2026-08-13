@@ -12,6 +12,36 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
+fn declaration_only_program_emits_a_no_op_main() {
+    let source = r#"
+        function runGraphExamples(): void {
+            console.log("graph examples");
+        }
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-declaration-only-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+
+    compile(
+        &program,
+        "declaration_only",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("define i32 @main()"), "{ir}");
+    assert!(ir.contains("ret i32 0"), "{ir}");
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }
