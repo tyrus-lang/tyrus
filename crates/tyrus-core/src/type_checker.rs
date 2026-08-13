@@ -7062,6 +7062,8 @@ impl TypeChecker {
                     Type::Optional(Box::new(Type::U64)),
                 ]),
                 "receiveFrom" => Some(vec![Type::U32, Type::Optional(Box::new(Type::U64))]),
+                "setBroadcast" => Some(vec![Type::Bool]),
+                "setTtl" => Some(vec![Type::U32]),
                 "localAddress" => Some(Vec::new()),
                 "close" => Some(Vec::new()),
                 _ => None,
@@ -7107,6 +7109,10 @@ impl TypeChecker {
                 "receiveFrom" => Type::Apply {
                     name: "Promise".to_string(),
                     args: vec![Type::Named("UdpPacket".to_string())],
+                },
+                "setBroadcast" | "setTtl" => Type::Apply {
+                    name: "Promise".to_string(),
+                    args: vec![Type::Void],
                 },
                 "localAddress" => Type::Str,
                 _ => Type::Void,

@@ -212,6 +212,8 @@ fn emits_net_udp_and_capability_gated_probe_calls() {
                 const socket: UdpSocket = await udpBind("127.0.0.1:0");
                 const sent: u64 = await socket.sendTo([1, 2, 3], "127.0.0.1:9", 10);
                 const packet: UdpPacket = await socket.receiveFrom(32, 10);
+                await socket.setBroadcast(true);
+                await socket.setTtl(1);
                 console.log(sent, packet.data.length, packet.address, socket.localAddress(), supportsIcmp());
                 socket.close();
                 await ping("127.0.0.1", 10);
@@ -228,6 +230,8 @@ fn emits_net_udp_and_capability_gated_probe_calls() {
         "@tyrus_net_udp_bind",
         "@tyrus_net_udp_send_to",
         "@tyrus_net_udp_receive_from",
+        "@tyrus_net_udp_set_broadcast",
+        "@tyrus_net_udp_set_ttl",
         "@tyrus_net_udp_local_address",
         "@tyrus_net_udp_close",
         "@tyrus_net_supports_icmp",

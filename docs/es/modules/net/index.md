@@ -48,12 +48,14 @@ Cerrar un stream o listener hace que las operaciones posteriores rechacen con `E
 |------|------------|---------|
 | `UdpSocket.sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<u64>` | Envía un datagrama a la dirección de destino. |
 | `UdpSocket.receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<UdpPacket>` | Recibe un datagrama y lo trunca a `maxBytes`. |
+| `UdpSocket.setBroadcast` | `(enabled: boolean) => Promise<void> throws NetError` | Activa o desactiva el envío por broadcast. |
+| `UdpSocket.setTtl` | `(ttl: u32) => Promise<void> throws NetError` | Establece el valor de time-to-live de IP. |
 | `UdpSocket.localAddress` | `() => string` | Devuelve la dirección local del socket. |
 | `UdpSocket.close` | `() => void` | Cierra el socket y despierta un receive pendiente. |
 | `UdpPacket.data` | `u8[]` | Contiene el payload del datagrama. |
 | `UdpPacket.address` | `string` | Contiene la dirección del socket remitente. |
 
-Cerrar un socket UDP hace que las operaciones posteriores rechacen con `ERR_NET_CLOSED`. Un tiempo de espera rechaza con `ERR_NET_TIMEOUT`; las entradas inválidas y los fallos de bind, asignación o recepción usan códigos `ERR_NET_*` dedicados.
+Cerrar un socket UDP hace que las operaciones posteriores rechacen con `ERR_NET_CLOSED`. Un tiempo de espera rechaza con `ERR_NET_TIMEOUT`; las entradas inválidas y los fallos de bind, asignación, opciones o recepción usan códigos `ERR_NET_*` dedicados. TTL acepta valores de 1 a 255 y rechaza los demás con `ERR_NET_INVALID_TTL`. Los cambios de broadcast y TTL rechazan con `ERR_NET_PERMISSION` cuando el sistema operativo deniega la operación y con `ERR_NET_OPTION` para otros fallos de la plataforma.
 
 ## Sondeos de red
 

@@ -1152,6 +1152,40 @@ impl<'ctx> Codegen<'ctx> {
                         .basic()
                         .unwrap());
                 }
+                "setBroadcast" if args.len() == 1 => {
+                    let enabled = self.emit_expr_as(&args[0], &Type::Bool)?;
+                    let set_broadcast = self.declare_libc_fn(
+                        "tyrus_net_udp_set_broadcast",
+                        &[pointer.into(), self.context.bool_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(
+                            set_broadcast,
+                            &[socket.into(), enabled.into()],
+                            "net.udp.setBroadcast",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
+                "setTtl" if args.len() == 1 => {
+                    let ttl = self.emit_expr_as(&args[0], &Type::U32)?;
+                    let set_ttl = self.declare_libc_fn(
+                        "tyrus_net_udp_set_ttl",
+                        &[pointer.into(), self.context.i32_type().into()],
+                        Some(pointer.into()),
+                    );
+                    return Ok(self
+                        .builder
+                        .build_call(set_ttl, &[socket.into(), ttl.into()], "net.udp.setTtl")
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap());
+                }
                 "localAddress" if args.is_empty() => {
                     let address = self.declare_libc_fn(
                         "tyrus_net_udp_local_address",

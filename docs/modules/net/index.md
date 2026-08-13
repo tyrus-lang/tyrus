@@ -48,12 +48,14 @@ Closing a stream or listener makes later operations reject with `ERR_NET_CLOSED`
 |------|-----------|---------|
 | `UdpSocket.sendTo` | `(data: u8[], address: string, timeoutMs?: u64) => Promise<u64>` | Sends one datagram to the destination address. |
 | `UdpSocket.receiveFrom` | `(maxBytes: u32, timeoutMs?: u64) => Promise<UdpPacket>` | Receives one datagram, truncating it to `maxBytes`. |
+| `UdpSocket.setBroadcast` | `(enabled: boolean) => Promise<void> throws NetError` | Enables or disables broadcast transmission. |
+| `UdpSocket.setTtl` | `(ttl: u32) => Promise<void> throws NetError` | Sets the IP time-to-live value. |
 | `UdpSocket.localAddress` | `() => string` | Returns the bound socket address. |
 | `UdpSocket.close` | `() => void` | Closes the socket and wakes a pending receive. |
 | `UdpPacket.data` | `u8[]` | Contains the datagram payload. |
 | `UdpPacket.address` | `string` | Contains the sender socket address. |
 
-Closing a UDP socket makes later operations reject with `ERR_NET_CLOSED`. A timeout rejects with `ERR_NET_TIMEOUT`; malformed input, bind failures, allocation failures, and receive failures use dedicated `ERR_NET_*` codes.
+Closing a UDP socket makes later operations reject with `ERR_NET_CLOSED`. A timeout rejects with `ERR_NET_TIMEOUT`; malformed input, bind failures, allocation failures, option failures, and receive failures use dedicated `ERR_NET_*` codes. TTL accepts values from 1 through 255 and rejects other values with `ERR_NET_INVALID_TTL`. Broadcast and TTL changes reject with `ERR_NET_PERMISSION` when denied by the operating system and `ERR_NET_OPTION` for other platform errors.
 
 ## Network probes
 
