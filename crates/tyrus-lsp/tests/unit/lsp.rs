@@ -1723,6 +1723,30 @@ fn lint_rule_without_fix_offers_no_quick_fix() {
 }
 
 #[test]
+fn optional_presence_comparison_offers_a_quick_fix() {
+    let source = "const check = (value: string?): boolean => value === None;\n";
+    let none_start = source.find("None").unwrap();
+    let range = byte_range_to_lsp(source, none_start..none_start + 4);
+    let edit = crate::server::optional_presence_comparison_edit(source, range)
+        .expect("expected optional comparison quick fix");
+    assert_eq!(edit.new_text, "!value");
+    assert_eq!(
+        edit.range,
+        byte_range_to_lsp(
+            source,
+            source.find("value === None").unwrap()..source.find("None").unwrap() + 4
+        )
+    );
+
+    let source = "const check = (value: string?): boolean => None !== value;\n";
+    let none_start = source.find("None").unwrap();
+    let range = byte_range_to_lsp(source, none_start..none_start + 4);
+    let edit = crate::server::optional_presence_comparison_edit(source, range)
+        .expect("expected reversed optional comparison quick fix");
+    assert_eq!(edit.new_text, "value");
+}
+
+#[test]
 fn moved_value_diagnostics_remain_compiler_owned_in_lsp() {
     let source = r#"
         const main = (): void => {

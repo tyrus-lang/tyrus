@@ -862,6 +862,10 @@ impl LanguageServer for Backend {
         };
         let mut actions = Vec::new();
         for diagnostic in params.context.diagnostics {
+            if diagnostic_code_is(&diagnostic, "optional-presence-comparison") {
+                push_optional_presence_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if is_validator_diagnostic(&diagnostic) {
                 push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
             }
@@ -1384,6 +1388,138 @@ fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
         diagnostic.code.as_ref(),
         Some(NumberOrString::String(code)) if code == expected
     )
+}
+
+pub(super) fn optional_presence_comparison_edit(
+    source: &str,
+    diagnostic_range: Range,
+) -> Option<TextEdit> {
+    let none_start = position_to_byte_offset(source, diagnostic_range.start);
+    let none_end = position_to_byte_offset(source, diagnostic_range.end);
+    let before = source.get(..none_start)?;
+    let after = source.get(none_end..)?;
+
+    let operator_end = before.trim_end().len();
+    if !["===", "!=="].iter().any(|candidate| {
+        before
+            .get(..operator_end)
+            .is_some_and(|text| text.ends_with(candidate))
+    }) {
+        let right = after.trim_start();
+        let right_offset = after.len() - right.len();
+        let operator = ["===", "!=="]
+            .iter()
+            .find(|candidate| right.starts_with(**candidate))
+            .copied()?;
+        let value = right[operator.len()..].trim_start();
+        let name_len = value
+            .char_indices()
+            .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
+            .last()
+            .map_or(0, |(offset, character)| offset + character.len_utf8());
+        let name = value.get(..name_len)?;
+        if name.is_empty()
+            || name
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        let replacement = if operator == "===" {
+            format!("!{name}")
+        } else {
+            name.to_string()
+        };
+        let value_offset = right_offset + operator.len() + (value.len() - value.trim_start().len());
+        return Some(TextEdit {
+            range: byte_range_to_lsp(source, none_start..none_end + value_offset + name_len),
+            new_text: replacement,
+        });
+    }
+    let (operator_start, operator) = ["===", "!=="].iter().find_map(|candidate| {
+        before
+            .get(..operator_end)?
+            .strip_suffix(candidate)
+            .map(|prefix| (prefix.trim_end().len(), *candidate))
+    })?;
+    let identifier_start = before[..operator_start]
+        .trim_end()
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
+        .last()
+        .map(|(offset, _)| offset)
+        .unwrap_or(operator_start);
+    let left_name = before.get(identifier_start..operator_start)?.trim();
+
+    let (range_start, range_end, name) = if !left_name.is_empty() {
+        if !left_name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+            || left_name
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        (identifier_start, none_end, left_name)
+    } else {
+        let right = after.trim_start();
+        let name_len = right
+            .char_indices()
+            .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
+            .last()
+            .map_or(0, |(offset, character)| offset + character.len_utf8());
+        let right_name = right.get(..name_len)?;
+        if right_name.is_empty()
+            || right_name
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        let right_offset = after.len() - right.len();
+        (none_start, none_end + right_offset + name_len, right_name)
+    };
+
+    let replacement = if operator == "===" {
+        format!("!{name}")
+    } else {
+        name.to_string()
+    };
+    Some(TextEdit {
+        range: byte_range_to_lsp(source, range_start..range_end),
+        new_text: replacement,
+    })
+}
+
+fn push_optional_presence_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(edit) = optional_presence_comparison_edit(source, diagnostic.range) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: if edit.new_text.starts_with('!') {
+            "Replace optional comparison with an absence check".to_string()
+        } else {
+            "Replace optional comparison with a presence check".to_string()
+        },
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
 }
 
 pub(super) fn push_unhandled_throw_code_actions(
