@@ -40,6 +40,7 @@ pub mod http_config;
 pub mod keywords;
 pub mod lexer;
 pub mod module_loader;
+pub mod net;
 pub mod os;
 pub mod parser;
 pub mod project;

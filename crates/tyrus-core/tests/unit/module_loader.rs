@@ -165,6 +165,18 @@ fn exposes_tasks_sleep_as_a_native_promise_function() {
 }
 
 #[test]
+fn exposes_tyrus_net_address_and_error_types() {
+    for export in ["NetError", "IpAddress", "SocketAddress"] {
+        let (ty, fields, alias) = native_export_info("tyrus:net", export)
+            .unwrap_or_else(|| panic!("missing tyrus:net export `{export}`"));
+        assert_eq!(ty, Type::Named(export.to_string()));
+        assert!(fields.is_some(), "missing fields for `{export}`");
+        assert!(alias.is_none());
+    }
+    assert!(native_export_info("tyrus:net", "resolve").is_none());
+}
+
+#[test]
 fn exposes_tasks_cancel_as_a_generic_native_function() {
     let (ty, fields, alias) = native_export_info("tyrus:tasks", "cancel").unwrap();
     assert_eq!(ty, crate::tasks::cancel_type());
