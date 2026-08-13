@@ -1593,7 +1593,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_print_value_inline_to(
-        &self,
+        &mut self,
         val: BasicValueEnum<'ctx>,
         hint: &Type,
         quote_strings: bool,
@@ -1678,6 +1678,12 @@ impl<'ctx> Codegen<'ctx> {
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
                 Type::Decimal => {
+                    // Decimal rendering writes directly to the destination file
+                    // descriptor so it can print the full finite range without
+                    // allocating a language string. Flush preceding `printf`
+                    // output first, otherwise a decimal can overtake earlier
+                    // arguments still held in libc's stdout/stderr buffer.
+                    self.emit_stdout_flush();
                     let value = val.into_struct_value();
                     let coefficient = self
                         .builder

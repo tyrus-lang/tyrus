@@ -285,6 +285,17 @@ const main = (): void => {
     }
 
     #[test]
+    fn jit_prints_unsigned_bytes_and_decimals() {
+        let _guard = acquire_jit_lock();
+        let compiler = ReplCompiler::new();
+        let dir = tempfile::TempDir::new().unwrap();
+        let source = "const main = (): void => { const byte = 10u8; const money = 5.0d; print(byte, money); };\n";
+        let result = compiler.compile_and_run(source, dir.path());
+        assert!(result.is_ok(), "JIT failed: {:?}", result.err());
+        assert_eq!(result.unwrap().trim(), "10 5");
+    }
+
+    #[test]
     fn jit_native_runtime_symbols() {
         let _guard = acquire_jit_lock();
         let compiler = ReplCompiler::new();
