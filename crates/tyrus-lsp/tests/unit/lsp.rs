@@ -2691,6 +2691,20 @@ fn exposes_native_module_signatures() {
         .as_deref(),
         Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);")
     );
+    // Data-structure types resolve through the compiler's native export table
+    // (single source of truth), not the editor-specific signature map.
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Graph")
+            .unwrap()
+            .to_string(),
+        "() => Graph"
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "UnionFind")
+            .unwrap()
+            .to_string(),
+        "(usize) => UnionFind"
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()

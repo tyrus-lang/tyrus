@@ -592,7 +592,10 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             ret: Box::new(Type::Named("Centroid".to_string())),
         }),
         ("tyrus:algorithm", "Centroid") => Some(Type::Named("Centroid".to_string())),
-        _ => None,
+        // Fall back to the compiler's native export table (`tyrus-core` is the
+        // single source of truth for native exports; keep only editor-specific
+        // signatures above, e.g. polymorphic marker types).
+        _ => tyrus_core::module_loader::native_export_info(module, name).map(|(ty, _, _)| ty),
     }
 }
 
