@@ -1232,6 +1232,11 @@ impl TypeChecker {
                 // `check_stmt_kind`, so its annotation needs its own name check.
                 self.check_type_name(ty, *span);
                 if let Some(value) = value {
+                    // Top-level declarations are hoisted for forward references,
+                    // but a binding must not resolve to itself while its
+                    // initializer is checked. Removing only this name preserves
+                    // valid references to declarations below it.
+                    let hoisted = self.scopes.last_mut().and_then(|scope| scope.remove(name));
                     let expected_ty =
                         (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
                     let actual = if matches!(ty, Type::Infer) {
@@ -1248,18 +1253,16 @@ impl TypeChecker {
                             self.validate_object_literal_decorators(&resolved_ty, fields);
                         }
                     }
-                    // The hoisting pass declared this binding with the raw
-                    // (possibly `Infer`) annotation; update it in place with the
-                    // resolved type so later references see a concrete type.
+                    // Restore the hoisted binding with the resolved type so
+                    // later references see a concrete type.
                     let array_len = self.initial_array_len(&resolved_ty, value);
-                    if let Some(scope) = self.scopes.last_mut() {
-                        if let Some(symbol) = scope.get_mut(name) {
-                            symbol.ty = ValueType::known(&resolved_ty);
-                            symbol.array_len = array_len;
-                            if matches!(actual, ValueType::Known(Type::Function { .. })) {
-                                symbol.kind = SymbolKind::Function;
-                            }
+                    if let (Some(scope), Some(mut symbol)) = (self.scopes.last_mut(), hoisted) {
+                        symbol.ty = ValueType::known(&resolved_ty);
+                        symbol.array_len = array_len;
+                        if matches!(actual, ValueType::Known(Type::Function { .. })) {
+                            symbol.kind = SymbolKind::Function;
                         }
+                        scope.insert(name.clone(), symbol);
                     }
                 }
             }
@@ -8441,10 +8444,11 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
-        self.error(
+        self.error_at_with_subject(
             "E0425",
             format!("use of undeclared identifier `{name}`"),
-            Some(name),
+            self.current_span().unwrap_or(Span::DUMMY),
+            name.to_string(),
         );
         ValueType::Error
     }

@@ -311,6 +311,19 @@ fn reports_unused_import_and_unknown_function() {
 }
 
 #[test]
+fn undeclared_initializer_identifier_points_to_its_initializer_use() {
+    let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let initializer = source.find("u8MIN;").unwrap();
+    assert_eq!(diagnostic.range, initializer..initializer + "u8MIN".len());
+}
+
+#[test]
 fn validator_diagnostic_anchors_to_the_offending_field() {
     // The same validator appears on two fields; the error on the second field
     // must mark the second `@email`, not the first occurrence in the file.

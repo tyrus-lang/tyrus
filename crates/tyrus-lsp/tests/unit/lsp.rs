@@ -94,6 +94,24 @@ fn validator_redundant_is_language_owned_not_lint_owned() {
 }
 
 #[test]
+fn undeclared_initializer_identifier_publishes_its_own_lsp_range() {
+    let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let initializer = source.find("u8MIN;").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, initializer..initializer + "u8MIN".len())
+    );
+}
+
+#[test]
 fn hover_markdown_includes_documentation() {
     let doc = DocComment {
         range: 0..1,
