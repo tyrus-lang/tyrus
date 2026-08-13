@@ -8,6 +8,24 @@ use std::collections::HashMap;
 pub(crate) fn net_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
         (
+            "resolve".to_string(),
+            ExportInfo {
+                target: "__tyrus_net_resolve".to_string(),
+                ty: Function {
+                    params: vec![Str],
+                    ret: Box::new(Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Array(Box::new(Str))],
+                    }),
+                },
+                interface_fields: None,
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![Named("NetError".to_string())],
+            },
+        ),
+        (
             "parseIpAddress".to_string(),
             ExportInfo {
                 target: "__tyrus_net_parseIpAddress".to_string(),

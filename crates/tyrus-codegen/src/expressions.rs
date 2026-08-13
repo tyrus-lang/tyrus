@@ -2436,6 +2436,30 @@ impl<'ctx> Codegen<'ctx> {
                             .basic()
                             .unwrap());
                     }
+                    "__tyrus_net_resolve" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `resolve` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let host = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let resolve = self.declare_libc_fn(
+                            "tyrus_net_resolve",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(resolve, &[host.into()], "net.resolve")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
                     "__tyrus_os_platform" => {
@@ -10824,6 +10848,12 @@ impl<'ctx> Codegen<'ctx> {
                     (callee == tyrus_core::tasks::SLEEP_TARGET).then_some(Type::Apply {
                         name: "Promise".to_string(),
                         args: vec![Type::Void],
+                    })
+                })
+                .or_else(|| {
+                    (callee == "__tyrus_net_resolve").then_some(Type::Apply {
+                        name: "Promise".to_string(),
+                        args: vec![Type::Array(Box::new(Type::Str))],
                     })
                 })
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))

@@ -82,6 +82,36 @@ fn emits_net_ip_address_parser_with_optional_owned_object_result() {
 }
 
 #[test]
+fn emits_net_resolve_as_an_async_string_array_promise() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-net-resolve-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { NetError, resolve } from "tyrus:net";
+            async function load(): Promise<void> throws NetError {
+                const addresses: string[] = await resolve("localhost");
+                console.log(addresses.length);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-net-resolve-{}", std::process::id()));
+    compile(&program, "net_resolve", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_net_resolve"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_behavior_methods_and_shorthand_bindings() {
     let source = r#"
         interface User { age: u32; }
