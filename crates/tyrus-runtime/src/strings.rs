@@ -54,6 +54,30 @@ pub extern "C" fn tyrus_format_f64(value: f64) -> *mut c_char {
     alloc_string(&formatted)
 }
 
+/// The `f32` sibling of [`tyrus_format_f64`]. Formatting an `f32` by widening
+/// it to `f64` first would print the widening artifact rather than the value:
+/// `0.1f32` reads back as `0.10000000149011612`, because that is the shortest
+/// text round-tripping the *`f64`*. Rounded against `f32` it is just `0.1`.
+#[no_mangle]
+pub extern "C" fn tyrus_format_f32(value: f32) -> *mut c_char {
+    let formatted = if value.is_finite() && value == value.trunc() {
+        format!("{value:.1}")
+    } else {
+        format!("{value}")
+    };
+    alloc_string(&formatted)
+}
+
+/// Format an `f128` from its two raw halves. The value cannot cross the ABI as
+/// a number — Rust has no stable `f128` — so the generated code hands over the
+/// bit pattern and [`crate::binary128`] produces the shortest text that still
+/// round-trips, the same guarantee `f32`/`f64` printing gives.
+/// Returns a heap C string owned by the caller.
+#[no_mangle]
+pub extern "C" fn tyrus_format_f128(low: u64, high: u64) -> *mut c_char {
+    alloc_string(&crate::binary128::format(low, high))
+}
+
 /// Format a signed 128-bit integer as decimal. Every narrower signed integer is
 /// sign-extended to `i128` before calling this, so one helper covers them all.
 /// Returns a heap C string owned by the caller.
@@ -315,6 +339,25 @@ pub unsafe extern "C" fn tyrus_string_ends_with(s: *const c_char, search: *const
     i64::from(text.ends_with(&search))
 }
 
+/// `string.count(sub)`: the number of non-overlapping occurrences of `sub`
+/// (`"banana".count("an") == 2`, not 3 — matches advance past each hit rather
+/// than sliding one byte at a time). An empty `sub` returns `0`: "how many
+/// occurrences of nothing" has no useful answer, and returning `0` avoids
+/// reproducing Python's `str.count("")` oddity (`len + 1`).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_count_occurrences(
+    s: *const c_char,
+    sub: *const c_char,
+) -> i64 {
+    let (Ok(text), Ok(sub)) = (text(s), text(sub)) else {
+        return 0;
+    };
+    if sub.is_empty() {
+        return 0;
+    }
+    text.matches(sub.as_str()).count() as i64
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_string_search_regex(
     s: *const c_char,
@@ -373,18 +416,27 @@ pub unsafe extern "C" fn tyrus_regex_exec(
     } else {
         std::ptr::null_mut()
     };
-    let strings: Vec<CString> = captures
+    // `into_raw` transfers ownership of each string's own bytes to the raw
+    // pointer copied into `data` below, so `ptrs` — a plain `Vec<*mut
+    // c_char>`, which owns nothing `Drop` cares about — can be dropped
+    // normally once its contents are copied out. An earlier version
+    // collected `.as_ptr()` (a borrow) and `mem::forget`'d the whole
+    // `Vec<CString>` to keep those borrows valid — which also silently
+    // leaked the vec's own backing allocation (the `CString` handles
+    // themselves, not the bytes they point to), since forgetting skips
+    // freeing that spine along with skipping the (correctly avoided) double
+    // free of the string bytes.
+    let ptrs: Vec<*mut c_char> = captures
         .iter()
         .map(|m| {
             m.map_or(CString::new("").unwrap(), |m| {
                 CString::new(m.as_str()).unwrap()
             })
+            .into_raw()
         })
         .collect();
-    let ptrs: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
     if count > 0 {
         std::ptr::copy_nonoverlapping(ptrs.as_ptr(), data.cast(), count);
-        std::mem::forget(strings);
     }
     *out = TyrusArray {
         data,
@@ -424,18 +476,22 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         } else {
             std::ptr::null_mut()
         };
-        let strings: Vec<CString> = captures
+        // `into_raw` transfers ownership of each string's bytes to the raw
+        // pointer, so `ptrs` owns nothing `Drop` cares about and needs no
+        // `mem::forget` to stay valid — unlike collecting `.as_ptr()`
+        // borrows, which forced forgetting the whole `Vec<CString>` and
+        // silently leaked its own backing allocation along with it.
+        let ptrs: Vec<*mut c_char> = captures
             .iter()
             .map(|m| {
                 m.map_or(CString::new("").unwrap(), |m| {
                     CString::new(m.as_str()).unwrap()
                 })
+                .into_raw()
             })
             .collect();
-        let ptrs: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
         if count > 0 {
             std::ptr::copy_nonoverlapping(ptrs.as_ptr(), data.cast(), count);
-            std::mem::forget(strings);
         }
         match_arrays.push(TyrusArray {
             data,
@@ -458,7 +514,12 @@ pub unsafe extern "C" fn tyrus_regex_exec_all(
         return 0;
     }
     std::ptr::copy_nonoverlapping(match_arrays.as_ptr(), outer_data.cast(), match_count);
-    std::mem::forget(match_arrays);
+    // `TyrusArray` is a plain `repr(C)` struct with no `Drop` of its own, so
+    // `match_arrays` dropping normally here only deallocates its own spine
+    // — copied out just above — never touching what its elements' `data`
+    // pointers point to. No `mem::forget` is needed, and the one that used
+    // to sit here leaked that spine for no reason: nothing about this
+    // vec's own elements required preserving.
     *out = TyrusArray {
         data: outer_data,
         length: match_count,
@@ -544,7 +605,7 @@ pub unsafe extern "C" fn tyrus_regex_new(
                 }
             }
             other => panic_message(format!(
-                "`RegExp` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
+                "`Regex` flag `{other}` is not supported; supported flags are `i`, `m`, `s`, and `x`"
             )),
         }
     }
@@ -555,7 +616,7 @@ pub unsafe extern "C" fn tyrus_regex_new(
     };
     if let Err(error) = regex::Regex::new(&compiled) {
         panic_message(format!(
-            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+            "`Regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
         ));
     }
     alloc_string(&compiled)
@@ -1083,6 +1144,35 @@ mod tests {
         CString::new(value).unwrap()
     }
 
+    /// Frees a `TyrusArray` produced by `tyrus_regex_exec_all`: the outer
+    /// array of per-match `TyrusArray`s and the string arrays it contains
+    /// are both `alloc_raw` buffers (not `malloc`), and each string slot is
+    /// an owned `CString` from `into_raw`.
+    unsafe fn free_regex_exec_all_result(out: &TyrusArray) {
+        let inner_arrays = out.data as *mut TyrusArray;
+        for match_index in 0..out.length {
+            let inner = &*inner_arrays.add(match_index);
+            let slots = inner.data as *mut *mut c_char;
+            for slot_index in 0..inner.length {
+                drop(CString::from_raw(*slots.add(slot_index)));
+            }
+            if !inner.data.is_null() {
+                let size = inner.length * std::mem::size_of::<*const c_char>();
+                std::alloc::dealloc(
+                    inner.data,
+                    std::alloc::Layout::from_size_align(size, 1).unwrap(),
+                );
+            }
+        }
+        if !out.data.is_null() {
+            let size = out.length * std::mem::size_of::<TyrusArray>();
+            std::alloc::dealloc(
+                out.data,
+                std::alloc::Layout::from_size_align(size, 1).unwrap(),
+            );
+        }
+    }
+
     #[test]
     fn regex_exec_all_returns_all_matches() {
         let pattern = cstr(r"\w+");
@@ -1108,6 +1198,7 @@ mod tests {
                 .to_str()
                 .unwrap();
             assert_eq!(s2, "world");
+            free_regex_exec_all_result(&out);
         }
     }
 
@@ -1164,6 +1255,7 @@ mod tests {
             assert_eq!(s1, "a");
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "1");
+            free_regex_exec_all_result(&out);
         }
     }
 
@@ -1244,6 +1336,14 @@ mod tests {
             assert_eq!(s1, "world");
             let s2 = CStr::from_ptr(*ptrs.add(2)).to_str().unwrap();
             assert_eq!(s2, "foo");
+            // `tyrus_regex_split` forgets a `Vec<*const c_char>` (not an
+            // `alloc_raw` buffer) whose slots are owned `CString`s from
+            // `alloc_string`'s `into_raw`.
+            let reclaimed: Vec<*const c_char> =
+                Vec::from_raw_parts(out.data as *mut *const c_char, out.length, out.capacity);
+            for slot in reclaimed {
+                drop(CString::from_raw(slot as *mut c_char));
+            }
         }
     }
 
@@ -1345,6 +1445,44 @@ mod tests {
             assert_eq!(tyrus_string_is_cnpj(alphanumeric_cnpj_compact.as_ptr()), 1);
             assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_digits.as_ptr()), 0);
             assert_eq!(tyrus_string_is_cnpj(invalid_cnpj_suffix.as_ptr()), 0);
+        }
+    }
+
+    #[test]
+    fn count_occurrences_counts_non_overlapping_matches() {
+        let banana = cstr("banana");
+        let an = cstr("an");
+        let xx = cstr("xx");
+        let empty_needle = cstr("");
+        let empty_haystack = cstr("");
+        unsafe {
+            assert_eq!(
+                tyrus_string_count_occurrences(banana.as_ptr(), an.as_ptr()),
+                2
+            );
+            assert_eq!(
+                tyrus_string_count_occurrences(banana.as_ptr(), xx.as_ptr()),
+                0
+            );
+            assert_eq!(
+                tyrus_string_count_occurrences(banana.as_ptr(), empty_needle.as_ptr()),
+                0
+            );
+            assert_eq!(
+                tyrus_string_count_occurrences(empty_haystack.as_ptr(), an.as_ptr()),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn count_occurrences_does_not_count_overlapping_matches() {
+        // "aaa".count("aa") is 1, not 2: the second match would need to reuse
+        // a byte already consumed by the first.
+        let aaa = cstr("aaa");
+        let aa = cstr("aa");
+        unsafe {
+            assert_eq!(tyrus_string_count_occurrences(aaa.as_ptr(), aa.as_ptr()), 1);
         }
     }
 }

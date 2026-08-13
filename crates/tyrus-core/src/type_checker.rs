@@ -1,9 +1,9 @@
 use crate::ast::ExprKind;
 use crate::ast::StmtKind;
 use crate::ast::{
-    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BinOp, Expr, Field, FormatSpec,
-    Item, MatchPattern, Param, ParamPattern, Program, ResolvedEnum, Stmt, TemplatePart, Type,
-    ValidatorDecorator,
+    contains_outer_topic, desugar_pipeline, resolve_enum, AssignOp, BehaviorInterfaceInfo, BinOp,
+    Expr, Field, FloatLiteral, FormatSpec, Item, MatchPattern, Param, ParamPattern, Program,
+    ResolvedEnum, Stmt, TemplatePart, Type, ValidatorDecorator,
 };
 use crate::async_types::{
     owned_copy_array_frame_method, owned_string_array_frame_method, owned_string_frame_method,
@@ -18,9 +18,12 @@ use crate::validators::{
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 
+mod count;
 mod functional_arrays;
 
 use functional_arrays::is_functional_array_method;
+
+pub use functional_arrays::is_functional_array_method as is_functional_array_method_surface;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckSeverity {
@@ -65,6 +68,16 @@ pub struct CheckResult {
     pub resolved_symbols: HashMap<String, Type>,
 }
 
+#[derive(Clone, Copy)]
+pub struct ImportedProgramSymbols<'a> {
+    pub types: &'a HashMap<String, Type>,
+    pub interfaces: &'a HashMap<String, Vec<Field>>,
+    pub behaviors: &'a HashMap<String, BehaviorInterfaceInfo>,
+    pub type_aliases: &'a HashMap<String, Type>,
+    pub enums: &'a HashMap<String, ResolvedEnum>,
+    pub throws: &'a HashMap<String, Vec<Type>>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct InferredParameter {
     pub name: String,
@@ -104,6 +117,25 @@ struct HttpRouteContract {
 struct FunctionBodyMetadata {
     params: Vec<Param>,
     body: Vec<Stmt>,
+}
+
+#[derive(Debug, Clone)]
+struct ExtensionMethod {
+    owner: String,
+    target: Type,
+    name: String,
+    params: Vec<Param>,
+    ret_type: Type,
+}
+
+fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
+    let mut params = params.to_vec();
+    if let Some(receiver) = params.first_mut() {
+        if matches!(receiver.ty, Type::Infer) {
+            receiver.ty = target.clone();
+        }
+    }
+    params
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +199,7 @@ impl ValueType {
             ),
             Self::Union(variants) => variants
                 .iter()
+                .rev()
                 .map(|v| v.display())
                 .collect::<Vec<_>>()
                 .join(" | "),
@@ -264,6 +297,8 @@ pub struct TypeChecker {
     enums: HashMap<String, ResolvedEnum>,
     fn_param_metadata: HashMap<String, Vec<Param>>,
     fn_body_metadata: HashMap<String, FunctionBodyMetadata>,
+    extension_methods: Vec<ExtensionMethod>,
+    behavior_targets: HashMap<String, Vec<Type>>,
     fn_throws: HashMap<String, Vec<Type>>,
     current_throws: Vec<Vec<Type>>,
     /// Enclosing loops and branch constructs, innermost last, so `break` and
@@ -327,6 +362,8 @@ impl TypeChecker {
             enums: HashMap::new(),
             fn_param_metadata: HashMap::new(),
             fn_body_metadata: HashMap::new(),
+            extension_methods: Vec::new(),
+            behavior_targets: HashMap::new(),
             fn_throws: HashMap::new(),
             current_throws: Vec::new(),
             control_stack: Vec::new(),
@@ -467,13 +504,22 @@ impl TypeChecker {
     }
 
     pub fn check_program(self, program: &Program) -> Vec<CheckDiagnostic> {
+        let types = HashMap::new();
+        let interfaces = HashMap::new();
+        let behaviors = HashMap::new();
+        let type_aliases = HashMap::new();
+        let enums = HashMap::new();
+        let throws = HashMap::new();
         self.analyze_program_with_imports(
             program,
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
+            ImportedProgramSymbols {
+                types: &types,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+            },
         )
         .diagnostics
     }
@@ -483,13 +529,21 @@ impl TypeChecker {
         program: &Program,
         import_types: &HashMap<String, Type>,
     ) -> Vec<CheckDiagnostic> {
+        let interfaces = HashMap::new();
+        let behaviors = HashMap::new();
+        let type_aliases = HashMap::new();
+        let enums = HashMap::new();
+        let throws = HashMap::new();
         self.analyze_program_with_imports(
             program,
-            import_types,
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &HashMap::new(),
+            ImportedProgramSymbols {
+                types: import_types,
+                interfaces: &interfaces,
+                behaviors: &behaviors,
+                type_aliases: &type_aliases,
+                enums: &enums,
+                throws: &throws,
+            },
         )
         .diagnostics
     }
@@ -497,259 +551,28 @@ impl TypeChecker {
     pub fn analyze_program_with_imports(
         mut self,
         program: &Program,
-        import_types: &HashMap<String, Type>,
-        import_interfaces: &HashMap<String, Vec<Field>>,
-        import_type_aliases: &HashMap<String, Type>,
-        import_enums: &HashMap<String, ResolvedEnum>,
-        import_throws: &HashMap<String, Vec<Type>>,
+        imports: ImportedProgramSymbols<'_>,
     ) -> CheckResult {
+        let ImportedProgramSymbols {
+            types: import_types,
+            interfaces: import_interfaces,
+            behaviors: import_behaviors,
+            type_aliases: import_type_aliases,
+            enums: import_enums,
+            throws: import_throws,
+        } = imports;
         let mut program = program.clone();
         crate::validators::resolve_membership_decorator_constants(&mut program, import_enums);
         let program = &program;
         self.check_entry_point(program);
         self.fn_throws.extend(import_throws.clone());
-        self.interfaces.insert(
-            "ValidationIssue".to_string(),
-            vec![
-                Field {
-                    name: "target".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "validator".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "ValidationError".to_string(),
-            vec![
-                Field {
-                    name: "name".to_string(),
-                    ty: Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
-                        "ValidationError".to_string(),
-                    )))),
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                Field {
-                    name: "issues".to_string(),
-                    ty: Type::Readonly(Box::new(Type::Array(Box::new(Type::Named(
-                        "ValidationIssue".to_string(),
-                    ))))),
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "HttpRequest".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "method".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "path".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "body".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "params".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "query".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "headers".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "cookies".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "HttpResponse".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "status".to_string(),
-                    ty: Type::I32,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "body".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "cookies".to_string(),
-                    ty: Type::Str,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "HttpError".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "status".to_string(),
-                    ty: Type::I32,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "error".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "message".to_string(),
-                    ty: Type::Str,
-                    readonly: true,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
-        self.interfaces.insert(
-            "CorsOptions".to_string(),
-            vec![
-                crate::ast::Field {
-                    name: "origin".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "methods".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "allowedHeaders".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "exposedHeaders".to_string(),
-                    ty: Type::Array(Box::new(Type::Str)),
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "credentials".to_string(),
-                    ty: Type::Bool,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-                crate::ast::Field {
-                    name: "maxAge".to_string(),
-                    ty: Type::I32,
-                    readonly: false,
-                    optional: false,
-                    decorators: Vec::new(),
-                    span: Span::DUMMY,
-                },
-            ],
-        );
+        self.interfaces
+            .extend(crate::builtin_interfaces::ambient_builtin_interfaces());
         self.interfaces.insert(
             "DigestStream".to_string(),
             crate::crypto::digest_stream_methods(),
         );
         for (ns_name, fields) in crate::crypto::crypto_namespace_interface_fields() {
-            self.interfaces.entry(ns_name).or_insert(fields);
-        }
-        for (ns_name, fields) in crate::algorithm::algorithm_interface_fields() {
             self.interfaces.entry(ns_name).or_insert(fields);
         }
         for interface in crate::cli::option_interfaces() {
@@ -760,6 +583,11 @@ impl TypeChecker {
             self.interfaces
                 .entry(name.clone())
                 .or_insert_with(|| fields.clone());
+        }
+        let mut behavior_targets: HashMap<String, Vec<Type>> = HashMap::new();
+        for (name, behavior) in import_behaviors {
+            self.interfaces.entry(name.clone()).or_default();
+            behavior_targets.insert(name.clone(), behavior.targets.clone());
         }
         for (name, ty) in import_type_aliases {
             self.type_aliases
@@ -773,6 +601,123 @@ impl TypeChecker {
         }
         self.validate_native_promise_name_conflicts(program);
         self.generic_defs = crate::type_resolve::GenericDefs::collect(program);
+        for item in &program.items {
+            if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
+                behavior_targets.insert(name.clone(), targets.clone());
+                self.interfaces.entry(name.clone()).or_default();
+            }
+        }
+        for _ in 0..program.items.len() {
+            let mut changed = false;
+            for (name, behavior) in import_behaviors {
+                let inherited = behavior
+                    .extends
+                    .iter()
+                    .filter_map(|supertype| {
+                        let Type::Named(super_name) = supertype else {
+                            return None;
+                        };
+                        behavior_targets.get(super_name).cloned()
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            for item in &program.items {
+                let Item::BehaviorInterfaceDecl { name, extends, .. } = item else {
+                    continue;
+                };
+                let inherited = extends
+                    .iter()
+                    .filter_map(|supertype| {
+                        let Type::Named(super_name) = supertype else {
+                            return None;
+                        };
+                        behavior_targets.get(super_name).cloned()
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>();
+                let entry = behavior_targets.entry(name.clone()).or_default();
+                for target in inherited {
+                    if !entry.contains(&target) {
+                        entry.push(target);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.behavior_targets = behavior_targets.clone();
+        for (name, behavior) in import_behaviors {
+            let targets = behavior_targets
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| behavior.targets.clone());
+            for target in targets {
+                for method in behavior.methods.iter().chain(&behavior.binding_methods) {
+                    if method.params.is_empty() {
+                        continue;
+                    }
+                    let params = specialize_extension_receiver(&method.params, &target);
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        params,
+                        ret_type: method.ret_type.clone(),
+                    });
+                }
+            }
+        }
+        for item in &program.items {
+            let Item::BehaviorInterfaceDecl { name, methods, .. } = item else {
+                continue;
+            };
+            let targets = behavior_targets.get(name).cloned().unwrap_or_default();
+            for target in targets {
+                self.check_type_name(&target, item.span());
+                for method in methods {
+                    if method.params.is_empty() {
+                        self.error_at(
+                            "E0315",
+                            format!(
+                                "extension method `{}` must declare its receiver as the first parameter",
+                                method.name
+                            ),
+                            method.span,
+                        );
+                        continue;
+                    }
+                    let params = specialize_extension_receiver(&method.params, &target);
+                    let receiver = &params[0].ty;
+                    if !self.is_assignable(receiver, &ValueType::Known(target.clone())) {
+                        self.error_at(
+                            "E0308",
+                            format!(
+                                "receiver of extension method `{}` must accept `{target}`, found `{receiver}`",
+                                method.name
+                            ),
+                            method.params[0].span,
+                        );
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: method.name.clone(),
+                        params,
+                        ret_type: method.ret_type.clone(),
+                    });
+                }
+            }
+        }
         for item in &program.items {
             self.item_span = Some(item.span());
             match item {
@@ -981,6 +926,67 @@ impl TypeChecker {
         }
 
         for item in &program.items {
+            let Item::BehaviorInterfaceDecl { name, bindings, .. } = item else {
+                continue;
+            };
+            let targets = behavior_targets.get(name).cloned().unwrap_or_default();
+            for binding in bindings {
+                let Some(ValueType::Known(Type::Function { params, ret })) =
+                    self.lookup(binding).map(|symbol| symbol.ty.clone())
+                else {
+                    self.error_at(
+                        "E0433",
+                        format!("shorthand extension binding `{binding}` must name a function"),
+                        item.span(),
+                    );
+                    continue;
+                };
+                if params.is_empty() {
+                    self.error_at(
+                        "E0315",
+                        format!(
+                            "extension binding `{binding}` must accept its receiver as the first parameter"
+                        ),
+                        item.span(),
+                    );
+                    continue;
+                }
+                for target in &targets {
+                    if !self.is_assignable(&params[0], &ValueType::Known(target.clone())) {
+                        self.error_at(
+                            "E0308",
+                            format!(
+                                "receiver of extension binding `{binding}` must accept `{target}`, found `{}`",
+                                params[0]
+                            ),
+                            item.span(),
+                        );
+                    }
+                    self.extension_methods.push(ExtensionMethod {
+                        owner: name.clone(),
+                        target: target.clone(),
+                        name: binding.clone(),
+                        params: params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| Param {
+                                pattern: ParamPattern::Name(format!("__at_param_{index}")),
+                                ty: ty.clone(),
+                                mutable: false,
+                                optional: false,
+                                rest: false,
+                                default_value: None,
+                                decorators: Vec::new(),
+                                span: item.span(),
+                            })
+                            .collect(),
+                        ret_type: (*ret).clone(),
+                    });
+                }
+            }
+        }
+
+        for item in &program.items {
             self.item_span = Some(item.span());
             self.check_item(item);
         }
@@ -1087,6 +1093,45 @@ impl TypeChecker {
                 }
                 self.pop_type_param_constraints();
             }
+            Item::BehaviorInterfaceDecl {
+                name,
+                type_params,
+                targets,
+                extends,
+                methods,
+                span,
+                ..
+            } => {
+                self.push_type_param_constraints(type_params);
+                for target in targets {
+                    self.check_type_name(target, *span);
+                }
+                for supertype in extends {
+                    self.check_type_name(supertype, *span);
+                }
+                let effective_targets = self
+                    .behavior_targets
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| targets.clone());
+                for (target_index, target) in effective_targets.iter().enumerate() {
+                    for method in methods {
+                        let synthetic = Item::FnDecl {
+                            name: format!("__tyrus_at_{name}_{}_{target_index}", method.name),
+                            is_async: false,
+                            is_comptime: false,
+                            type_params: method.type_params.clone(),
+                            params: specialize_extension_receiver(&method.params, target),
+                            ret_type: method.ret_type.clone(),
+                            throws: method.throws.clone(),
+                            body: method.body.clone(),
+                            span: method.span,
+                        };
+                        self.check_item(&synthetic);
+                    }
+                }
+                self.pop_type_param_constraints();
+            }
             // Enums are resolved and validated during hoisting.
             Item::EnumDecl { .. } => {}
             Item::TypeAlias {
@@ -1187,6 +1232,11 @@ impl TypeChecker {
                 // `check_stmt_kind`, so its annotation needs its own name check.
                 self.check_type_name(ty, *span);
                 if let Some(value) = value {
+                    // Top-level declarations are hoisted for forward references,
+                    // but a binding must not resolve to itself while its
+                    // initializer is checked. Removing only this name preserves
+                    // valid references to declarations below it.
+                    let hoisted = self.scopes.last_mut().and_then(|scope| scope.remove(name));
                     let expected_ty =
                         (!matches!(ty, Type::Infer)).then(|| self.resolve_type_annotation(ty));
                     let actual = if matches!(ty, Type::Infer) {
@@ -1203,18 +1253,16 @@ impl TypeChecker {
                             self.validate_object_literal_decorators(&resolved_ty, fields);
                         }
                     }
-                    // The hoisting pass declared this binding with the raw
-                    // (possibly `Infer`) annotation; update it in place with the
-                    // resolved type so later references see a concrete type.
+                    // Restore the hoisted binding with the resolved type so
+                    // later references see a concrete type.
                     let array_len = self.initial_array_len(&resolved_ty, value);
-                    if let Some(scope) = self.scopes.last_mut() {
-                        if let Some(symbol) = scope.get_mut(name) {
-                            symbol.ty = ValueType::known(&resolved_ty);
-                            symbol.array_len = array_len;
-                            if matches!(actual, ValueType::Known(Type::Function { .. })) {
-                                symbol.kind = SymbolKind::Function;
-                            }
+                    if let (Some(scope), Some(mut symbol)) = (self.scopes.last_mut(), hoisted) {
+                        symbol.ty = ValueType::known(&resolved_ty);
+                        symbol.array_len = array_len;
+                        if matches!(actual, ValueType::Known(Type::Function { .. })) {
+                            symbol.kind = SymbolKind::Function;
                         }
+                        scope.insert(name.clone(), symbol);
                     }
                 }
             }
@@ -2002,6 +2050,7 @@ impl TypeChecker {
                         | "pop"
                         | "shift"
                         | "reverse"
+                        | "rotate"
                         | "fill"
                         | "copyWithin"
                         | "sort"
@@ -2312,6 +2361,7 @@ impl TypeChecker {
                         | "pop"
                         | "shift"
                         | "reverse"
+                        | "rotate"
                         | "fill"
                         | "copyWithin"
                         | "sort"
@@ -2441,9 +2491,14 @@ impl TypeChecker {
         let ty = self.resolve_type_annotation(ty);
         match &ty {
             Type::Named(name) if name == "DigestStream" => false,
+            Type::Named(name) if name == "Error" => true,
+            Type::Lit(_) => true,
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Union(variants) => variants
+                .iter()
+                .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
             Type::Named(_) | Type::Object(_) => self.async_frame_object(&ty),
             _ => false,
         }
@@ -2455,9 +2510,11 @@ impl TypeChecker {
             return true;
         }
         match &ty {
-            Type::Array(_) | Type::Optional(_) | Type::Named(_) | Type::Object(_) => {
-                self.async_owned_value_supported(&ty)
-            }
+            Type::Array(_)
+            | Type::Optional(_)
+            | Type::Union(_)
+            | Type::Named(_)
+            | Type::Object(_) => self.async_owned_value_supported(&ty),
             _ => false,
         }
     }
@@ -3552,6 +3609,11 @@ impl TypeChecker {
 
     fn match_subject_variants(&self, subject_ty: &ValueType) -> Option<Vec<Type>> {
         match subject_ty {
+            ValueType::Known(Type::Optional(inner)) => {
+                // An optional has two matchable states: the present payload and
+                // the dedicated absence state represented by `None`.
+                Some(vec![inner.as_ref().clone(), Type::Optional(inner.clone())])
+            }
             ValueType::Known(Type::Union(variants)) => Some(variants.clone()),
             ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
                 Some(Type::Union(variants)) => Some(variants.clone()),
@@ -3681,6 +3743,7 @@ impl TypeChecker {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Bool
             | Type::Char
             | Type::Regex
@@ -3925,6 +3988,7 @@ impl TypeChecker {
             "parseInt" => is_integer_type(target),
             // `f128` has no native parse, so it falls back to the default path.
             "parseFloat" | "Number" => matches!(target, Type::F32 | Type::F64),
+            "parseDecimal" => matches!(target, Type::Decimal),
             _ => false,
         };
         // A wrong arity is reported by the default path, which owns that error.
@@ -4317,7 +4381,7 @@ impl TypeChecker {
                 ValueType::Known(Type::Str)
             }
             ExprKind::RegexLit { flags, .. } => {
-                if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+                if let Err(message) = regex_runtime_pattern_with_context("", flags, "Regex") {
                     self.error("E0309", message, None);
                 }
                 ValueType::Known(Type::Regex)
@@ -4336,6 +4400,7 @@ impl TypeChecker {
             ExprKind::IntLit(_) => ValueType::IntegerLiteral,
             ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
             ExprKind::FloatLit(_) => ValueType::FloatLiteral,
+            ExprKind::DecimalLit(_) => ValueType::Known(Type::Decimal),
             ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
             ExprKind::Null => {
                 self.error(
@@ -4345,6 +4410,7 @@ impl TypeChecker {
                 );
                 ValueType::Error
             }
+            ExprKind::None => ValueType::Null,
             ExprKind::ObjectLit(fields) => ValueType::Object(
                 fields
                     .iter()
@@ -4449,10 +4515,13 @@ impl TypeChecker {
                     if field == "argv" {
                         return ValueType::Known(Type::Array(Box::new(Type::Str)));
                     }
+                    if field == "pid" || field == "ppid" {
+                        return ValueType::Known(Type::U32);
+                    }
                     if field != "env" {
                         self.error(
                             "env-invalid-process-use",
-                            format!("`process` has no member `{field}`; only `process.env` and `process.argv` are available"),
+                            format!("`process` has no member `{field}`; only `process.env`, `process.argv`, `process.pid`, and `process.ppid` are available"),
                             Some(field),
                         );
                         return ValueType::Error;
@@ -4917,6 +4986,7 @@ impl TypeChecker {
                 self.check_expr(value);
                 ValueType::Known(const_assertion_type(value))
             }
+            ExprKind::Comptime(value) => self.check_expr(value),
             ExprKind::Spread(inner) => self.check_expr(inner),
             ExprKind::Await(inner) => {
                 if self.async_depth == 0 {
@@ -5144,7 +5214,7 @@ impl TypeChecker {
             self.error(
                 "E0308",
                 format!(
-                    "type mismatch for `new RegExp` pattern: expected `string`, found `{}`",
+                    "type mismatch for `new Regex` pattern: expected `string`, found `{}`",
                     pattern_ty.display()
                 ),
                 expression_subject(pattern),
@@ -5157,7 +5227,7 @@ impl TypeChecker {
                 self.error(
                     "E0308",
                     format!(
-                        "type mismatch for `new RegExp` flags: expected `string`, found `{}`",
+                        "type mismatch for `new Regex` flags: expected `string`, found `{}`",
                         flags_ty.display()
                     ),
                     expression_subject(flags),
@@ -5179,18 +5249,18 @@ impl TypeChecker {
             _ => None,
         };
         let Some(pattern_literal) = pattern_literal else {
-            if let Err(message) = regex_runtime_pattern_with_context("", flags, "RegExp") {
+            if let Err(message) = regex_runtime_pattern_with_context("", flags, "Regex") {
                 self.error("E0309", message, None);
             }
             return;
         };
-        match regex_runtime_pattern_with_context(pattern_literal, flags, "RegExp") {
+        match regex_runtime_pattern_with_context(pattern_literal, flags, "Regex") {
             Ok(compiled_pattern) => {
                 if let Err(error) = Regex::new(&compiled_pattern) {
                     self.error(
                         "E0309",
                         format!(
-                            "`RegExp` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
+                            "`Regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
                         ),
                         expression_subject(pattern),
                     );
@@ -5243,7 +5313,45 @@ impl TypeChecker {
                 ValueType::Known(Type::Bool)
             }
             BinOp::Eq | BinOp::Neq => {
-                if !types_overlap(&left_ty, &right_ty) {
+                if matches!(left.kind(), ExprKind::None) || matches!(right.kind(), ExprKind::None) {
+                    let optional = if matches!(left.kind(), ExprKind::None) {
+                        right
+                    } else {
+                        left
+                    };
+                    let help = if let ExprKind::Ident(name) = optional.kind() {
+                        format!(
+                            "use `if ({name})` to test presence or `if (!{name})` to test absence"
+                        )
+                    } else {
+                        "use presence narrowing with `if (value)` or `if (!value)`".to_string()
+                    };
+                    let none = if matches!(left.kind(), ExprKind::None) {
+                        left
+                    } else {
+                        right
+                    };
+                    self.error_at_with_help(
+                        "optional-presence-comparison",
+                        "optional presence cannot be compared with `None`".to_string(),
+                        none.span,
+                        vec![help],
+                    );
+                }
+                if value_type_is_decimal(&left_ty) != value_type_is_decimal(&right_ty) {
+                    self.error(
+                        "E0308",
+                        format!(
+                            "cannot compare `decimal` with `{}` without an explicit conversion",
+                            if value_type_is_decimal(&left_ty) {
+                                right_ty.display()
+                            } else {
+                                left_ty.display()
+                            }
+                        ),
+                        expression_subject(right),
+                    );
+                } else if !types_overlap(&left_ty, &right_ty) {
                     self.error(
                         "E0308",
                         format!(
@@ -5416,6 +5524,9 @@ impl TypeChecker {
             if let Some(result) = self.check_assert_builtin(callee, args) {
                 return result;
             }
+            if let Some(result) = self.check_print_builtin(callee, args) {
+                return result;
+            }
         }
         let callee_ty = self.read_symbol(callee);
         if let ValueType::Known(Type::GenericFunction {
@@ -5510,7 +5621,11 @@ impl TypeChecker {
                     .filter(|p| !p.optional && p.default_value.is_none() && !p.rest)
                     .count()
             })
-            .unwrap_or(sig_params.len());
+            .unwrap_or_else(|| {
+                sig_params
+                    .len()
+                    .saturating_sub(native_optional_trailing_param_count(callee))
+            });
 
         let max_args = if has_rest {
             usize::MAX
@@ -6390,6 +6505,7 @@ impl TypeChecker {
                 Type::Map(Box::new(key.clone()), Box::new(value.clone())),
             ),
             "get" => (1, 1, Type::Optional(Box::new(value.clone()))),
+            "getOrInsert" => (2, 2, Type::MutRef(Box::new(value.clone()))),
             "has" | "delete" => (1, 1, Type::Bool),
             "keys" => (0, 0, Type::Array(Box::new(key.clone()))),
             "values" => (0, 0, Type::Array(Box::new(value.clone()))),
@@ -6402,7 +6518,7 @@ impl TypeChecker {
                 self.error(
                     "E0599",
                     format!(
-                        "no method named `{method}` for a map; use `set`, `get`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
+                        "no method named `{method}` for a map; use `set`, `get`, `getOrInsert`, `has`, `delete`, `keys`, `values` or `entries` (iterate entries with `for...of`)"
                     ),
                     Some(method),
                 );
@@ -6422,7 +6538,8 @@ impl TypeChecker {
                 Some(method),
             );
         }
-        // The first argument is a key; `set` takes a value as the second.
+        // The first argument is a key; `set` and `getOrInsert` take a value as
+        // the second. `getOrInsert` is checked eagerly but generated lazily.
         for (index, arg) in args.iter().enumerate() {
             let expected = if index == 0 { key } else { value };
             let actual = self.check_expr_as(arg, expected);
@@ -8047,6 +8164,13 @@ impl TypeChecker {
         {
             return self.check_promise_static_method(method, type_args, args);
         }
+        if !optional {
+            if let ExprKind::Ident(name) = object.kind() {
+                if matches!(name.as_str(), "BitSet" | "LinkedList" | "DoubleLinkedList") {
+                    return self.check_algorithm_static_method(name, method, args);
+                }
+            }
+        }
         if !optional
             && matches!(object.kind(), ExprKind::Ident(name) if name == "HttpError")
             && !self.has_symbol("HttpError")
@@ -8059,27 +8183,8 @@ impl TypeChecker {
                 )
                 .unwrap_or(ValueType::Error);
         }
-        // `BitSet.fromArray(arr)`, `LinkedList.fromArray(arr)`, and
-        // `DoubleLinkedList.fromArray(arr)` build a native collection from an
-        // array, mirroring `Array.from`. The element type is inferred from the
-        // array argument.
-        if !optional {
-            if let ExprKind::Ident(type_name) = object.kind() {
-                if ["BitSet", "LinkedList", "DoubleLinkedList"].contains(&type_name.as_str())
-                    && self.import_targets.get(type_name).is_some_and(|target| {
-                        matches!(
-                            target.as_str(),
-                            "__tyrus_algorithm_bit_set_new"
-                                | "__tyrus_algorithm_linked_list_new"
-                                | "__tyrus_algorithm_double_linked_list_new"
-                        )
-                    })
-                {
-                    return self.check_algorithm_static_method(type_name, method, args);
-                }
-            }
-        }
-        // `process.exit(code)` terminates the process with an explicit code.
+        // `process.exit(code)`, `process.cwd()`, and `process.uptime()` are
+        // the zero/one-argument process methods.
         if matches!(object.kind(), ExprKind::Ident(name) if name == "process")
             && !self.has_symbol("process")
         {
@@ -8088,16 +8193,37 @@ impl TypeChecker {
                 ordinal,
                 ty: "process".to_string(),
             });
-            if method != "exit" {
+            if !matches!(
+                method,
+                "exit" | "cwd" | "uptime" | "memoryUsage" | "cpuUsage"
+            ) {
                 self.error(
                     "env-invalid-process-use",
-                    format!("`process` has no method `{method}`; only `process.exit` is available"),
+                    format!("`process` has no method `{method}`; only `process.exit`, `process.cwd`, `process.uptime`, `process.memoryUsage`, and `process.cpuUsage` are available"),
                     Some(method),
                 );
                 for arg in args {
                     self.check_expr(arg);
                 }
                 return ValueType::Error;
+            }
+            if method != "exit" {
+                if !args.is_empty() {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "`process.{method}` expects 0 arguments, but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                return ValueType::Known(match method {
+                    "cwd" => Type::Str,
+                    "uptime" => Type::U64,
+                    "memoryUsage" => Type::Named("MemoryInfo".to_string()),
+                    _ => Type::Named("CpuUsage".to_string()),
+                });
             }
             if args.len() != 1 {
                 self.error(
@@ -8179,6 +8305,70 @@ impl TypeChecker {
             },
             _ => object_ty,
         };
+        if let ValueType::Known(receiver_ty) = &object_ty {
+            let matching_extensions = self
+                .extension_methods
+                .iter()
+                .filter(|candidate| {
+                    candidate.name == method
+                        && self.is_assignable(
+                            &candidate.target,
+                            &ValueType::Known(receiver_ty.clone()),
+                        )
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut owners = matching_extensions
+                .iter()
+                .map(|extension| extension.owner.clone())
+                .collect::<Vec<_>>();
+            owners.sort();
+            owners.dedup();
+            if owners.len() > 1 {
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                self.error_at_with_help(
+                    "E0034",
+                    format!(
+                        "multiple extension methods named `{method}` apply to `{receiver_ty}` through {}",
+                        owners
+                            .iter()
+                            .map(|owner| format!("`{owner}`"))
+                            .collect::<Vec<_>>()
+                            .join(" and ")
+                    ),
+                    method_span.unwrap_or(object.span),
+                    vec![format!(
+                        "remove one behavior interface, narrow its target, or rename `{method}` so dispatch is unambiguous"
+                    )],
+                );
+                return ValueType::Error;
+            }
+            if let Some(extension) = matching_extensions.last().cloned() {
+                let expected_args = extension.params.len().saturating_sub(1);
+                if args.len() != expected_args {
+                    self.error(
+                        "E0061",
+                        format!(
+                            "extension method `{method}` expects {expected_args} argument(s), but {} were provided",
+                            args.len()
+                        ),
+                        Some(method),
+                    );
+                }
+                for (index, arg) in args.iter().enumerate() {
+                    let actual = self.check_expr(arg);
+                    if let Some(parameter) = extension.params.get(index + 1) {
+                        self.require_assignable(&parameter.ty, &actual, method, "E0308");
+                    }
+                }
+                return optional_value_type(
+                    ValueType::Known(extension.ret_type),
+                    optional_receiver,
+                );
+            }
+        }
         if let ValueType::Known(ty) = &object_ty {
             if let Some(payload) = promise_payload(ty) {
                 let result = self.check_promise_instance_method(payload, method, args);
@@ -8373,9 +8563,61 @@ impl TypeChecker {
                 let result = self.check_functional_array_method(object, element, method, args);
                 return optional_value_type(result, optional_receiver);
             }
+            if matches!(method, "sortBy" | "sortedBy") {
+                let mutates = method == "sortBy";
+                if mutates && readonly_receiver {
+                    self.error_at(
+                        "E2540",
+                        format!("cannot call mutating method `{method}` on readonly array"),
+                        object.span,
+                    );
+                }
+                if mutates
+                    && matches!(object.kind(), ExprKind::Ident(name) if self.lookup(name).is_some_and(|symbol| !symbol.mutable))
+                {
+                    self.error_at(
+                        "E0384",
+                        format!("cannot call mutating method `{method}` on immutable array"),
+                        object.span,
+                    );
+                }
+                let result = self.check_array_keyed_sort(element, method, args);
+                return optional_value_type(result, optional_receiver);
+            }
+            if method == "count" {
+                let result = self.check_array_count(element, args);
+                return optional_value_type(result, optional_receiver);
+            }
             let (minimum, maximum, return_type, mutates) = match method {
                 "push" | "unshift" => (0, usize::MAX, Type::Usize, true),
                 "pop" | "shift" => (0, 0, Type::Optional(Box::new(element.clone())), true),
+                "first" | "last" => (0, 0, Type::Optional(Box::new(element.clone())), false),
+                "sum" | "product" => {
+                    if !is_numeric_type(element) {
+                        self.error(
+                            "E0277",
+                            format!("array method `{method}` requires a numeric element type, found `{element}`"),
+                            Some(method),
+                        );
+                    }
+                    (0, 0, element.clone(), false)
+                }
+                "avg" => {
+                    if !is_numeric_type(element) {
+                        self.error(
+                            "E0277",
+                            format!("array method `avg` requires a numeric element type, found `{element}`"),
+                            Some(method),
+                        );
+                    }
+                    let average_type = if matches!(transparent_type(element), Type::F128) {
+                        Type::F128
+                    } else {
+                        Type::F64
+                    };
+                    (0, 0, Type::Optional(Box::new(average_type)), false)
+                }
+                "rotate" => (1, 1, Type::Array(Box::new(element.clone())), true),
                 "splice" => (1, usize::MAX, Type::Array(Box::new(element.clone())), true),
                 "reverse" => (0, 0, Type::Array(Box::new(element.clone())), true),
                 "at" => (1, 1, Type::Optional(Box::new(element.clone())), false),
@@ -8464,7 +8706,7 @@ impl TypeChecker {
                     "includes" | "indexOf" | "lastIndexOf" | "fill" => {
                         (index == 0).then(|| element.clone())
                     }
-                    "at" | "copyWithin" => Some(Type::I64),
+                    "at" | "copyWithin" | "rotate" => Some(Type::I64),
                     "concat" => None,
                     "with" => (index == 1).then(|| element.clone()),
                     "join" => Some(Type::Str),
@@ -8552,6 +8794,10 @@ impl TypeChecker {
                 "replace" => (2, 2, Type::Str),
                 "repeat" => (1, 1, Type::Str),
                 "padStart" | "padEnd" => (1, 2, Type::Str),
+                // No argument returns the length (mirrors `array.count()`);
+                // with one, the number of non-overlapping occurrences of
+                // `sub`.
+                "count" => (0, 1, Type::Usize),
                 _ => {
                     self.error(
                         "E0599",
@@ -8646,6 +8892,7 @@ impl TypeChecker {
                                 Some(Type::Str)
                             }
                         }
+                        "count" => Some(Type::Str),
                         _ => None,
                     };
                     if let Some(expected) = expected {
@@ -8674,7 +8921,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0599",
-                        format!("no method named `{method}` for type `RegExp`"),
+                        format!("no method named `{method}` for type `Regex`"),
                         Some(method),
                     );
                     for arg in args {
@@ -8774,6 +9021,38 @@ impl TypeChecker {
                 }
             }
             return ValueType::Known(Type::Void);
+        }
+        if matches!(object_ty, ValueType::Known(Type::Named(ref name)) if name == "FSWatcher") {
+            let expected: Option<Vec<Type>> = match method {
+                "close" => Some(vec![]),
+                _ => None,
+            };
+            let Some(expected) = expected else {
+                self.error(
+                    "E0599",
+                    format!("no method named `{method}` for type `FSWatcher`"),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            };
+            if args.len() != expected.len() {
+                self.error(
+                    "E0061",
+                    format!(
+                        "method `{method}` expects {} argument(s), but {} were provided",
+                        expected.len(),
+                        args.len()
+                    ),
+                    Some(method),
+                );
+            }
+            for arg in args {
+                self.check_expr(arg);
+            }
+            return optional_value_type(ValueType::Known(Type::Void), optional_receiver);
         }
         if let Some(reply_result) =
             self.check_http_reply_method(&object_ty, method, args, optional_receiver)
@@ -9090,7 +9369,7 @@ impl TypeChecker {
                 self.error(
                     "crypto-jwt-claim-field-unsupported",
                     format!(
-                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
+                        "JWT claim field `{}` uses unsupported type `{}`; supported fields are `string`, `boolean`, `decimal`, finite `f32`/`f64`, and `i32`/`i64`/`u32`/`u64`",
                         field.name, field_type
                     ),
                     Some(method),
@@ -9227,13 +9506,15 @@ impl TypeChecker {
     }
 
     /// Built-in conversion helpers: `String(x)` renders any primitive to a
-    /// string; `Number`/`parseFloat` parse to `f64?` and `parseInt` to `i64?`
+    /// string; `Number`/`parseFloat` parse to `f64?`, `parseInt` to `i64?`, and
+    /// `parseDecimal` to `decimal?`
     /// (`null` when the text does not parse).
     fn check_conversion_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
         let (arity, arg_ty, ret): (usize, Option<Type>, Type) = match callee {
             "String" => (1, None, Type::Str),
             "Number" | "parseFloat" => (1, Some(Type::Str), Type::Optional(Box::new(Type::F64))),
             "parseInt" => (1, Some(Type::Str), Type::Optional(Box::new(Type::I64))),
+            "parseDecimal" => (1, Some(Type::Str), Type::Optional(Box::new(Type::Decimal))),
             _ => return None,
         };
         if args.len() != arity {
@@ -9378,6 +9659,30 @@ impl TypeChecker {
             }
             _ => None,
         }
+    }
+
+    /// `print(...)`, `printRaw(...)` and `printCR(...)`: ambient global
+    /// aliases for the `console.log` family. `print` appends `\n`;
+    /// `printRaw` does not; `printCR` also does not, and additionally
+    /// erases the previous line first (in a terminal). Every argument must
+    /// be printable, using the same rule as `console.log`
+    /// (`is_console_value`). No arity limit, matching `console.log("...")`
+    /// taking any number of arguments.
+    fn check_print_builtin(&mut self, callee: &str, args: &[Expr]) -> Option<ValueType> {
+        if !matches!(callee, "print" | "printRaw" | "printCR") {
+            return None;
+        }
+        for arg in args {
+            let ty = self.check_expr(arg);
+            if !is_console_value(&ty) {
+                self.error(
+                    "E0277",
+                    format!("`{callee}` does not support type `{}`", ty.display()),
+                    expression_subject(arg),
+                );
+            }
+        }
+        Some(ValueType::Known(Type::Void))
     }
 
     /// The single type `expr` throws, for `assertThrows`. Reports the reason
@@ -9847,8 +10152,22 @@ impl TypeChecker {
         let Some((min, max)) = integer_type_bounds(&expected) else {
             return;
         };
-        let Some(literal) = const_int_value(value) else {
+        let Some(constant) = integer_constant_value(value) else {
             return;
+        };
+        let literal = match constant {
+            Ok(value) => value,
+            Err(()) => {
+                self.error_at_with_help(
+                    "E0706",
+                    format!("integer constant expression overflows `{expected}`"),
+                    value.span,
+                    vec![format!(
+                        "keep the operation within the bounds of `{expected}`"
+                    )],
+                );
+                return;
+            }
         };
         if literal >= min && max.is_none_or(|max| literal <= max) {
             return;
@@ -9857,14 +10176,24 @@ impl TypeChecker {
             Some(max) => format!("values from {min} to {max}"),
             None => format!("values from {min} up"),
         };
-        let subject = narrowest_integer_type_for(literal, &expected).unwrap_or_default();
-        self.error_at_with_subject(
+        let value_kind = if is_integer_literal(value) {
+            "integer literal"
+        } else {
+            "integer constant result"
+        };
+        let mut help = Vec::new();
+        if let Some(wider) = narrowest_integer_type_for(literal, &expected) {
+            help.push(format!(
+                "the narrowest type that holds this value is `{wider}`; widen the type or change the value to fit"
+            ));
+        } else {
+            help.push(format!("keep the value within the bounds of `{expected}`"));
+        }
+        self.error_at_with_help(
             "E0706",
-            format!(
-                "integer literal `{literal}` does not fit in `{expected}`, which holds {bounds}"
-            ),
+            format!("{value_kind} `{literal}` does not fit in `{expected}`, which holds {bounds}"),
             value.span,
-            subject.to_string(),
+            help,
         );
     }
 
@@ -10292,7 +10621,7 @@ impl TypeChecker {
         if name == "process" {
             self.error(
                 "env-invalid-process-use",
-                "`process` cannot be used as a value; only `process.env`, `process.argv` and `process.exit` are available"
+                "`process` cannot be used as a value; only `process.env`, `process.argv`, `process.pid`, `process.ppid`, `process.exit`, `process.cwd`, `process.uptime`, `process.memoryUsage`, and `process.cpuUsage` are available"
                     .to_string(),
                 None,
             );
@@ -10321,10 +10650,11 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
-        self.error(
+        self.error_at_with_subject(
             "E0425",
             format!("use of undeclared identifier `{name}`"),
-            Some(name),
+            self.current_span().unwrap_or(Span::DUMMY),
+            name.to_string(),
         );
         ValueType::Error
     }
@@ -10389,6 +10719,35 @@ impl TypeChecker {
             },
             _ => false,
         };
+        let decimal_source = matches!(
+            &converted,
+            ValueType::Known(ty) if matches!(transparent_type(ty), Type::Decimal)
+        );
+        let float_source = matches!(
+            &converted,
+            ValueType::Known(ty) if is_float_type(transparent_type(ty))
+        );
+        let decimal_target = match transparent_type(target) {
+            Type::Decimal => true,
+            Type::Optional(inner) => matches!(transparent_type(inner), Type::Decimal),
+            _ => false,
+        };
+        let float_target = match transparent_type(target) {
+            Type::Optional(inner) => is_float_type(transparent_type(inner)),
+            ty => is_float_type(ty),
+        };
+        if (decimal_source && float_target) || (float_source && decimal_target) {
+            self.error_at(
+                "E0605",
+                format!(
+                    "cannot convert `{}` to `{}` with `as`: conversions between `decimal` and binary floating-point types are not supported",
+                    source.display(),
+                    target
+                ),
+                value.span,
+            );
+            return;
+        }
         // A `char` is a code point, so it converts to and from integers, and it
         // renders as a one-character `string`. Going *into* a `char` is checked:
         // not every integer is a Unicode scalar value, so `u32 as char` aborts on
@@ -10784,7 +11143,7 @@ impl TypeChecker {
             self.error(
                     "E0609",
                     format!(
-                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`has`/`delete`/`keys`/`values`/`entries` methods"
+                        "no property `{field}` on a map; use `size`, or the `get`/`set`/`getOrInsert`/`has`/`delete`/`keys`/`values`/`entries` methods"
                     ),
                     Some(field),
                 );
@@ -10845,7 +11204,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0609",
-                        format!("no property `{field}` on type `RegExp`"),
+                        format!("no property `{field}` on type `Regex`"),
                         Some(field),
                     );
                     return ValueType::Error;
@@ -12213,6 +12572,7 @@ impl TypeChecker {
     fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
         // Resolve union types for discriminated narrowing
         let resolved_ty = match subject_ty {
+            ValueType::Known(Type::Optional(inner)) => ValueType::Known(inner.as_ref().clone()),
             ValueType::Known(Type::Union(variants)) => ValueType::Union(
                 variants
                     .iter()
@@ -12924,10 +13284,12 @@ fn async_statement_await_is_lowerable(statement: &Stmt) -> bool {
         } => {
             let try_has_await = first_await_in_block(try_body).is_some();
             let switch_try = async_block_with_one_switch_is_lowerable(try_body)
-                && first_await_in_block(catch_body).is_none()
-                && finally_body
-                    .as_deref()
-                    .is_none_or(|body| first_await_in_block(body).is_none());
+                && (first_await_in_block(catch_body).is_none()
+                    || async_direct_void_await_block_is_lowerable(catch_body))
+                && finally_body.as_deref().is_none_or(|body| {
+                    first_await_in_block(body).is_none()
+                        || async_direct_void_await_block_is_lowerable(body)
+                });
             (!try_has_await
                 || async_direct_void_await_block_is_lowerable(try_body)
                 || async_try_body_single_if_await_is_lowerable(try_body)
@@ -12965,6 +13327,9 @@ fn async_recursive_control_block_is_lowerable(body: &[Stmt]) -> bool {
 }
 
 fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
+    if async_direct_void_await_block_is_lowerable(std::slice::from_ref(statement)) {
+        return true;
+    }
     match statement.kind() {
         StmtKind::Expr(expression) => {
             let ExprKind::If {
@@ -13025,11 +13390,14 @@ fn async_recursive_control_statement_is_lowerable(statement: &Stmt) -> bool {
                     .is_some_and(async_direct_void_await_block_is_lowerable);
             suspending_finally
                 || async_recursive_control_block_is_lowerable(try_body)
-                    && first_await_in_block(catch_body).is_none()
-                    && finally_body
-                        .as_deref()
-                        .is_none_or(|body| first_await_in_block(body).is_none())
+                    && (first_await_in_block(catch_body).is_none()
+                        || async_direct_void_await_block_is_lowerable(catch_body))
+                    && finally_body.as_deref().is_none_or(|body| {
+                        first_await_in_block(body).is_none()
+                            || async_direct_void_await_block_is_lowerable(body)
+                    })
         }
+        StmtKind::Switch { .. } => async_switch_await_is_lowerable(statement),
         _ => false,
     }
 }
@@ -13355,78 +13723,15 @@ fn async_loop_guard_before_await(statement: &Stmt) -> Option<Span> {
     first_await_in_expr(right)
 }
 
-/// Whether both branches of an `if` contain one compatible direct await. Bare
-/// awaits may discard their payload, typed declarations may use branch-local
-/// names, and assignments must target the same binding. Statements before and
-/// after the await remain part of the selected branch's continuation.
+/// Whether both branches of an `if` contain one or more directly lowerable
+/// awaits. Each branch owns an independent state chain, so payload types,
+/// bindings and suspension counts do not need to match across the paths.
 fn async_if_both_branches_is_lowerable(then_block: &[Stmt], else_block: Option<&[Stmt]>) -> bool {
     let Some(else_block) = else_block else {
         return false;
     };
-    let Some(then_await) = async_single_direct_branch_await(then_block) else {
-        return false;
-    };
-    let Some(else_await) = async_single_direct_branch_await(else_block) else {
-        return false;
-    };
-    match (then_await.kind(), else_await.kind()) {
-        (StmtKind::Expr(then), StmtKind::Expr(other)) => {
-            matches!(then.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
-                && matches!(other.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
-        }
-        (
-            StmtKind::VarDecl {
-                ty: then_type,
-                value: Some(then_value),
-                ..
-            },
-            StmtKind::VarDecl {
-                ty: else_type,
-                value: Some(else_value),
-                ..
-            },
-        ) => {
-            !matches!(then_type, Type::Infer)
-                && then_type == else_type
-                && matches!(then_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
-                && matches!(else_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
-        }
-        (
-            StmtKind::Assign {
-                name: then_name,
-                op: AssignOp::Assign,
-                value: then_value,
-            },
-            StmtKind::Assign {
-                name: else_name,
-                op: AssignOp::Assign,
-                value: else_value,
-            },
-        ) => {
-            then_name == else_name
-                && matches!(then_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
-                && matches!(else_value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none())
-        }
-        _ => false,
-    }
-}
-
-fn async_single_direct_branch_await(body: &[Stmt]) -> Option<&Stmt> {
-    let mut direct = None;
-    for statement in body {
-        let is_direct = matches!(statement.kind(), StmtKind::Expr(expression) if matches!(expression.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
-            || matches!(statement.kind(), StmtKind::VarDecl { value: Some(value), .. } if matches!(value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()))
-            || matches!(statement.kind(), StmtKind::Assign { op: AssignOp::Assign, value, .. } if matches!(value.kind(), ExprKind::Await(dependency) if first_await_in_expr(dependency).is_none()));
-        if is_direct {
-            if direct.is_some() {
-                return None;
-            }
-            direct = Some(statement);
-        } else if first_await_in_statement(statement).is_some() {
-            return None;
-        }
-    }
-    direct
+    async_direct_void_await_block_is_lowerable(then_block)
+        && async_direct_void_await_block_is_lowerable(else_block)
 }
 
 /// Whether a `try` body is exactly a single `if` whose branches suspend in the
@@ -13619,7 +13924,8 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_in_expr(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -13645,8 +13951,10 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,
@@ -13709,7 +14017,8 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::Typeof(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => first_await_dependency_in_expr(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => first_await_dependency_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -13728,8 +14037,10 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Topic
         | ExprKind::Borrow { .. } => None,
@@ -13745,6 +14056,111 @@ fn native_function_type(name: &str) -> Option<Type> {
         "__tyrus_fs_writeFileSync" => Some(Type::Function {
             params: vec![Type::Str, Type::Str, Type::Str],
             ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_readdir" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("ReaddirOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Array(Box::new(Type::Named("DirEntry".to_string())))),
+        }),
+        "__tyrus_fs_mkdir" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_rm" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("RmOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_cp" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("CpOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_mv" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_removeAll" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_stat" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("FileStats".to_string())),
+        }),
+        "__tyrus_fs_metadata" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("Metadata".to_string())),
+        }),
+        "__tyrus_fs_disk_usage" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("DiskUsage".to_string())),
+        }),
+        "__tyrus_fs_mime" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Optional(Box::new(Type::Str))),
+        }),
+        "__tyrus_fs_chmod" => Some(Type::Function {
+            params: vec![Type::Str, Type::Named("FileMode".to_string())],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_chown" => Some(Type::Function {
+            params: vec![Type::Str, Type::U32, Type::U32],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_readlink" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        "__tyrus_fs_symlink" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_hard_link" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_canonicalize" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Str),
+        }),
+        "__tyrus_fs_glob" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Array(Box::new(Type::Str))),
+        }),
+        "__tyrus_fs_search" => Some(Type::Function {
+            params: vec![
+                Type::Str,
+                Type::Optional(Box::new(Type::Named("SearchOptions".to_string()))),
+            ],
+            ret: Box::new(Type::Array(Box::new(Type::Str))),
+        }),
+        "__tyrus_fs_diff" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Named("DiffResult".to_string())),
+        }),
+        "__tyrus_fs_atomic_write" => Some(Type::Function {
+            params: vec![Type::Str, Type::Str],
+            ret: Box::new(Type::Void),
+        }),
+        "__tyrus_fs_temp_dir" => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Named("TempDir".to_string())),
+        }),
+        "__tyrus_fs_temp_file" => Some(Type::Function {
+            params: vec![],
+            ret: Box::new(Type::Str),
+        }),
+        "__tyrus_fs_watch" => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("FSWatcher".to_string())),
         }),
         "__tyrus_http_serve" => Some(Type::Function {
             params: vec![
@@ -13791,6 +14207,20 @@ fn native_function_type(name: &str) -> Option<Type> {
             ret: Box::new(Type::BloomFilter),
         }),
         _ => None,
+    }
+}
+
+/// Number of trailing parameters a native (non-`fn_param_metadata`) import
+/// may omit. Native imports carry no `Param` AST nodes, so this is the only
+/// place that can express "this native's last N parameters are optional."
+fn native_optional_trailing_param_count(callee: &str) -> usize {
+    match callee {
+        "cpuTemp" => 1,
+        "notify" => 1,
+        "approxEqual" => 1,
+        "__tyrus_fs_readdir" | "__tyrus_fs_rm" | "__tyrus_fs_cp" => 1,
+        "__tyrus_fs_search" => 1,
+        _ => 0,
     }
 }
 
@@ -14021,8 +14451,10 @@ fn is_const_assertion_value(expr: &Expr) -> bool {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Null => true,
+        | ExprKind::Null
+        | ExprKind::None => true,
         ExprKind::ArrayLit(values) => values.iter().all(|value| match value {
             Expr {
                 kind: ExprKind::Spread(inner),
@@ -14045,8 +14477,10 @@ pub fn const_assertion_type(expr: &Expr) -> Type {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
-        | ExprKind::Null => Type::Lit(Box::new(expr.clone())),
+        | ExprKind::Null
+        | ExprKind::None => Type::Lit(Box::new(expr.clone())),
         // `as const` on an array literal produces a fixed-length tuple: each
         // position keeps its own literal type, matching TypeScript.
         ExprKind::ArrayLit(values) => {
@@ -14095,7 +14529,7 @@ fn literal_value_type(expr: &Expr) -> ValueType {
         ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
         ExprKind::FloatLit(_) => ValueType::FloatLiteral,
         ExprKind::BoolLit(_) => ValueType::Known(Type::Bool),
-        ExprKind::Null => ValueType::Null,
+        ExprKind::Null | ExprKind::None => ValueType::Null,
         _ => ValueType::Unknown,
     }
 }
@@ -14648,6 +15082,74 @@ fn const_int_value(expr: &Expr) -> Option<i128> {
     }
 }
 
+/// Statically evaluate an integer expression when it consists only of integer
+/// literals, fixed-width integer bounds, and overflow-checkable arithmetic.
+/// `None` means that the expression depends on runtime state or cannot be
+/// represented by the signed evaluator (such as a valid `u128` literal);
+/// `Err` means an operation on representable values overflowed `i128` before
+/// it could be checked against its contextual integer type.
+fn integer_constant_value(expr: &Expr) -> Option<Result<i128, ()>> {
+    match expr.kind() {
+        ExprKind::IntLit(value) => Some(Ok(*value)),
+        ExprKind::UIntLit(value) => i128::try_from(*value).ok().map(Ok),
+        ExprKind::Neg(inner) => integer_constant_value(inner)
+            .map(|value| value.and_then(|value| value.checked_neg().ok_or(()))),
+        ExprKind::BitNot(inner) => {
+            integer_constant_value(inner).map(|value| value.map(|value| !value))
+        }
+        ExprKind::FieldAccess { object, field } => {
+            let ExprKind::Ident(type_name) = object.kind() else {
+                return None;
+            };
+            let ty = numeric_constant_type(type_name, field)?;
+            let (min, max) = integer_type_bounds(&ty)?;
+            match field.as_str() {
+                "MIN" => Some(Ok(min)),
+                "MAX" => max.map(Ok),
+                _ => None,
+            }
+        }
+        ExprKind::BinOp { op, left, right } => {
+            let left = integer_constant_value(left)?;
+            let right = integer_constant_value(right)?;
+            Some(left.and_then(|left| {
+                right.and_then(|right| {
+                    let value = match op {
+                        BinOp::Add => left.checked_add(right),
+                        BinOp::Sub => left.checked_sub(right),
+                        BinOp::Mul => left.checked_mul(right),
+                        BinOp::Div => left.checked_div(right),
+                        BinOp::Mod => left.checked_rem(right),
+                        BinOp::Pow => u32::try_from(right)
+                            .ok()
+                            .and_then(|power| left.checked_pow(power)),
+                        BinOp::BitAnd => Some(left & right),
+                        BinOp::BitOr => Some(left | right),
+                        BinOp::BitXor => Some(left ^ right),
+                        BinOp::Shl => u32::try_from(right)
+                            .ok()
+                            .and_then(|shift| left.checked_shl(shift)),
+                        BinOp::Shr => u32::try_from(right)
+                            .ok()
+                            .and_then(|shift| left.checked_shr(shift)),
+                        _ => return Err(()),
+                    };
+                    value.ok_or(())
+                })
+            }))
+        }
+        ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
+            integer_constant_value(value)
+        }
+        _ => None,
+    }
+}
+
+fn is_integer_literal(expr: &Expr) -> bool {
+    matches!(expr.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
+        || matches!(expr.kind(), ExprKind::Neg(inner) if matches!(inner.kind(), ExprKind::IntLit(_)))
+}
+
 fn value_type_to_type(value: &ValueType) -> Option<Type> {
     match value {
         ValueType::Known(ty) => Some(ty.clone()),
@@ -14742,6 +15244,16 @@ fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
                 ..
             },
         ) => true,
+        (
+            Expr {
+                kind: ExprKind::None,
+                ..
+            },
+            Expr {
+                kind: ExprKind::None,
+                ..
+            },
+        ) => true,
         _ => false,
     }
 }
@@ -14754,7 +15266,7 @@ fn literal_underlying_type(lit_expr: &Expr) -> Option<Type> {
         ExprKind::UIntLit(_) => Some(Type::U128),
         ExprKind::FloatLit(_) => Some(Type::F64),
         ExprKind::BoolLit(_) => Some(Type::Bool),
-        ExprKind::Null => Some(Type::Never),
+        ExprKind::Null | ExprKind::None => Some(Type::Never),
         _ => None,
     }
 }
@@ -14815,7 +15327,8 @@ fn is_assignable(expected: &Type, actual: &ValueType) -> bool {
         }
         ValueType::FloatLiteral => {
             !matches!(literal_target_type(expected), Type::Lit(_))
-                && is_float_type(literal_target_type(expected))
+                && (is_float_type(literal_target_type(expected))
+                    || matches!(literal_target_type(expected), Type::Decimal))
         }
         ValueType::Null => {
             matches!(expected, Type::Optional(_))
@@ -15109,6 +15622,7 @@ fn jwt_claim_field_type_supported(ty: &Type) -> bool {
             | Type::Bool
             | Type::F32
             | Type::F64
+            | Type::Decimal
             | Type::I32
             | Type::I64
             | Type::U32
@@ -15256,7 +15770,11 @@ fn binop_display_name(op: &BinOp) -> &'static str {
 }
 
 fn is_numeric_type(ty: &Type) -> bool {
-    is_integer_type(ty) || is_float_type(ty)
+    is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Decimal)
+}
+
+fn value_type_is_decimal(value: &ValueType) -> bool {
+    matches!(value, ValueType::Known(ty) if matches!(transparent_type(ty), Type::Decimal))
 }
 
 /// Named types the compiler provides rather than the program declaring them.
@@ -15266,6 +15784,9 @@ fn is_builtin_type_name(name: &str) -> bool {
     matches!(
         name,
         "Promise"
+            | "Tuple"
+            | "Optional"
+            | "Range"
             | "Error"
             | "AggregateError"
             | "HttpRouter"
@@ -15321,7 +15842,9 @@ fn is_float_type(ty: &Type) -> bool {
 /// hash by content (string) or by raw bytes (numbers and booleans).
 fn is_collection_key_type(ty: &Type) -> bool {
     let ty = transparent_type(ty);
-    matches!(ty, Type::Str | Type::Bool | Type::Char) || is_integer_type(ty) || is_float_type(ty)
+    matches!(ty, Type::Str | Type::Bool | Type::Char | Type::Decimal)
+        || is_integer_type(ty)
+        || is_float_type(ty)
 }
 
 /// Whether a value can be rendered to a string with `.toString()`: any numeric
@@ -15341,6 +15864,7 @@ fn is_stringifiable_scalar(value: &ValueType) -> bool {
             matches!(ty, Type::Str | Type::Bool | Type::Char)
                 || is_integer_type(ty)
                 || is_float_type(ty)
+                || matches!(ty, Type::Decimal)
         }
         None => false,
     }
@@ -15370,6 +15894,7 @@ fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type> {
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),
+        "decimal" => Some(Type::Decimal),
         _ => None,
     }
 }
@@ -15846,7 +16371,9 @@ fn primitive_fact_literal(expr: Option<&Expr>) -> Option<Expr> {
             Expr {
                 kind: ExprKind::FloatLit(value),
                 ..
-            } => Some(Expr::synthetic(ExprKind::FloatLit(-value))),
+            } => Some(Expr::synthetic(ExprKind::FloatLit(
+                FloatLiteral::from_value(-value.value()),
+            ))),
             _ => None,
         },
         _ => None,
@@ -15865,7 +16392,7 @@ fn numeric_literal_value(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value as f64),
         ExprKind::UIntLit(value) => Some(*value as f64),
-        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::FloatLit(value) => Some(value.value()),
         ExprKind::Neg(inner) => numeric_literal_value(inner).map(|value| -value),
         _ => None,
     }
@@ -15929,6 +16456,7 @@ const ARRAY_MUTATING_METHODS: &[&str] = &[
     "splice",
     "sort",
     "reverse",
+    "rotate",
     "fill",
     "copyWithin",
 ];
@@ -15961,7 +16489,7 @@ fn array_method_len_delta(method: &str, args: &[Expr]) -> Option<i64> {
             }
         }
         "pop" | "shift" => Some(-1),
-        "sort" | "reverse" | "fill" | "copyWithin" => Some(0),
+        "sort" | "sortBy" | "reverse" | "rotate" | "fill" | "copyWithin" => Some(0),
         _ => None,
     }
 }
@@ -16193,6 +16721,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner)
         | ExprKind::PrefixIncr(inner)
         | ExprKind::PrefixDecr(inner)
         | ExprKind::PostfixIncr(inner)
@@ -16272,8 +16801,10 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => {}
@@ -16497,6 +17028,9 @@ fn is_narrowing_literal(expr: &Expr) -> bool {
         } | Expr {
             kind: ExprKind::Null,
             ..
+        } | Expr {
+            kind: ExprKind::None,
+            ..
         }
     )
 }
@@ -16582,8 +17116,8 @@ fn match_variant_literal(variant: &Type, literal: &Expr) -> bool {
             matches!(literal.kind(), ExprKind::IntLit(_) | ExprKind::UIntLit(_))
         }
         Type::F32 | Type::F64 | Type::F128 => matches!(literal.kind(), ExprKind::FloatLit(_)),
-        Type::Never => matches!(literal.kind(), ExprKind::Null),
-        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null),
+        Type::Never => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
+        Type::Optional(_) => matches!(literal.kind(), ExprKind::Null | ExprKind::None),
         _ => false,
     }
 }
@@ -16629,7 +17163,7 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
         MatchPattern::Lit(Expr {
             kind: ExprKind::FloatLit(value),
             ..
-        }) => Some(value.to_string()),
+        }) => Some(value.text().to_string()),
         MatchPattern::Lit(Expr {
             kind: ExprKind::BoolLit(value),
             ..
@@ -16638,6 +17172,10 @@ fn match_pattern_subject(pattern: &MatchPattern) -> Option<String> {
             kind: ExprKind::Null,
             ..
         }) => Some("null".to_string()),
+        MatchPattern::Lit(Expr {
+            kind: ExprKind::None,
+            ..
+        }) => Some("None".to_string()),
         MatchPattern::Wildcard => Some("_".to_string()),
         MatchPattern::Array(_) | MatchPattern::Or(_) => None,
         MatchPattern::Lit(_) => None,
@@ -16689,6 +17227,7 @@ fn type_matches_typeof_name(ty: &Type, type_name: &str) -> bool {
         Type::F32 => type_name == "f32",
         Type::F64 => type_name == "f64",
         Type::F128 => type_name == "f128",
+        Type::Decimal => type_name == "decimal",
         Type::Void => type_name == "void",
         Type::Unknown => type_name == "unknown",
         Type::Never => type_name == "never",

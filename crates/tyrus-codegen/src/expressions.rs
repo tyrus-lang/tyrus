@@ -3,6 +3,7 @@
 use super::*;
 use tyrus_core::ast::ExprKind;
 use tyrus_core::span::Span;
+use tyrus_decimal::Decimal;
 
 /// Extract a compile-time integer value from a literal or negated literal,
 /// used to widen out-of-`i32`-range initializers during inference.
@@ -16,6 +17,69 @@ fn codegen_const_int(expr: &Expr) -> Option<i128> {
             } => Some(-value),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+/// Parse a decimal literal without routing through a binary float. The pair is
+/// the temporary ABI representation `coefficient × 10^exponent`; runtime
+/// arithmetic will apply the language precision and rounding contract.
+fn codegen_decimal_literal(text: &str) -> Result<(i128, i32), String> {
+    Decimal::parse(text)
+        .map(|value| (value.coefficient, value.exponent))
+        .ok_or_else(|| "decimal literal is outside the decimal range".to_string())
+}
+
+fn codegen_constant_decimal(expr: &Expr) -> Option<Result<Decimal, String>> {
+    match expr.kind() {
+        ExprKind::DecimalLit(value) => Some(codegen_decimal_literal(value.text()).map(
+            |(coefficient, exponent)| Decimal {
+                coefficient,
+                exponent,
+            },
+        )),
+        ExprKind::Neg(inner) => codegen_constant_decimal(inner).map(|value| {
+            value.and_then(|value| {
+                Decimal {
+                    coefficient: value
+                        .coefficient
+                        .checked_neg()
+                        .ok_or_else(|| "decimal result is out of range".to_string())?,
+                    exponent: value.exponent,
+                }
+                .normalized()
+                .map_err(|_| "decimal result is out of range".to_string())
+            })
+        }),
+        ExprKind::FieldAccess { object, field } if matches!(object.kind(), ExprKind::Ident(name) if name == "decimal") =>
+        {
+            let coefficient = match field.as_str() {
+                "MIN" => -Decimal::MAX_COEFFICIENT,
+                "MAX" => Decimal::MAX_COEFFICIENT,
+                _ => return None,
+            };
+            Some(Ok(Decimal {
+                coefficient,
+                exponent: Decimal::MAX_ADJUSTED_EXPONENT - 33,
+            }))
+        }
+        ExprKind::BinOp { op, left, right } => {
+            let left = codegen_constant_decimal(left)?;
+            let right = codegen_constant_decimal(right)?;
+            Some(left.and_then(|left| {
+                right.and_then(|right| {
+                    match op {
+                        BinOp::Add => left.add(right),
+                        BinOp::Sub => left.sub(right),
+                        BinOp::Mul => left.mul(right),
+                        BinOp::Div => left.div(right),
+                        BinOp::Pow => left.pow(right),
+                        _ => return Err("not a decimal arithmetic expression".to_string()),
+                    }
+                    .map_err(|error| format!("decimal constant evaluation failed: {error:?}"))
+                })
+            }))
+        }
         _ => None,
     }
 }
@@ -111,6 +175,22 @@ fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Fie
 }
 
 impl<'ctx> Codegen<'ctx> {
+    fn native_value_slot(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        value: BasicValueEnum<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let slot = self
+            .builder
+            .build_alloca(ty, name)
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_store(slot, value)
+            .map_err(|error| error.to_string())?;
+        Ok(slot)
+    }
+
     fn const_i128_value(&self, value: i128) -> IntValue<'ctx> {
         let bits = value as u128;
         self.context
@@ -447,11 +527,17 @@ impl<'ctx> Codegen<'ctx> {
                 ));
             };
             let element = element.as_ref().clone();
-            // Copy via a full slice.
-            return Some(
-                self.emit_array_method(source, "values", &[])
-                    .map_err(|_| format!("error: cannot copy array of `{element}`")),
-            );
+            // Copy via a full slice. Calling `emit_array_method` directly
+            // skips the ordinary `emit_method_call` dispatch, which is what
+            // registers an allocating method's result as owned (gated on
+            // `array_method_allocates`) — nothing else claims this fresh
+            // array, so `Array.from` leaked its copy every time.
+            let result = self
+                .emit_array_method(source, "values", &[])
+                .map_err(|_| format!("error: cannot copy array of `{element}`"));
+            return Some(result.inspect(|&value| {
+                self.record_owned_native_result(value, Type::Array(Box::new(element)));
+            }));
         }
         if method != "isArray" {
             return Some(Err(format!("error: unknown Array method `{method}`")));
@@ -478,129 +564,38 @@ impl<'ctx> Codegen<'ctx> {
         }))
     }
 
-    fn emit_algorithm_static_method(
+    fn emit_promise_all_array_drop(
         &mut self,
-        object: &Expr,
-        method: &str,
-        args: &[Expr],
-    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
-        let ExprKind::Ident(object_name) = object.kind() else {
-            return None;
-        };
-        let type_name = match object_name.as_str() {
-            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => "BitSet",
-            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => "LinkedList",
-            "DoubleLinkedList" | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
-                "DoubleLinkedList"
-            }
-            _ => return None,
-        };
-        if self.load_var(object_name).is_some() || method != "fromArray" {
-            return None;
+        payload: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        let payload = self.resolve_type(payload);
+        let symbol = format!("__tyrus_drop_promise_all_array_{}", mangle_type(&payload));
+        if let Some(function) = self.module.get_function(&symbol) {
+            return Ok(function);
         }
-        Some((|| {
-            if args.len() != 1 {
-                return Err(format!(
-                    "error: `{type_name}.fromArray` expects 1 argument, but {} were provided",
-                    args.len()
-                ));
-            }
-            let source = &args[0];
-            let array_ty = self.expr_type_hint(source).ok_or_else(|| {
-                format!("error: cannot infer source type of `{type_name}.fromArray`")
-            })?;
-            let Type::Array(element) = transparent_codegen_type(&array_ty) else {
-                return Err(format!(
-                    "error: `{type_name}.fromArray` requires an array argument"
-                ));
-            };
-            let element = element.as_ref().clone();
-            let array = self
-                .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
-                .into_struct_value();
-            let data = self
-                .builder
-                .build_extract_value(array, 0, "from_array.data")
-                .unwrap()
-                .into_pointer_value();
-            let length = self
-                .builder
-                .build_extract_value(array, 1, "from_array.length")
-                .unwrap()
-                .into_int_value();
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let result = match type_name {
-                "BitSet" => {
-                    let fn_val = self.declare_libc_fn(
-                        "tyrus_bit_set_from_array",
-                        &[pointer.into(), self.usize_type().into()],
-                        Some(pointer.into()),
-                    );
-                    self.builder
-                        .build_call(fn_val, &[data.into(), length.into()], "bitset.from_array")
-                        .map_err(|e| e.to_string())?
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or("error: bit_set_from_array did not return a value")?
-                }
-                "LinkedList" => {
-                    let element_size = self.type_size(&element)?;
-                    let fn_val = self.declare_libc_fn(
-                        "tyrus_linked_list_from_array",
-                        &[
-                            self.usize_type().into(),
-                            pointer.into(),
-                            self.usize_type().into(),
-                        ],
-                        Some(pointer.into()),
-                    );
-                    self.builder
-                        .build_call(
-                            fn_val,
-                            &[element_size.into(), data.into(), length.into()],
-                            "ll.from_array",
-                        )
-                        .map_err(|e| e.to_string())?
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or("error: linked_list_from_array did not return a value")?
-                }
-                "DoubleLinkedList" => {
-                    let element_size = self.type_size(&element)?;
-                    let fn_val = self.declare_libc_fn(
-                        "tyrus_double_linked_list_from_array",
-                        &[
-                            self.usize_type().into(),
-                            pointer.into(),
-                            self.usize_type().into(),
-                        ],
-                        Some(pointer.into()),
-                    );
-                    self.builder
-                        .build_call(
-                            fn_val,
-                            &[element_size.into(), data.into(), length.into()],
-                            "dll.from_array",
-                        )
-                        .map_err(|e| e.to_string())?
-                        .try_as_basic_value()
-                        .basic()
-                        .ok_or("error: double_linked_list_from_array did not return a value")?
-                }
-                _ => unreachable!(),
-            };
-            let result_ty = match type_name {
-                "BitSet" => Type::BitSet,
-                "LinkedList" => Type::LinkedList(Box::new(element)),
-                _ => Type::DoubleLinkedList(Box::new(element)),
-            };
-            self.record_owned_native_result(result, result_ty);
-            Ok(result)
-        })())
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.module.add_function(
+            &symbol,
+            self.context.void_type().fn_type(&[pointer.into()], false),
+            None,
+        );
+        let entry = self.context.append_basic_block(function, "entry");
+        let outer_block = self.builder.get_insert_block();
+        self.builder.position_at_end(entry);
+        let boxed = function.get_first_param().unwrap().into_pointer_value();
+        self.emit_async_drop_value_in_place(function, boxed, &Type::Array(Box::new(payload)))?;
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[boxed.into()], "").unwrap();
+        self.builder.build_return(None).unwrap();
+        if let Some(block) = outer_block {
+            self.builder.position_at_end(block);
+        }
+        Ok(function)
     }
 
     fn emit_promise_settled_array_drop(
         &mut self,
+        payload: &Type,
         settled: &Type,
     ) -> Result<FunctionValue<'ctx>, String> {
         let Type::Union(variants) = settled else {
@@ -617,6 +612,7 @@ impl<'ctx> Codegen<'ctx> {
         let entry = self.context.append_basic_block(function, "entry");
         let loop_check = self.context.append_basic_block(function, "loop.check");
         let loop_body = self.context.append_basic_block(function, "loop.body");
+        let fulfilled = self.context.append_basic_block(function, "fulfilled");
         let rejected = self.context.append_basic_block(function, "rejected");
         let next = self.context.append_basic_block(function, "next");
         let done = self.context.append_basic_block(function, "done");
@@ -677,8 +673,30 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         self.builder
-            .build_conditional_branch(is_rejected, rejected, next)
+            .build_conditional_branch(is_rejected, rejected, fulfilled)
             .unwrap();
+        self.builder.position_at_end(fulfilled);
+        let fulfilled_result =
+            self.load_union_payload(variants, slot, &variants[0], "settled.fulfilled")?;
+        let fulfilled_value = self
+            .builder
+            .build_extract_value(
+                fulfilled_result.into_struct_value(),
+                1,
+                "settled.fulfilled.value",
+            )
+            .map_err(|error| error.to_string())?;
+        let fulfilled_slot = self
+            .builder
+            .build_alloca(self.llvm_type(payload), "settled.fulfilled.slot")
+            .unwrap();
+        self.builder
+            .build_store(fulfilled_slot, fulfilled_value)
+            .unwrap();
+        self.emit_async_drop_value_in_place(function, fulfilled_slot, payload)?;
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(next).unwrap();
+        }
         self.builder.position_at_end(rejected);
         let rejected_value = self
             .load_union_payload(variants, slot, &variants[1], "settled.rejected")?
@@ -901,16 +919,12 @@ impl<'ctx> Codegen<'ctx> {
                                 "error: `Promise.all` payload `{payload}` has no native size"
                             ));
                         }
-                        let drop_symbol = match transparent_codegen_type(&payload) {
-                            Type::Str => "tyrus_drop_async_string_array",
-                            _ if payload.is_copy() => "tyrus_drop_async_copy_array",
-                            _ => {
-                                return Err(format!(
-                                    "error: `Promise.all` payload `{payload}` is not supported by native code generation"
-                                ))
-                            }
-                        };
-                        let drop_array = self.declare_libc_fn(drop_symbol, &[pointer.into()], None);
+                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
+                            return Err(format!(
+                                "error: `Promise.all` payload `{payload}` is not supported by native code generation"
+                            ));
+                        }
+                        let drop_array = self.emit_promise_all_array_drop(&payload)?;
                         call_args.push(
                             self.usize_type()
                                 .const_int(element_size as u64, false)
@@ -927,7 +941,7 @@ impl<'ctx> Codegen<'ctx> {
                         let payload = payload.ok_or_else(|| {
                             "error: cannot infer `Promise.allSettled` payload type".to_string()
                         })?;
-                        if !payload.is_copy() {
+                        if !payload.is_copy() && !self.async_owned_value_supported(&payload) {
                             return Err(format!(
                                 "error: `Promise.allSettled` payload `{payload}` is not supported by native code generation"
                             ));
@@ -945,7 +959,8 @@ impl<'ctx> Codegen<'ctx> {
                         let (_, error_align) = self.type_layout(&Type::Named("Error".to_string()));
                         let rejected_reason_offset = payload_offset
                             + std::mem::size_of::<usize>().div_ceil(error_align) * error_align;
-                        let drop_array = self.emit_promise_settled_array_drop(&settled)?;
+                        let drop_array =
+                            self.emit_promise_settled_array_drop(&payload, &settled)?;
                         for value in [
                             element_size,
                             result_size,
@@ -1541,14 +1556,26 @@ impl<'ctx> Codegen<'ctx> {
         }
         // `styleText(...)` in any of its syntaxes lowers to `tyrus_style(open,
         // text, close)` with the ANSI sequences resolved at compile time.
+        // Both this and `figlet` below hand back a fresh, unconditionally
+        // owned string — nothing ever claimed either, since they return here
+        // before reaching the ordinary method-call registration path every
+        // other allocating call goes through.
         if let Some(styled) = self.emit_style_text(expr) {
-            return styled;
+            let styled = styled?;
+            self.record_owned_native_result(styled, Type::Str);
+            return Ok(styled);
         }
         // `figlet(text, "font"?)` lowers to `tyrus_figlet(text, font)`.
         if let Some(rendered) = self.emit_figlet(expr) {
-            return rendered;
+            let rendered = rendered?;
+            self.record_owned_native_result(rendered, Type::Str);
+            return Ok(rendered);
         }
         match expr {
+            Expr {
+                kind: ExprKind::Comptime(inner),
+                ..
+            } => self.emit_expr(inner),
             // Calling the result of an expression. There is no symbol to look
             // up, so the callee is always a closure value and the call is
             // always indirect through its function pointer.
@@ -1625,13 +1652,29 @@ impl<'ctx> Codegen<'ctx> {
             Expr {
                 kind: ExprKind::FloatLit(f),
                 ..
-            } => Ok(self.context.f64_type().const_float(*f).into()),
+            } => Ok(const_float_literal(self.context.f64_type(), f).into()),
+            Expr {
+                kind: ExprKind::DecimalLit(value),
+                ..
+            } => {
+                let (coefficient, exponent) = codegen_decimal_literal(value.text())?;
+                let ty = self.llvm_type(&Type::Decimal).into_struct_type();
+                Ok(ty
+                    .const_named_struct(&[
+                        self.const_i128_value(coefficient).into(),
+                        self.context
+                            .i32_type()
+                            .const_int(exponent as u64, true)
+                            .into(),
+                    ])
+                    .into())
+            }
             Expr {
                 kind: ExprKind::BoolLit(b),
                 ..
             } => Ok(self.context.bool_type().const_int(*b as u64, false).into()),
             Expr {
-                kind: ExprKind::Null,
+                kind: ExprKind::Null | ExprKind::None,
                 ..
             } => {
                 // Null as a null i8 pointer
@@ -1703,10 +1746,20 @@ impl<'ctx> Codegen<'ctx> {
                     let ty = self.env_declared_type(field).ok_or_else(|| {
                         format!("internal: env variable `{field}` missing from the env schema")
                     })?;
-                    return self.emit_env_get(field, &ty);
+                    let value = self.emit_env_get(field, &ty)?;
+                    if matches!(self.resolve_type(&ty), Type::Str) {
+                        self.record_owned_native_result(value, Type::Str);
+                    }
+                    return Ok(value);
                 }
                 if field == "argv" && self.is_process_namespace(object) {
                     return self.emit_process_argv();
+                }
+                if field == "pid" && self.is_process_namespace(object) {
+                    return self.emit_process_pid();
+                }
+                if field == "ppid" && self.is_process_namespace(object) {
+                    return self.emit_process_ppid();
                 }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(value) = self.emit_numeric_constant(type_name, field) {
@@ -1834,9 +1887,21 @@ impl<'ctx> Codegen<'ctx> {
                     .expr_type_hint(object)
                     .ok_or_else(|| "error: cannot infer indexed value type".to_string())?;
                 // `m[k]` on a dynamic map returns `V?` (the key may be absent).
-                if let Type::Map(key_ty, _) = transparent_codegen_type(&object_type) {
+                if let Type::Map(key_ty, value_ty) = transparent_codegen_type(&object_type) {
                     let key_ty = key_ty.as_ref().clone();
-                    return self.emit_map_get(object, index, &key_ty);
+                    let value_ty = value_ty.as_ref().clone();
+                    let result = self.emit_map_get(object, index, &key_ty)?;
+                    // Mirrors `.get()`'s own registration (`methods.rs`) —
+                    // `m[k]` is sugar for the same runtime call and boxes a
+                    // fresh `V?` exactly the same way, but reaching it
+                    // through indexing instead of a method call skipped that
+                    // registration entirely.
+                    self.record_owned_native_result_with(
+                        result,
+                        Type::Optional(Box::new(value_ty)),
+                        crate::ReleasePlan::Deep,
+                    );
+                    return Ok(result);
                 }
                 if let Type::Tuple(elements) = transparent_codegen_type(&object_type) {
                     let Expr {
@@ -1907,6 +1972,9 @@ impl<'ctx> Codegen<'ctx> {
                     .basic()
                     .unwrap()
                     .into_pointer_value();
+                // `tyrus_regex_new` builds a fresh `/pattern/flags` string
+                // every call — nothing claimed it.
+                self.record_owned_native_result(result.into(), Type::Regex);
                 Ok(result.into())
             }
 
@@ -1959,6 +2027,13 @@ impl<'ctx> Codegen<'ctx> {
                     // to a named function, so this is the common case.
                     if let Some(result) = self.materialize_function_value(name) {
                         return result;
+                    }
+                    // Native constants exported by `tyrus:*` modules (e.g.
+                    // `os.EOL`) resolve directly to a value here, rather than
+                    // through the `FnCall` dispatch above — they are plain
+                    // identifiers, never called.
+                    if let Some(result) = self.emit_native_constant(name) {
+                        return Ok(result);
                     }
                     // Crypto namespace identifiers are resolved by name.
                     // Create a dummy global on first use (program.imports is
@@ -2211,6 +2286,101 @@ impl<'ctx> Codegen<'ctx> {
                         return Ok(result);
                     }
                     "__tyrus_fs_writeFileSync" => return self.emit_write_file_sync(args),
+                    "__tyrus_fs_readFile" => {
+                        let result = self.emit_fs_read_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_writeFile" => {
+                        let result = self.emit_fs_write_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_exists" => return self.emit_fs_exists(args),
+                    "__tyrus_fs_appendFile" => {
+                        let result = self.emit_fs_append_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_readdir" => {
+                        let result = self.emit_fs_readdir(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_mkdir" => {
+                        return self.emit_fs_mkdir(args);
+                    }
+                    "__tyrus_fs_rm" => {
+                        return self.emit_fs_rm(args);
+                    }
+                    "__tyrus_fs_cp" => {
+                        return self.emit_fs_cp(args);
+                    }
+                    "__tyrus_fs_mv" => {
+                        return self.emit_fs_mv(args);
+                    }
+                    "__tyrus_fs_removeAll" => {
+                        return self.emit_fs_remove_all(args);
+                    }
+                    "__tyrus_fs_stat" => {
+                        let result = self.emit_fs_stat(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_metadata" => {
+                        let result = self.emit_fs_metadata(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_disk_usage" => {
+                        let result = self.emit_fs_disk_usage(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_mime" => {
+                        let result = self.emit_fs_mime(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_chmod" => {
+                        return self.emit_fs_chmod(args);
+                    }
+                    "__tyrus_fs_chown" => {
+                        return self.emit_fs_chown(args);
+                    }
+                    "__tyrus_fs_readlink" => {
+                        let result = self.emit_fs_readlink(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_symlink" => {
+                        return self.emit_fs_symlink(args);
+                    }
+                    "__tyrus_fs_hard_link" => {
+                        return self.emit_fs_hard_link(args);
+                    }
+                    "__tyrus_fs_canonicalize" => {
+                        let result = self.emit_fs_canonicalize(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_glob" => {
+                        let result = self.emit_fs_glob(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_search" => {
+                        let result = self.emit_fs_search(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_diff" => {
+                        let result = self.emit_fs_diff(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_atomic_write" => {
+                        return self.emit_fs_atomic_write(args);
+                    }
+                    "__tyrus_fs_temp_dir" => {
+                        let result = self.emit_fs_temp_dir(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_temp_file" => {
+                        let result = self.emit_fs_temp_file(args)?;
+                        return Ok(result);
+                    }
+                    "__tyrus_fs_watch" => {
+                        let result = self.emit_fs_watch(args)?;
+                        return Ok(result);
+                    }
                     "__tyrus_tasks_cancel" => {
                         if args.len() != 2 {
                             return Err(format!(
@@ -2271,6 +2441,3446 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     "__tyrus_http_serve" => return self.emit_http_serve(args),
                     "__tyrus_http_createRouter" => return self.emit_http_router_new(args),
+                    "__tyrus_os_platform" => {
+                        let platform = self.declare_libc_fn(
+                            "tyrus_os_platform",
+                            &[],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(platform, &[], "os.platform")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_arch" => {
+                        let arch = self.declare_libc_fn(
+                            "tyrus_os_arch",
+                            &[],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(arch, &[], "os.arch")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_hostname"
+                    | "__tyrus_os_release"
+                    | "__tyrus_os_systemName"
+                    | "__tyrus_os_locale"
+                    | "__tyrus_os_language"
+                    | "__tyrus_os_userName"
+                    | "__tyrus_os_homeDir"
+                    | "__tyrus_os_cacheDir"
+                    | "__tyrus_os_configDir"
+                    | "__tyrus_os_dataDir"
+                    | "__tyrus_os_tempDir" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_hostname" => "tyrus_os_hostname",
+                            "__tyrus_os_release" => "tyrus_os_release",
+                            "__tyrus_os_systemName" => "tyrus_os_system_name",
+                            "__tyrus_os_locale" => "tyrus_os_locale",
+                            "__tyrus_os_language" => "tyrus_os_language",
+                            "__tyrus_os_userName" => "tyrus_os_user_name",
+                            "__tyrus_os_homeDir" => "tyrus_os_home_dir",
+                            "__tyrus_os_cacheDir" => "tyrus_os_cache_dir",
+                            "__tyrus_os_configDir" => "tyrus_os_config_dir",
+                            "__tyrus_os_dataDir" => "tyrus_os_data_dir",
+                            _ => "tyrus_os_temp_dir",
+                        };
+                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.string")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_os_desktopDir"
+                    | "__tyrus_os_documentsDir"
+                    | "__tyrus_os_whoami"
+                    | "__tyrus_os_clipboardRead" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_desktopDir" => "tyrus_os_desktop_dir",
+                            "__tyrus_os_documentsDir" => "tyrus_os_documents_dir",
+                            "__tyrus_os_whoami" => "tyrus_os_whoami",
+                            _ => "tyrus_os_clipboard_read",
+                        };
+                        let fn_val = self.declare_libc_fn(c_fn_name, &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.optional_string")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        // Already boxed on the runtime side (`box_optional_pointer` in
+                        // `os.rs`): the pointer this call returns already *is* the
+                        // `Optional<Str>` box — malloc'd storage holding the payload
+                        // pointer — never the raw payload pointer standing in for one.
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Str)),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_appDataDir" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `appDataDir` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let app = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_app_data_dir",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[app.into()], "os.appDataDir")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_os_userInfo" => {
+                        let struct_ty = self.llvm_type(&Type::Named("UserInfo".to_string()));
+                        let slot = self.builder.build_alloca(struct_ty, "os.userInfo").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_user_info", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(struct_ty, slot, "os.userInfo.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Named("UserInfo".to_string()),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_cpus" => {
+                        let array_ty = self
+                            .llvm_type(&Type::Array(Box::new(Type::Named("CpuInfo".to_string()))));
+                        let slot = self.builder.build_alloca(array_ty, "os.cpus").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn("tyrus_os_cpus", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.cpus.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("CpuInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_networkInterfaces" => {
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        ))));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "os.networkInterfaces")
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_network_interfaces",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.networkInterfaces.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("NetworkInterface".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_totalMem" => "tyrus_os_total_mem",
+                            "__tyrus_os_freeMem" => "tyrus_os_free_mem",
+                            _ => "tyrus_os_uptime",
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.i64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[], "os.u64")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_loadAvg" => {
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::F64)));
+                        let slot = self.builder.build_alloca(array_ty, "os.loadAvg").unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_load_avg", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.loadAvg.value")
+                            .unwrap();
+                        self.record_owned_native_result(result, Type::Array(Box::new(Type::F64)));
+                        return Ok(result);
+                    }
+                    "__tyrus_os_battery" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_battery", &[], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.battery")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Named("BatteryInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_cpuTemp" => {
+                        if args.len() > 1 {
+                            return Err(format!(
+                                "error: `cpuTemp` expects at most 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let default_unit = Expr::synthetic(ExprKind::StrLit("celsius".to_string()));
+                        let unit_arg = args.first().unwrap_or(&default_unit);
+                        let unit = self
+                            .emit_expr_as(unit_arg, &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_cpu_temp",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[unit.into()], "os.cpuTemp")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::F32)),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_notify" => {
+                        if !(2..=3).contains(&args.len()) {
+                            return Err(format!(
+                                "error: `notify` expects 2 or 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let title = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let body = self
+                            .emit_expr_as(&args[1], &Type::Str)?
+                            .into_pointer_value();
+                        let default_options = Expr::synthetic(ExprKind::ObjectLit(Vec::new()));
+                        let options_arg = args.get(2).unwrap_or(&default_options);
+                        let options_type = Type::Named("NotifyOptions".to_string());
+                        let options = self.emit_expr_as(options_arg, &options_type)?;
+                        let options_slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&options_type), "os.notify.options")
+                            .unwrap();
+                        self.builder.build_store(options_slot, options).unwrap();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_notify",
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[title.into(), body.into(), options_slot.into()],
+                                "",
+                            )
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_requestAttention" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `requestAttention` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let critical = self.emit_expr_as(&args[0], &Type::Bool)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_request_attention",
+                            &[self.context.bool_type().into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(fn_val, &[critical.into()], "")
+                            .unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_revealInFolder" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `revealInFolder` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let path = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_reveal_in_folder",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[path.into()], "").unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_clipboardWrite" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `clipboardWrite` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let text = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_clipboard_write",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder.build_call(fn_val, &[text.into()], "").unwrap();
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_openUrl" | "__tyrus_os_trash" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                if callee == "__tyrus_os_openUrl" {
+                                    "openUrl"
+                                } else {
+                                    "trash"
+                                },
+                                args.len()
+                            ));
+                        }
+                        let target = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let c_fn_name = if callee == "__tyrus_os_openUrl" {
+                            "tyrus_os_open_url"
+                        } else {
+                            "tyrus_os_trash"
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        self.builder
+                            .build_call(fn_val, &[target.into()], "os.result")
+                            .unwrap();
+                        self.guard_os_runtime_error()?;
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_temporal_timezone_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `timeZone` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let name = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_timezone_from",
+                            &[pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        let ordinal = self
+                            .builder
+                            .build_call(function, &[name.into()], "temporal.timezone")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(ordinal);
+                    }
+                    "__tyrus_temporal_instant_now" => {
+                        if !args.is_empty() {
+                            return Err(format!(
+                                "error: `instantNow` expects 0 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let result_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.now.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_now",
+                            &[pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(function, &[result_slot.into()], "temporal.instant.now")
+                            .map_err(|error| error.to_string())?;
+                        return self
+                            .builder
+                            .build_load(instant_type, result_slot, "temporal.instant.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_instant_fromEpochMilliseconds" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantFromEpochMilliseconds` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let milliseconds = self.emit_expr_as(&args[0], &Type::I64)?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let result_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.from_ms.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_from_epoch_milliseconds",
+                            &[self.context.i64_type().into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[milliseconds.into(), result_slot.into()],
+                                "temporal.instant.from_ms",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(instant_type, result_slot, "temporal.instant.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_instant_addDuration"
+                    | "__tyrus_temporal_instant_subtractDuration" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let instant =
+                            self.emit_expr_as(&args[0], &Type::Named("Instant".to_string()))?;
+                        let duration =
+                            self.emit_expr_as(&args[1], &Type::Named("Duration".to_string()))?;
+                        let symbol = if callee.ends_with("addDuration") {
+                            "tyrus_temporal_instant_add_duration"
+                        } else {
+                            "tyrus_temporal_instant_subtract_duration"
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let instant_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.duration.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(instant_slot, instant)
+                            .map_err(|error| error.to_string())?;
+                        let duration_slot = self.native_value_slot(
+                            duration_type,
+                            duration,
+                            "temporal.instant.duration.value",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.duration.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[
+                                    instant_slot.into(),
+                                    duration_slot.into(),
+                                    result_slot.into(),
+                                ],
+                                "temporal.instant.duration",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(instant_type, result_slot, "temporal.instant.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDateTime_from"
+                    | "__tyrus_temporal_plainYearMonth_from"
+                    | "__tyrus_temporal_plainMonthDay_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let type_name = if callee.contains("plainDateTime") {
+                            "PlainDateTime"
+                        } else if callee.contains("plainYearMonth") {
+                            "PlainYearMonth"
+                        } else {
+                            "PlainMonthDay"
+                        };
+                        let input = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let result_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let symbol = if callee.contains("plainDateTime") {
+                            "tyrus_temporal_plain_date_time_from"
+                        } else if callee.contains("plainYearMonth") {
+                            "tyrus_temporal_plain_year_month_from"
+                        } else {
+                            "tyrus_temporal_plain_month_day_from"
+                        };
+                        let result_slot = self
+                            .builder
+                            .build_alloca(result_type, "temporal.composite.from.result")
+                            .map_err(|error| error.to_string())?;
+                        let function =
+                            self.declare_libc_fn(symbol, &[pointer.into(), pointer.into()], None);
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input.into(), result_slot.into()],
+                                "temporal.composite.from",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(result_type, result_slot, "temporal.composite.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDateTime_fromFields"
+                    | "__tyrus_temporal_plainYearMonth_fromFields"
+                    | "__tyrus_temporal_plainMonthDay_fromFields" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let type_name = if callee.contains("plainDateTime") {
+                            "PlainDateTime"
+                        } else if callee.contains("plainYearMonth") {
+                            "PlainYearMonth"
+                        } else {
+                            "PlainMonthDay"
+                        };
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named(type_name.to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let symbol = if callee.contains("plainDateTime") {
+                            "tyrus_temporal_plain_date_time_from_fields"
+                        } else if callee.contains("plainYearMonth") {
+                            "tyrus_temporal_plain_year_month_from_fields"
+                        } else {
+                            "tyrus_temporal_plain_month_day_from_fields"
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.composite.fields.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.composite.fields.result")
+                            .map_err(|error| error.to_string())?;
+                        let function =
+                            self.declare_libc_fn(symbol, &[pointer.into(), pointer.into()], None);
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), result_slot.into()],
+                                "temporal.composite.fields",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(value_type, result_slot, "temporal.composite.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDateTime_toString"
+                    | "__tyrus_temporal_plainYearMonth_toString"
+                    | "__tyrus_temporal_plainMonthDay_toString" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let type_name = if callee.contains("plainDateTime") {
+                            "PlainDateTime"
+                        } else if callee.contains("plainYearMonth") {
+                            "PlainYearMonth"
+                        } else {
+                            "PlainMonthDay"
+                        };
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named(type_name.to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let symbol = if callee.contains("plainDateTime") {
+                            "tyrus_temporal_plain_date_time_to_string"
+                        } else if callee.contains("plainYearMonth") {
+                            "tyrus_temporal_plain_year_month_to_string"
+                        } else {
+                            "tyrus_temporal_plain_month_day_to_string"
+                        };
+                        let slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.composite.toString.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let function =
+                            self.declare_libc_fn(symbol, &[pointer.into()], Some(pointer.into()));
+                        let result = self
+                            .builder
+                            .build_call(function, &[slot.into()], "temporal.composite.toString")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: temporal composite formatter returned no value"
+                                    .to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainDateTime_equals" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainDateTimeEquals` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let ty = self.llvm_type(&Type::Named("PlainDateTime".to_string()));
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDateTime".to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainDateTime".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.datetime.equals.left")
+                            .map_err(|error| error.to_string())?;
+                        let right_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.datetime.equals.right")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(left_slot, left)
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(right_slot, right)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_time_equals",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into()],
+                                "temporal.datetime.equals",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainDateTimeEquals returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainDateTime_with"
+                    | "__tyrus_temporal_plainDateTime_addDuration"
+                    | "__tyrus_temporal_plainDateTime_subtractDuration" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let value_type = self.llvm_type(&Type::Named("PlainDateTime".to_string()));
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDateTime".to_string()))?;
+                        let right_type = if callee.ends_with("_with") {
+                            "PlainDateTime"
+                        } else {
+                            "Duration"
+                        };
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named(right_type.to_string()))?;
+                        let symbol = if callee.ends_with("_with") {
+                            "tyrus_temporal_plain_date_time_with"
+                        } else if callee.contains("subtract") {
+                            "tyrus_temporal_plain_date_time_subtract_duration"
+                        } else {
+                            "tyrus_temporal_plain_date_time_add_duration"
+                        };
+                        let right_llvm = self.llvm_type(&Type::Named(right_type.to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.datetime.operation.left")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(left_slot, left)
+                            .map_err(|error| error.to_string())?;
+                        let right_slot = self.native_value_slot(
+                            right_llvm,
+                            right,
+                            "temporal.datetime.operation.right",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.datetime.operation.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into(), result_slot.into()],
+                                "temporal.datetime.operation",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(
+                                value_type,
+                                result_slot,
+                                "temporal.datetime.operation.value",
+                            )
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDateTime_until"
+                    | "__tyrus_temporal_plainDateTime_since" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let ty = self.llvm_type(&Type::Named("PlainDateTime".to_string()));
+                        let duration = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDateTime".to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainDateTime".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.datetime.difference.left")
+                            .map_err(|error| error.to_string())?;
+                        let right_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.datetime.difference.right")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(left_slot, left)
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(right_slot, right)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(duration, "temporal.datetime.difference.result")
+                            .map_err(|error| error.to_string())?;
+                        let symbol = if callee.ends_with("_since") {
+                            "tyrus_temporal_plain_date_time_since"
+                        } else {
+                            "tyrus_temporal_plain_date_time_until"
+                        };
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into(), result_slot.into()],
+                                "temporal.datetime.difference",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(duration, result_slot, "temporal.duration.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_untilWithOptions"
+                    | "__tyrus_temporal_plainDate_sinceWithOptions"
+                    | "__tyrus_temporal_plainTime_untilWithOptions"
+                    | "__tyrus_temporal_plainTime_sinceWithOptions"
+                    | "__tyrus_temporal_plainDateTime_untilWithOptions"
+                    | "__tyrus_temporal_plainDateTime_sinceWithOptions" => {
+                        if args.len() != 6 {
+                            return Err(format!(
+                                "error: `{}` expects 6 arguments, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let type_name = if callee.contains("plainDateTime") {
+                            "PlainDateTime"
+                        } else if callee.contains("plainTime") {
+                            "PlainTime"
+                        } else {
+                            "PlainDate"
+                        };
+                        let value_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let start =
+                            self.emit_expr_as(&args[0], &Type::Named(type_name.to_string()))?;
+                        let end =
+                            self.emit_expr_as(&args[1], &Type::Named(type_name.to_string()))?;
+                        let largest = self.emit_expr_as(&args[2], &Type::Str)?;
+                        let smallest = self.emit_expr_as(&args[3], &Type::Str)?;
+                        let increment = self.emit_expr_as(&args[4], &Type::I64)?;
+                        let mode = self.emit_expr_as(&args[5], &Type::Str)?;
+                        let symbol = match (type_name, callee.ends_with("SinceWithOptions")) {
+                            ("PlainDate", true) => "tyrus_temporal_plain_date_since_with_options",
+                            ("PlainDate", false) => "tyrus_temporal_plain_date_until_with_options",
+                            ("PlainTime", true) => "tyrus_temporal_plain_time_since_with_options",
+                            ("PlainTime", false) => "tyrus_temporal_plain_time_until_with_options",
+                            ("PlainDateTime", true) => {
+                                "tyrus_temporal_plain_date_time_since_with_options"
+                            }
+                            _ => "tyrus_temporal_plain_date_time_until_with_options",
+                        };
+                        let start_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.difference.start")
+                            .map_err(|error| error.to_string())?;
+                        let end_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.difference.end")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(start_slot, start)
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(end_slot, end)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(duration_type, "temporal.difference.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[
+                                pointer.into(),
+                                pointer.into(),
+                                pointer.into(),
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[
+                                    start_slot.into(),
+                                    end_slot.into(),
+                                    largest.into(),
+                                    smallest.into(),
+                                    increment.into(),
+                                    mode.into(),
+                                    result_slot.into(),
+                                ],
+                                "temporal.difference.options",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(duration_type, result_slot, "temporal.duration.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainYearMonth_add" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainYearMonthAdd` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let ty = self.llvm_type(&Type::Named("PlainYearMonth".to_string()));
+                        let value = self
+                            .emit_expr_as(&args[0], &Type::Named("PlainYearMonth".to_string()))?;
+                        let months = self.emit_expr_as(&args[1], &Type::I64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.yearMonth.add.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.yearMonth.add.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_year_month_add",
+                            &[
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), months.into(), result_slot.into()],
+                                "temporal.yearMonth.add",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(ty, result_slot, "temporal.yearMonth.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainMonthDay_toPlainDate" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainMonthDayToPlainDate` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let month_day = self.llvm_type(&Type::Named("PlainMonthDay".to_string()));
+                        let date = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainMonthDay".to_string()))?;
+                        let year = self.emit_expr_as(&args[1], &Type::I32)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self.native_value_slot(
+                            month_day,
+                            value,
+                            "temporal.monthDay.toDate.input",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(date, "temporal.monthDay.toDate.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_month_day_to_plain_date",
+                            &[
+                                pointer.into(),
+                                self.context.i32_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), year.into(), result_slot.into()],
+                                "temporal.monthDay.toDate",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(date, result_slot, "temporal.date.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_instant_toZonedDateTime" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `instantToZonedDateTime` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant =
+                            self.emit_expr_as(&args[0], &Type::Named("Instant".to_string()))?;
+                        let zone =
+                            self.emit_expr_as(&args[1], &Type::Named("TimeZone".to_string()))?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let result_type = self.llvm_type(&Type::Named("ZonedDateTime".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let instant_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.zoned.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(instant_slot, instant)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(result_type, "temporal.instant.zoned.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_to_zoned_date_time",
+                            &[
+                                pointer.into(),
+                                self.context.i32_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[instant_slot.into(), zone.into(), result_slot.into()],
+                                "temporal.instant.zoned",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(result_type, result_slot, "temporal.zoned.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_fromFields"
+                    | "__tyrus_temporal_plainTime_fromFields" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let type_name = if callee.contains("plainDate") {
+                            "PlainDate"
+                        } else {
+                            "PlainTime"
+                        };
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named(type_name.to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let symbol = if callee.contains("plainDate") {
+                            "tyrus_temporal_plain_date_from_fields"
+                        } else {
+                            "tyrus_temporal_plain_time_from_fields"
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.fields.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.fields.result")
+                            .map_err(|error| error.to_string())?;
+                        let function =
+                            self.declare_libc_fn(symbol, &[pointer.into(), pointer.into()], None);
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), result_slot.into()],
+                                "temporal.fields",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(value_type, result_slot, "temporal.fields.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_with" => {
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainDate".to_string()))?;
+                        let ty = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.date.with.left")
+                            .map_err(|error| error.to_string())?;
+                        let right_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.date.with.right")
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.date.with.result")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(left_slot, left)
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(right_slot, right)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_with",
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into(), result_slot.into()],
+                                "temporal.date.with",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(ty, result_slot, "temporal.date.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_subtractDuration"
+                    | "__tyrus_temporal_plainTime_subtractDuration"
+                    | "__tyrus_temporal_zonedDateTime_addDuration" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                callee,
+                                args.len()
+                            ));
+                        }
+                        let type_name = if callee.contains("plainDate") {
+                            "PlainDate"
+                        } else if callee.contains("plainTime") {
+                            "PlainTime"
+                        } else {
+                            "ZonedDateTime"
+                        };
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named(type_name.to_string()))?;
+                        let duration =
+                            self.emit_expr_as(&args[1], &Type::Named("Duration".to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let symbol = if callee.contains("plainDate") {
+                            "tyrus_temporal_plain_date_subtract_duration"
+                        } else if callee.contains("plainTime") {
+                            "tyrus_temporal_plain_time_subtract_duration"
+                        } else {
+                            "tyrus_temporal_zoned_date_time_add_duration"
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.duration.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let duration_slot = self.native_value_slot(
+                            duration_type,
+                            duration,
+                            "temporal.duration.argument",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.duration.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), duration_slot.into(), result_slot.into()],
+                                "temporal.duration.apply",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(value_type, result_slot, "temporal.duration.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_until"
+                    | "__tyrus_temporal_plainDate_since"
+                    | "__tyrus_temporal_plainTime_until"
+                    | "__tyrus_temporal_plainTime_since"
+                    | "__tyrus_temporal_zonedDateTime_until" => {
+                        let type_name = if callee.contains("plainDate") {
+                            "PlainDate"
+                        } else if callee.contains("plainTime") {
+                            "PlainTime"
+                        } else {
+                            "ZonedDateTime"
+                        };
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named(type_name.to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named(type_name.to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named(type_name.to_string()));
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let symbol = match callee.as_str() {
+                            "__tyrus_temporal_plainDate_until" => "tyrus_temporal_plain_date_until",
+                            "__tyrus_temporal_plainDate_since" => "tyrus_temporal_plain_date_since",
+                            "__tyrus_temporal_plainTime_until" => "tyrus_temporal_plain_time_until",
+                            "__tyrus_temporal_plainTime_since" => "tyrus_temporal_plain_time_since",
+                            _ => "tyrus_temporal_zoned_date_time_until",
+                        };
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.until.left")
+                            .map_err(|error| error.to_string())?;
+                        let right_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.until.right")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(left_slot, left)
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(right_slot, right)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(duration_type, "temporal.until.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            symbol,
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into(), result_slot.into()],
+                                "temporal.until",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(duration_type, result_slot, "temporal.duration.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_zonedDateTime_equals" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `zonedDateTimeEquals` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let ty = self.llvm_type(&Type::Named("ZonedDateTime".to_string()));
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("ZonedDateTime".to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named("ZonedDateTime".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.zoned.equals.left")
+                            .map_err(|error| error.to_string())?;
+                        let right_slot = self
+                            .builder
+                            .build_alloca(ty, "temporal.zoned.equals.right")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(left_slot, left)
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(right_slot, right)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_zoned_date_time_equals",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into()],
+                                "temporal.zoned.equals",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: zonedDateTimeEquals returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_zonedDateTime_format" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `zonedDateTimeFormat` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named("ZonedDateTime".to_string()))?;
+                        let pattern = self.emit_expr_as(&args[1], &Type::Str)?;
+                        let value_type = self.llvm_type(&Type::Named("ZonedDateTime".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.zoned.format.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_zoned_date_time_format",
+                            &[pointer.into(), pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), pattern.into()],
+                                "temporal.zoned.format",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: zonedDateTimeFormat returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_instant_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantFrom` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self.emit_expr_as(&args[0], &Type::Str)?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let result_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.from.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_from",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input.into(), result_slot.into()],
+                                "temporal.instant.from",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(instant_type, result_slot, "temporal.instant.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_zonedDateTime_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `zonedDateTimeFrom` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self.emit_expr_as(&args[0], &Type::Str)?;
+                        let result_type = self.llvm_type(&Type::Named("ZonedDateTime".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let result_slot = self
+                            .builder
+                            .build_alloca(result_type, "temporal.zoned.from.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_zoned_date_time_from",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input.into(), result_slot.into()],
+                                "temporal.zoned.from",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(result_type, result_slot, "temporal.zoned.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_zonedDateTime_toInstant" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `zonedDateTimeToInstant` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named("ZonedDateTime".to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named("ZonedDateTime".to_string()));
+                        let result_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.zoned.instant.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(result_type, "temporal.zoned.instant.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_zoned_date_time_to_instant",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), result_slot.into()],
+                                "temporal.zoned.instant",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(result_type, result_slot, "temporal.instant.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_zonedDateTime_toString" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `zonedDateTimeToString` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value =
+                            self.emit_expr_as(&args[0], &Type::Named("ZonedDateTime".to_string()))?;
+                        let value_type = self.llvm_type(&Type::Named("ZonedDateTime".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.zoned.string.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, value)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_zoned_date_time_to_string",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(function, &[input_slot.into()], "temporal.zoned.string")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: zonedDateTimeToString returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_instant_toEpochMilliseconds" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantToEpochMilliseconds` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant =
+                            self.emit_expr_as(&args[0], &Type::Named("Instant".to_string()))?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.to_ms.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, instant)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_to_epoch_milliseconds",
+                            &[pointer.into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(function, &[input_slot.into()], "temporal.instant.to_ms")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: instantToEpochMilliseconds returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_instant_toString" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `instantToString` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let instant =
+                            self.emit_expr_as(&args[0], &Type::Named("Instant".to_string()))?;
+                        let instant_type = self.llvm_type(&Type::Named("Instant".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self
+                            .builder
+                            .build_alloca(instant_type, "temporal.instant.string.input")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_store(input_slot, instant)
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_instant_to_string",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(function, &[input_slot.into()], "temporal.instant.string")
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: instantToString returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainDate_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `plainDateFrom` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let result_slot = self
+                            .builder
+                            .build_alloca(date_type, "temporal.date.from.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_from",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input.into(), result_slot.into()],
+                                "temporal.plain_date.from",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(date_type, result_slot, "temporal.date.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_toString" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `plainDateToString` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let date =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot =
+                            self.native_value_slot(date_type, date, "temporal.date.string.input")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_to_string",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[input_slot.into()],
+                                "temporal.plain_date.string",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainDateToString returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainDate_equals" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainDateEquals` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainDate".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot =
+                            self.native_value_slot(date_type, left, "temporal.date.equals.left")?;
+                        let right_slot =
+                            self.native_value_slot(date_type, right, "temporal.date.equals.right")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_equals",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into()],
+                                "temporal.plain_date.equals",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainDateEquals returned no value".to_string()
+                            })?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainDate_addDays" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainDateAddDays` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let date =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let days = self.emit_expr_as(&args[1], &Type::I64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot =
+                            self.native_value_slot(date_type, date, "temporal.date.add.input")?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(date_type, "temporal.date.add.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_add_days",
+                            &[
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), days.into(), result_slot.into()],
+                                "temporal.plain_date.add_days",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(date_type, result_slot, "temporal.date.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_dayOfWeek"
+                    | "__tyrus_temporal_plainDate_dayOfYear" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                if callee == "__tyrus_temporal_plainDate_dayOfWeek" {
+                                    "plainDateDayOfWeek"
+                                } else {
+                                    "plainDateDayOfYear"
+                                },
+                                args.len()
+                            ));
+                        }
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let date =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot =
+                            self.native_value_slot(date_type, date, "temporal.date.query.input")?;
+                        let runtime_name = if callee == "__tyrus_temporal_plainDate_dayOfWeek" {
+                            "tyrus_temporal_plain_date_day_of_week"
+                        } else {
+                            "tyrus_temporal_plain_date_day_of_year"
+                        };
+                        let function = self.declare_libc_fn(
+                            runtime_name,
+                            &[pointer.into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[input_slot.into()],
+                                "temporal.plain_date.calendar_field",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: PlainDate calendar query returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainDate_addMonths"
+                    | "__tyrus_temporal_plainDate_addYears" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                if callee == "__tyrus_temporal_plainDate_addMonths" {
+                                    "plainDateAddMonths"
+                                } else {
+                                    "plainDateAddYears"
+                                },
+                                args.len()
+                            ));
+                        }
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let date =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let amount = self.emit_expr_as(&args[1], &Type::I64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self.native_value_slot(
+                            date_type,
+                            date,
+                            "temporal.date.calendar.input",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(date_type, "temporal.date.calendar.result")
+                            .map_err(|error| error.to_string())?;
+                        let runtime_name = if callee == "__tyrus_temporal_plainDate_addMonths" {
+                            "tyrus_temporal_plain_date_add_months"
+                        } else {
+                            "tyrus_temporal_plain_date_add_years"
+                        };
+                        let function = self.declare_libc_fn(
+                            runtime_name,
+                            &[
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), amount.into(), result_slot.into()],
+                                "temporal.plain_date.add_calendar_units",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(date_type, result_slot, "temporal.date.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_daysUntil" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainDateDaysUntil` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let start =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainDate".to_string()))?;
+                        let end =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainDate".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let start_slot =
+                            self.native_value_slot(date_type, start, "temporal.date.until.start")?;
+                        let end_slot =
+                            self.native_value_slot(date_type, end, "temporal.date.until.end")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_date_days_until",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[start_slot.into(), end_slot.into()],
+                                "temporal.plain_date.days_until",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainDateDaysUntil returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainTime_from" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `plainTimeFrom` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let input = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let result_slot = self
+                            .builder
+                            .build_alloca(time_type, "temporal.time.from.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_from",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input.into(), result_slot.into()],
+                                "temporal.plain_time.from",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(time_type, result_slot, "temporal.time.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainTime_toString" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `plainTimeToString` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let time =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainTime".to_string()))?;
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot =
+                            self.native_value_slot(time_type, time, "temporal.time.string.input")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_to_string",
+                            &[pointer.into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[input_slot.into()],
+                                "temporal.plain_time.string",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainTimeToString returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        self.record_owned_native_result(result, Type::Str);
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainTime_equals" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainTimeEquals` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let left =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainTime".to_string()))?;
+                        let right =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainTime".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let left_slot =
+                            self.native_value_slot(time_type, left, "temporal.time.equals.left")?;
+                        let right_slot =
+                            self.native_value_slot(time_type, right, "temporal.time.equals.right")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_equals",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[left_slot.into(), right_slot.into()],
+                                "temporal.plain_time.equals",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainTimeEquals returned no value".to_string()
+                            })?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainTime_addSeconds" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainTimeAddSeconds` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let time =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainTime".to_string()))?;
+                        let seconds = self.emit_expr_as(&args[1], &Type::I64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot =
+                            self.native_value_slot(time_type, time, "temporal.time.add.input")?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(time_type, "temporal.time.add.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_add_seconds",
+                            &[
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), seconds.into(), result_slot.into()],
+                                "temporal.plain_time.add_seconds",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(time_type, result_slot, "temporal.time.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainTime_secondsUntil" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainTimeSecondsUntil` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let start =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainTime".to_string()))?;
+                        let end =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainTime".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let start_slot =
+                            self.native_value_slot(time_type, start, "temporal.time.until.start")?;
+                        let end_slot =
+                            self.native_value_slot(time_type, end, "temporal.time.until.end")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_seconds_until",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[start_slot.into(), end_slot.into()],
+                                "temporal.plain_time.seconds_until",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainTimeSecondsUntil returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_plainTime_addNanoseconds" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainTimeAddNanoseconds` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let time =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainTime".to_string()))?;
+                        let nanoseconds = self.emit_expr_as(&args[1], &Type::I64)?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot =
+                            self.native_value_slot(time_type, time, "temporal.time.add_ns.input")?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(time_type, "temporal.time.add_ns.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_add_nanoseconds",
+                            &[
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), nanoseconds.into(), result_slot.into()],
+                                "temporal.plain_time.add_nanoseconds",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(time_type, result_slot, "temporal.time.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainTime_nanosecondsUntil" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `plainTimeNanosecondsUntil` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let time_type = self.llvm_type(&Type::Named("PlainTime".to_string()));
+                        let start =
+                            self.emit_expr_as(&args[0], &Type::Named("PlainTime".to_string()))?;
+                        let end =
+                            self.emit_expr_as(&args[1], &Type::Named("PlainTime".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let start_slot = self.native_value_slot(
+                            time_type,
+                            start,
+                            "temporal.time.until_ns.start",
+                        )?;
+                        let end_slot =
+                            self.native_value_slot(time_type, end, "temporal.time.until_ns.end")?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_plain_time_nanoseconds_until",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[start_slot.into(), end_slot.into()],
+                                "temporal.plain_time.nanoseconds_until",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: plainTimeNanosecondsUntil returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_duration_fromFields" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `durationFromFields` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let duration =
+                            self.emit_expr_as(&args[0], &Type::Named("Duration".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self.native_value_slot(
+                            duration_type,
+                            duration,
+                            "temporal.duration.fields.input",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(duration_type, "temporal.duration.fields.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_duration_from_fields",
+                            &[pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), result_slot.into()],
+                                "temporal.duration.from_fields",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        return self
+                            .builder
+                            .build_load(duration_type, result_slot, "temporal.duration.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_duration_total" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `durationTotal` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let duration =
+                            self.emit_expr_as(&args[0], &Type::Named("Duration".to_string()))?;
+                        let unit = self
+                            .emit_expr_as(&args[1], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self.native_value_slot(
+                            duration_type,
+                            duration,
+                            "temporal.duration.total.input",
+                        )?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_duration_total",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), unit.into()],
+                                "temporal.duration.total",
+                            )
+                            .map_err(|error| error.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or_else(|| {
+                                "internal: durationTotal returned no value".to_string()
+                            })?;
+                        self.guard_temporal_runtime_error()?;
+                        return Ok(result);
+                    }
+                    "__tyrus_temporal_duration_round" => {
+                        if args.len() != 5 {
+                            return Err(format!(
+                                "error: `durationRound` expects 5 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let date_type = self.llvm_type(&Type::Named("PlainDate".to_string()));
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let duration =
+                            self.emit_expr_as(&args[0], &Type::Named("Duration".to_string()))?;
+                        let unit = self.emit_expr_as(&args[1], &Type::Str)?;
+                        let increment = self.emit_expr_as(&args[2], &Type::I64)?;
+                        let mode = self.emit_expr_as(&args[3], &Type::Str)?;
+                        let relative_to =
+                            self.emit_expr_as(&args[4], &Type::Named("PlainDate".to_string()))?;
+                        let duration_slot = self.native_value_slot(
+                            duration_type,
+                            duration,
+                            "temporal.duration.round.input",
+                        )?;
+                        let relative_slot = self.native_value_slot(
+                            date_type,
+                            relative_to,
+                            "temporal.duration.round.relative",
+                        )?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_temporal_duration_round",
+                            &[
+                                pointer.into(),
+                                pointer.into(),
+                                self.context.i64_type().into(),
+                                pointer.into(),
+                                pointer.into(),
+                                pointer.into(),
+                            ],
+                            None,
+                        );
+                        let result_slot = self
+                            .builder
+                            .build_alloca(duration_type, "temporal.duration.round.result")
+                            .map_err(|error| error.to_string())?;
+                        self.builder
+                            .build_call(
+                                function,
+                                &[
+                                    duration_slot.into(),
+                                    unit.into(),
+                                    increment.into(),
+                                    mode.into(),
+                                    relative_slot.into(),
+                                    result_slot.into(),
+                                ],
+                                "temporal.duration.round",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(duration_type, result_slot, "temporal.duration.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_temporal_plainDate_addDuration"
+                    | "__tyrus_temporal_plainTime_addDuration" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                if callee == "__tyrus_temporal_plainDate_addDuration" {
+                                    "plainDateAddDuration"
+                                } else {
+                                    "plainTimeAddDuration"
+                                },
+                                args.len()
+                            ));
+                        }
+                        let name = if callee == "__tyrus_temporal_plainDate_addDuration" {
+                            "PlainDate"
+                        } else {
+                            "PlainTime"
+                        };
+                        let runtime_name = if callee == "__tyrus_temporal_plainDate_addDuration" {
+                            "tyrus_temporal_plain_date_add_duration"
+                        } else {
+                            "tyrus_temporal_plain_time_add_duration"
+                        };
+                        let value_type = self.llvm_type(&Type::Named(name.to_string()));
+                        let duration_type = self.llvm_type(&Type::Named("Duration".to_string()));
+                        let value = self.emit_expr_as(&args[0], &Type::Named(name.to_string()))?;
+                        let duration =
+                            self.emit_expr_as(&args[1], &Type::Named("Duration".to_string()))?;
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let input_slot = self.native_value_slot(
+                            value_type,
+                            value,
+                            "temporal.add_duration.input",
+                        )?;
+                        let duration_slot = self.native_value_slot(
+                            duration_type,
+                            duration,
+                            "temporal.add_duration.value",
+                        )?;
+                        let result_slot = self
+                            .builder
+                            .build_alloca(value_type, "temporal.add_duration.result")
+                            .map_err(|error| error.to_string())?;
+                        let function = self.declare_libc_fn(
+                            runtime_name,
+                            &[pointer.into(), pointer.into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[input_slot.into(), duration_slot.into(), result_slot.into()],
+                                "temporal.add_duration",
+                            )
+                            .map_err(|error| error.to_string())?;
+                        self.guard_temporal_runtime_error()?;
+                        return self
+                            .builder
+                            .build_load(value_type, result_slot, "temporal.value")
+                            .map_err(|error| error.to_string());
+                    }
+                    "__tyrus_os_isDarkMode"
+                    | "__tyrus_os_isScreenLocked"
+                    | "__tyrus_os_isSessionLocked" => {
+                        let c_fn_name = match callee.as_str() {
+                            "__tyrus_os_isDarkMode" => "tyrus_os_is_dark_mode",
+                            "__tyrus_os_isScreenLocked" => "tyrus_os_is_screen_locked",
+                            _ => "tyrus_os_is_session_locked",
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[], "os.bool")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_terminalSize" => {
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_terminal_size",
+                            &[],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[], "os.terminalSize")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Optional(Box::new(Type::Tuple(vec![Type::U16, Type::U16]))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_preventSleep" | "__tyrus_os_allowSleep" => {
+                        let c_fn_name = if callee == "__tyrus_os_preventSleep" {
+                            "tyrus_os_prevent_sleep"
+                        } else {
+                            "tyrus_os_allow_sleep"
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            c_fn_name,
+                            &[],
+                            Some(self.context.bool_type().into()),
+                        );
+                        self.builder.build_call(fn_val, &[], "os.result").unwrap();
+                        self.guard_os_runtime_error()?;
+                        return Ok(self.context.i32_type().const_zero().into());
+                    }
+                    "__tyrus_os_systemFonts" => {
+                        let array_ty = self
+                            .llvm_type(&Type::Array(Box::new(Type::Named("FontInfo".to_string()))));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "os.systemFonts")
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val =
+                            self.declare_libc_fn("tyrus_os_system_fonts", &[pointer.into()], None);
+                        self.builder.build_call(fn_val, &[slot.into()], "").unwrap();
+                        let result = self
+                            .builder
+                            .build_load(array_ty, slot, "os.systemFonts.value")
+                            .unwrap();
+                        self.record_owned_native_result(
+                            result,
+                            Type::Array(Box::new(Type::Named("FontInfo".to_string()))),
+                        );
+                        return Ok(result);
+                    }
+                    "__tyrus_os_accessibleColorContrast" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `accessibleColorContrast` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let color_type = Type::Named("Color".to_string());
+                        let color_llvm_type = self.llvm_type(&color_type);
+                        let fg = self.emit_expr_as(&args[0], &color_type)?;
+                        let fg_slot = self
+                            .builder
+                            .build_alloca(color_llvm_type, "os.accessibleColorContrast.fg")
+                            .unwrap();
+                        self.builder.build_store(fg_slot, fg).unwrap();
+                        let bg = self.emit_expr_as(&args[1], &color_type)?;
+                        let bg_slot = self
+                            .builder
+                            .build_alloca(color_llvm_type, "os.accessibleColorContrast.bg")
+                            .unwrap();
+                        self.builder.build_store(bg_slot, bg).unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_accessible_color_contrast",
+                            &[pointer.into(), pointer.into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[fg_slot.into(), bg_slot.into()],
+                                "os.accessibleColorContrast",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "__tyrus_os_hasCapability" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `hasCapability` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let capability = self
+                            .emit_expr_as(&args[0], &Type::Named("SystemCapability".to_string()))?
+                            .into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_os_has_capability",
+                            &[self.context.i32_type().into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[capability.into()], "os.hasCapability")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_abs" | "tyrus_math_sign" | "tyrus_math_sqrt"
+                    | "tyrus_math_cbrt" | "tyrus_math_floor" | "tyrus_math_ceil"
+                    | "tyrus_math_trunc" | "tyrus_math_round" | "tyrus_math_sin"
+                    | "tyrus_math_cos" | "tyrus_math_tan" | "tyrus_math_asin"
+                    | "tyrus_math_acos" | "tyrus_math_atan" | "tyrus_math_sinh"
+                    | "tyrus_math_cosh" | "tyrus_math_tanh" | "tyrus_math_exp"
+                    | "tyrus_math_log" | "tyrus_math_log10" | "tyrus_math_log2" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                callee.strip_prefix("tyrus_math_").unwrap(),
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            callee,
+                            &[self.context.f64_type().into()],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into()], callee)
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_atan2" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `atan2` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let y = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let x = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_atan2",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[y.into(), x.into()], "math.atan2")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_pow" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `pow` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let base = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let exp = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_pow",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[base.into(), exp.into()], "math.pow")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_max" | "tyrus_math_min" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `{}` expects 2 arguments, found {}",
+                                callee.strip_prefix("tyrus_math_").unwrap(),
+                                args.len()
+                            ));
+                        }
+                        let a = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let b = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            callee,
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[a.into(), b.into()], callee)
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_imul" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `imul` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let a = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
+                        let b = self.emit_expr_as(&args[1], &Type::I32)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_imul",
+                            &[
+                                self.context.i32_type().into(),
+                                self.context.i32_type().into(),
+                            ],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[a.into(), b.into()], "math.imul")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_clz32" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `clz32` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::I32)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_clz32",
+                            &[self.context.i32_type().into()],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into()], "math.clz32")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_approx_equal" => {
+                        if !(2..=3).contains(&args.len()) {
+                            return Err(format!(
+                                "error: `approxEqual` expects 2 or 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let a = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let b = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let tolerance_ptr = if args.len() == 3 {
+                            let slot = self
+                                .builder
+                                .build_alloca(self.context.f64_type(), "math.approxEqual.tolerance")
+                                .unwrap();
+                            let tolerance = self.emit_expr_as(&args[2], &Type::F64)?;
+                            self.builder.build_store(slot, tolerance).unwrap();
+                            slot.into()
+                        } else {
+                            self.context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .const_null()
+                                .into()
+                        };
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_approx_equal",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context
+                                    .ptr_type(inkwell::AddressSpace::default())
+                                    .into(),
+                            ],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[a.into(), b.into(), tolerance_ptr],
+                                "math.approxEqual",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_clamp" => {
+                        if args.len() != 3 {
+                            return Err(format!(
+                                "error: `clamp` expects 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let min = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let max = self.emit_expr_as(&args[2], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_clamp",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[value.into(), min.into(), max.into()],
+                                "math.clamp",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_clamp_min" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `clampMin` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let min = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_clamp_min",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[value.into(), min.into()], "math.clampMin")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_clamp_max" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `clampMax` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let max = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_clamp_max",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[value.into(), max.into()], "math.clampMax")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_lerp" => {
+                        if args.len() != 3 {
+                            return Err(format!(
+                                "error: `lerp` expects 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let start = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let end = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let amount = self.emit_expr_as(&args[2], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_lerp",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[start.into(), end.into(), amount.into()],
+                                "math.lerp",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_inverse_lerp" => {
+                        if args.len() != 3 {
+                            return Err(format!(
+                                "error: `inverseLerp` expects 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let start = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let end = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let value = self.emit_expr_as(&args[2], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_inverse_lerp",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[start.into(), end.into(), value.into()],
+                                "math.inverseLerp",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_remap" => {
+                        if args.len() != 5 {
+                            return Err(format!(
+                                "error: `remap` expects 5 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let value = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let in_min = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let in_max = self.emit_expr_as(&args[2], &Type::F64)?.into_float_value();
+                        let out_min = self.emit_expr_as(&args[3], &Type::F64)?.into_float_value();
+                        let out_max = self.emit_expr_as(&args[4], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_remap",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[
+                                    value.into(),
+                                    in_min.into(),
+                                    in_max.into(),
+                                    out_min.into(),
+                                    out_max.into(),
+                                ],
+                                "math.remap",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_deg_to_rad" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `degToRad` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let degrees = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_deg_to_rad",
+                            &[self.context.f64_type().into()],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[degrees.into()], "math.degToRad")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_rad_to_deg" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `radToDeg` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let radians = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_rad_to_deg",
+                            &[self.context.f64_type().into()],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[radians.into()], "math.radToDeg")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_gcd" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `gcd` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let a = self.emit_expr_as(&args[0], &Type::U32)?.into_int_value();
+                        let b = self.emit_expr_as(&args[1], &Type::U32)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_gcd",
+                            &[
+                                self.context.i32_type().into(),
+                                self.context.i32_type().into(),
+                            ],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[a.into(), b.into()], "math.gcd")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_lcm" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `lcm` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let a = self.emit_expr_as(&args[0], &Type::U32)?.into_int_value();
+                        let b = self.emit_expr_as(&args[1], &Type::U32)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_lcm",
+                            &[
+                                self.context.i32_type().into(),
+                                self.context.i32_type().into(),
+                            ],
+                            Some(self.context.i32_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[a.into(), b.into()], "math.lcm")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_random_range" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `randomRange` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let min = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let max = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_random_range",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[min.into(), max.into()], "math.randomRange")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_smoothstep" => {
+                        if args.len() != 3 {
+                            return Err(format!(
+                                "error: `smoothstep` expects 3 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let edge0 = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let edge1 = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let x = self.emit_expr_as(&args[2], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_smoothstep",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[edge0.into(), edge1.into(), x.into()],
+                                "math.smoothstep",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_round_to" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `roundTo` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let decimals = self.emit_expr_as(&args[1], &Type::I32)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_round_to",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.i32_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), decimals.into()], "math.roundTo")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_mean"
+                    | "tyrus_math_median"
+                    | "tyrus_math_mode"
+                    | "tyrus_math_variance"
+                    | "tyrus_math_std_dev" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `{}` expects 1 argument, found {}",
+                                callee.strip_prefix("tyrus_math_").unwrap(),
+                                args.len()
+                            ));
+                        }
+                        let array = self
+                            .emit_expr_as(&args[0], &Type::Array(Box::new(Type::F64)))?
+                            .into_struct_value();
+                        let fn_name = callee.strip_prefix("tyrus_math_").unwrap();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "math.array.data")
+                            .unwrap();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "math.array.len")
+                            .unwrap();
+                        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            callee,
+                            &[ptr_ty.into(), self.usize_type().into()],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[data.into(), length.into()],
+                                format!("math.{fn_name}").as_str(),
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_percentile" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `percentile` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let p = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let array = self
+                            .emit_expr_as(&args[1], &Type::Array(Box::new(Type::F64)))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "math.array.data")
+                            .unwrap();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "math.array.len")
+                            .unwrap();
+                        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_percentile",
+                            &[
+                                self.context.f64_type().into(),
+                                ptr_ty.into(),
+                                self.usize_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[p.into(), data.into(), length.into()],
+                                "math.percentile",
+                            )
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_factorial"
+                    | "tyrus_math_permutation"
+                    | "tyrus_math_combination" => {
+                        let (arg1, arg2) = match args.len() {
+                            1 => (
+                                self.emit_expr_as(&args[0], &Type::U128)?.into_int_value(),
+                                None,
+                            ),
+                            2 => (
+                                self.emit_expr_as(&args[0], &Type::U128)?.into_int_value(),
+                                Some(self.emit_expr_as(&args[1], &Type::U128)?.into_int_value()),
+                            ),
+                            _ => {
+                                return Err(format!(
+                                    "error: `{}` expects 1 or 2 arguments, found {}",
+                                    callee.strip_prefix("tyrus_math_").unwrap(),
+                                    args.len()
+                                ));
+                            }
+                        };
+                        let fn_name = callee.strip_prefix("tyrus_math_").unwrap();
+                        let mut param_types = vec![self.context.i128_type().into()];
+                        if arg2.is_some() {
+                            param_types.push(self.context.i128_type().into());
+                        }
+                        let fn_val = self.declare_libc_fn(
+                            callee,
+                            &param_types,
+                            Some(self.context.i128_type().into()),
+                        );
+                        let mut call_args = vec![arg1.into()];
+                        if let Some(arg2) = arg2 {
+                            call_args.push(arg2.into());
+                        }
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &call_args, format!("math.{fn_name}").as_str())
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_is_prime" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `isPrime` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let n = self.emit_expr_as(&args[0], &Type::U64)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_is_prime",
+                            &[self.context.i64_type().into()],
+                            Some(self.context.bool_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[n.into()], "math.isPrime")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_next_prime" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `nextPrime` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let n = self.emit_expr_as(&args[0], &Type::U64)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_next_prime",
+                            &[self.context.i64_type().into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[n.into()], "math.nextPrime")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_prime_factors" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `primeFactors` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let n = self.emit_expr_as(&args[0], &Type::U64)?.into_int_value();
+                        let array_ty = self.llvm_type(&Type::Array(Box::new(Type::U64)));
+                        let slot = self
+                            .builder
+                            .build_alloca(array_ty, "math.primeFactors.slot")
+                            .unwrap();
+                        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_prime_factors",
+                            &[self.context.i64_type().into(), ptr_ty.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(fn_val, &[n.into(), slot.into()], "math.primeFactors.call")
+                            .unwrap();
+                        let value = self
+                            .builder
+                            .build_load(array_ty, slot, "math.primeFactors")
+                            .unwrap();
+                        self.record_owned_native_result(value, Type::Array(Box::new(Type::U64)));
+                        return Ok(value);
+                    }
+                    "tyrus_math_fibonacci" => {
+                        if args.len() != 1 {
+                            return Err(format!(
+                                "error: `fibonacci` expects 1 argument, found {}",
+                                args.len()
+                            ));
+                        }
+                        let n = self.emit_expr_as(&args[0], &Type::U64)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_fibonacci",
+                            &[self.context.i64_type().into()],
+                            Some(self.context.i64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[n.into()], "math.fibonacci")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_hypot" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `hypot` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let y = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_hypot",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), y.into()], "math.hypot")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_copysign" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `copysign` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let y = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_copysign",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), y.into()], "math.copysign")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_fmod" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `fmod` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let y = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_fmod",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), y.into()], "math.fmod")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_log_base" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `logBase` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let base = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_log_base",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), base.into()], "math.logBase")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_powi" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `powi` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let exp = self.emit_expr_as(&args[1], &Type::I32)?.into_int_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_powi",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.i32_type().into(),
+                            ],
+                            Some(self.context.f64_type().into()),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), exp.into()], "math.powi")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_to_polar" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `toPolar` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let x = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let y = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_to_polar",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(
+                                self.llvm_type(&Type::Tuple(vec![Type::F64, Type::F64]))
+                                    .into(),
+                            ),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[x.into(), y.into()], "math.toPolar")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
+                    "tyrus_math_to_cartesian" => {
+                        if args.len() != 2 {
+                            return Err(format!(
+                                "error: `toCartesian` expects 2 arguments, found {}",
+                                args.len()
+                            ));
+                        }
+                        let r = self.emit_expr_as(&args[0], &Type::F64)?.into_float_value();
+                        let theta = self.emit_expr_as(&args[1], &Type::F64)?.into_float_value();
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_math_to_cartesian",
+                            &[
+                                self.context.f64_type().into(),
+                                self.context.f64_type().into(),
+                            ],
+                            Some(
+                                self.llvm_type(&Type::Tuple(vec![Type::F64, Type::F64]))
+                                    .into(),
+                            ),
+                        );
+                        return Ok(self
+                            .builder
+                            .build_call(fn_val, &[r.into(), theta.into()], "math.toCartesian")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap());
+                    }
                     tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET
                     | tyrus_core::crypto::ENCODE_UTF8_TARGET
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
@@ -2647,6 +6257,9 @@ impl<'ctx> Codegen<'ctx> {
                     if let Some(result) = self.emit_assert_builtin(callee, args)? {
                         return Ok(result);
                     }
+                    if let Some(result) = self.emit_print_builtin(callee, args)? {
+                        return Ok(result);
+                    }
                 }
                 let generic_call = if self.generic_fns.contains_key(callee) {
                     Some(self.specialize_generic_function(callee, type_args, args)?)
@@ -2667,13 +6280,19 @@ impl<'ctx> Codegen<'ctx> {
                                 })
                             })
                     });
-                let has_param_meta = self.fn_param_metadata.contains_key(callee);
-                let param_meta_clone = self.fn_param_metadata.get(callee).cloned();
+                let param_meta_clone = self.fn_param_metadata.get(callee).cloned().or_else(|| {
+                    self.generic_fns
+                        .get(callee)
+                        .map(|definition| definition.params.clone())
+                });
+                let has_param_meta = param_meta_clone.is_some();
                 let has_rest = param_meta_clone
                     .as_ref()
                     .and_then(|m| m.last())
                     .is_some_and(|p| p.rest);
                 let mut compiled_args =
+                    Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
+                let mut compiled_arg_values =
                     Vec::with_capacity(expected_params.as_ref().map_or(args.len(), |p| p.len()));
                 let mut async_argument_cleanups = Vec::new();
                 // Closure values created just to be passed — an inline arrow or a
@@ -2742,6 +6361,16 @@ impl<'ctx> Codegen<'ctx> {
                                     param_type.clone(),
                                     argument.clone(),
                                 ));
+                            } else if let Some(default) = param_meta_clone
+                                .as_ref()
+                                .and_then(|metadata| metadata.get(index))
+                                .and_then(|parameter| parameter.default_value.as_ref())
+                            {
+                                async_argument_cleanups.push((
+                                    value,
+                                    param_type.clone(),
+                                    default.as_ref().clone(),
+                                ));
                             }
                         }
                         if let Some(argument) = args.get(index) {
@@ -2750,6 +6379,7 @@ impl<'ctx> Codegen<'ctx> {
                             }
                         }
                         compiled_args.push(value.into());
+                        compiled_arg_values.push(value);
                     }
                     if has_rest {
                         // The rest parameter is one array argument; collect the
@@ -2761,13 +6391,62 @@ impl<'ctx> Codegen<'ctx> {
                             args.iter().skip(fixed_count).cloned().collect();
                         let rest_array = Expr::synthetic(ExprKind::ArrayLit(rest_elements));
                         let value = self.emit_expr_as(&rest_array, rest_type)?;
+                        if async_callee {
+                            async_argument_cleanups.push((
+                                value,
+                                rest_type.clone(),
+                                rest_array.clone(),
+                            ));
+                        }
                         compiled_args.push(value.into());
+                        compiled_arg_values.push(value);
                     }
                 } else {
                     for arg in args.iter() {
                         let value = self.emit_expr(arg)?;
                         compiled_args.push(value.into());
+                        compiled_arg_values.push(value);
                     }
+                }
+
+                // A decorated parameter can reject before the callee returns.
+                // Validate direct-call arguments while their temporary
+                // ownership still belongs to this caller, so the failure path
+                // can release them before longjmp abandons the call site. The
+                // callee retains its entry validation for indirect calls,
+                // which do not carry declaration metadata at their call site.
+                let validates_arguments = param_meta_clone.as_ref().is_some_and(|parameters| {
+                    parameters
+                        .iter()
+                        .any(|parameter| !parameter.decorators.is_empty())
+                });
+                if validates_arguments {
+                    self.emit_validation_issues_begin();
+                    if let (Some(parameters), Some(parameter_types)) =
+                        (param_meta_clone.as_ref(), expected_params.as_ref())
+                    {
+                        for ((parameter, parameter_type), value) in parameters
+                            .iter()
+                            .zip(parameter_types)
+                            .zip(compiled_arg_values.iter().copied())
+                        {
+                            let ParamPattern::Name(target) = &parameter.pattern else {
+                                continue;
+                            };
+                            let validator_type = super::validators::validator_parameter_type(
+                                parameter,
+                                parameter_type,
+                            );
+                            self.emit_parameter_validator_call(
+                                callee,
+                                target,
+                                value,
+                                &validator_type,
+                                &parameter.decorators,
+                            )?;
+                        }
+                    }
+                    self.emit_validation_issues_finish();
                 }
 
                 let call = if let Some((fn_val, _, _)) = generic_call {
@@ -3007,12 +6686,26 @@ impl<'ctx> Codegen<'ctx> {
             } => {
                 let source = self.expr_type_hint(value);
                 let resolved = self.resolve_type(ty);
+                if matches!(transparent_codegen_type(&resolved), Type::F128) {
+                    if let ExprKind::FloatLit(literal) = value.kind() {
+                        return Ok(const_float_literal(self.context.f128_type(), literal).into());
+                    }
+                }
                 if let Type::Optional(inner) = transparent_codegen_type(&resolved) {
                     let inner = inner.as_ref().clone();
                     if let Some(cast) =
                         self.emit_fallible_numeric_cast(value, source.as_ref(), &inner)
                     {
-                        return cast;
+                        let cast = cast?;
+                        // A fresh box this expression alone is responsible
+                        // for — nothing claimed it before, whether bound,
+                        // discarded, or chained into another cast.
+                        self.record_owned_native_result_with(
+                            cast,
+                            Type::Optional(Box::new(inner)),
+                            crate::ReleasePlan::Value,
+                        );
+                        return Ok(cast);
                     }
                 }
                 let val = self.emit_expr(value)?;
@@ -3312,7 +7005,7 @@ impl<'ctx> Codegen<'ctx> {
             // that fallback to find: both it and this function's own
             // discard freed the same pointer.
             let boxed_here = matches!(transparent_codegen_type(&storage_type), Type::Optional(_))
-                && !matches!(expression.kind(), ExprKind::Null)
+                && !matches!(expression.kind(), ExprKind::Null | ExprKind::None)
                 && !self
                     .expr_type_hint(expression)
                     .map(|hint| self.resolve_type(&hint))
@@ -3443,6 +7136,25 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 .into(),
             ),
+            ("decimal", "MIN") | ("decimal", "MAX") => {
+                let coefficient = if field == "MIN" {
+                    -Decimal::MAX_COEFFICIENT
+                } else {
+                    Decimal::MAX_COEFFICIENT
+                };
+                Some(
+                    self.llvm_type(&Type::Decimal)
+                        .into_struct_type()
+                        .const_named_struct(&[
+                            self.const_i128_value(coefficient).into(),
+                            self.context
+                                .i32_type()
+                                .const_int((Decimal::MAX_ADJUSTED_EXPONENT - 33) as u64, true)
+                                .into(),
+                        ])
+                        .into(),
+                )
+            }
             _ => None,
         }
     }
@@ -3535,14 +7247,22 @@ impl<'ctx> Codegen<'ctx> {
                     .emit_expr_as(&args[0], &Type::Str)?
                     .into_pointer_value();
                 let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
-                // The runtime returns a boxed value of the target width, or null.
-                Ok(self
+                // The runtime returns a boxed value of the target width, or
+                // null — a fresh allocation nothing here ever claimed, so
+                // every `parseInt`/`parseFloat`/`Number` call leaked its box.
+                let result = self
                     .builder
                     .build_call(parse_fn, &[text.into()], callee)
                     .unwrap()
                     .try_as_basic_value()
                     .basic()
-                    .unwrap())
+                    .unwrap();
+                self.record_owned_native_result_with(
+                    result,
+                    Type::Optional(target.clone()),
+                    crate::ReleasePlan::Value,
+                );
+                Ok(result)
             }
             (
                 Expr {
@@ -3581,28 +7301,45 @@ impl<'ctx> Codegen<'ctx> {
                     ..
                 },
                 expected,
-            ) if is_functional_array_method(method) => {
-                if let Some(obj_ty) = self.expr_type_hint(object) {
-                    if matches!(
-                        obj_ty,
-                        Type::BinaryHeap(_) | Type::BinomialHeap(_) | Type::UnionFind(_)
-                    ) {
-                        if let Some(result) = self.emit_algorithm_method_call(object, method, args)
-                        {
-                            return result;
-                        }
-                    }
-                }
+            ) if is_functional_array_method(method)
+                // Every other name here is array-only, but `count` also
+                // exists on `string` (a different codegen path entirely) —
+                // without this, `const len: usize = text.count();` forced
+                // the array-only handling below onto a `string` receiver
+                // and failed with "functional method requires an array".
+                && matches!(
+                    self.expr_type_hint(object)
+                        .as_ref()
+                        .map(transparent_codegen_type),
+                    Some(Type::Array(_) | Type::Tuple(_))
+                ) =>
+            {
                 let result =
                     self.emit_functional_array_method(object, method, args, Some(expected))?;
                 // A call with an expected type comes through here instead of
                 // `emit_method_call`, so the ownership recorded there never ran
                 // for it: `const doubled: i32[] = xs.map(...)` leaked its buffer
-                // while the same call used as a temporary did not.
+                // while the same call used as a temporary did not. `find`/
+                // `findLast` share this gap for their boxed `T?` result —
+                // same reasoning as `emit_method_call`'s own registration:
+                // the array is untouched, so a `string` inside the box still
+                // aliases the array's own copy and only the box may be freed.
                 if crate::methods::array_method_allocates(method) {
                     let ty = self.resolve_type(expected);
-                    if matches!(transparent_codegen_type(&ty), Type::Array(_)) {
-                        self.record_owned_native_result(result, ty);
+                    match transparent_codegen_type(&ty) {
+                        Type::Array(_) => {
+                            self.record_owned_native_result(result, ty);
+                        }
+                        Type::Optional(_)
+                            if matches!(method.as_str(), "find" | "findLast" | "avg") =>
+                        {
+                            self.record_owned_native_result_with(
+                                result,
+                                ty,
+                                crate::ReleasePlan::Value,
+                            );
+                        }
+                        _ => {}
                     }
                 }
                 Ok(result)
@@ -3776,25 +7513,55 @@ impl<'ctx> Codegen<'ctx> {
                     kind: ExprKind::FloatLit(value),
                     ..
                 },
+                Type::Decimal,
+            ) => {
+                let (coefficient, exponent) = codegen_decimal_literal(value.text())?;
+                let ty = self.llvm_type(&Type::Decimal).into_struct_type();
+                Ok(ty
+                    .const_named_struct(&[
+                        self.const_i128_value(coefficient).into(),
+                        self.context
+                            .i32_type()
+                            .const_int(exponent as u64, true)
+                            .into(),
+                    ])
+                    .into())
+            }
+            (
+                Expr {
+                    kind: ExprKind::FloatLit(value),
+                    ..
+                },
                 Type::F32,
-            ) => Ok(self.context.f32_type().const_float(*value).into()),
+            ) => Ok(const_float_literal(self.context.f32_type(), value).into()),
             (
                 Expr {
                     kind: ExprKind::FloatLit(value),
                     ..
                 },
                 Type::F64,
-            ) => Ok(self.context.f64_type().const_float(*value).into()),
+            ) => Ok(const_float_literal(self.context.f64_type(), value).into()),
             (
                 Expr {
                     kind: ExprKind::FloatLit(value),
                     ..
                 },
                 Type::F128,
-            ) => Ok(self.context.f128_type().const_float(*value).into()),
+            ) => Ok(const_float_literal(self.context.f128_type(), value).into()),
             (_, Type::Ref(inner) | Type::MutRef(inner) | Type::Readonly(inner)) => {
                 self.emit_expr_as(expr, inner)
             }
+            (
+                Expr {
+                    kind: ExprKind::Null | ExprKind::None,
+                    ..
+                },
+                Type::Optional(_),
+            ) => Ok(self
+                .context
+                .ptr_type(inkwell::AddressSpace::default())
+                .const_null()
+                .into()),
             (_, Type::Optional(_))
                 if self
                     .expr_type_hint(expr)
@@ -3803,9 +7570,29 @@ impl<'ctx> Codegen<'ctx> {
             {
                 self.emit_expr(expr)
             }
-            (_, Type::Optional(inner)) if !matches!(expr.kind(), ExprKind::Null) => {
+            (_, Type::Optional(inner))
+                if !matches!(expr.kind(), ExprKind::Null | ExprKind::None) =>
+            {
                 let value = self.emit_expr_as(expr, inner)?;
-                Ok(self.emit_optional_box(value, inner)?.into())
+                // The value being boxed may already carry its own pending
+                // registration (an object literal with an owned optional
+                // field, most commonly) — taking it here and re-registering
+                // it against the box itself (`ReleasePlan::Box`) keeps the
+                // existing identity-based forget/transfer machinery able to
+                // find it afterward. Left on the pre-box value instead, it
+                // became an orphaned entry nothing downstream could ever
+                // match by identity again — see `ReleasePlan::Box`'s own
+                // doc comment for the corruption this closes.
+                let inner_plan = self.take_owned_native_result(value);
+                let storage = self.emit_optional_box(value, inner)?;
+                if let Some(plan) = inner_plan {
+                    self.record_owned_native_result_with(
+                        storage.into(),
+                        Type::Optional(inner.clone()),
+                        crate::ReleasePlan::Box(Box::new(plan)),
+                    );
+                }
+                Ok(storage.into())
             }
             _ => {
                 // The source type has to travel with the value: without it the
@@ -3820,7 +7607,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn coerce_value(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         expected: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
@@ -3928,6 +7715,14 @@ impl<'ctx> Codegen<'ctx> {
 
         let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let optional = self.emit_expr(expr)?.into_pointer_value();
+        // `expr` may itself be a freshly boxed, still-pending temporary — a
+        // direct `parseInt(...) as i32?`, most commonly — in which case this
+        // is the only place left to free that box once the value inside it
+        // has been read out. A bound variable's own box is never pending
+        // here (already transferred to its own binding), so this correctly
+        // leaves it alone.
+        let source_plan = self.take_owned_native_result(optional.into());
+        let source_ty = Type::Optional(Box::new(payload.clone()));
         let function = self
             .builder
             .get_insert_block()
@@ -3950,11 +7745,20 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_load(self.llvm_type(payload), optional, "cast.payload")
             .unwrap();
+        // Free only after the value has been read out of it.
+        if let Some(plan) = &source_plan {
+            self.emit_owned_native_release(optional.into(), &source_ty, plan);
+        }
         let converted = self.emit_checked_payload_cast(loaded, payload, target)?;
         let present_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(done_block).unwrap();
 
         self.builder.position_at_end(absent_block);
+        // `optional` is null here — freeing it is a safe no-op, and this is
+        // the only path that ever reaches this block, so it is exactly once.
+        if let Some(plan) = &source_plan {
+            self.emit_owned_native_release(optional.into(), &source_ty, plan);
+        }
         self.builder.build_unconditional_branch(done_block).unwrap();
 
         self.builder.position_at_end(done_block);
@@ -4203,7 +8007,7 @@ impl<'ctx> Codegen<'ctx> {
     /// The conversion itself, without the overflow trap that a plain narrowing
     /// cast inserts: the fallible cast has already branched on the range.
     fn numeric_cast_convert(
-        &self,
+        &mut self,
         value: BasicValueEnum<'ctx>,
         source: &Type,
         target: &Type,
@@ -4267,8 +8071,102 @@ impl<'ctx> Codegen<'ctx> {
         )
     }
 
+    fn emit_integer_to_decimal(
+        &mut self,
+        value: IntValue<'ctx>,
+        source: &Type,
+    ) -> BasicValueEnum<'ctx> {
+        const MAX_COEFFICIENT: i128 = 9_999_999_999_999_999_999_999_999_999_999_999;
+        self.emit_integer_cast_range_check(value, Some(source), &Type::I128);
+        let coefficient = self
+            .numeric_cast_convert(value.into(), source, &Type::I128)
+            .expect("integer-to-decimal conversion must lower to i128")
+            .into_int_value();
+        let max = self.const_i128_value(MAX_COEFFICIENT);
+        let min = self.const_i128_value(-MAX_COEFFICIENT);
+        let below = self
+            .builder
+            .build_int_compare(IntPredicate::SLT, coefficient, min, "decimal.cast.below")
+            .unwrap();
+        let above = self
+            .builder
+            .build_int_compare(IntPredicate::SGT, coefficient, max, "decimal.cast.above")
+            .unwrap();
+        let out_of_range = self
+            .builder
+            .build_or(below, above, "decimal.cast.range")
+            .unwrap();
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("internal: decimal cast outside function");
+        let error_block = self
+            .context
+            .append_basic_block(function, "decimal.cast.error");
+        let ok_block = self.context.append_basic_block(function, "decimal.cast.ok");
+        self.builder
+            .build_conditional_branch(out_of_range, error_block, ok_block)
+            .unwrap();
+        self.builder.position_at_end(error_block);
+        self.emit_runtime_panic("tyrus runtime error: value out of range for `decimal`");
+        self.builder.position_at_end(ok_block);
+        let decimal = self.llvm_type(&Type::Decimal).into_struct_type();
+        let value = self
+            .builder
+            .build_insert_value(
+                decimal.get_undef(),
+                coefficient,
+                0,
+                "decimal.cast.coefficient",
+            )
+            .unwrap();
+        self.builder
+            .build_insert_value(
+                value.into_struct_value(),
+                self.context.i32_type().const_zero(),
+                1,
+                "decimal.cast.exponent",
+            )
+            .unwrap()
+            .into_struct_value()
+            .into()
+    }
+
+    fn emit_decimal_to_integer(
+        &mut self,
+        value: StructValue<'ctx>,
+        target: &Type,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let decimal = self.llvm_type(&Type::Decimal);
+        let slot = self
+            .builder
+            .build_alloca(decimal, "decimal.to_int.value")
+            .unwrap();
+        self.builder.build_store(slot, value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let convert = self.declare_libc_fn(
+            "tyrus_decimal_to_i128",
+            &[pointer.into()],
+            Some(self.context.i128_type().into()),
+        );
+        let integer = self
+            .builder
+            .build_call(convert, &[slot.into()], "decimal.to_int")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap();
+        self.coerce_value_with_source(
+            &Expr::synthetic(ExprKind::Null),
+            integer,
+            Some(&Type::I128),
+            target,
+        )
+    }
+
     pub(super) fn coerce_value_with_source(
-        &self,
+        &mut self,
         _expr: &Expr,
         value: BasicValueEnum<'ctx>,
         source: Option<&Type>,
@@ -4278,10 +8176,24 @@ impl<'ctx> Codegen<'ctx> {
         // is already valid, and it renders as text or widens as an integer. Into
         // a `char` they are checked, because not every integer is a code point.
         if let Some(source_ty) = source {
+            if matches!(transparent_codegen_type(expected), Type::Decimal)
+                && value.is_int_value()
+                && is_integer_type(source_ty)
+            {
+                return Ok(self.emit_integer_to_decimal(value.into_int_value(), source_ty));
+            }
+            if is_integer_type(expected)
+                && value.is_struct_value()
+                && matches!(transparent_codegen_type(source_ty), Type::Decimal)
+            {
+                return self.emit_decimal_to_integer(value.into_struct_value(), expected);
+            }
             let source_is_char = matches!(transparent_codegen_type(source_ty), Type::Char);
             if source_is_char && value.is_int_value() {
                 if matches!(transparent_codegen_type(expected), Type::Str) {
-                    return Ok(self.emit_format_char(value.into_int_value()).into());
+                    let text = self.emit_format_char(value.into_int_value());
+                    self.record_owned_native_result(text.into(), Type::Str);
+                    return Ok(text.into());
                 }
                 if is_integer_type(expected) {
                     return self.coerce_value_with_source(_expr, value, Some(&Type::U32), expected);
@@ -4619,23 +8531,34 @@ impl<'ctx> Codegen<'ctx> {
             "String" => {
                 let value = self.emit_expr(&args[0])?;
                 let hint = self.expr_type_hint(&args[0]);
-                Ok(Some(
-                    self.emit_template_value_string(value, hint.as_ref())?
-                        .into(),
-                ))
+                let result = self.emit_template_value_string(value, hint.as_ref())?;
+                // Only an integer, a float, or a `char` source builds a
+                // fresh buffer here — a `string`/`boolean` source renders to
+                // an alias (its own pointer, or a static `"true"`/`"false"`
+                // constant).
+                if hint.as_ref().is_some_and(|ty| {
+                    let ty = transparent_codegen_type(ty);
+                    is_integer_type(ty) || is_float_type(ty) || matches!(ty, Type::Char)
+                }) {
+                    self.record_owned_native_result(result.into(), Type::Str);
+                }
+                Ok(Some(result.into()))
             }
-            "parseInt" | "parseFloat" | "Number" => {
+            "parseInt" | "parseFloat" | "Number" | "parseDecimal" => {
                 let text = self
                     .emit_expr_as(&args[0], &Type::Str)?
                     .into_pointer_value();
                 let function = match callee {
                     "parseInt" => "tyrus_parse_i64",
                     "parseFloat" => "tyrus_parse_f64_leading",
+                    "parseDecimal" => "tyrus_parse_decimal",
                     _ => "tyrus_parse_f64_whole",
                 };
                 let parse_fn = self.declare_libc_fn(function, &[ptr.into()], Some(ptr.into()));
                 // The runtime returns a boxed value or null — exactly the `T?`
-                // (nullable pointer) representation.
+                // (nullable pointer) representation. Nothing claimed this
+                // box either, the default-width sibling of the annotated
+                // `const x: i32? = parseInt(s)` path above.
                 let result = self
                     .builder
                     .build_call(parse_fn, &[text.into()], callee)
@@ -4643,6 +8566,16 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                let target = match callee {
+                    "parseInt" => Type::I64,
+                    "parseDecimal" => Type::Decimal,
+                    _ => Type::F64,
+                };
+                self.record_owned_native_result_with(
+                    result,
+                    Type::Optional(Box::new(target)),
+                    crate::ReleasePlan::Value,
+                );
                 Ok(Some(result))
             }
             _ => Ok(None),
@@ -5045,6 +8978,27 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        // A closure's own body needs its own conditionally-owned bookkeeping
+        // exactly like every other scope-shaped field above it — without
+        // this, a `.reduce()` callback compiled while the *outer* scope
+        // already held a conditionally-owned binding (from an earlier
+        // `.reduce()` call, say) pushed its own transient scope onto the
+        // shared stack and never popped it back off before this function
+        // returned, since nothing here ever restores it the way `vars` is
+        // restored below. Two such calls in the same scope left
+        // `conditionally_owned_vars` permanently one scope deeper than
+        // `vars`, and the next scope-exit cleanup indexed into `vars` with
+        // that stale, too-large scope index — caught as an index-out-of-
+        // bounds panic before it could touch memory it does not own.
+        let outer_conditionally_owned_vars =
+            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
+        let outer_conditionally_owned_results =
+            std::mem::take(&mut self.pending_conditionally_owned_results);
+        // Same gap, same fix, for a `let`-declared `string` reassigned from
+        // inside this closure's own body: its ownership bit lives in a scope
+        // stack this function never resets either.
+        let outer_mutable_string_ownership =
+            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
         let outer_async_results = std::mem::take(&mut self.async_results);
         self.return_types.push(ret_type.clone());
         self.builder.position_at_end(entry);
@@ -5237,6 +9191,9 @@ impl<'ctx> Codegen<'ctx> {
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;
         self.pending_owned_native_results = outer_native_results;
+        self.conditionally_owned_vars = outer_conditionally_owned_vars;
+        self.pending_conditionally_owned_results = outer_conditionally_owned_results;
+        self.mutable_string_ownership = outer_mutable_string_ownership;
         self.async_results = outer_async_results;
         self.return_types.pop();
         if let Some(block) = outer_block {
@@ -5412,12 +9369,21 @@ impl<'ctx> Codegen<'ctx> {
         let outer_owned_native =
             std::mem::replace(&mut self.owned_native_vars, vec![HashMap::new()]);
         let outer_native_results = std::mem::take(&mut self.pending_owned_native_results);
+        let outer_conditionally_owned_vars =
+            std::mem::replace(&mut self.conditionally_owned_vars, vec![HashMap::new()]);
+        let outer_conditionally_owned_results =
+            std::mem::take(&mut self.pending_conditionally_owned_results);
+        let outer_mutable_string_ownership =
+            std::mem::replace(&mut self.mutable_string_ownership, vec![HashMap::new()]);
         let emitted = self.emit_async_function(&symbol, &all_params, ret_type, body);
         self.vars = outer_vars;
         self.owned_closure_vars = outer_owned_closures;
         self.owned_closure_drop_fns = outer_owned_closure_drops;
         self.owned_native_vars = outer_owned_native;
         self.pending_owned_native_results = outer_native_results;
+        self.conditionally_owned_vars = outer_conditionally_owned_vars;
+        self.pending_conditionally_owned_results = outer_conditionally_owned_results;
+        self.mutable_string_ownership = outer_mutable_string_ownership;
         emitted?;
         if let Some(block) = outer_block {
             self.builder.position_at_end(block);
@@ -5709,7 +9675,37 @@ impl<'ctx> Codegen<'ctx> {
                 right,
             } => self.emit_logical_side_effect(op, left, right, fn_val),
             _ => {
-                self.emit_expr(expr)?;
+                // A bare statement whose expression produces a fresh closure
+                // reference (a call returning a closure, or an arrow function
+                // literal) and never binds it — `buildGreeter("TitenQ");`, the
+                // returned greeter discarded outright — held the one reference
+                // its construction handed over with nobody to release it,
+                // leaking the whole environment. `VarDecl` already retains or
+                // skips a retain for this exact set of "fresh" shapes when
+                // binding a closure to a name; discarding it here needs the
+                // opposite: release the reference immediately, since nothing
+                // else will ever own it.
+                if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty)) {
+                    if matches!(transparent_codegen_type(&ty), Type::Function { .. })
+                        && matches!(
+                            expr.kind(),
+                            ExprKind::FnCall { .. }
+                                | ExprKind::MethodCall { .. }
+                                | ExprKind::CallValue { .. }
+                                | ExprKind::ArrowFn { .. }
+                        )
+                    {
+                        let value = self.emit_expr(expr)?;
+                        self.emit_closure_release(value)?;
+                        return Ok(());
+                    }
+                }
+                let value = self.emit_expr(expr)?;
+                if !self.async_results.is_empty() {
+                    if let Some(ty) = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty)) {
+                        self.emit_async_cleanup_source_expression(value, &ty, expr)?;
+                    }
+                }
                 Ok(())
             }
         }
@@ -5779,6 +9775,24 @@ impl<'ctx> Codegen<'ctx> {
         let hint = self
             .expr_type_hint(left)
             .or_else(|| self.expr_type_hint(right));
+        if matches!(
+            hint.as_ref().map(transparent_codegen_type),
+            Some(Type::Decimal)
+        ) && matches!(
+            op,
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Pow
+        ) {
+            return self.emit_decimal_arithmetic(op, left, right);
+        }
+        if matches!(
+            hint.as_ref().map(transparent_codegen_type),
+            Some(Type::Decimal)
+        ) && matches!(
+            op,
+            BinOp::Eq | BinOp::Neq | BinOp::Gt | BinOp::Lt | BinOp::Gte | BinOp::Lte
+        ) {
+            return self.emit_decimal_comparison(op, left, right);
+        }
         let lv = if let Some(expected) = &hint {
             self.emit_expr_as(left, expected)?
         } else {
@@ -5798,6 +9812,10 @@ impl<'ctx> Codegen<'ctx> {
                 if lv.is_pointer_value() && rv.is_pointer_value() {
                     let concatenated =
                         self.emit_string_concat(lv.into_pointer_value(), rv.into_pointer_value())?;
+                    if !self.async_results.is_empty() {
+                        self.emit_async_cleanup_source_expression(lv, &Type::Str, left)?;
+                        self.emit_async_cleanup_source_expression(rv, &Type::Str, right)?;
+                    }
                     // `emit_string_concat` always builds a fresh buffer —
                     // unlike a value that might alias its operand, `a + b`
                     // never returns either operand's own pointer — so this is
@@ -6133,6 +10151,146 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    fn emit_decimal_arithmetic(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let decimal = self.llvm_type(&Type::Decimal);
+        if let Some(value) = codegen_constant_decimal(&Expr::synthetic(ExprKind::BinOp {
+            op: op.clone(),
+            left: Box::new(left.clone()),
+            right: Box::new(right.clone()),
+        })) {
+            let value = value?;
+            return Ok(decimal
+                .into_struct_type()
+                .const_named_struct(&[
+                    self.const_i128_value(value.coefficient).into(),
+                    self.context
+                        .i32_type()
+                        .const_int(value.exponent as u64, true)
+                        .into(),
+                ])
+                .into());
+        }
+        let left_value = self.emit_expr_as(left, &Type::Decimal)?;
+        let right_value = self.emit_expr_as(right, &Type::Decimal)?;
+        let left_slot = self.builder.build_alloca(decimal, "decimal.left").unwrap();
+        let right_slot = self.builder.build_alloca(decimal, "decimal.right").unwrap();
+        let result_slot = self
+            .builder
+            .build_alloca(decimal, "decimal.result")
+            .unwrap();
+        self.builder.build_store(left_slot, left_value).unwrap();
+        self.builder.build_store(right_slot, right_value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            match op {
+                BinOp::Add => "tyrus_decimal_add",
+                BinOp::Sub => "tyrus_decimal_sub",
+                BinOp::Mul => "tyrus_decimal_mul",
+                BinOp::Div => "tyrus_decimal_div",
+                BinOp::Pow => "tyrus_decimal_pow",
+                _ => unreachable!("decimal arithmetic codegen received a different operator"),
+            },
+            &[pointer.into(), pointer.into(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(
+                function,
+                &[result_slot.into(), left_slot.into(), right_slot.into()],
+                "",
+            )
+            .unwrap();
+        Ok(self
+            .builder
+            .build_load(decimal, result_slot, "decimal.value")
+            .unwrap())
+    }
+
+    fn emit_decimal_comparison(
+        &mut self,
+        op: &BinOp,
+        left: &Expr,
+        right: &Expr,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if let (Some(left), Some(right)) = (
+            codegen_constant_decimal(left),
+            codegen_constant_decimal(right),
+        ) {
+            let ordering = left?
+                .compare(right?)
+                .map_err(|error| format!("decimal constant evaluation failed: {error:?}"))?;
+            let result = match op {
+                BinOp::Eq => ordering.is_eq(),
+                BinOp::Neq => !ordering.is_eq(),
+                BinOp::Gt => ordering.is_gt(),
+                BinOp::Lt => ordering.is_lt(),
+                BinOp::Gte => !ordering.is_lt(),
+                BinOp::Lte => !ordering.is_gt(),
+                _ => unreachable!("decimal comparison codegen received a different operator"),
+            };
+            return Ok(self
+                .context
+                .bool_type()
+                .const_int(u64::from(result), false)
+                .into());
+        }
+        let decimal = self.llvm_type(&Type::Decimal);
+        let left_value = self.emit_expr_as(left, &Type::Decimal)?;
+        let right_value = self.emit_expr_as(right, &Type::Decimal)?;
+        let left_slot = self
+            .builder
+            .build_alloca(decimal, "decimal.compare.left")
+            .unwrap();
+        let right_slot = self
+            .builder
+            .build_alloca(decimal, "decimal.compare.right")
+            .unwrap();
+        self.builder.build_store(left_slot, left_value).unwrap();
+        self.builder.build_store(right_slot, right_value).unwrap();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let compare = self.declare_libc_fn(
+            "tyrus_decimal_compare",
+            &[pointer.into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let result = self
+            .builder
+            .build_call(
+                compare,
+                &[left_slot.into(), right_slot.into()],
+                "decimal.compare",
+            )
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        let predicate = match op {
+            BinOp::Eq => IntPredicate::EQ,
+            BinOp::Neq => IntPredicate::NE,
+            BinOp::Gt => IntPredicate::SGT,
+            BinOp::Lt => IntPredicate::SLT,
+            BinOp::Gte => IntPredicate::SGE,
+            BinOp::Lte => IntPredicate::SLE,
+            _ => unreachable!("decimal comparison codegen received a different operator"),
+        };
+        Ok(self
+            .builder
+            .build_int_compare(
+                predicate,
+                result,
+                self.context.i32_type().const_zero(),
+                "decimal.comparison",
+            )
+            .unwrap()
+            .into())
+    }
+
     fn emit_short_circuit_boolean(
         &mut self,
         op: &BinOp,
@@ -6212,11 +10370,30 @@ impl<'ctx> Codegen<'ctx> {
         // before this was narrowed. An `OptionalMethodCall` is different: every
         // string-returning method reachable through `?.` genuinely allocates,
         // matching the same reasoning `async_owned_string_expression` already
-        // relies on elsewhere. A `left` that is neither — an `Ident` referring
-        // to an optional bound earlier, say — is conservatively left alone too:
-        // its provenance is not visible here.
-        let present_payload_is_provably_owned =
-            owned_result && matches!(left.kind(), ExprKind::OptionalMethodCall { .. });
+        // relies on elsewhere. So does a direct call to one of the handful of
+        // native builtins that return `Optional<Str>` already boxed on the
+        // runtime side (`box_optional_pointer` in `os.rs`/`fs.rs`) — `mime`,
+        // `clipboardRead`, `desktopDir`, `documentsDir`, `whoami` — every
+        // present payload there is a fresh `alloc_string`/native allocation,
+        // never a borrowed or static string, matching `OptionalMethodCall`'s
+        // guarantee exactly. A `left` that is none of these — an `Ident`
+        // referring to an optional bound earlier, say — is conservatively left
+        // alone too: its provenance is not visible here.
+        let present_payload_is_provably_owned = owned_result
+            && (matches!(left.kind(), ExprKind::OptionalMethodCall { .. })
+                || self.async_owned_array_removal(left)
+                || matches!(
+                    left.kind(),
+                    ExprKind::FnCall { callee, .. }
+                        if matches!(
+                            callee.as_str(),
+                            "__tyrus_fs_mime"
+                                | "__tyrus_os_desktopDir"
+                                | "__tyrus_os_documentsDir"
+                                | "__tyrus_os_whoami"
+                                | "__tyrus_os_clipboardRead"
+                        )
+                ));
         let left_value = self.emit_expr(left)?;
         let left_pointer = left_value.into_pointer_value();
         // Whether `left` evaluated to a box this expression is the sole,
@@ -6230,7 +10407,26 @@ impl<'ctx> Codegen<'ctx> {
         // *becomes* a binding, i.e. never reaches `??` at all), but by a flat
         // free of the header, since the payload is handled separately, per
         // branch, immediately below.
-        let owns_left_box = self.forget_owned_native_result(left_value);
+        let async_fresh_box = if self.async_results.is_empty() {
+            false
+        } else {
+            match left.kind() {
+                ExprKind::OptionalMethodCall { .. } => true,
+                ExprKind::OptionalFieldAccess { object, field } => {
+                    let receiver = match self.expr_type_hint(object) {
+                        Some(Type::Optional(receiver)) => Some(receiver),
+                        _ => None,
+                    };
+                    receiver
+                        .and_then(|receiver| self.field_type_on(&receiver, field))
+                        .is_some_and(|field_type| {
+                            !matches!(transparent_codegen_type(&field_type), Type::Optional(_))
+                        })
+                }
+                _ => self.async_owned_array_removal(left),
+            }
+        };
+        let owns_left_box = self.forget_owned_native_result(left_value) || async_fresh_box;
         let is_null = self.builder.build_is_null(left_pointer, "is_null").unwrap();
         let function = self
             .builder
@@ -6789,412 +10985,24 @@ impl<'ctx> Codegen<'ctx> {
             {
                 return Some(Type::Void);
             }
-            // `BitSet.fromArray(arr)`, `LinkedList.fromArray(arr)`, and
-            // `DoubleLinkedList.fromArray(arr)` produce the corresponding native
-            // collection with the array's element type.
-            if method == "fromArray" {
-                let static_type = match object.as_ref().kind() {
-                    ExprKind::Ident(name)
-                        if matches!(
-                            name.as_str(),
-                            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET
-                        ) =>
-                    {
-                        Some(Type::BitSet)
-                    }
-                    ExprKind::Ident(name)
-                        if matches!(
-                            name.as_str(),
-                            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET
-                        ) =>
-                    {
-                        args.first()
-                            .and_then(|source| self.expr_type_hint(source))
-                            .and_then(|ty| match transparent_codegen_type(&ty) {
-                                Type::Array(element) => {
-                                    Some(Type::LinkedList(Box::new(element.as_ref().clone())))
-                                }
-                                _ => None,
-                            })
-                    }
-                    ExprKind::Ident(name)
-                        if matches!(
-                            name.as_str(),
-                            "DoubleLinkedList"
-                                | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET
-                        ) =>
-                    {
-                        args.first()
-                            .and_then(|source| self.expr_type_hint(source))
-                            .and_then(|ty| match transparent_codegen_type(&ty) {
-                                Type::Array(element) => {
-                                    Some(Type::DoubleLinkedList(Box::new(element.as_ref().clone())))
-                                }
-                                _ => None,
-                            })
-                    }
-                    _ => None,
-                };
-                if let Some(static_type) = static_type {
-                    return Some(static_type);
-                }
-            }
-            // Algorithm module method return types for `console.log` type hints.
-            if let Some(obj_ty) = self.expr_type_hint(object) {
-                match (&obj_ty, method.as_str()) {
-                    (Type::UnionFind(element), "find") => {
-                        return Some(element.as_ref().clone());
-                    }
-                    (Type::UnionFind(_), "setCount") => return Some(Type::Usize),
-                    (Type::UnionFind(_), "union" | "connected") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::BinaryHeap(_), "pop" | "peek") => {
-                        let inner = match &obj_ty {
-                            Type::BinaryHeap(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::BinaryHeap(_), "push") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::BinaryHeap(_), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::BinaryHeap(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::BinomialHeap(_), "pop" | "peek") => {
-                        let inner = match &obj_ty {
-                            Type::BinomialHeap(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::BinomialHeap(_), "push") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::BinomialHeap(_), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::BinomialHeap(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::Counter(_), "count" | "total") => {
-                        return Some(Type::I32);
-                    }
-                    (Type::Counter(_), "unique") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::Counter(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::Counter(_), "add" | "remove" | "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::Counter(_), "mostCommon") => {
-                        let inner = match &obj_ty {
-                            Type::Counter(element) => element.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Array(Box::new(Type::Tuple(vec![inner, Type::I32]))));
-                    }
-                    (Type::Deque(_), "popFront" | "popBack") => {
-                        let inner = match &obj_ty {
-                            Type::Deque(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::Deque(_), "peekFront" | "peekBack") => {
-                        let inner = match &obj_ty {
-                            Type::Deque(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::Deque(_), "pushFront" | "pushBack") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::Deque(_), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::Deque(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::Deque(_), "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (
-                        Type::AvlTree(_)
-                        | Type::RedBlackTree(_)
-                        | Type::SplayTree(_)
-                        | Type::Treap(_),
-                        "insert",
-                    ) => {
-                        return Some(Type::Void);
-                    }
-                    (
-                        Type::AvlTree(_)
-                        | Type::RedBlackTree(_)
-                        | Type::SplayTree(_)
-                        | Type::Treap(_),
-                        "contains",
-                    ) => {
-                        return Some(Type::Bool);
-                    }
-                    (
-                        Type::AvlTree(_)
-                        | Type::RedBlackTree(_)
-                        | Type::SplayTree(_)
-                        | Type::Treap(_),
-                        "len",
-                    ) => {
-                        return Some(Type::Usize);
-                    }
-                    (
-                        Type::AvlTree(_)
-                        | Type::RedBlackTree(_)
-                        | Type::SplayTree(_)
-                        | Type::Treap(_),
-                        "isEmpty",
-                    ) => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SortedSet(_), "insert" | "remove" | "contains") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SortedSet(_), "min" | "max") => {
-                        let inner = match &obj_ty {
-                            Type::SortedSet(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::SortedSet(_), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SortedSet(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SortedSet(_), "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::SkipList(_), "insert" | "remove" | "contains") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SkipList(_), "min" | "max") => {
-                        let inner = match &obj_ty {
-                            Type::SkipList(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::SkipList(_), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SkipList(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SkipList(_), "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::SortedMap(_, value), "get") => {
-                        return Some(Type::Optional(Box::new((**value).clone())));
-                    }
-                    (Type::SortedMap(_, _), "has" | "delete") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SortedMap(_, _), "set") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::SortedMap(key, _), "min" | "max") => {
-                        return Some(Type::Optional(Box::new((**key).clone())));
-                    }
-                    (Type::SortedMap(_, _), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SortedMap(_, _), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SortedMap(_, _), "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::Graph(_, _), "addEdge" | "addNode") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::Graph(_, _), "removeNode" | "removeEdge" | "hasNode" | "hasEdge") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::Graph(_, weight), "edge") => {
-                        return Some(Type::Optional(Box::new((**weight).clone())));
-                    }
-                    (Type::Graph(node, _), "neighbors" | "nodes") => {
-                        return Some(Type::Array(Box::new((**node).clone())));
-                    }
-                    (Type::Graph(_, _), "degree" | "nodeCount" | "edgeCount") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::Graph(_, _), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::Graph(node, weight), "edges") => {
-                        return Some(Type::Array(Box::new(Type::Tuple(vec![
-                            (**node).clone(),
-                            (**node).clone(),
-                            (**weight).clone(),
-                        ]))));
-                    }
-                    (Type::Graph(node, weight), "reverse") => {
-                        return Some(Type::Graph(
-                            Box::new((**node).clone()),
-                            Box::new((**weight).clone()),
-                        ));
-                    }
-                    (Type::Graph(node, weight), "mapEdges") => {
-                        let new_weight =
-                            self.infer_callback_return_type(args.first()?, &[(**weight).clone()])?;
-                        return Some(Type::Graph(
-                            Box::new((**node).clone()),
-                            Box::new(new_weight),
-                        ));
-                    }
-                    (Type::Graph(node, weight), "mapNodes") => {
-                        let new_node =
-                            self.infer_callback_return_type(args.first()?, &[(**node).clone()])?;
-                        return Some(Type::Graph(
-                            Box::new(new_node),
-                            Box::new((**weight).clone()),
-                        ));
-                    }
-                    (Type::Graph(_, _), "toDot" | "toString") => {
-                        return Some(Type::Str);
-                    }
-                    (Type::FenwickTree, "add") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::FenwickTree, "sum") => {
-                        return Some(Type::I32);
-                    }
-                    (Type::FenwickTree, "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::FenwickTree, "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SegmentTree, "update") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::SegmentTree, "query") => {
-                        return Some(Type::I32);
-                    }
-                    (Type::SegmentTree, "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SegmentTree, "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SegmentTreeLazy, "updateRange") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::SegmentTreeLazy, "query") => {
-                        return Some(Type::I32);
-                    }
-                    (Type::SegmentTreeLazy, "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SegmentTreeLazy, "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::SparseTable, "query") => {
-                        return Some(Type::I32);
-                    }
-                    (Type::SparseTable, "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SparseTable, "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::BitSet, "set" | "flip" | "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::BitSet, "get") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::BitSet, "count") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::BitSet, "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::BitSet, "isSubset" | "isSuperset") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::BitSet, "union" | "intersection" | "difference" | "complement") => {
-                        return Some(Type::BitSet);
-                    }
-                    (Type::Trie, "insert" | "clear") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::Trie, "search" | "startsWith" | "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
-                    (Type::Trie, "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::SuffixTree, "getSuffixArray") => {
-                        return Some(Type::Array(Box::new(Type::Usize)));
-                    }
-                    (Type::Lca, "query") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::Hld, "queryPath") => {
-                        return Some(Type::Array(Box::new(Type::Tuple(vec![
-                            Type::Usize,
-                            Type::Usize,
-                        ]))));
-                    }
-                    (Type::Hld, "position") | (Type::Hld, "head") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::Centroid, "parentOf") => {
-                        return Some(Type::Optional(Box::new(Type::Usize)));
-                    }
-                    (Type::Centroid, "depth") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::BloomFilter, "insert") => {
-                        return Some(Type::Void);
-                    }
-                    (Type::BloomFilter, "contains") => {
-                        return Some(Type::Bool);
-                    }
-                    (
-                        Type::LinkedList(_) | Type::DoubleLinkedList(_),
-                        "pushFront" | "pushBack" | "clear",
-                    ) => {
-                        return Some(Type::Void);
-                    }
-                    (
-                        Type::LinkedList(_) | Type::DoubleLinkedList(_),
-                        "popFront" | "popBack" | "front" | "back",
-                    ) => {
-                        let inner = match &obj_ty {
-                            Type::LinkedList(e) => e.as_ref().clone(),
-                            Type::DoubleLinkedList(e) => e.as_ref().clone(),
-                            _ => return None,
-                        };
-                        return Some(Type::Optional(Box::new(inner)));
-                    }
-                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "len") => {
-                        return Some(Type::Usize);
-                    }
-                    (Type::LinkedList(_) | Type::DoubleLinkedList(_), "isEmpty") => {
-                        return Some(Type::Bool);
-                    }
+            if matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
+                && self.load_var("process").is_none()
+            {
+                match method.as_str() {
+                    "cwd" => return Some(Type::Str),
+                    "uptime" => return Some(Type::U64),
+                    "memoryUsage" => return Some(Type::Named("MemoryInfo".to_string())),
+                    "cpuUsage" => return Some(Type::Named("CpuUsage".to_string())),
                     _ => {}
                 }
+            }
+            // An extension method (`interface R at T { ... }`) lowers to a
+            // plain function call, so the call's type is that function's
+            // return type. Without this the call had no type at all: printing
+            // one directly rendered a `boolean` result as `1`, while assigning
+            // it to an annotated binding first printed `true`.
+            if let Some(ty) = self.extension_method_return_type(object, method) {
+                return Some(ty);
             }
         }
         match expr.kind() {
@@ -7211,6 +11019,13 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::FieldAccess { object, field } => {
                 if self.is_process_env(object) {
                     return self.env_declared_type(field);
+                }
+                if self.is_process_namespace(object) {
+                    match field.as_str() {
+                        "argv" => return Some(Type::Array(Box::new(Type::Str))),
+                        "pid" | "ppid" => return Some(Type::U32),
+                        _ => {}
+                    }
                 }
                 if let ExprKind::Ident(type_name) = object.as_ref().kind() {
                     if let Some(ty) = numeric_constant_type(type_name, field) {
@@ -7300,6 +11115,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::IntLit(value) => Some(int_literal_type(*value)),
             ExprKind::UIntLit(_) => Some(Type::U128),
             ExprKind::FloatLit(_) => Some(Type::F64),
+            ExprKind::DecimalLit(_) => Some(Type::Decimal),
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
             ExprKind::RegexLit { .. } => Some(Type::Regex),
             ExprKind::NewRegex { .. } => Some(Type::Regex),
@@ -7324,6 +11140,7 @@ impl<'ctx> Codegen<'ctx> {
                         args: vec![Type::Void],
                     })
                 })
+                .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 .or_else(|| self.fn_signatures.get(callee).map(|(_, ret)| ret.clone()))
                 .or_else(|| {
                     self.load_var(callee)
@@ -7342,102 +11159,216 @@ impl<'ctx> Codegen<'ctx> {
                     match callee.as_str() {
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
+                        "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),
                         "parseFloat" | "Number" => Some(Type::Optional(Box::new(Type::F64))),
                         "__tyrus_fs_readFileSync" => Some(Type::Str),
+                        "__tyrus_fs_readdir" => {
+                            Some(Type::Array(Box::new(Type::Named("DirEntry".to_string()))))
+                        }
+                        "__tyrus_fs_mkdir"
+                        | "__tyrus_fs_rm"
+                        | "__tyrus_fs_cp"
+                        | "__tyrus_fs_mv"
+                        | "__tyrus_fs_removeAll"
+                        | "__tyrus_fs_chmod"
+                        | "__tyrus_fs_chown"
+                        | "__tyrus_fs_symlink"
+                        | "__tyrus_fs_hard_link"
+                        | "__tyrus_fs_atomic_write" => Some(Type::Void),
+                        "__tyrus_fs_readlink"
+                        | "__tyrus_fs_canonicalize"
+                        | "__tyrus_fs_temp_file" => Some(Type::Str),
+                        "__tyrus_fs_stat" => Some(Type::Named("FileStats".to_string())),
+                        "__tyrus_fs_metadata" => Some(Type::Named("Metadata".to_string())),
+                        "__tyrus_fs_disk_usage" => Some(Type::Named("DiskUsage".to_string())),
+                        "__tyrus_fs_diff" => Some(Type::Named("DiffResult".to_string())),
+                        "__tyrus_fs_temp_dir" => Some(Type::Named("TempDir".to_string())),
+                        "__tyrus_fs_watch" => Some(Type::Named("FSWatcher".to_string())),
+                        "__tyrus_fs_glob" | "__tyrus_fs_search" => {
+                            Some(Type::Array(Box::new(Type::Str)))
+                        }
+                        "__tyrus_fs_mime" => Some(Type::Optional(Box::new(Type::Str))),
+                        "__tyrus_os_hostname"
+                        | "__tyrus_os_release"
+                        | "__tyrus_os_systemName"
+                        | "__tyrus_os_locale"
+                        | "__tyrus_os_language"
+                        | "__tyrus_os_userName"
+                        | "__tyrus_os_homeDir"
+                        | "__tyrus_os_cacheDir"
+                        | "__tyrus_os_configDir"
+                        | "__tyrus_os_dataDir"
+                        | "__tyrus_os_tempDir"
+                        | "__tyrus_os_appDataDir" => Some(Type::Str),
+                        "__tyrus_os_desktopDir"
+                        | "__tyrus_os_documentsDir"
+                        | "__tyrus_os_whoami"
+                        | "__tyrus_os_clipboardRead" => Some(Type::Optional(Box::new(Type::Str))),
+                        "__tyrus_os_userInfo" => Some(Type::Named("UserInfo".to_string())),
+                        "__tyrus_os_cpus" => {
+                            Some(Type::Array(Box::new(Type::Named("CpuInfo".to_string()))))
+                        }
+                        "__tyrus_os_networkInterfaces" => Some(Type::Array(Box::new(Type::Named(
+                            "NetworkInterface".to_string(),
+                        )))),
+                        "__tyrus_os_totalMem" | "__tyrus_os_freeMem" | "__tyrus_os_uptime" => {
+                            Some(Type::U64)
+                        }
+                        "__tyrus_os_loadAvg" => Some(Type::Array(Box::new(Type::F64))),
+                        "__tyrus_os_battery" => Some(Type::Optional(Box::new(Type::Named(
+                            "BatteryInfo".to_string(),
+                        )))),
+                        "__tyrus_os_cpuTemp" => Some(Type::Optional(Box::new(Type::F32))),
+                        "__tyrus_os_notify"
+                        | "__tyrus_os_requestAttention"
+                        | "__tyrus_os_revealInFolder"
+                        | "__tyrus_os_openUrl"
+                        | "__tyrus_os_trash"
+                        | "__tyrus_os_clipboardWrite"
+                        | "__tyrus_os_preventSleep"
+                        | "__tyrus_os_allowSleep" => Some(Type::Void),
+                        "__tyrus_os_isDarkMode"
+                        | "__tyrus_os_isScreenLocked"
+                        | "__tyrus_os_isSessionLocked"
+                        | "__tyrus_os_accessibleColorContrast"
+                        | "__tyrus_os_hasCapability" => Some(Type::Bool),
+                        "__tyrus_os_systemFonts" => {
+                            Some(Type::Array(Box::new(Type::Named("FontInfo".to_string()))))
+                        }
+                        "__tyrus_os_terminalSize" => {
+                            Some(Type::Optional(Box::new(Type::Tuple(vec![
+                                Type::U16,
+                                Type::U16,
+                            ]))))
+                        }
+                        "__tyrus_os_platform" => Some(Type::Named("OsPlatform".to_string())),
+                        "__tyrus_os_arch" => Some(Type::Named("OsArch".to_string())),
+                        "__tyrus_temporal_timezone_from" => {
+                            Some(Type::Named("TimeZone".to_string()))
+                        }
+                        "__tyrus_temporal_instant_now"
+                        | "__tyrus_temporal_instant_fromEpochMilliseconds" => {
+                            Some(Type::Named("Instant".to_string()))
+                        }
+                        "__tyrus_temporal_zonedDateTime_from" => {
+                            Some(Type::Named("ZonedDateTime".to_string()))
+                        }
+                        "__tyrus_temporal_zonedDateTime_toInstant" => {
+                            Some(Type::Named("Instant".to_string()))
+                        }
+                        "__tyrus_temporal_zonedDateTime_toString" => Some(Type::Str),
+                        "__tyrus_temporal_instant_toZonedDateTime" => {
+                            Some(Type::Named("ZonedDateTime".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_fromFields"
+                        | "__tyrus_temporal_plainDate_with"
+                        | "__tyrus_temporal_plainDate_subtractDuration" => {
+                            Some(Type::Named("PlainDate".to_string()))
+                        }
+                        "__tyrus_temporal_plainTime_fromFields"
+                        | "__tyrus_temporal_plainTime_subtractDuration" => {
+                            Some(Type::Named("PlainTime".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_until"
+                        | "__tyrus_temporal_plainDate_since"
+                        | "__tyrus_temporal_plainTime_until"
+                        | "__tyrus_temporal_plainTime_since"
+                        | "__tyrus_temporal_zonedDateTime_until" => {
+                            Some(Type::Named("Duration".to_string()))
+                        }
+                        "__tyrus_temporal_zonedDateTime_equals" => Some(Type::Bool),
+                        "__tyrus_temporal_zonedDateTime_addDuration" => {
+                            Some(Type::Named("ZonedDateTime".to_string()))
+                        }
+                        "__tyrus_temporal_zonedDateTime_format" => Some(Type::Str),
+                        "__tyrus_temporal_plainDateTime_from"
+                        | "__tyrus_temporal_plainDateTime_fromFields"
+                        | "__tyrus_temporal_plainDateTime_with"
+                        | "__tyrus_temporal_plainDateTime_addDuration"
+                        | "__tyrus_temporal_plainDateTime_subtractDuration" => {
+                            Some(Type::Named("PlainDateTime".to_string()))
+                        }
+                        "__tyrus_temporal_plainDateTime_toString" => Some(Type::Str),
+                        "__tyrus_temporal_plainDateTime_equals" => Some(Type::Bool),
+                        "__tyrus_temporal_plainDateTime_until"
+                        | "__tyrus_temporal_plainDateTime_since" => {
+                            Some(Type::Named("Duration".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_untilWithOptions"
+                        | "__tyrus_temporal_plainDate_sinceWithOptions"
+                        | "__tyrus_temporal_plainTime_untilWithOptions"
+                        | "__tyrus_temporal_plainTime_sinceWithOptions"
+                        | "__tyrus_temporal_plainDateTime_untilWithOptions"
+                        | "__tyrus_temporal_plainDateTime_sinceWithOptions" => {
+                            Some(Type::Named("Duration".to_string()))
+                        }
+                        "__tyrus_temporal_plainYearMonth_from"
+                        | "__tyrus_temporal_plainYearMonth_fromFields"
+                        | "__tyrus_temporal_plainYearMonth_add" => {
+                            Some(Type::Named("PlainYearMonth".to_string()))
+                        }
+                        "__tyrus_temporal_plainYearMonth_toString" => Some(Type::Str),
+                        "__tyrus_temporal_plainMonthDay_from"
+                        | "__tyrus_temporal_plainMonthDay_fromFields" => {
+                            Some(Type::Named("PlainMonthDay".to_string()))
+                        }
+                        "__tyrus_temporal_plainMonthDay_toString" => Some(Type::Str),
+                        "__tyrus_temporal_plainMonthDay_toPlainDate" => {
+                            Some(Type::Named("PlainDate".to_string()))
+                        }
+                        "__tyrus_temporal_instant_toEpochMilliseconds" => Some(Type::I64),
+                        "__tyrus_temporal_instant_toString" => Some(Type::Str),
+                        "__tyrus_temporal_instant_addDuration"
+                        | "__tyrus_temporal_instant_subtractDuration" => {
+                            Some(Type::Named("Instant".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_from" => {
+                            Some(Type::Named("PlainDate".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_toString" => Some(Type::Str),
+                        "__tyrus_temporal_plainDate_equals" => Some(Type::Bool),
+                        "__tyrus_temporal_plainDate_addDays" => {
+                            Some(Type::Named("PlainDate".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_dayOfWeek"
+                        | "__tyrus_temporal_plainDate_dayOfYear" => Some(Type::U32),
+                        "__tyrus_temporal_plainDate_addMonths"
+                        | "__tyrus_temporal_plainDate_addYears" => {
+                            Some(Type::Named("PlainDate".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_daysUntil" => Some(Type::I64),
+                        "__tyrus_temporal_plainTime_from" => {
+                            Some(Type::Named("PlainTime".to_string()))
+                        }
+                        "__tyrus_temporal_plainTime_toString" => Some(Type::Str),
+                        "__tyrus_temporal_plainTime_equals" => Some(Type::Bool),
+                        "__tyrus_temporal_plainTime_addSeconds" => {
+                            Some(Type::Named("PlainTime".to_string()))
+                        }
+                        "__tyrus_temporal_plainTime_secondsUntil" => Some(Type::I64),
+                        "__tyrus_temporal_plainTime_addNanoseconds" => {
+                            Some(Type::Named("PlainTime".to_string()))
+                        }
+                        "__tyrus_temporal_plainTime_nanosecondsUntil" => Some(Type::I64),
+                        "__tyrus_temporal_duration_fromFields" => {
+                            Some(Type::Named("Duration".to_string()))
+                        }
+                        "__tyrus_temporal_duration_total" => Some(Type::I64),
+                        "__tyrus_temporal_duration_round" => {
+                            Some(Type::Named("Duration".to_string()))
+                        }
+                        "__tyrus_temporal_plainDate_addDuration" => {
+                            Some(Type::Named("PlainDate".to_string()))
+                        }
+                        "__tyrus_temporal_plainTime_addDuration" => {
+                            Some(Type::Named("PlainTime".to_string()))
+                        }
                         tyrus_core::crypto::TIMING_SAFE_EQUAL_TARGET => Some(Type::Bool),
                         tyrus_core::crypto::ENCODE_UTF8_TARGET => {
                             Some(Type::Array(Box::new(Type::U8)))
                         }
                         tyrus_core::crypto::DECODE_UTF8_TARGET => Some(Type::Str),
-                        tyrus_core::algorithm::UNION_FIND_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::UnionFind(Box::new(t)))
-                            .or_else(|| Some(Type::UnionFind(Box::new(Type::Usize)))),
-                        tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::BinaryHeap(Box::new(t)))
-                            .or_else(|| Some(Type::BinaryHeap(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::BINOMIAL_HEAP_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::BinomialHeap(Box::new(t)))
-                            .or_else(|| Some(Type::BinomialHeap(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::COUNTER_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::Counter(Box::new(t)))
-                            .or_else(|| Some(Type::Counter(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::DEQUE_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::Deque(Box::new(t)))
-                            .or_else(|| Some(Type::Deque(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => Some(Type::FenwickTree),
-                        tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => Some(Type::SegmentTree),
-                        tyrus_core::algorithm::SPARSE_TABLE_NEW_TARGET => Some(Type::SparseTable),
-                        tyrus_core::algorithm::SEGMENT_TREE_LAZY_NEW_TARGET => {
-                            Some(Type::SegmentTreeLazy)
-                        }
-                        tyrus_core::algorithm::BIT_SET_NEW_TARGET => Some(Type::BitSet),
-                        tyrus_core::algorithm::TRIE_NEW_TARGET => Some(Type::Trie),
-                        tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => Some(Type::SuffixTree),
-                        tyrus_core::algorithm::LCA_NEW_TARGET => Some(Type::Lca),
-                        tyrus_core::algorithm::HLD_NEW_TARGET => Some(Type::Hld),
-                        tyrus_core::algorithm::CENTROID_NEW_TARGET => Some(Type::Centroid),
-                        tyrus_core::algorithm::BLOOM_FILTER_NEW_TARGET => Some(Type::BloomFilter),
-                        tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
-                            Some(Type::Array(Box::new(Type::Usize)))
-                        }
-                        tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::LinkedList(Box::new(t)))
-                            .or_else(|| Some(Type::LinkedList(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::DoubleLinkedList(Box::new(t)))
-                            .or_else(|| Some(Type::DoubleLinkedList(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::AVL_TREE_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::AvlTree(Box::new(t)))
-                            .or_else(|| Some(Type::AvlTree(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::RedBlackTree(Box::new(t)))
-                            .or_else(|| Some(Type::RedBlackTree(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::SplayTree(Box::new(t)))
-                            .or_else(|| Some(Type::SplayTree(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::TREAP_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::Treap(Box::new(t)))
-                            .or_else(|| Some(Type::Treap(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::SORTED_SET_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::SortedSet(Box::new(t)))
-                            .or_else(|| Some(Type::SortedSet(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => type_args
-                            .first()
-                            .cloned()
-                            .map(|t| Type::SkipList(Box::new(t)))
-                            .or_else(|| Some(Type::SkipList(Box::new(Type::Unknown)))),
-                        tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => Some(Type::SortedMap(
-                            Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
-                            Box::new(type_args.get(1).cloned().unwrap_or(Type::Unknown)),
-                        )),
-                        tyrus_core::algorithm::GRAPH_NEW_TARGET => Some(Type::Graph(
-                            Box::new(type_args.first().cloned().unwrap_or(Type::Unknown)),
-                            Box::new(type_args.get(1).cloned().unwrap_or(Type::Unknown)),
-                        )),
+                        "tyrus_math_is_prime" | "tyrus_math_approx_equal" => Some(Type::Bool),
                         _ => None,
                     }
                 }),
@@ -7487,6 +11418,32 @@ impl<'ctx> Codegen<'ctx> {
                 args,
                 ..
             } => {
+                // `X.fromArray(...)` static constructors on native `tyrus:algorithm`
+                // types are reached with the type name as the receiver, which has
+                // no value type of its own to hint from.
+                if method == "fromArray" {
+                    if let ExprKind::Ident(type_name) = object.kind() {
+                        let element = args
+                            .first()
+                            .and_then(|source| self.expr_type_hint(source))
+                            .and_then(|source_ty| match transparent_codegen_type(&source_ty) {
+                                Type::Array(element) => Some((**element).clone()),
+                                _ => None,
+                            })
+                            .unwrap_or(Type::Unknown);
+                        return Some(match type_name.as_str() {
+                            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => Type::BitSet,
+                            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
+                                Type::LinkedList(Box::new(element))
+                            }
+                            "DoubleLinkedList"
+                            | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                                Type::DoubleLinkedList(Box::new(element))
+                            }
+                            _ => return None,
+                        });
+                    }
+                }
                 // `x.toString()` on any primitive scalar is a string.
                 if method == "toString" && args.is_empty() {
                     if let Some(ty) = self.expr_type_hint(object) {
@@ -7558,6 +11515,7 @@ impl<'ctx> Codegen<'ctx> {
                     return match method.as_str() {
                         "get" => Some(Type::Optional(Box::new(value))),
                         "set" => Some(Type::Map(Box::new(key), Box::new(value))),
+                        "getOrInsert" => Some(Type::MutRef(Box::new(value))),
                         "has" | "delete" => Some(Type::Bool),
                         "keys" => Some(Type::Array(Box::new(key))),
                         "values" => Some(Type::Array(Box::new(value))),
@@ -7716,6 +11674,30 @@ impl<'ctx> Codegen<'ctx> {
                             Box::new((**node).clone()),
                             Box::new((**weight).clone()),
                         )),
+                        "mapEdges" => {
+                            let new_weight = args
+                                .first()
+                                .and_then(|callback| {
+                                    self.infer_callback_return_type(callback, &[(**weight).clone()])
+                                })
+                                .unwrap_or_else(|| (**weight).clone());
+                            Some(Type::Graph(
+                                Box::new((**node).clone()),
+                                Box::new(new_weight),
+                            ))
+                        }
+                        "mapNodes" => {
+                            let new_node = args
+                                .first()
+                                .and_then(|callback| {
+                                    self.infer_callback_return_type(callback, &[(**node).clone()])
+                                })
+                                .unwrap_or_else(|| (**node).clone());
+                            Some(Type::Graph(
+                                Box::new(new_node),
+                                Box::new((**weight).clone()),
+                            ))
+                        }
                         "toDot" | "toString" => Some(Type::Str),
                         _ => None,
                     };
@@ -7737,6 +11719,50 @@ impl<'ctx> Codegen<'ctx> {
                         "union" | "intersection" | "difference" | "complement" => {
                             Some(Type::BitSet)
                         }
+                        _ => None,
+                    };
+                }
+                if let Type::Trie = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" | "clear" => Some(Type::Void),
+                        "search" | "startsWith" | "isEmpty" => Some(Type::Bool),
+                        "len" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::Lca = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "query" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::Hld = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "queryPath" => Some(Type::Array(Box::new(Type::Tuple(vec![
+                            Type::Usize,
+                            Type::Usize,
+                        ])))),
+                        "position" | "head" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::Centroid = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "parentOf" => Some(Type::Optional(Box::new(Type::Usize))),
+                        "depth" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::SuffixTree = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "getSuffixArray" => Some(Type::Array(Box::new(Type::Usize))),
+                        _ => None,
+                    };
+                }
+                if let Type::BloomFilter = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" => Some(Type::Void),
+                        "contains" => Some(Type::Bool),
                         _ => None,
                     };
                 }
@@ -7788,6 +11814,7 @@ impl<'ctx> Codegen<'ctx> {
                         "replace" => Some(Type::Str),
                         "repeat" => Some(Type::Str),
                         "padStart" | "padEnd" => Some(Type::Str),
+                        "count" => Some(Type::Usize),
                         _ => None,
                     };
                     return result.map(|ty| {
@@ -7874,6 +11901,23 @@ impl<'ctx> Codegen<'ctx> {
                         return result;
                     }
                 }
+                // A native `tyrus:algorithm` type answers its methods through the
+                // interface field list, so the codegen never needs a per-method
+                // table to infer a method call's return type (which also feeds
+                // `console.log` rendering and nullish-coalescing operands).
+                if let Type::Named(name) = transparent_codegen_type(&object_type) {
+                    let method_return = tyrus_core::algorithm::algorithm_interface_fields()
+                        .iter()
+                        .find(|(interface, _)| interface == name)
+                        .and_then(|(_, fields)| fields.iter().find(|field| field.name == *method))
+                        .and_then(|field| match &field.ty {
+                            Type::Function { ret, .. } => Some(self.resolve_type(ret)),
+                            _ => None,
+                        });
+                    if let Some(returned) = method_return {
+                        return Some(returned);
+                    }
+                }
                 // A tuple reaches the array surface through its unified element,
                 // so the method return types below resolve exactly as they do for
                 // an array. `transparent_codegen_type` also lets a `readonly`
@@ -7935,6 +11979,7 @@ impl<'ctx> Codegen<'ctx> {
                     "splice" => Some(Type::Array(element)),
                     "indexOf" | "lastIndexOf" => Some(Type::I64),
                     "includes" => Some(Type::Bool),
+                    "count" => Some(Type::Usize),
                     "reverse" | "slice" | "concat" | "fill" | "copyWithin" | "toReversed"
                     | "with" | "values" => Some(Type::Array(element)),
                     "splitAt" => Some(Type::Tuple(vec![
@@ -7961,7 +12006,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 })
             }
-            ExprKind::Null | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => None,
+            ExprKind::Null | ExprKind::None | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {
+                None
+            }
             ExprKind::Neg(inner) | ExprKind::BitNot(inner) => self.expr_type_hint(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -7976,6 +12023,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::ConstAssert(inner) => {
                 Some(tyrus_core::type_checker::const_assertion_type(inner))
             }
+            ExprKind::Comptime(inner) => self.expr_type_hint(inner),
             ExprKind::Spread(inner) => self.expr_type_hint(inner),
             ExprKind::Await(inner) => {
                 let promise = self.expr_type_hint(inner)?;
@@ -7995,6 +12043,53 @@ impl<'ctx> Codegen<'ctx> {
             }
             ExprKind::ChainedComparison { .. } => Some(Type::Bool),
         }
+    }
+
+    /// The concrete type a `tyrus:algorithm` native constructor produces,
+    /// given its renamed runtime target and explicit type arguments. Kept in
+    /// sync with the constructor arms in `emit_expr` (`__tyrus_algorithm_*_new`).
+    fn algorithm_constructor_type(&self, callee: &str, type_args: &[Type]) -> Option<Type> {
+        use tyrus_core::algorithm::*;
+        let elem = || type_args.first().cloned().unwrap_or(Type::Unknown);
+        let pair = || {
+            (
+                type_args.first().cloned().unwrap_or(Type::Unknown),
+                type_args.get(1).cloned().unwrap_or(Type::Unknown),
+            )
+        };
+        Some(match callee {
+            UNION_FIND_NEW_TARGET => Type::UnionFind(Box::new(elem())),
+            BINARY_HEAP_NEW_TARGET => Type::BinaryHeap(Box::new(elem())),
+            BINOMIAL_HEAP_NEW_TARGET => Type::BinomialHeap(Box::new(elem())),
+            COUNTER_NEW_TARGET => Type::Counter(Box::new(elem())),
+            COUNTER_FROM_ARRAY_TARGET => Type::Counter(Box::new(elem())),
+            DEQUE_NEW_TARGET => Type::Deque(Box::new(elem())),
+            FENWICK_TREE_NEW_TARGET => Type::FenwickTree,
+            SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
+            SPARSE_TABLE_NEW_TARGET => Type::SparseTable,
+            SEGMENT_TREE_LAZY_NEW_TARGET => Type::SegmentTreeLazy,
+            BIT_SET_NEW_TARGET => Type::BitSet,
+            BIT_SET_FROM_ARRAY_TARGET => Type::BitSet,
+            TRIE_NEW_TARGET => Type::Trie,
+            SUFFIX_TREE_NEW_TARGET => Type::SuffixTree,
+            LCA_NEW_TARGET => Type::Lca,
+            HLD_NEW_TARGET => Type::Hld,
+            CENTROID_NEW_TARGET => Type::Centroid,
+            BLOOM_FILTER_NEW_TARGET => Type::BloomFilter,
+            LINKED_LIST_NEW_TARGET => Type::LinkedList(Box::new(elem())),
+            LINKED_LIST_FROM_ARRAY_TARGET => Type::LinkedList(Box::new(elem())),
+            DOUBLE_LINKED_LIST_NEW_TARGET => Type::DoubleLinkedList(Box::new(elem())),
+            DOUBLE_LINKED_LIST_FROM_ARRAY_TARGET => Type::DoubleLinkedList(Box::new(elem())),
+            AVL_TREE_NEW_TARGET => Type::AvlTree(Box::new(elem())),
+            RED_BLACK_TREE_NEW_TARGET => Type::RedBlackTree(Box::new(elem())),
+            SPLAY_TREE_NEW_TARGET => Type::SplayTree(Box::new(elem())),
+            TREAP_NEW_TARGET => Type::Treap(Box::new(elem())),
+            SORTED_SET_NEW_TARGET => Type::SortedSet(Box::new(elem())),
+            SKIP_LIST_NEW_TARGET => Type::SkipList(Box::new(elem())),
+            SORTED_MAP_NEW_TARGET => Type::SortedMap(Box::new(pair().0), Box::new(pair().1)),
+            GRAPH_NEW_TARGET => Type::Graph(Box::new(pair().0), Box::new(pair().1)),
+            _ => return None,
+        })
     }
 
     /// Infer the declared type of a `const`/`let` initializer written without an
@@ -8394,12 +12489,19 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
         let then_val = self.emit_expr(then_expr)?;
+        // A native call result recorded here is tracked against `then_val`,
+        // an SSA value local to `then_bb` — it would not dominate a later
+        // use once control reaches `merge_bb` (reachable through `else_bb`
+        // too). Detach it now so nothing downstream tries to read it there;
+        // re-attached to the phi below, which does dominate every later use.
+        let then_owned = self.take_owned_native_result_with_type(then_val);
         self.pop_scope();
         let then_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
         self.builder.position_at_end(else_bb);
         let else_val = self.emit_expr(else_expr)?;
+        let else_owned = self.take_owned_native_result_with_type(else_val);
         let else_end = self.builder.get_insert_block().unwrap();
         self.builder.build_unconditional_branch(merge_bb).unwrap();
 
@@ -8409,7 +12511,189 @@ impl<'ctx> Codegen<'ctx> {
             .build_phi(then_val.get_type(), "tern.phi")
             .unwrap();
         phi.add_incoming(&[(&then_val, then_end), (&else_val, else_end)]);
-        Ok(phi.as_basic_value())
+        let result = phi.as_basic_value();
+
+        match (then_owned, else_owned) {
+            (Some((ty, plan)), Some(_)) => {
+                // Both branches allocate: ownership moves to the merged
+                // value, whichever branch actually ran.
+                self.record_owned_native_result_with(result, ty, plan);
+            }
+            (None, None) => {}
+            (Some(_), None) | (None, Some(_)) => {
+                // Only one branch allocates; the other is a borrow that must
+                // not be freed. Tracking that correctly needs a runtime
+                // "owned" bit merged through the phi, the same mechanism
+                // `conditionally_owned` already gives function returns — not
+                // wired up for ternaries yet, so this mixed case is left
+                // untracked (leaked) rather than risk a double free.
+            }
+        }
+
+        Ok(result)
+    }
+
+    /// Checks for a pending `tyrus:os` error right after a call that may have
+    /// set one (`openUrl`/`trash`), and throws an `OsError` built from it if
+    /// so. Mirrors `guard_crypto_runtime_error` in `crypto.rs` — the
+    /// established pattern for a native call that fails recoverably instead
+    /// of aborting, just with two fields (`code`, `message`) instead of one.
+    fn guard_os_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[pointer.into(), pointer.into()], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_ty, "os.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(taken_slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_os_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[taken_slot.into()], "")
+            .unwrap();
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 0, "os.error.code_field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(pointer, code_field, "os.error.code")
+            .unwrap()
+            .into_pointer_value();
+        let failed = self
+            .builder
+            .build_is_not_null(code, "os.error.present")
+            .map_err(|error| error.to_string())?;
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: os call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "os.error");
+        let success = self.context.append_basic_block(function, "os.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 1, "os.error.message_field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(pointer, message_field, "os.error.message")
+            .unwrap();
+        let error_type = Type::Named("OsError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "os.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "os.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        let async_throw = self
+            .async_results
+            .last()
+            .copied()
+            .map(|promise| (promise, message));
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            async_throw,
+            self.context.bool_type().const_zero(),
+        )?;
+
+        self.builder.position_at_end(success);
+        Ok(())
+    }
+
+    fn guard_temporal_runtime_error(&mut self) -> Result<(), String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let taken_ty = self
+            .context
+            .struct_type(&[pointer.into(), pointer.into()], false);
+        let taken_slot = self
+            .builder
+            .build_alloca(taken_ty, "temporal.error.taken")
+            .unwrap();
+        self.builder
+            .build_store(taken_slot, taken_ty.const_zero())
+            .unwrap();
+        let take = self.declare_libc_fn("tyrus_temporal_take_error", &[pointer.into()], None);
+        self.builder
+            .build_call(take, &[taken_slot.into()], "")
+            .unwrap();
+        let code_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 0, "temporal.error.code_field")
+            .unwrap();
+        let code = self
+            .builder
+            .build_load(pointer, code_field, "temporal.error.code")
+            .unwrap()
+            .into_pointer_value();
+        let failed = self
+            .builder
+            .build_is_not_null(code, "temporal.error.present")
+            .map_err(|error| error.to_string())?;
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "error: temporal call is not inside a function".to_string())?;
+        let failure = self.context.append_basic_block(function, "temporal.error");
+        let success = self.context.append_basic_block(function, "temporal.ok");
+        self.builder
+            .build_conditional_branch(failed, failure, success)
+            .map_err(|error| error.to_string())?;
+        self.builder.position_at_end(failure);
+        let message_field = self
+            .builder
+            .build_struct_gep(taken_ty, taken_slot, 1, "temporal.error.message_field")
+            .unwrap();
+        let message = self
+            .builder
+            .build_load(pointer, message_field, "temporal.error.message")
+            .unwrap();
+        let error_type = Type::Named("TemporalError".to_string());
+        let error = self
+            .builder
+            .build_insert_value(
+                self.llvm_type(&error_type).into_struct_type().const_zero(),
+                code,
+                0,
+                "temporal.error.value.code",
+            )
+            .map_err(|error| error.to_string())?;
+        let error = self
+            .builder
+            .build_insert_value(error, message, 1, "temporal.error.value.message")
+            .map_err(|error| error.to_string())?
+            .into_struct_value();
+        self.emit_recoverable_runtime_error_cleanups()?;
+        self.emit_throw_value_in_async(
+            error.into(),
+            super::statements::ThrownValue::Other,
+            function,
+            None,
+            self.context.bool_type().const_zero(),
+        )?;
+        self.builder.position_at_end(success);
+        Ok(())
     }
 
     pub(super) fn emit_regex_field_access(
@@ -8471,6 +12755,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
             "flags" => {
@@ -8486,6 +12771,7 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
             "global" | "sticky" | "unicode" | "hasIndices" => Ok(bool_type.const_zero().into()),
@@ -8747,6 +13033,7 @@ fn parse_runtime_fn(callee: &str, target: &Type) -> Option<&'static str> {
         ("parseFloat", Type::F64) => "tyrus_parse_f64_leading",
         ("Number", Type::F32) => "tyrus_parse_f32_whole",
         ("Number", Type::F64) => "tyrus_parse_f64_whole",
+        ("parseDecimal", Type::Decimal) => "tyrus_parse_decimal",
         _ => return None,
     })
 }

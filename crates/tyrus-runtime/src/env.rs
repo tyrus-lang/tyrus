@@ -88,12 +88,26 @@ fn parse_env_file(content: &str) -> HashMap<String, String> {
 }
 
 fn resolve(name: &str, state: &EnvState) -> Option<String> {
+    resolve_with(name, state, |name| std::env::var(name).ok())
+}
+
+/// `real_env` abstracts over "the real process environment" so tests can
+/// verify precedence (real environment wins over a `.env` file value,
+/// unless sealed) without calling `std::env::set_var`/`remove_var` —
+/// mutating the real process environment is not thread-safe (per
+/// `std::env::set_var`'s own documentation) and can corrupt an unrelated
+/// concurrent `std::env::var` read anywhere else in the same process, which
+/// is exactly what made this function's own test suite intermittently flaky
+/// under `cargo test`'s parallel runner before this injection existed.
+fn resolve_with(
+    name: &str,
+    state: &EnvState,
+    real_env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
     if state.sealed {
         state.raw.get(name).cloned()
     } else {
-        std::env::var(name)
-            .ok()
-            .or_else(|| state.raw.get(name).cloned())
+        real_env(name).or_else(|| state.raw.get(name).cloned())
     }
 }
 
@@ -494,6 +508,15 @@ mod tests {
 
     #[test]
     fn real_environment_wins_over_file_values() {
+        // Uses `resolve_with` with a fake "real environment" closure instead
+        // of `std::env::set_var`/`remove_var` on the actual process
+        // environment: mutating that is documented as not thread-safe and
+        // can corrupt any concurrent `std::env::var` read elsewhere in the
+        // process (this crate's own `os::tests` read plenty of them), which
+        // made this test a source of intermittent, hard-to-reproduce
+        // failures under `cargo test`'s parallel runner. A plain
+        // `HashMap`-backed closure exercises the exact same precedence
+        // logic in `resolve_with` with no shared global state at all.
         let mut file_values = HashMap::new();
         file_values.insert("TYRUS_TEST_ENV_PRECEDENCE".to_string(), "file".to_string());
         let mut state = EnvState {
@@ -501,24 +524,29 @@ mod tests {
             parsed: HashMap::new(),
             sealed: false,
         };
-        std::env::set_var("TYRUS_TEST_ENV_PRECEDENCE", "real");
+
+        let real_present = |name: &str| -> Option<String> {
+            (name == "TYRUS_TEST_ENV_PRECEDENCE").then(|| "real".to_string())
+        };
+        let real_absent = |_: &str| -> Option<String> { None };
+
         assert_eq!(
-            resolve("TYRUS_TEST_ENV_PRECEDENCE", &state).as_deref(),
+            resolve_with("TYRUS_TEST_ENV_PRECEDENCE", &state, real_present).as_deref(),
             Some("real")
         );
-        std::env::remove_var("TYRUS_TEST_ENV_PRECEDENCE");
         assert_eq!(
-            resolve("TYRUS_TEST_ENV_PRECEDENCE", &state).as_deref(),
+            resolve_with("TYRUS_TEST_ENV_PRECEDENCE", &state, real_absent).as_deref(),
             Some("file")
         );
-        assert_eq!(resolve("TYRUS_TEST_ENV_MISSING", &state), None);
-        std::env::set_var("TYRUS_TEST_ENV_PRECEDENCE", "real");
+        assert_eq!(
+            resolve_with("TYRUS_TEST_ENV_MISSING", &state, real_absent),
+            None
+        );
         state.sealed = true;
         assert_eq!(
-            resolve("TYRUS_TEST_ENV_PRECEDENCE", &state).as_deref(),
+            resolve_with("TYRUS_TEST_ENV_PRECEDENCE", &state, real_present).as_deref(),
             Some("file")
         );
-        std::env::remove_var("TYRUS_TEST_ENV_PRECEDENCE");
     }
 
     #[test]

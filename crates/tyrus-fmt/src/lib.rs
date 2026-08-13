@@ -149,6 +149,41 @@ fn collect_item_names(item: &Item, used: &mut BTreeSet<String>) {
                 collect_type_names(&field.ty, used);
             }
         }
+        Item::BehaviorInterfaceDecl {
+            type_params,
+            targets,
+            extends,
+            methods,
+            bindings,
+            ..
+        } => {
+            for type_param in type_params {
+                if let Some(constraint) = &type_param.constraint {
+                    collect_type_names(constraint, used);
+                }
+            }
+            for target in targets {
+                collect_type_names(target, used);
+            }
+            for supertype in extends {
+                collect_type_names(supertype, used);
+            }
+            for method in methods {
+                for param in &method.params {
+                    collect_param_names(param, used);
+                }
+                collect_type_names(&method.ret_type, used);
+                for ty in &method.throws {
+                    collect_type_names(ty, used);
+                }
+                for statement in &method.body {
+                    collect_stmt_names(statement, used);
+                }
+            }
+            for binding in bindings {
+                used.insert(binding.clone());
+            }
+        }
         Item::TypeAlias {
             ty, merged_fields, ..
         } => {
@@ -290,12 +325,13 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
         StmtKind::TryCatch {
             try_body,
             catch_binding,
+            catch_type,
             catch_body,
             finally_body,
-            ..
         } => {
             collect_stmt_list_names(try_body, used);
             used.insert(catch_binding.clone());
+            collect_type_names(catch_type, used);
             collect_stmt_list_names(catch_body, used);
             if let Some(stmts) = finally_body {
                 collect_stmt_list_names(stmts, used);
@@ -365,7 +401,8 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
-        | ExprKind::ConstAssert(inner) => collect_expr_names(inner, used),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => collect_expr_names(inner, used),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -494,8 +531,10 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic => {}
     }
 }
@@ -590,6 +629,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::F32
         | Type::F64
         | Type::F128
+        | Type::Decimal
         | Type::Char
         | Type::Bool
         | Type::Regex
@@ -1177,6 +1217,21 @@ mod utility_type_fmt_tests {
     }
 
     #[test]
+    fn formats_behavior_interfaces_and_shorthand_bindings() {
+        let out = fmt(
+            "interface User { age: u32; }\n\
+             interface UserMethods at User { isAdult(user: User): boolean { return user.age >= 18; } }\n\
+             const ageText = (user: User): string => user.age.toString();\n\
+             interface UserText at User { ageText; }\n",
+        );
+        assert!(out.contains("interface UserMethods at User"));
+        assert!(out.contains("isAdult(user: User): boolean"));
+        assert!(out.contains("interface UserText at User"));
+        assert!(out.contains("ageText;"));
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
     fn formats_every_import_and_export_form() {
         let out = fmt(concat!(
             "import sum, { minus as sub } from \"./math\";\n",
@@ -1248,6 +1303,14 @@ mod utility_type_fmt_tests {
         let default = out.find("default").unwrap();
         let second_case = out.find("case 2").unwrap();
         assert!(first_case < default && default < second_case);
+        assert_eq!(out, fmt(&out), "formatter must be idempotent");
+    }
+
+    #[test]
+    fn preserves_typed_numeric_literal_suffixes() {
+        let out = fmt("const byte = 10u8; const ratio = 3.14f32;\n");
+        assert!(out.contains("10u8"));
+        assert!(out.contains("3.14f32"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 }

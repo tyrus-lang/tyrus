@@ -9,7 +9,29 @@ body {
   font-family: 'JetBrains Mono', sans-serif;
 }
 
-/* ── Light mode: softer backgrounds ────────────────────────────────────────── */
+.VPNavBarTitle .logo {
+  height: 60px;
+  width: auto;
+}
+
+.VPNavBarTitle .title {
+  font-size: 24px;
+}
+
+@media (min-width: 1280px) {
+  .VPDoc.has-aside {
+    padding-right: 8px;
+  }
+
+  .VPDoc.has-aside .aside {
+    padding-left: 8px;
+  }
+
+  .VPDoc.has-aside .content-container {
+    min-width: 100%;
+    max-width: 100%;
+  }
+}
 
 :root:not(.dark) {
   --vp-c-bg: #f6fafc;
@@ -22,8 +44,6 @@ body {
     radial-gradient(ellipse 80% 50% at 50% 0%, rgba(49, 120, 198, 0.05), transparent 70%),
     var(--vp-c-bg);
 }
-
-/* ── Hero ─────────────────────────────────────────────────────────────────── */
 
 .VPHome {
   padding-top: 24px;
@@ -65,6 +85,12 @@ body {
 
 .VPHome .VPHero .hero-line {
   display: block;
+}
+
+.hero-subtitle {
+  display: block;
+  font-size: 1.2rem;
+  margin-top: 2rem;
 }
 
 .VPHome .VPHero .tagline {
@@ -165,9 +191,6 @@ body {
   max-height: 260px;
 }
 
-/* ── Locale flag switcher ─────────────────────────────────────────────────── */
-
-/* Trigger button: show only flag icon, no text */
 .VPNavBarTranslations .vpi-languages,
 .VPNavScreenTranslations .icon.lang {
   position: relative;
@@ -207,24 +230,20 @@ html[lang="es"] .VPNavScreenTranslations .icon.lang::after {
   background-image: url('/es.svg');
 }
 
-/* Shrink the trigger button to flag-only width */
 .VPNavBarTranslations .button {
   padding: 0 8px !important;
 }
 
-/* Make translations container fit tightly around the button */
 .VPNavBarTranslations {
   width: fit-content !important;
   min-width: 0 !important;
 }
 
-/* Dropdown menu: compact, flag-only sizing */
 .VPNavBarTranslations .VPMenu {
   min-width: 0 !important;
   padding: 4px !important;
 }
 
-/* Title (current locale) in dropdown */
 .VPNavBarTranslations .title {
   padding: 4px 8px !important;
   line-height: 24px !important;
@@ -254,7 +273,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   background-image: url('/es.svg');
 }
 
-/* Language links in dropdown */
 .VPNavBarTranslations .VPMenuLink .link {
   padding: 4px 8px !important;
   line-height: 24px !important;
@@ -287,16 +305,12 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   background-image: url('/es.svg');
 }
 
-/* ── VitePress features (frontmatter) ─────────────────────────────────────── */
-
 .VPFeatures .container {
   max-width: min(1120px, calc(100% - 48px)) !important;
   padding-left: 0 !important;
   padding-right: 0 !important;
   margin-bottom: 32px !important;
 }
-
-/* ── Home sections — base ─────────────────────────────────────────────────── */
 
 @keyframes tyrus-fade-up {
   from { opacity: 0; transform: translateY(32px); }
@@ -360,8 +374,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   box-shadow: 0 0 8px var(--vp-c-brand-1);
 }
 
-/* ── Split layout ─────────────────────────────────────────────────────────── */
-
 .tyrus-home-split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(360px, 1fr);
@@ -371,6 +383,10 @@ html[lang="es"] .VPNavBarTranslations .title::before {
 
 .tyrus-home-split--reversed {
   grid-template-columns: minmax(360px, 1fr) minmax(0, 1fr);
+}
+
+.tyrus-home-split > div {
+  min-width: 0;
 }
 
 .tyrus-home-split .language-tyrus,
@@ -404,8 +420,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
     0 8px 32px rgba(0, 0, 0, 0.25),
     0 0 40px rgba(49, 120, 198, 0.04);
 }
-
-/* ── Metrics ──────────────────────────────────────────────────────────────── */
 
 .tyrus-home-metrics {
   display: grid;
@@ -449,8 +463,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   line-height: 1.35;
 }
 
-/* ── Glow card grid ────────────────────────────────────────────────────────── */
-
 .tyrus-home-glow-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -461,16 +473,12 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   text-decoration: none !important;
 }
 
-/* ── Stat counters ─────────────────────────────────────────────────────────── */
-
 .tyrus-home-counters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 24px;
 }
-
-/* ── Grid cards ───────────────────────────────────────────────────────────── */
 
 .tyrus-home-grid {
   display: grid;
@@ -532,8 +540,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   line-height: 1.65;
 }
 
-/* ── Terminal / code output blocks ────────────────────────────────────────── */
-
 .tyrus-home-section > pre,
 .tyrus-home-section .vp-doc > div > pre {
   position: relative;
@@ -557,8 +563,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   background: linear-gradient(90deg, transparent, rgba(49, 120, 198, 0.4), rgba(96, 165, 250, 0.3), transparent);
 }
 
-/* ── CTA section ──────────────────────────────────────────────────────────── */
-
 .tyrus-home-section .language-bash {
   position: relative;
   border-radius: 12px;
@@ -567,13 +571,21 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
 }
 
-/* ── Terminal bar for all code blocks ─────────────────────────────────────── */
-
 .vp-doc div[class*="language-"],
 .tyrus-home-section div[class*="language-"] {
   position: relative;
   border-radius: 12px;
   border: 1px solid rgba(49, 120, 198, 0.15);
+}
+
+@media (max-width: 639px) {
+  .vp-doc div[class*="language-"] {
+    margin: 16px -12px !important;
+  }
+}
+
+.tyrus-home-section div[class*="language-"] {
+  margin: 0 !important;
 }
 
 .vp-doc div[class*="language-"]::before,
@@ -618,8 +630,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
 .tyrus-home-section div[class*="language-"] pre {
   padding-top: 8px !important;
 }
-
-/* ── Code block scrollbar (matches sidebar) ─────────────────────────────── */
 
 .dark .vp-doc div[class*="language-"] pre::-webkit-scrollbar,
 .dark .vp-doc div[class*="language-"]::-webkit-scrollbar {
@@ -670,8 +680,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   display: none;
 }
 
-/* ── Sidebar scrollbar ────────────────────────────────────────────────────── */
-
 .dark .VPSidebar::-webkit-scrollbar {
   width: 6px;
 }
@@ -705,8 +713,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
 .VPSidebar::-webkit-scrollbar-thumb:hover {
   background: rgba(0, 0, 0, 0.25);
 }
-
-/* ── Responsive: tablet ───────────────────────────────────────────────────── */
 
 @media (max-width: 959px) {
   .VPHome {
@@ -766,8 +772,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   }
 }
 
-/* ── Responsive: mobile ───────────────────────────────────────────────────── */
-
 @media (max-width: 639px) {
   .VPHome .VPHero {
     padding-top: 28px;
@@ -797,7 +801,7 @@ html[lang="es"] .VPNavBarTranslations .title::before {
   }
 
   .tyrus-home-section {
-    width: calc(100% - 32px);
+    width: calc(100% - 16px);
     margin-bottom: 40px;
   }
 
@@ -812,8 +816,6 @@ html[lang="es"] .VPNavBarTranslations .title::before {
     grid-template-columns: 1fr;
   }
 }
-
-/* ── Footer ──────────────────────────────────────────────────────────────── */
 
 .tyrus-footer {
   position: relative;

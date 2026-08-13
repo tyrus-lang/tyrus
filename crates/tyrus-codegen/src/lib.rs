@@ -9,9 +9,11 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
-use inkwell::targets::TargetMachine;
+use inkwell::passes::PassBuilderOptions;
+use inkwell::targets::{CodeModel, RelocMode, Target, TargetMachine};
 use inkwell::types::{
-    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionType, IntType, PointerType, StructType,
+    BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FloatType, FunctionType, IntType, PointerType,
+    StructType,
 };
 use inkwell::values::{
     AsValueRef, BasicMetadataValueEnum, BasicValueEnum, FloatValue, FunctionValue, GlobalValue,
@@ -37,14 +39,15 @@ mod http;
 mod maps;
 mod methods;
 mod process;
+mod repl_session;
 mod statements;
 use statements::ThrownValue;
 mod strings;
 mod validators;
 
 use helpers::{
-    closure_captures, field_storage_type, infer_codegen_generics, is_float_type,
-    is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
+    closure_captures, const_float_literal, field_storage_type, infer_codegen_generics,
+    is_float_type, is_functional_array_method, is_integer_type, is_unsigned_int_type, mangle_type,
     numeric_constant_type, substitute_type, transparent_codegen_type,
 };
 
@@ -82,6 +85,37 @@ pub(crate) enum ReleasePlan {
     /// the mixed case expressible, and reaches fields the group rule never
     /// looked at, such as an array held by an object.
     Fields(Vec<(usize, ReleasePlan)>),
+    /// Release an array's buffer, plus the elements at the listed buffer
+    /// offsets (each freed `Deep` under the array's own element type).
+    ///
+    /// `Fields` cannot express this: it reaches into an aggregate by
+    /// `extract_value` on a fixed struct index, while an array element lives
+    /// at a runtime `gep` offset into a malloc'd buffer. A literal mixing
+    /// static and freshly-allocated elements (`["a", b.toUpperCase(), "c"]`)
+    /// needed the same "name the parts that disagree" idea `Fields` gave
+    /// objects, applied to buffer offsets instead of struct fields — without
+    /// it, this shape could only be claimed all-or-nothing, and a mix left
+    /// both the buffer and every owned element to leak.
+    ArrayElements(Vec<usize>),
+    /// Release an `Optional` box: free what the boxed value owns under the
+    /// given inner plan, then free the box pointer itself.
+    ///
+    /// `emit_optional_box` never registers its own release — its result is
+    /// used inside conditional branches a caller further merges into a phi
+    /// in some call sites, and a pre-merge registration does not dominate a
+    /// post-merge free. Boxing a value that *itself* already carries its own
+    /// pending registration (an object literal with an owned optional field,
+    /// coerced into `T?`) left that inner registration on the pre-box value
+    /// — a different SSA value than the box pointer everything downstream
+    /// actually holds. Nothing ever matched it by identity to forget or
+    /// transfer it, so it survived as an orphaned pending entry, eventually
+    /// swept by an unrelated later statement's cleanup — which crashed the
+    /// LLVM verifier ("does not dominate all uses") when that statement
+    /// happened to sit in a sibling branch, and silently reused already-freed
+    /// memory (wrong output, not caught by valgrind) when it did not. `Box`
+    /// re-registers the inner plan against the box's own pointer instead, so
+    /// the existing identity-based forget/transfer machinery reaches it.
+    Box(Box<ReleasePlan>),
 }
 
 pub struct Codegen<'ctx> {
@@ -146,6 +180,8 @@ pub struct Codegen<'ctx> {
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,
+    extension_methods: Vec<ExtensionMethod>,
+    behavior_targets: HashMap<String, Vec<Type>>,
     /// Functions that hand the caller a container it must release, rather than
     /// a handle someone else still owns. See `returns_owned_container`.
     fn_owned_returns: HashSet<String>,
@@ -216,9 +252,10 @@ pub struct Codegen<'ctx> {
     break_targets: Vec<BreakTarget<'ctx>>,
     finally_scopes: Vec<FinallyScope>,
     async_finally_completion_scopes: Vec<AsyncFinallyCompletionScope<'ctx>>,
+    async_catch_cleanup_scopes: Vec<AsyncCatchCleanupScope<'ctx>>,
     /// Active TLS catch contexts that must be restored before an early return
     /// leaves the stack allocation that owns them.
-    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>)>,
+    catch_context_restores: Vec<(PointerValue<'ctx>, PointerValue<'ctx>, usize)>,
     /// A live `catch` binding's name and the slot holding whether its value is
     /// an allocation, for a `string` catch type only. Consulted when that exact
     /// binding is rethrown, so the runtime bit a `throw` set travels through a
@@ -245,6 +282,24 @@ pub struct Codegen<'ctx> {
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
 }
 
+#[derive(Clone)]
+struct ExtensionMethod {
+    owner: String,
+    target: Type,
+    name: String,
+    symbol: String,
+}
+
+fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> {
+    let mut params = params.to_vec();
+    if let Some(receiver) = params.first_mut() {
+        if matches!(receiver.ty, Type::Infer) {
+            receiver.ty = target.clone();
+        }
+    }
+    params
+}
+
 #[derive(Clone, Copy)]
 struct BreakTarget<'ctx> {
     block: BasicBlock<'ctx>,
@@ -267,11 +322,25 @@ struct FinallyScope {
 struct AsyncFinallyCompletionScope<'ctx> {
     mode_slot: PointerValue<'ctx>,
     return_slot: Option<(PointerValue<'ctx>, Type)>,
+    return_storage: Option<String>,
     entry: BasicBlock<'ctx>,
+    throw_entry: Option<BasicBlock<'ctx>>,
+    throw_storage: String,
     break_target: Option<BreakTarget<'ctx>>,
     continue_target: Option<(BasicBlock<'ctx>, usize)>,
     throw_slot: PointerValue<'ctx>,
     intercept_throw: bool,
+}
+
+#[derive(Clone)]
+struct AsyncCatchCleanupScope<'ctx> {
+    slot: PointerValue<'ctx>,
+    ty: Type,
+    binding: String,
+    storage_name: String,
+    break_depth: usize,
+    loop_depth: usize,
+    transferred: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -367,6 +436,17 @@ pub fn compile_with_env_options(
     }
     codegen.compile(program, output_path)
 }
+
+/// JIT-compile and run a program in-process. Returns captured stdout.
+/// This is the entry point for the REPL's JIT mode.
+pub fn jit_run(program: &Program, project_name: &str) -> Result<String, String> {
+    let context = Context::create();
+    let codegen = Codegen::new(&context, project_name, false);
+    codegen.jit_and_run(program)
+}
+
+/// Persistent in-process JIT engine used by the REPL across evaluations.
+pub use repl_session::ReplJitSession;
 
 #[cfg(test)]
 #[path = "../tests/unit/codegen.rs"]

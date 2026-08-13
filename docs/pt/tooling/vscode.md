@@ -27,7 +27,9 @@ Diagnósticos do compilador e do linter aparecem como squiggles no editor e no p
 
 Defina `tyrus.diagnostics.highlightWholeLine` como `false` no `settings.json` para desativar o fundo da linha inteira sem alterar os diagnósticos. Como alternativa, pressione `Ctrl+,`, pesquise `tyrus`, localize **Tyrus › Diagnostics: Highlight Whole Line** e desmarque a caixa.
 
+::: danger error
 <!-- @include: ../../.fragments/tooling/diagnostics.md -->
+:::
 
 Feedback esperado no editor:
 
@@ -39,7 +41,7 @@ Feedback esperado no editor:
 
 ## Completion
 
-Completion inclui símbolos locais, símbolos importados, exports de módulos nativos, keywords, tipos primitivos, validator decorators, campos de objeto e membros de arrays, strings, `RegExp`, `HttpRouter`, `HttpStatus` e `HttpError`.
+Completion inclui símbolos locais, símbolos importados, exports de módulos nativos, keywords, tipos primitivos, validator decorators, campos de objeto e membros de arrays, strings, `Regex`, `HttpRouter`, `HttpStatus` e `HttpError`.
 
 <!-- @include: ../../.fragments/tooling/completion.md -->
 

@@ -8,7 +8,7 @@
 //! variable; variables without `@type` are `string`.
 
 use crate::analysis::{AnalysisDiagnostic, AnalysisRelatedInformation, DiagnosticSeverity};
-use crate::ast::{Expr, ExprKind, Field, Type, ValidatorDecorator};
+use crate::ast::{Expr, ExprKind, Field, FloatLiteral, Type, ValidatorDecorator};
 use crate::parser::Parser;
 use crate::project::ProjectConfig;
 use crate::span::Span;
@@ -866,14 +866,13 @@ pub fn parse_env_value(raw_value: &str, declared_type: &Type) -> Option<Expr> {
             .parse::<u64>()
             .ok()
             .map(|value| Expr::synthetic(ExprKind::IntLit(value as i128))),
-        Type::F32 => raw_value
-            .parse::<f32>()
-            .ok()
-            .map(|value| Expr::synthetic(ExprKind::FloatLit(value as f64))),
+        Type::F32 => raw_value.parse::<f32>().ok().map(|value| {
+            Expr::synthetic(ExprKind::FloatLit(FloatLiteral::from_value(value as f64)))
+        }),
         Type::F64 => raw_value
             .parse::<f64>()
             .ok()
-            .map(|value| Expr::synthetic(ExprKind::FloatLit(value))),
+            .map(|value| Expr::synthetic(ExprKind::FloatLit(FloatLiteral::from_value(value)))),
         _ => None,
     }
 }

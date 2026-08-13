@@ -9,6 +9,21 @@ enum ConsoleOutput {
     Stderr,
 }
 
+/// A piece of a print line prepared by `Codegen::collect_print_pieces`:
+/// either a folded run of static text, or an already-evaluated argument
+/// value still waiting to be printed.
+enum PrintPiece<'ctx> {
+    Literal {
+        text: String,
+        name: &'static str,
+    },
+    Value {
+        val: BasicValueEnum<'ctx>,
+        type_hint: Type,
+        arg_index: usize,
+    },
+}
+
 impl<'ctx> Codegen<'ctx> {
     pub(super) fn emit_regex_method(
         &mut self,
@@ -141,6 +156,13 @@ impl<'ctx> Codegen<'ctx> {
                     (&null_ptr, absent_block),
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
+                // A fresh box around a fresh array of freshly-`CString`'d
+                // captures — nothing here ever claimed either.
+                self.record_owned_native_result_with(
+                    phi.as_basic_value(),
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Str)))),
+                    crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+                );
                 Ok(phi.as_basic_value())
             }
 
@@ -242,6 +264,15 @@ impl<'ctx> Codegen<'ctx> {
                     (&null_ptr, absent_block),
                     (&(storage as PointerValue<'ctx>), present_block),
                 ]);
+                // A fresh box around a fresh array of fresh arrays of
+                // freshly-`CString`'d captures — nothing claimed it either.
+                self.record_owned_native_result_with(
+                    phi.as_basic_value(),
+                    Type::Optional(Box::new(Type::Array(Box::new(Type::Array(Box::new(
+                        Type::Str,
+                    )))))),
+                    crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+                );
                 Ok(phi.as_basic_value())
             }
 
@@ -270,10 +301,11 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .unwrap();
+                self.record_owned_native_result(result, Type::Str);
                 Ok(result)
             }
 
-            _ => Err(format!("error: unknown RegExp method `{method}`")),
+            _ => Err(format!("error: unknown Regex method `{method}`")),
         }
     }
 
@@ -355,6 +387,36 @@ impl<'ctx> Codegen<'ctx> {
             field: field.to_string(),
         }))?;
         self.pop_scope();
+
+        // A field whose own declared type is already `Optional<_>` (`nickname?:
+        // string`) is represented the same way this whole expression is: a raw,
+        // possibly-null pointer. `field_type_on` returns that declared type
+        // as-is (matching `expr_type_hint`'s own flattening for `receiver?.field`
+        // just above — a `T??` does not exist, so the type-hint never
+        // double-wraps either), so `result` here already *is* the correct
+        // value for the merge, needing no box of its own: it is an alias into
+        // whatever the receiver's own field holds, not a fresh allocation this
+        // expression creates. Unconditionally re-boxing it regardless — as if
+        // every field were a bare, non-optional value — stored a pointer
+        // *inside* a second, freshly malloc'd pointer-sized cell: every read
+        // through the flattened `Optional<Str>` type the caller expects saw
+        // one level of indirection too many, printing garbage instead of the
+        // field's actual string.
+        if matches!(transparent_codegen_type(&result_type), Type::Optional(_)) {
+            self.builder.build_unconditional_branch(merge).unwrap();
+            let present_block = self.builder.get_insert_block().unwrap();
+
+            self.builder.position_at_end(merge);
+            let phi = self
+                .builder
+                .build_phi(pointer, "optional.field.result")
+                .unwrap();
+            phi.add_incoming(&[
+                (&null_result, absent_block),
+                (&result.into_pointer_value(), present_block),
+            ]);
+            return Ok(phi.as_basic_value());
+        }
 
         let size = self
             .llvm_type(&result_type)
@@ -565,8 +627,35 @@ impl<'ctx> Codegen<'ctx> {
                     // surrounding expression path stays well-typed (it is dead).
                     return Ok(self.context.i32_type().const_zero().into());
                 }
+                ("process", "cwd") if self.load_var("process").is_none() => {
+                    return self.emit_process_cwd();
+                }
+                ("process", "uptime") if self.load_var("process").is_none() => {
+                    return self.emit_process_uptime();
+                }
+                ("process", "memoryUsage") if self.load_var("process").is_none() => {
+                    return self.emit_process_memory_usage();
+                }
+                ("process", "cpuUsage") if self.load_var("process").is_none() => {
+                    return self.emit_process_cpu_usage();
+                }
                 _ => {}
             }
+        }
+
+        if let Some(symbol) = self
+            .extension_method_for(object, method)
+            .map(|extension| extension.symbol.clone())
+        {
+            let mut call_args = Vec::with_capacity(args.len() + 1);
+            call_args.push(object.clone());
+            call_args.extend(args.iter().cloned());
+            let call = Expr::synthetic(ExprKind::FnCall {
+                callee: symbol,
+                type_args: type_args.to_vec(),
+                args: call_args,
+            });
+            return self.emit_expr(&call);
         }
 
         // The `char` methods: case mapping and the Unicode predicates.
@@ -582,13 +671,22 @@ impl<'ctx> Codegen<'ctx> {
         // `x.toString()` renders a primitive scalar to a string.
         if method == "toString" && args.is_empty() {
             if let Some(ty) = self.expr_type_hint(object) {
-                let scalar = transparent_codegen_type(&ty);
+                let scalar = transparent_codegen_type(&ty).clone();
                 if matches!(scalar, Type::Str | Type::Bool)
-                    || is_integer_type(scalar)
-                    || is_float_type(scalar)
+                    || is_integer_type(&scalar)
+                    || is_float_type(&scalar)
                 {
                     let value = self.emit_expr(object)?;
-                    return Ok(self.emit_template_value_string(value, Some(&ty))?.into());
+                    let result = self.emit_template_value_string(value, Some(&ty))?;
+                    // A `string`/`boolean` source renders to an alias (its
+                    // own pointer, or a static `"true"`/`"false"` constant),
+                    // never a fresh allocation — only an integer or a float
+                    // actually builds a new buffer here, and nothing ever
+                    // claimed it.
+                    if is_integer_type(&scalar) || is_float_type(&scalar) {
+                        self.record_owned_native_result(result.into(), Type::Str);
+                    }
+                    return Ok(result.into());
                 }
             }
         }
@@ -678,8 +776,10 @@ impl<'ctx> Codegen<'ctx> {
             Some(Type::Array(_) | Type::Tuple(_))
         ) {
             let result = self.emit_array_method(object, method, args)?;
-            // A method that builds a fresh array owns its data buffer, the same
-            // way an allocating string method owns its characters.
+            // A method that builds a fresh array (or, for `join`, a fresh
+            // string; or, for `at`/`pop`/`shift`/`find`/`findLast`, a fresh
+            // `T?` box) owns that allocation, the same way an allocating
+            // string method owns its characters.
             if array_method_allocates(method) {
                 // `map` may change the element type, so the result's own type
                 // is what describes the allocation — not the receiver's.
@@ -690,17 +790,70 @@ impl<'ctx> Codegen<'ctx> {
                     type_args: type_args.to_vec(),
                     args: args.to_vec(),
                 });
-                if let Some(ty) = self
-                    .expr_type_hint(&call)
-                    .map(|ty| self.resolve_type(&ty))
-                    .filter(|ty| {
-                        matches!(
-                            transparent_codegen_type(ty),
-                            Type::Array(_) | Type::Tuple(_)
-                        )
-                    })
-                {
-                    self.record_owned_native_result(result, ty);
+                if let Some(ty) = self.expr_type_hint(&call).map(|ty| self.resolve_type(&ty)) {
+                    match transparent_codegen_type(&ty) {
+                        Type::Array(_) | Type::Tuple(_) | Type::Str => {
+                            // `entries()` copies each element's *value* into
+                            // a fresh `[usize, T]` tuple — for a non-`Copy`
+                            // `T` that value is a pointer, so the copy is an
+                            // alias of the receiver's own element, never a
+                            // clone. `Deep` here recurses into that alias and
+                            // frees it: for a static-string receiver that
+                            // frees a `.rodata` address (confirmed, "Invalid
+                            // free()"); for a receiver that already owns its
+                            // own elements, the receiver's own cleanup frees
+                            // the identical pointer again once this array
+                            // goes out of scope (confirmed, a genuine double
+                            // free). Neither depends on the receiver's own
+                            // plan — `entries()` never clones, so `Buffer`
+                            // (claim only the fresh `entries()` array itself)
+                            // is the only release that is ever correct for
+                            // it, receiver plan notwithstanding.
+                            let plan = if method == "entries" {
+                                crate::ReleasePlan::Buffer
+                            } else {
+                                crate::ReleasePlan::Deep
+                            };
+                            self.record_owned_native_result_with(result, ty, plan);
+                        }
+                        Type::Optional(_) => {
+                            // `at`/`find`/`findLast` never remove the
+                            // element — the array still owns it afterward,
+                            // so a `string` inside the box is an alias the
+                            // array will free later, and `Deep` here would
+                            // double free it (confirmed: freed a `.rodata`
+                            // address, "Invalid free()", the exact class of
+                            // bug `range-slicing-owned-strings` closed for
+                            // `.slice()`). Always `Value` for these three:
+                            // free the box, never what it points to.
+                            //
+                            // `pop`/`shift` genuinely remove the element, so
+                            // ownership transfers into the box *when the
+                            // receiver's own elements are themselves owned*
+                            // — a `string[]` literal with no computed element
+                            // (`["a", "b"]`) never `strdup`s its elements at
+                            // all, so popping one and freeing it the same way
+                            // would hit the identical double free. The
+                            // receiver's own registered plan already answers
+                            // this (`Deep`/`Fields` means its elements were
+                            // proven owned at construction; anything else,
+                            // including no plan at all for a receiver this
+                            // function cannot trace, means `Value` is the
+                            // only safe choice).
+                            let plan = if matches!(method, "pop" | "shift")
+                                && matches!(
+                                    tyrus_core::ast::place_root_ident(object)
+                                        .and_then(|name| self.owned_native_plan_for(name)),
+                                    Some(crate::ReleasePlan::Deep | crate::ReleasePlan::Fields(_))
+                                ) {
+                                crate::ReleasePlan::Deep
+                            } else {
+                                crate::ReleasePlan::Value
+                            };
+                            self.record_owned_native_result_with(result, ty, plan);
+                        }
+                        _ => {}
+                    }
                 }
             }
             return Ok(result);
@@ -724,12 +877,42 @@ impl<'ctx> Codegen<'ctx> {
             if method == "split" {
                 self.record_owned_native_result(result, Type::Array(Box::new(Type::Str)));
             }
+            // `chars` builds a fresh array of `char` (Copy, but the buffer
+            // itself is still a fresh allocation) — never optional, unlike
+            // `match`/`exec`, which register themselves inline where their
+            // `Optional` box is built.
+            if method == "chars" {
+                self.record_owned_native_result(result, Type::Array(Box::new(Type::Char)));
+            }
+            // `matchAll` builds a fresh `string[][]` of freshly-`CString`'d
+            // captures, sharing `tyrus_regex_exec_all` with `execAll`
+            // above — never optional (an empty array stands in for "no
+            // matches").
+            if method == "matchAll" {
+                self.record_owned_native_result(
+                    result,
+                    Type::Array(Box::new(Type::Array(Box::new(Type::Str)))),
+                );
+            }
             return Ok(result);
         }
 
         if matches!(self.expr_type_hint(object), Some(Type::Named(ref name)) if name == "HttpRouter")
         {
             return self.emit_http_router_method(object, method, args);
+        }
+
+        if matches!(&self.expr_type_hint(object), Some(Type::Named(name)) if name == "FSWatcher") {
+            if method == "close" && args.is_empty() {
+                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                let watcher = self.emit_expr(object)?.into_pointer_value();
+                let fn_val =
+                    self.declare_libc_fn("tyrus_fs_watcher_close", &[ptr_type.into()], None);
+                self.builder
+                    .build_call(fn_val, &[watcher.into()], "fs_watcher_close")
+                    .unwrap();
+                return Ok(self.context.bool_type().const_zero().into());
+            }
         }
 
         if let Some(result) = self.emit_http_reply_method(object, method, args) {
@@ -799,6 +982,42 @@ impl<'ctx> Codegen<'ctx> {
         }
 
         Err(format!("error: unknown method call `{object:?}.{method}`"))
+    }
+
+    /// The extension method `object.method(...)` dispatches to, resolved
+    /// read-only from static types — the same lookup `emit_method_call`
+    /// performs before synthesizing its `FnCall`.
+    pub(super) fn extension_method_for(
+        &self,
+        object: &Expr,
+        method: &str,
+    ) -> Option<&ExtensionMethod> {
+        let object_type = self
+            .expr_type_hint(object)
+            .map(|ty| self.resolve_type(&ty))?;
+        self.extension_methods.iter().rev().find(|extension| {
+            extension.name == method && self.resolve_type(&extension.target) == object_type
+        })
+    }
+
+    /// The result type of an extension method call. Dispatch lowers the call to
+    /// a plain function, so the type is that function's return type — looked up
+    /// exactly like `expr_type_hint`'s `FnCall` arm does, covering both a
+    /// method with an inline body (a `fn_signatures` entry) and a shorthand
+    /// binding to a `const` arrow (a closure-typed variable).
+    pub(super) fn extension_method_return_type(&self, object: &Expr, method: &str) -> Option<Type> {
+        let symbol = self.extension_method_for(object, method)?.symbol.clone();
+        self.fn_signatures
+            .get(&symbol)
+            .map(|(_, ret)| ret.clone())
+            .or_else(|| {
+                self.load_var(&symbol).map(|(_, ty)| ty).and_then(|ty| {
+                    match transparent_codegen_type(&ty) {
+                        Type::Function { ret, .. } => Some((**ret).clone()),
+                        _ => None,
+                    }
+                })
+            })
     }
 
     /// The signature of an interface/object field named `method` whose type is a
@@ -896,15 +1115,302 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             ConsoleOutput::Stdout
         };
-        for (index, arg) in args.iter().enumerate() {
-            if index > 0 {
-                self.emit_literal_to(" ", "console.arg.space", output);
+        // Only `warn`/`error` colorize; `log` (and `print`/`printRaw`, via
+        // `emit_print_builtin`) never do, so a plain log line is never
+        // mistaken for a warning/error signal.
+        match method {
+            "error" => self.emit_colored_console_line(args, output, "red")?,
+            "warn" => self.emit_colored_console_line(args, output, "yellow")?,
+            _ => self.emit_print_line(args, output, true)?,
+        }
+        Ok(self.context.i32_type().const_int(0, false).into())
+    }
+
+    /// `console.error`/`console.warn`: same emission as `emit_print_line`,
+    /// wrapped in an ANSI color that spans the *whole* line -- opened before
+    /// the first argument and reset after the last, never per-argument, so
+    /// inter-argument spaces stay colored too. Whether to colorize at all is
+    /// resolved once at runtime (`tyrus_console_stderr_color_enabled`,
+    /// respecting `NO_COLOR`/`FORCE_COLOR`/TTY detection on stderr itself);
+    /// the ANSI sequences themselves are compile-time literals, so this adds
+    /// no allocation, only a boolean read and two conditional branches.
+    ///
+    /// When the single-lock fast path applies (see `emit_print_line`), the
+    /// open sequence, the content, the reset sequence, and the trailing `\n`
+    /// all sit *inside* the same lock/unlock pair -- releasing the lock
+    /// between the content and the reset sequence would let another
+    /// thread's line interleave right there, uncolored text included, which
+    /// would defeat the color entirely.
+    fn emit_colored_console_line(
+        &mut self,
+        args: &[Expr],
+        output: ConsoleOutput,
+        color: &str,
+    ) -> Result<(), String> {
+        let open = tyrus_core::style_text::ansi_open(&[color.to_string()])
+            .map_err(|name| format!("internal: unknown text style `{name}`"))?;
+        self.builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or_else(|| "internal: colored console line outside a function".to_string())?;
+        let color_check_fn = self.declare_libc_fn(
+            "tyrus_console_stderr_color_enabled",
+            &[],
+            Some(self.context.bool_type().into()),
+        );
+        let enabled = self
+            .builder
+            .build_call(color_check_fn, &[], "console.color.enabled")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+
+        if self.print_line_has_union_arg(args) {
+            // The union runtime dispatch (`emit_console_log_union`) was never
+            // adapted to run under the single-line lock -- see
+            // `emit_print_line` for why that is an acceptable, deliberately
+            // narrow exception rather than something to force through.
+            self.emit_color_branch(enabled, &open, "console.color.open.seq", output);
+            self.emit_print_line_unlocked(args, output, false)?;
+            self.emit_color_branch(
+                enabled,
+                tyrus_core::style_text::ANSI_RESET,
+                "console.color.reset.seq",
+                output,
+            );
+            self.emit_literal_to("\n", "console.newline", output);
+            return Ok(());
+        }
+
+        // Pass 1 (unlocked, may call user code that can `throw`): compute
+        // every argument's value before the lock is ever taken.
+        let pieces = self.collect_print_pieces(args)?;
+        // Pass 2 (locked, never calls user code, so it can never `throw`):
+        // write the color open sequence, the already-computed values, the
+        // color reset sequence, and the newline as one atomic line.
+        self.emit_lock_begin(output);
+        self.emit_color_branch(enabled, &open, "console.color.open.seq", output);
+        self.emit_print_pieces(&pieces, args, output)?;
+        self.emit_color_branch(
+            enabled,
+            tyrus_core::style_text::ANSI_RESET,
+            "console.color.reset.seq",
+            output,
+        );
+        self.emit_literal_to("\n", "console.newline", output);
+        self.emit_lock_end(output);
+        Ok(())
+    }
+
+    /// Emits `if enabled { write(text) }` as two basic blocks that merge back
+    /// into the caller's insertion point, used for the ANSI open/reset
+    /// sequences around a colored console line.
+    fn emit_color_branch(
+        &mut self,
+        enabled: IntValue<'ctx>,
+        text: &str,
+        name: &str,
+        output: ConsoleOutput,
+    ) {
+        let Some(function) = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+        else {
+            return;
+        };
+        let then_bb = self.context.append_basic_block(function, name);
+        let after_bb = self
+            .context
+            .append_basic_block(function, &format!("{name}.after"));
+        self.builder
+            .build_conditional_branch(enabled, then_bb, after_bb)
+            .unwrap();
+        self.builder.position_at_end(then_bb);
+        self.emit_literal_to(text, name, output);
+        self.builder.build_unconditional_branch(after_bb).unwrap();
+        self.builder.position_at_end(after_bb);
+    }
+
+    /// `print(...)` and `printRaw(...)`: ambient global aliases sharing the
+    /// exact emission path as `console.log`/`warn`/`error`, just parameterized
+    /// on the output stream and whether a trailing `\n` is appended. Returns
+    /// `Ok(None)` for any other callee so normal call handling proceeds.
+    pub(super) fn emit_print_builtin(
+        &mut self,
+        callee: &str,
+        args: &[Expr],
+    ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+        match callee {
+            "print" => {
+                self.emit_print_line(args, ConsoleOutput::Stdout, true)?;
             }
+            "printRaw" => {
+                self.emit_print_line(args, ConsoleOutput::Stdout, false)?;
+                // Neither `print` nor `console.log` need this: they always
+                // end in `\n`, which the OS already flushes on its own (line
+                // buffering). `printRaw` doesn't, so without an explicit
+                // flush its text can sit in the stdio buffer, invisible,
+                // until something else happens to flush it later.
+                self.emit_stdout_flush();
+            }
+            "printCR" => {
+                self.emit_print_cr(args)?;
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(self.context.i32_type().const_int(0, false).into()))
+    }
+
+    /// `printCR(...)`: `printRaw(...)` that first erases whatever the
+    /// previous `printCR` call left on the current line -- `\r` (return to
+    /// column 0) followed by the ANSI "clear to end of line" escape
+    /// (`\x1B[K`), stateless (no runtime bookkeeping of the previous line's
+    /// length, unlike the alternative of re-writing it over with spaces).
+    /// Skipped entirely when stdout is not a real terminal
+    /// (`tyrus_stdout_is_terminal`, decided once per process): in a pipe or
+    /// CI log, `\r\x1B[K` would not clear a line, it would just corrupt the
+    /// log with raw escape bytes, so a non-TTY `printCR` degrades to writing
+    /// its text plainly, like `printRaw`.
+    fn emit_print_cr(&mut self, args: &[Expr]) -> Result<(), String> {
+        let is_terminal_fn = self.declare_libc_fn(
+            "tyrus_stdout_is_terminal",
+            &[],
+            Some(self.context.bool_type().into()),
+        );
+        let is_terminal = self
+            .builder
+            .build_call(is_terminal_fn, &[], "printcr.is_terminal")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_int_value();
+        self.emit_color_branch(
+            is_terminal,
+            "\r\x1B[K",
+            "printcr.clear.seq",
+            ConsoleOutput::Stdout,
+        );
+        self.emit_print_line(args, ConsoleOutput::Stdout, false)?;
+        self.emit_stdout_flush();
+        Ok(())
+    }
+
+    /// Declares (if needed) and calls `fflush(NULL)`, which flushes every
+    /// open output stream the process has -- simpler and just as effective
+    /// as looking up the `stdout` `FILE*` global specifically, since
+    /// `printRaw`/`printCR` only ever write to stdout in the first place.
+    fn emit_stdout_flush(&mut self) {
+        let ptr_ty = self.context.ptr_type(inkwell::AddressSpace::default());
+        let f = self.declare_libc_fn(
+            "fflush",
+            &[ptr_ty.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let null = ptr_ty.const_null();
+        self.builder.build_call(f, &[null.into()], "").unwrap();
+    }
+
+    /// Shared emission path for `print`, `printRaw`, `console.log`,
+    /// `console.warn` and `console.error`. Two passes, in this order:
+    ///
+    /// 1. **Evaluate** (`collect_print_pieces`, unlocked): compute every
+    ///    argument's value, folding consecutive string literals into single
+    ///    static runs along the way. This may call arbitrary user code
+    ///    (`emit_expr`), which in tyrus can `throw` -- and `throw` unwinds
+    ///    via `longjmp` (see `crates/tyrus-core/src/parser.rs`'s
+    ///    `catch_ctx_type` docs), which can jump clean out of this function.
+    /// 2. **Write** (`emit_print_pieces`, locked via
+    ///    `tyrus_stdout_lock_begin`/`tyrus_stderr_lock_begin`): print the
+    ///    already-computed values. Nothing in this phase calls into user
+    ///    code -- only `printf`/`dprintf` and internal formatting/cleanup
+    ///    helpers -- so it can never `throw` and the matching `*_lock_end`
+    ///    is always reached.
+    ///
+    /// Because the lock is never acquired until every argument is already
+    /// evaluated, a `throw` triggered by evaluating an argument (e.g.
+    /// `print("a", risky(), "b")`) always happens *before* the lock is
+    /// taken, so a `longjmp` escaping this function never leaves a lock
+    /// behind for another thread to deadlock on.
+    ///
+    /// A union-typed argument (`emit_console_log_union`'s runtime dispatch)
+    /// is the one deliberate exception: its own branchy control flow was
+    /// never adapted to run under this lock, so a print line containing one
+    /// falls back to the older, unlocked `emit_print_line_unlocked` in full
+    /// -- correct and safe (identical to the pre-Fase-3 behavior), simply
+    /// without the single-lock-per-line optimization for that line.
+    fn emit_print_line(
+        &mut self,
+        args: &[Expr],
+        output: ConsoleOutput,
+        newline: bool,
+    ) -> Result<(), String> {
+        if self.print_line_has_union_arg(args) {
+            return self.emit_print_line_unlocked(args, output, newline);
+        }
+        let pieces = self.collect_print_pieces(args)?;
+        self.emit_lock_begin(output);
+        self.emit_print_pieces(&pieces, args, output)?;
+        if newline {
+            self.emit_literal_to("\n", "print.newline", output);
+        }
+        self.emit_lock_end(output);
+        Ok(())
+    }
+
+    /// Whether any argument of a `print`/`console.log`-family call would hit
+    /// the union runtime-dispatch path -- checked ahead of time, with no
+    /// codegen emitted, so the caller can pick the unlocked fallback before
+    /// committing to the locked fast path. A pure query (`&self`): both
+    /// `expr_type_hint`/`resolve_type` and `load_var` only read already
+    /// computed metadata, so calling this ahead of the real emission changes
+    /// nothing about it.
+    fn print_line_has_union_arg(&self, args: &[Expr]) -> bool {
+        args.iter().any(|arg| {
+            if matches!(arg.kind(), ExprKind::StrLit(_)) {
+                return false;
+            }
+            let type_hint = self
+                .expr_type_hint(arg)
+                .map(|hint| self.resolve_type(&hint));
+            let is_union = matches!(
+                type_hint.as_ref().map(transparent_codegen_type).cloned(),
+                Some(Type::Union(_))
+            );
+            is_union && matches!(arg.kind(), ExprKind::Ident(name) if self.load_var(name).is_some())
+        })
+    }
+
+    /// The pre-Fase-3 emission path, kept verbatim as the fallback for a
+    /// print line containing a union-typed argument (see
+    /// `print_line_has_union_arg`). Still does the Fase-2 literal folding;
+    /// just never takes the single-line lock.
+    fn emit_print_line_unlocked(
+        &mut self,
+        args: &[Expr],
+        output: ConsoleOutput,
+        newline: bool,
+    ) -> Result<(), String> {
+        let mut literal_run = String::new();
+        for (index, arg) in args.iter().enumerate() {
             match arg.kind() {
                 ExprKind::StrLit(s) => {
-                    self.emit_literal_to(s, "console.str", output);
+                    if index > 0 {
+                        literal_run.push(' ');
+                    }
+                    literal_run.push_str(s);
                 }
                 _ => {
+                    if !literal_run.is_empty() {
+                        self.emit_literal_to(&literal_run, "print.str", output);
+                        literal_run.clear();
+                    }
+                    if index > 0 {
+                        self.emit_literal_to(" ", "print.arg.space", output);
+                    }
                     // Resolve enum/alias hints to their underlying representation
                     // so an enum-typed value prints by its repr (e.g. bool enums
                     // print `true`/`false`, not `1`/`0`).
@@ -917,7 +1423,8 @@ impl<'ctx> Codegen<'ctx> {
                     {
                         if let ExprKind::Ident(name) = arg.kind() {
                             if let Some((ptr, _)) = self.load_var(name) {
-                                return self.emit_console_log_union(ptr, variants, output);
+                                self.emit_console_log_union(ptr, variants, output)?;
+                                return Ok(());
                             }
                         }
                         // Fall through — either concrete type is known or can't identify
@@ -929,12 +1436,131 @@ impl<'ctx> Codegen<'ctx> {
                         false,
                         output,
                     );
+                    if !self.async_results.is_empty() {
+                        if let Some(ty) = type_hint
+                            .as_ref()
+                            .filter(|ty| self.async_owned_value_supported(ty))
+                        {
+                            self.emit_async_cleanup_source_expression(val, ty, arg)?;
+                        }
+                    }
                 }
             }
         }
-        self.emit_literal_to("\n", "console.newline", output);
+        if !literal_run.is_empty() {
+            self.emit_literal_to(&literal_run, "print.str", output);
+        }
+        if newline {
+            self.emit_literal_to("\n", "print.newline", output);
+        }
+        Ok(())
+    }
 
-        Ok(self.context.i32_type().const_int(0, false).into())
+    /// Pass 1 of the locked fast path: evaluates every argument (may call
+    /// user code, may `throw`) and folds consecutive string literals into
+    /// single runs, same as `emit_print_line_unlocked`, but *without*
+    /// writing anything yet -- writing is `emit_print_pieces`'s job, run
+    /// only after the caller has taken the print lock.
+    fn collect_print_pieces(&mut self, args: &[Expr]) -> Result<Vec<PrintPiece<'ctx>>, String> {
+        let mut pieces = Vec::new();
+        let mut literal_run = String::new();
+        for (index, arg) in args.iter().enumerate() {
+            match arg.kind() {
+                ExprKind::StrLit(s) => {
+                    if index > 0 {
+                        literal_run.push(' ');
+                    }
+                    literal_run.push_str(s);
+                }
+                _ => {
+                    if !literal_run.is_empty() {
+                        pieces.push(PrintPiece::Literal {
+                            text: std::mem::take(&mut literal_run),
+                            name: "print.str",
+                        });
+                    }
+                    if index > 0 {
+                        pieces.push(PrintPiece::Literal {
+                            text: " ".to_string(),
+                            name: "print.arg.space",
+                        });
+                    }
+                    let type_hint = self
+                        .expr_type_hint(arg)
+                        .map(|hint| self.resolve_type(&hint))
+                        .unwrap_or(Type::Unknown);
+                    let val = self.emit_expr(arg)?;
+                    pieces.push(PrintPiece::Value {
+                        val,
+                        type_hint,
+                        arg_index: index,
+                    });
+                }
+            }
+        }
+        if !literal_run.is_empty() {
+            pieces.push(PrintPiece::Literal {
+                text: literal_run,
+                name: "print.str",
+            });
+        }
+        Ok(pieces)
+    }
+
+    /// Pass 2 of the locked fast path: writes pieces already computed by
+    /// `collect_print_pieces`. Never calls user code -- only
+    /// `emit_literal_to` (`printf`/`dprintf`) and internal formatting/
+    /// cleanup helpers -- so it can never `throw`, which is exactly what
+    /// lets the caller safely wrap this in a lock.
+    fn emit_print_pieces(
+        &mut self,
+        pieces: &[PrintPiece<'ctx>],
+        args: &[Expr],
+        output: ConsoleOutput,
+    ) -> Result<(), String> {
+        for piece in pieces {
+            match piece {
+                PrintPiece::Literal { text, name } => self.emit_literal_to(text, name, output),
+                PrintPiece::Value {
+                    val,
+                    type_hint,
+                    arg_index,
+                } => {
+                    self.emit_print_value_inline_to(*val, type_hint, false, output);
+                    if !self.async_results.is_empty() && self.async_owned_value_supported(type_hint)
+                    {
+                        self.emit_async_cleanup_source_expression(
+                            *val,
+                            type_hint,
+                            &args[*arg_index],
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Declares (if needed) and calls `tyrus_stdout_lock_begin`/
+    /// `tyrus_stderr_lock_begin` (`crates/tyrus-runtime/src/print_lock.rs`).
+    fn emit_lock_begin(&mut self, output: ConsoleOutput) {
+        let name = match output {
+            ConsoleOutput::Stdout => "tyrus_stdout_lock_begin",
+            ConsoleOutput::Stderr => "tyrus_stderr_lock_begin",
+        };
+        let f = self.declare_libc_fn(name, &[], None);
+        self.builder.build_call(f, &[], "").unwrap();
+    }
+
+    /// Declares (if needed) and calls `tyrus_stdout_lock_end`/
+    /// `tyrus_stderr_lock_end` (`crates/tyrus-runtime/src/print_lock.rs`).
+    fn emit_lock_end(&mut self, output: ConsoleOutput) {
+        let name = match output {
+            ConsoleOutput::Stdout => "tyrus_stdout_lock_end",
+            ConsoleOutput::Stderr => "tyrus_stderr_lock_end",
+        };
+        let f = self.declare_libc_fn(name, &[], None);
+        self.builder.build_call(f, &[], "").unwrap();
     }
 
     /// Emit a runtime dispatch over union variants for `console.log`.
@@ -1010,7 +1636,7 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     fn emit_print_value_inline_to(
-        &self,
+        &mut self,
         val: BasicValueEnum<'ctx>,
         hint: &Type,
         quote_strings: bool,
@@ -1045,6 +1671,9 @@ impl<'ctx> Codegen<'ctx> {
             // A `char` prints as its character, not as its code point.
             let text = self.emit_format_char(val.into_int_value());
             self.emit_printf_to("%s", &[text.into()], "print.char", output);
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[text.into()], "").unwrap();
         } else if val.is_int_value() {
             let is_unsigned = is_unsigned_int_type(hint);
             let int_val = self.promote_int_for_printf(val.into_int_value(), is_unsigned);
@@ -1080,8 +1709,58 @@ impl<'ctx> Codegen<'ctx> {
             }
             let text = self.emit_format_f64(float);
             self.emit_printf_to("%s", &[text.into()], "print.float", output);
+            // `emit_format_f64` hands back a fresh `malloc`'d buffer every
+            // call and never registers or frees it itself — deliberately,
+            // since its other callers (a template literal's interpolation)
+            // already track and free it on their own terms. This one never
+            // did: every `console.log` of a plain float, or a float nested
+            // in a tuple/array/object, leaked its rendered buffer.
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let free = self.declare_libc_fn("free", &[pointer.into()], None);
+            self.builder.build_call(free, &[text.into()], "").unwrap();
         } else if val.is_struct_value() {
             match transparent_codegen_type(hint).clone() {
+                Type::Decimal => {
+                    // Decimal rendering writes directly to the destination file
+                    // descriptor so it can print the full finite range without
+                    // allocating a language string. Flush preceding `printf`
+                    // output first, otherwise a decimal can overtake earlier
+                    // arguments still held in libc's stdout/stderr buffer.
+                    self.emit_stdout_flush();
+                    let value = val.into_struct_value();
+                    let coefficient = self
+                        .builder
+                        .build_extract_value(value, 0, "print.decimal.coefficient")
+                        .unwrap();
+                    let exponent = self
+                        .builder
+                        .build_extract_value(value, 1, "print.decimal.exponent")
+                        .unwrap();
+                    let fd = match output {
+                        ConsoleOutput::Stdout => 1,
+                        ConsoleOutput::Stderr => 2,
+                    };
+                    let print = self.declare_libc_fn(
+                        "tyrus_decimal_print",
+                        &[
+                            self.context.i128_type().into(),
+                            self.context.i32_type().into(),
+                            self.context.i32_type().into(),
+                        ],
+                        None,
+                    );
+                    self.builder
+                        .build_call(
+                            print,
+                            &[
+                                coefficient.into(),
+                                exponent.into(),
+                                self.context.i32_type().const_int(fd, false).into(),
+                            ],
+                            "",
+                        )
+                        .unwrap();
+                }
                 Type::Named(name) if self.interfaces.contains_key(name.as_str()) => {
                     self.emit_print_struct_to(val.into_struct_value(), &name, false, output);
                 }
@@ -1265,6 +1944,26 @@ impl<'ctx> Codegen<'ctx> {
     /// (shortest round-trip, keeping a trailing `.0` for integral values).
     pub(super) fn emit_format_f64(&self, float: FloatValue<'ctx>) -> PointerValue<'ctx> {
         let f64_type = self.context.f64_type();
+        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        // An `f32` is formatted at its own width. Widening it to `f64` first
+        // would print the widening artifact instead of the value the program
+        // holds: `0.1f32` came out as `0.10000000149011612`, the shortest text
+        // that round-trips the widened `f64` rather than the `f32`.
+        if float.get_type() == self.context.f32_type() {
+            let format_f32 = self.declare_libc_fn(
+                "tyrus_format_f32",
+                &[self.context.f32_type().into()],
+                Some(ptr_type.into()),
+            );
+            return self
+                .builder
+                .build_call(format_f32, &[float.into()], "float_fmt")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
+        }
         let f64_val = if float.get_type() == f64_type {
             float
         } else if float.get_type().get_bit_width() < f64_type.get_bit_width() {
@@ -1276,7 +1975,6 @@ impl<'ctx> Codegen<'ctx> {
                 .build_float_trunc(float, f64_type, "float_fmt_trunc")
                 .unwrap()
         };
-        let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let format_fn = self.declare_libc_fn(
             "tyrus_format_f64",
             &[f64_type.into()],
@@ -1422,7 +2120,9 @@ impl<'ctx> Codegen<'ctx> {
                     Ok(value) => value,
                     Err(error) => return Some(Err(error)),
                 };
-                return Some(Ok(self.emit_format_char(value.into_int_value()).into()));
+                let text = self.emit_format_char(value.into_int_value());
+                self.record_owned_native_result(text.into(), Type::Str);
+                return Some(Ok(text.into()));
             }
             _ => return None,
         };
@@ -1699,6 +2399,9 @@ impl<'ctx> Codegen<'ctx> {
             Type::Char if val.is_int_value() => {
                 let text = self.emit_format_char(val.into_int_value());
                 printf_str("%s", text.into(), "obj.fmt.char");
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[text.into()], "").unwrap();
             }
             hint if val.is_int_value() => {
                 let unsigned = is_unsigned_int_type(hint);
@@ -1729,6 +2432,9 @@ impl<'ctx> Codegen<'ctx> {
             _ if val.is_float_value() => {
                 let text = self.emit_format_f64(val.into_float_value());
                 printf_str("%s", text.into(), "obj.fmt.float");
+                let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                let free = self.declare_libc_fn("free", &[pointer.into()], None);
+                self.builder.build_call(free, &[text.into()], "").unwrap();
             }
             _ if val.is_pointer_value() => {
                 printf_str("\"%s\"", val.into(), "obj.fmt.str");
@@ -1860,6 +2566,15 @@ impl<'ctx> Codegen<'ctx> {
         function
     }
 
+    /// Print an `f128`.
+    ///
+    /// The value is handed to the runtime as its raw halves rather than
+    /// formatted here: this used to be ~470 lines of IR that peeled digits by
+    /// repeatedly multiplying the remainder by ten in `f128` arithmetic, and
+    /// every one of those multiplies rounded. `0.000025` printed as
+    /// `2.499999999999999999e-5` even though the stored value was correct.
+    /// `tyrus_format_f128` does the conversion in exact integer arithmetic and
+    /// returns the shortest text that round-trips.
     fn declare_print_f128(&self, output: ConsoleOutput) -> FunctionValue<'ctx> {
         let name = match output {
             ConsoleOutput::Stdout => "__tyrus_print_f128",
@@ -1869,7 +2584,9 @@ impl<'ctx> Codegen<'ctx> {
             return function;
         }
         let f128_type = self.context.f128_type();
-        let i32_type = self.context.i32_type();
+        let i64_type = self.context.i64_type();
+        let i128_type = self.context.i128_type();
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let function = self.module.add_function(
             name,
             self.context.void_type().fn_type(&[f128_type.into()], false),
@@ -1877,381 +2594,49 @@ impl<'ctx> Codegen<'ctx> {
         );
         let outer = self.builder.get_insert_block();
         let entry = self.context.append_basic_block(function, "entry");
-        let nan_block = self.context.append_basic_block(function, "nan");
-        let negative_block = self.context.append_basic_block(function, "negative");
-        let abs_block = self.context.append_basic_block(function, "abs");
-        let infinity_block = self.context.append_basic_block(function, "infinity");
-        let zero_block = self.context.append_basic_block(function, "zero");
-        let normalize_large = self.context.append_basic_block(function, "normalize.large");
-        let normalize_large_body = self
-            .context
-            .append_basic_block(function, "normalize.large.body");
-        let normalize_small = self.context.append_basic_block(function, "normalize.small");
-        let normalize_small_body = self
-            .context
-            .append_basic_block(function, "normalize.small.body");
-        let print_block = self.context.append_basic_block(function, "print");
-        let print_fixed_block = self.context.append_basic_block(function, "print.fixed");
-        let print_scientific_block = self
-            .context
-            .append_basic_block(function, "print.scientific");
-        let done = self.context.append_basic_block(function, "done");
-
         self.builder.position_at_end(entry);
+
         let value = function.get_first_param().unwrap().into_float_value();
-        let is_nan = self
+        let bits = self
             .builder
-            .build_float_compare(inkwell::FloatPredicate::UNO, value, value, "f128_is_nan")
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_nan, nan_block, negative_block)
-            .unwrap();
-
-        self.builder.position_at_end(nan_block);
-        let nan = self
-            .builder
-            .build_global_string_ptr("NaN", "f128_nan")
-            .unwrap();
-        self.emit_printf_to(
-            "%s",
-            &[nan.as_pointer_value().into()],
-            "f128_nan_fmt",
-            output,
-        );
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(negative_block);
-        let is_negative = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OLT,
-                value,
-                f128_type.const_float(0.0),
-                "f128_is_negative",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_negative, abs_block, abs_block)
-            .unwrap();
-
-        self.builder.position_at_end(abs_block);
-        let negative_value = self
-            .builder
-            .build_float_sub(f128_type.const_float(-0.0), value, "f128_abs")
-            .unwrap();
-        let magnitude = self
-            .builder
-            .build_select(is_negative, negative_value, value, "f128_magnitude")
-            .unwrap()
-            .into_float_value();
-        let minus_block = self.context.append_basic_block(function, "minus");
-        let after_minus = self.context.append_basic_block(function, "after.minus");
-        self.builder
-            .build_conditional_branch(is_negative, minus_block, after_minus)
-            .unwrap();
-
-        self.builder.position_at_end(minus_block);
-        self.emit_putchar_to(i32_type.const_int('-' as u64, false), output);
-        self.builder
-            .build_unconditional_branch(after_minus)
-            .unwrap();
-
-        self.builder.position_at_end(after_minus);
-        let infinity = unsafe { f128_type.const_float_from_string("inf") };
-        let is_infinite = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OEQ,
-                magnitude,
-                infinity,
-                "f128_is_infinite",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_infinite, infinity_block, zero_block)
-            .unwrap();
-
-        self.builder.position_at_end(infinity_block);
-        let inf = self
-            .builder
-            .build_global_string_ptr("inf", "f128_inf")
-            .unwrap();
-        self.emit_printf_to(
-            "%s",
-            &[inf.as_pointer_value().into()],
-            "f128_inf_fmt",
-            output,
-        );
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(zero_block);
-        let is_zero = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OEQ,
-                magnitude,
-                f128_type.const_float(0.0),
-                "f128_is_zero",
-            )
-            .unwrap();
-        let zero_text = self
-            .builder
-            .build_global_string_ptr("0.000000000000000000e+0", "f128_zero")
-            .unwrap();
-        let nonzero = self.context.append_basic_block(function, "nonzero");
-        self.builder
-            .build_conditional_branch(is_zero, done, nonzero)
-            .unwrap();
-        self.builder.position_at_end(done);
-        self.emit_printf_to(
-            "%s",
-            &[zero_text.as_pointer_value().into()],
-            "f128_zero_fmt",
-            output,
-        );
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(nonzero);
-        let current = self
-            .builder
-            .build_alloca(f128_type, "f128_current")
-            .unwrap();
-        let exponent = self
-            .builder
-            .build_alloca(i32_type, "f128_exponent")
-            .unwrap();
-        self.builder.build_store(current, magnitude).unwrap();
-        self.builder
-            .build_store(exponent, i32_type.const_zero())
-            .unwrap();
-        self.builder
-            .build_unconditional_branch(normalize_large)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_large);
-        let current_value = self
-            .builder
-            .build_load(f128_type, current, "f128_large_current")
-            .unwrap()
-            .into_float_value();
-        let is_large = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OGE,
-                current_value,
-                f128_type.const_float(10.0),
-                "f128_is_large",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(is_large, normalize_large_body, normalize_small)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_large_body);
-        let divided = self
-            .builder
-            .build_float_div(current_value, f128_type.const_float(10.0), "f128_div10")
-            .unwrap();
-        self.builder.build_store(current, divided).unwrap();
-        let exponent_value = self
-            .builder
-            .build_load(i32_type, exponent, "f128_exponent")
+            .build_bit_cast(value, i128_type, "f128.bits")
             .unwrap()
             .into_int_value();
-        let exponent_next = self
+        let low = self
             .builder
-            .build_int_add(exponent_value, i32_type.const_int(1, false), "f128_exp_inc")
+            .build_int_truncate(bits, i64_type, "f128.bits.low")
             .unwrap();
-        self.builder.build_store(exponent, exponent_next).unwrap();
-        self.builder
-            .build_unconditional_branch(normalize_large)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_small);
-        let current_value = self
+        let shifted = self
             .builder
-            .build_load(f128_type, current, "f128_small_current")
-            .unwrap()
-            .into_float_value();
-        let is_small = self
-            .builder
-            .build_float_compare(
-                inkwell::FloatPredicate::OLT,
-                current_value,
-                f128_type.const_float(1.0),
-                "f128_is_small",
+            .build_right_shift(
+                bits,
+                i128_type.const_int(64, false),
+                false,
+                "f128.bits.shift",
             )
             .unwrap();
-        self.builder
-            .build_conditional_branch(is_small, normalize_small_body, print_block)
-            .unwrap();
-
-        self.builder.position_at_end(normalize_small_body);
-        let multiplied = self
+        let high = self
             .builder
-            .build_float_mul(current_value, f128_type.const_float(10.0), "f128_mul10")
+            .build_int_truncate(shifted, i64_type, "f128.bits.high")
             .unwrap();
-        self.builder.build_store(current, multiplied).unwrap();
-        let exponent_value = self
-            .builder
-            .build_load(i32_type, exponent, "f128_exponent")
-            .unwrap()
-            .into_int_value();
-        let exponent_next = self
-            .builder
-            .build_int_sub(exponent_value, i32_type.const_int(1, false), "f128_exp_dec")
-            .unwrap();
-        self.builder.build_store(exponent, exponent_next).unwrap();
-        self.builder
-            .build_unconditional_branch(normalize_small)
-            .unwrap();
-
-        self.builder.position_at_end(print_block);
-        let exponent_value = self
-            .builder
-            .build_load(i32_type, exponent, "f128_exponent_value")
-            .unwrap()
-            .into_int_value();
-        let exponent_is_nonnegative = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::SGE,
-                exponent_value,
-                i32_type.const_zero(),
-                "f128_fixed_nonnegative_exponent",
-            )
-            .unwrap();
-        let exponent_fits_fixed = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::SLE,
-                exponent_value,
-                i32_type.const_int(18, false),
-                "f128_fixed_exponent_fits",
-            )
-            .unwrap();
-        let use_fixed = self
-            .builder
-            .build_and(
-                exponent_is_nonnegative,
-                exponent_fits_fixed,
-                "f128_use_fixed",
-            )
-            .unwrap();
-        self.builder
-            .build_conditional_branch(use_fixed, print_fixed_block, print_scientific_block)
-            .unwrap();
-
-        self.builder.position_at_end(print_fixed_block);
-        for digit_index in 0..19 {
-            let current_value = self
-                .builder
-                .build_load(f128_type, current, "f128_fixed_digit_current")
-                .unwrap()
-                .into_float_value();
-            let digit = self
-                .builder
-                .build_float_to_unsigned_int(current_value, i32_type, "f128_fixed_digit")
-                .unwrap();
-            let ascii = self
-                .builder
-                .build_int_add(
-                    digit,
-                    i32_type.const_int('0' as u64, false),
-                    "f128_fixed_digit_ascii",
-                )
-                .unwrap();
-            self.emit_putchar_to(ascii, output);
-            let is_decimal_position = self
-                .builder
-                .build_int_compare(
-                    inkwell::IntPredicate::EQ,
-                    exponent_value,
-                    i32_type.const_int(digit_index, false),
-                    "f128_fixed_decimal_position",
-                )
-                .unwrap();
-            let decimal_block = self
-                .context
-                .append_basic_block(function, "print.fixed.decimal");
-            let after_decimal = self
-                .context
-                .append_basic_block(function, "print.fixed.after.decimal");
-            self.builder
-                .build_conditional_branch(is_decimal_position, decimal_block, after_decimal)
-                .unwrap();
-
-            self.builder.position_at_end(decimal_block);
-            self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
-            self.builder
-                .build_unconditional_branch(after_decimal)
-                .unwrap();
-
-            self.builder.position_at_end(after_decimal);
-            let digit_float = self
-                .builder
-                .build_unsigned_int_to_float(digit, f128_type, "f128_fixed_digit_float")
-                .unwrap();
-            let remaining = self
-                .builder
-                .build_float_sub(current_value, digit_float, "f128_fixed_digit_remaining")
-                .unwrap();
-            let next = self
-                .builder
-                .build_float_mul(
-                    remaining,
-                    f128_type.const_float(10.0),
-                    "f128_fixed_digit_next",
-                )
-                .unwrap();
-            self.builder.build_store(current, next).unwrap();
-        }
-        self.builder.build_return(None).unwrap();
-
-        self.builder.position_at_end(print_scientific_block);
-        for digit_index in 0..19 {
-            let current_value = self
-                .builder
-                .build_load(f128_type, current, "f128_digit_current")
-                .unwrap()
-                .into_float_value();
-            let digit = self
-                .builder
-                .build_float_to_unsigned_int(current_value, i32_type, "f128_digit")
-                .unwrap();
-            let ascii = self
-                .builder
-                .build_int_add(
-                    digit,
-                    i32_type.const_int('0' as u64, false),
-                    "f128_digit_ascii",
-                )
-                .unwrap();
-            self.emit_putchar_to(ascii, output);
-            if digit_index == 0 {
-                self.emit_putchar_to(i32_type.const_int('.' as u64, false), output);
-            }
-            let digit_float = self
-                .builder
-                .build_unsigned_int_to_float(digit, f128_type, "f128_digit_float")
-                .unwrap();
-            let remaining = self
-                .builder
-                .build_float_sub(current_value, digit_float, "f128_digit_remaining")
-                .unwrap();
-            let next = self
-                .builder
-                .build_float_mul(remaining, f128_type.const_float(10.0), "f128_digit_next")
-                .unwrap();
-            self.builder.build_store(current, next).unwrap();
-        }
-        self.emit_putchar_to(i32_type.const_int('e' as u64, false), output);
-        self.emit_printf_to(
-            "%+d",
-            &[exponent_value.into()],
-            "f128_exponent_format",
-            output,
+        let format_fn = self.declare_libc_fn(
+            "tyrus_format_f128",
+            &[i64_type.into(), i64_type.into()],
+            Some(pointer.into()),
         );
+        let text = self
+            .builder
+            .build_call(format_fn, &[low.into(), high.into()], "f128.text")
+            .unwrap()
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+            .into_pointer_value();
+        self.emit_printf_to("%s", &[text.into()], "print.f128", output);
+        // The runtime hands back a fresh allocation on every call and nothing
+        // else takes ownership of it.
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder.build_call(free, &[text.into()], "").unwrap();
         self.builder.build_return(None).unwrap();
 
         if let Some(block) = outer {
@@ -2449,7 +2834,8 @@ impl<'ctx> Codegen<'ctx> {
 fn string_method_allocates(method: &str) -> bool {
     matches!(
         method,
-        "concat"
+        "charAt"
+            | "concat"
             | "toUpperCase"
             | "toLowerCase"
             | "trim"
@@ -2470,21 +2856,54 @@ fn string_method_allocates(method: &str) -> bool {
 /// buffer the receiver already owns, and freeing that would be a double free.
 /// Methods returning a scalar (`length`, `indexOf`, `includes`) allocate
 /// nothing.
+///
+/// `join` builds a fresh `string`, not an array — its result is `Type::Str`,
+/// not `Type::Array`/`Type::Tuple`, so the call site widens its own type
+/// filter to cover it too; the name only needs to be here.
+///
+/// `at`/`pop`/`shift`/`find`/`findLast` box a fresh `T?` (the compiler's
+/// nullable-pointer representation), for any element type including a
+/// `Copy` one — the call site picks the release plan per method, since
+/// `pop`/`shift` genuinely remove the element (full ownership transfers to
+/// the box) while `at`/`find`/`findLast` leave the array unchanged (the box
+/// is a fresh allocation, but a `string` element inside it is still an alias
+/// the array itself will free later — only the box may be released, never
+/// what it points to).
 pub(super) fn array_method_allocates(method: &str) -> bool {
     matches!(
         method,
         "map"
             | "filter"
+            | "partition"
+            | "windows"
+            | "scan"
+            | "unique"
+            | "uniqueBy"
+            | "groupBy"
+            | "cartesianProduct"
+            | "transpose"
             | "slice"
             | "concat"
             | "flat"
             | "flatMap"
             | "toReversed"
             | "toSorted"
+            | "sortedBy"
             | "with"
             | "splice"
             | "values"
             | "splitAt"
+            | "join"
+            | "keys"
+            | "entries"
+            | "at"
+            | "first"
+            | "last"
+            | "avg"
+            | "pop"
+            | "shift"
+            | "find"
+            | "findLast"
     )
 }
 

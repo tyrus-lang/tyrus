@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Runs the leak corpus under valgrind.
+# Runs the `.tyr` leak corpus under valgrind.
 #
 # `tests/leaks/clean/` holds the categories that have been fixed: each must
 # report `definitely lost: 0 bytes`, so a regression fails here rather than
@@ -12,6 +12,13 @@
 # leaking: when one stops, the run fails asking for the file to be moved to
 # `clean/`, so a fix is never merged without locking it in. `known/` becoming
 # empty is the definition of done.
+#
+# This script does *not* run `repl_leak_loop`/`jit_leak_loop` — those are
+# `scripts/leak-check-repl`/`scripts/leak-check-jit`. They used to be bundled
+# in here, which meant even `scripts/leak-check clean NAME` (a single new
+# category) paid their combined ~18 minutes on every run regardless of what
+# changed. Run those two only when `src/repl.rs`/`src/compile.rs` change, or
+# via `scripts/validate`'s full gate, which still runs everything.
 #
 # Usage:
 #   scripts/leak-check           # whole corpus

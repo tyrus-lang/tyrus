@@ -35,6 +35,7 @@ Las interfaces son nominales, así que un literal declara la interfaz que constr
 | `f32` | Valores de punto flotante compactos cuando el tradeoff de precisión es aceptable. | `const ratio: f32 = 0.75;` |
 | `f64` | Cálculos de punto flotante default. | `const total: f64 = 19.99;` |
 | `f128` | Cálculos de punto flotante extendidos y constantes nativas min/max. | `const largest: f128 = f128.MAX;` |
+| `decimal` | Aritmética exacta de base diez con 34 dígitos significativos. | `const total: decimal = 0.1d + 0.2d;` |
 | `char` | Un único carácter Unicode, para recorrer texto carácter a carácter. | `const letter: char = 'A';` |
 | `string` | Texto UTF-8 con ownership. | `const label: string = "tyrus";` |
 | `void` | Funciones que no devuelven valor. | `function log(): void { console.log("ok"); }` |
@@ -53,7 +54,9 @@ Pasar un `i64` donde se espera un `i32` exige conversión explícita de narrowin
 
 <!-- @include: ../../.fragments/language/types/narrowing-example.md -->
 
+::: danger error
 <!-- @include: ../../.fragments/language/types/narrowing-error.md -->
+:::
 
 ## Constantes numéricas
 
@@ -61,12 +64,21 @@ Los tipos numéricos exponen constantes `MIN` y `MAX` mediante sintaxis de propi
 
 <!-- @include: ../../.fragments/language/types/numeric-constants.md -->
 
+## Análisis decimal
+
+`parseDecimal(text)` analiza una cadena decimal completa de base diez y devuelve `decimal?`. Texto no válido, un sufijo `d` o `D`, valores fuera del rango decimal y separadores malformados producen ausencia en lugar de una aproximación de punto flotante binario. Los casts de entero a decimal son exactos; un cast de decimal a entero exige un valor integral y rango suficiente en el destino.
+
+<!-- @include: ../../.fragments/language/types/decimal-parsing.md -->
+
 `MIN` de entero unsigned siempre es cero. `isize` y `usize` tienen el ancho de un puntero en la máquina para la que se compila el programa, así que sus límites no los fija el lenguaje: no exponen `MIN` ni `MAX`, y conviene usar un tipo de ancho fijo cuando el límite en sí importa.
 
 
 ::: warning Un literal entero debe caber en su tipo
 `const byte: u8 = 300;` es un error de compilación (`E0706`) anclado en el literal, nunca un valor que da la vuelta en silencio. El editor ofrece un quick fix que ensancha el tipo al más estrecho que sostiene el valor.
 :::
+Los literales numéricos pueden llevar un sufijo explícito de tipo entero o de punto flotante. El sufijo fija el tipo del literal, participa en la inferencia y es distinto de una conversión explícita con `as`.
+
+<!-- @include: ../../.fragments/language/types/typed-numeric-literals.md -->
 ## Caracteres
 
 Un `char` guarda exactamente un carácter Unicode y nunca se infiere: llega por anotación, y el valor se escribe como un literal de un carácter. Texto de cualquier otra longitud es `string`.
@@ -122,6 +134,23 @@ Los literales de objeto se comprueban estructuralmente contra declaraciones de i
 <!-- @include: ../../.fragments/language/types/arrays-tuples.md -->
 
 Los arrays guardan un tipo de elemento repetido. Las tuplas guardan una forma fija con un tipo conocido por posición.
+
+## Constructores de tipos genéricos
+
+Usa paréntesis angulares para proporcionar argumentos de tipo a constructores de tipo con nombre. `Array<T>` equivale a `T[]`, y `Tuple<T, ...>` equivale a `[T, ...]`; elige la forma que haga más fácil leer el tipo circundante.
+
+| Forma | Argumentos | Significado |
+| --- | --- | --- |
+| `Array<T>` | uno | Una secuencia mutable o inmutable de `T`; equivale a `T[]`. |
+| `Tuple<T, ...>` | cero o más | Una secuencia de longitud fija con un tipo por posición; equivale a `[T, ...]`. |
+| `Optional<T>` | uno | Un valor que puede estar ausente; equivale a `T?`. |
+| `Range<T>` | uno | Un range numérico producido por `a..b` o `a..=b`. |
+| `Set<T>` | uno | Una colección de valores únicos de `T`. |
+| `Map<K, V>` | dos | Una colección con claves de `K` a `V`. |
+| `Record<K, V>` | dos | Un objeto con claves `K` y valores `V`; `Record<string, V>` es un map dinámico. |
+| `Promise<T>` | uno | El resultado de trabajo asíncrono que se resuelve como `T`. |
+
+Las utilidades de tipo de objetos también son genéricas: `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Exclude<T, U>`, `Extract<T, U>`, `ReturnType<T>` y `Parameters<T>`. Consulta [Colecciones](./collections), [Objetos e interfaces](./objects) y [Async y Await](./async-await) para sus operaciones y restricciones.
 
 ## Tipos de función
 

@@ -7,6 +7,10 @@ description: ANSI text styling through the native tyrus:utils module.
 
 `styleText` wraps text in ANSI escape sequences for terminal output.
 
+<SignatureBlock>styleText(format, text): string</SignatureBlock>
+
+
+
 ```tyrus
 import { styleText } from "tyrus:utils";
 
@@ -14,13 +18,6 @@ console.error(styleText("green", "created"));
 console.error(styleText(["bold", "cyan"], "tyrus"));
 console.error(styleText.bold.red("failed"));
 ```
-
-## Signature
-
-```tyrus
-styleText(format, text): string
-```
-
 The compiler recognizes multiple call shapes. Style names must be string literals or static style members so invalid styles are reported at compile time.
 
 ::: warning Use stderr for terminal chrome

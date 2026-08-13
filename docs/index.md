@@ -3,7 +3,7 @@ title: English Documentation
 description: Tyrus language documentation in English.
 layout: home
 hero:
-  text: '<span class="hero-line">TypeScript syntax.</span><span class="hero-line">Rust semantics.</span>'
+  text: '<span class="hero-line">TypeScript syntax</span><span class="hero-line">Rust semantics</span><span class="hero-subtitle">A programming language made for devs</span>'
   image:
     src: /tyrus-logo.png
     alt: Tyrus logo
@@ -140,7 +140,9 @@ features:
 </div>
 <div>
 
+::: danger error
 <!-- @include: ./.fragments/home/type-error.md -->
+:::
 
 </div>
 </section>

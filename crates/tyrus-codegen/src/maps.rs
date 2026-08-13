@@ -7,7 +7,7 @@ use super::*;
 use tyrus_core::ast::ExprKind;
 
 impl<'ctx> Codegen<'ctx> {
-    fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
+    pub(super) fn collection_ptr_type(&self) -> inkwell::types::PointerType<'ctx> {
         self.context.ptr_type(inkwell::AddressSpace::default())
     }
 
@@ -18,13 +18,16 @@ impl<'ctx> Codegen<'ctx> {
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
     }
 
-    /// Runtime `kind` for a key/element type: 1 hashes by string content, 0 by
-    /// raw bytes.
+    /// Runtime `kind` for a key/element type: 1 hashes string content, 2/3
+    /// hash canonical f32/f64 values, and 0 hashes other values by bytes.
     fn collection_kind(&self, ty: &Type) -> IntValue<'ctx> {
-        let is_string = matches!(transparent_codegen_type(ty), Type::Str);
-        self.context
-            .i32_type()
-            .const_int(if is_string { 1 } else { 0 }, false)
+        let kind = match transparent_codegen_type(ty) {
+            Type::Str => 1,
+            Type::F32 => 2,
+            Type::F64 => 3,
+            _ => 0,
+        };
+        self.context.i32_type().const_int(kind, false)
     }
 
     /// Stores a key/value into a fresh stack slot and returns the slot pointer,
@@ -58,7 +61,7 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Map ────────────────────────────────────────────────────────────────────
 
-    fn emit_map_new(
+    pub(super) fn emit_map_new(
         &mut self,
         key_ty: &Type,
         value_ty: &Type,
@@ -102,6 +105,15 @@ impl<'ctx> Codegen<'ctx> {
                 .as_pointer_value();
             self.emit_map_store(handle, key_ptr.into(), &Type::Str, value, value_ty)?;
         }
+        // Unlike `new Map()`, whose own dispatch site already claims it, a
+        // `Record<string, T>` literal (`{ apples: 3 }`) built through this
+        // function was never registered as owned anywhere — it owns a native
+        // hash table exactly the same way, released the same way at scope
+        // exit once claimed, but nothing here ever claimed it.
+        self.record_owned_native_result(
+            handle.into(),
+            Type::Map(Box::new(Type::Str), Box::new(value_ty.clone())),
+        );
         Ok(handle.into())
     }
 
@@ -415,6 +427,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_map_insert_ptrs(handle, key_ptr, value_ptr);
                 Ok(handle.into())
             }
+            "getOrInsert" => self.emit_map_get_or_insert(handle, key_ty, value_ty, args),
             "has" | "delete" => {
                 let key_value = self.emit_expr_as(&args[0], key_ty)?;
                 let key_ptr = self.emit_value_slot(key_value, key_ty);
@@ -435,6 +448,86 @@ impl<'ctx> Codegen<'ctx> {
             "entries" => self.emit_map_entries(handle, key_ty, value_ty),
             other => Err(format!("error: unknown map method `{other}`")),
         }
+    }
+
+    /// Implements `getOrInsert` without evaluating its fallback on a hit.
+    /// The key is materialized before branching so it is evaluated exactly once;
+    /// only the missing branch evaluates, stores, and returns the fallback.
+    fn emit_map_get_or_insert(
+        &mut self,
+        handle: PointerValue<'ctx>,
+        key_ty: &Type,
+        value_ty: &Type,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let ptr = self.collection_ptr_type();
+        let key_value = self.emit_expr_as(&args[0], key_ty)?;
+        let key_ptr = self.emit_value_slot(key_value, key_ty);
+        let has_fn = self.declare_libc_fn(
+            "tyrus_map_has",
+            &[ptr.into(), ptr.into()],
+            Some(self.context.bool_type().into()),
+        );
+        let present = self.build_call_ptr(
+            has_fn,
+            &[handle.into(), key_ptr.into()],
+            "map_get_or_insert_has",
+        );
+        let current = self
+            .builder
+            .get_insert_block()
+            .ok_or_else(|| "error: map getOrInsert has no insertion block".to_string())?;
+        let function = current
+            .get_parent()
+            .ok_or_else(|| "error: map getOrInsert has no parent function".to_string())?;
+        let hit = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.hit");
+        let miss = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.miss");
+        let merge = self
+            .context
+            .append_basic_block(function, "map.get_or_insert.merge");
+        self.builder
+            .build_conditional_branch(present.into_int_value(), hit, miss)
+            .unwrap();
+
+        self.builder.position_at_end(hit);
+        let get_fn =
+            self.declare_libc_fn("tyrus_map_get", &[ptr.into(), ptr.into()], Some(ptr.into()));
+        let stored = self
+            .build_call_ptr(
+                get_fn,
+                &[handle.into(), key_ptr.into()],
+                "map_get_or_insert_get",
+            )
+            .into_pointer_value();
+        let value = self
+            .builder
+            .build_load(self.llvm_type(value_ty), stored, "map_get_or_insert_value")
+            .unwrap();
+        let free = self.declare_libc_fn("free", &[ptr.into()], None);
+        self.builder
+            .build_call(free, &[stored.into()], "map_get_or_insert_free")
+            .unwrap();
+        let hit_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+
+        self.builder.position_at_end(miss);
+        let fallback = self.emit_expr_as(&args[1], value_ty)?;
+        let fallback_ptr = self.emit_value_slot(fallback, value_ty);
+        self.emit_map_insert_ptrs(handle, key_ptr, fallback_ptr);
+        let miss_end = self.builder.get_insert_block().unwrap();
+        self.builder.build_unconditional_branch(merge).unwrap();
+
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(self.llvm_type(value_ty), "map_get_or_insert_value")
+            .unwrap();
+        phi.add_incoming(&[(&value, hit_end), (&fallback, miss_end)]);
+        Ok(phi.as_basic_value())
     }
 
     // ── Set ────────────────────────────────────────────────────────────────────

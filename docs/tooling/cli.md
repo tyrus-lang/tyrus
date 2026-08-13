@@ -34,8 +34,16 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus info` | Prints project metadata. |
 | `tyrus check` | Parses, type-checks, and borrow-checks without generating a native binary. |
 | `tyrus build [--release] [--rotate-seal-key]` | Compiles the project. |
-| `tyrus run [--release] [--rotate-seal-key] [-- <args>...]` | Compiles and runs the project; arguments after `--` are passed to the program. |
+| `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compiles and runs `src/main.tyr`, or the specified file as a standalone entry; arguments after `--` are passed to the program. |
 | `tyrus test [--release]` | Runs functions marked for the test harness. |
+
+Pass a source path to `tyrus run` to execute a separate file without changing `src/main.tyr`. This is useful for quick experiments and examples that contain top-level statements:
+
+```bash
+tyrus run example.tyr
+```
+
+Without a path, `tyrus run` continues to compile and execute `src/main.tyr`.
 
 ## Tooling Commands
 
@@ -44,6 +52,7 @@ Run `tyrus new` without enough information to use the interactive flow. The CLI 
 | `tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]` | Formats source files. |
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reports lint diagnostics. |
 | `tyrus lsp` | Starts the Language Server over stdio. |
+| `tyrus repl` | Starts the interactive REPL console. |
 
 ## Assertions
 

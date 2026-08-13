@@ -216,6 +216,15 @@ impl LanguageServer for Backend {
         let analysis = self
             .analyze_document(&text_document.text_document.uri, &source)
             .await;
+        if let Some((range, markdown)) = comptime_hover_at(&analysis, offset) {
+            return Ok(Some(Hover {
+                contents: HoverContents::Markup(MarkupContent {
+                    kind: MarkupKind::Markdown,
+                    value: markdown,
+                }),
+                range: Some(byte_range_to_lsp(&source, range)),
+            }));
+        }
         if let Some(diagnostic) = analysis.diagnostics.iter().find(|diagnostic| {
             diagnostic.range.contains(&offset)
                 || diagnostic
@@ -248,6 +257,17 @@ impl LanguageServer for Backend {
                 }),
                 range: Some(byte_range_to_lsp(&source, range)),
             }));
+        }
+        if analysis.symbol_at(offset).is_none() {
+            if let Some((range, markdown)) = global_builtin_hover_at(&source, offset) {
+                return Ok(Some(Hover {
+                    contents: HoverContents::Markup(MarkupContent {
+                        kind: MarkupKind::Markdown,
+                        value: markdown,
+                    }),
+                    range: Some(byte_range_to_lsp(&source, range)),
+                }));
+            }
         }
         if let Some((range, markdown)) = native_crypto_member_hover_at(&source, offset) {
             return Ok(Some(Hover {
@@ -540,7 +560,9 @@ impl LanguageServer for Backend {
         if !is_tyrus_uri(&uri) {
             return Ok(None);
         }
-        let analysis = analyze(&source);
+        let mut analysis = analyze(&source);
+        let (_, _, import_behaviors, _, _, _) =
+            self.add_import_diagnostics(&uri, &mut analysis).await;
         let offset = position_to_byte_offset(&source, params.text_document_position.position);
         if let Some(items) = validator_completion_items(&source, offset) {
             return Ok(Some(CompletionResponse::Array(items)));
@@ -558,7 +580,9 @@ impl LanguageServer for Backend {
         if in_string_literal(&source, offset) {
             return Ok(None);
         }
-        if let Some(items) = member_completion_items(&source, offset, &analysis) {
+        if let Some(items) =
+            member_completion_items_with_behaviors(&source, offset, &analysis, &import_behaviors)
+        {
             return Ok(Some(CompletionResponse::Array(items)));
         }
         let terminate_function_statement = completion_starts_statement(&source, offset);
@@ -661,6 +685,13 @@ impl LanguageServer for Backend {
 
         items.extend(keyword_completion_items());
         items.extend(type_completion_items(&source));
+        if !analysis
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "parseDecimal")
+        {
+            items.extend(global_builtin_completion_items());
+        }
 
         let current_path = uri.to_file_path().ok();
         // Names already provided by the parsed symbols (handled above).
@@ -817,10 +848,29 @@ impl LanguageServer for Backend {
             return Ok(None);
         };
         let exports = self.exported_symbols().await;
+        let lint_fixes = if params
+            .context
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.source.as_deref() == Some("tyrus-lint"))
+        {
+            let analysis = self.analyze_document(&uri, &source).await;
+            let lint_config = self.lint_config_for(&uri).await;
+            tyrus_lint::lint_rules_source_with_analysis(&source, &analysis, &lint_config)
+        } else {
+            Vec::new()
+        };
         let mut actions = Vec::new();
         for diagnostic in params.context.diagnostics {
+            if diagnostic_code_is(&diagnostic, "optional-presence-comparison") {
+                push_optional_presence_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if is_validator_diagnostic(&diagnostic) {
                 push_validator_code_actions(&mut actions, &uri, &source, &diagnostic);
+            }
+            if let Some(fix) = matching_lint_fix(&lint_fixes, &source, &diagnostic) {
+                push_lint_fix_code_action(&mut actions, &uri, &source, &diagnostic, fix);
             }
             if diagnostic_code_is(&diagnostic, "unhandled-throw") {
                 push_unhandled_throw_code_actions(&mut actions, &uri, &source, &diagnostic);
@@ -828,6 +878,12 @@ impl LanguageServer for Backend {
             }
             if diagnostic_code_is(&diagnostic, "async-await-outside-async") {
                 push_add_async_code_action(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
+            if diagnostic_code_is(&diagnostic, tyrus_core::comptime::INVALID_TARGET)
+                || diagnostic_code_is(&diagnostic, tyrus_core::comptime::NON_CONSTANT)
+            {
+                push_remove_comptime_wrapper_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
             }
             if diagnostic_code_is(&diagnostic, "E0708") {
@@ -957,11 +1013,84 @@ impl LanguageServer for Backend {
         for range in reserved_keyword_ranges(&source) {
             entries.push((range, SEMANTIC_TOKEN_KEYWORD));
         }
+        for range in comptime_keyword_ranges(&source) {
+            entries.push((range, SEMANTIC_TOKEN_KEYWORD));
+        }
         Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
             result_id: None,
             data: encode_semantic_tokens(&source, entries),
         })))
     }
+}
+
+/// Offers the deterministic Phase 2 fallback: keep the already type-checked
+/// expression and remove only the `comptime(` wrapper that requires CTFE.
+pub(super) fn push_remove_comptime_wrapper_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let cause = position_to_byte_offset(source, diagnostic.range.start);
+    let Ok(tokens) = tyrus_core::lexer::lex_spanned(source) else {
+        return;
+    };
+    let mut candidates = Vec::new();
+    for index in 0..tokens.len().saturating_sub(1) {
+        if !matches!(tokens[index].0, tyrus_core::lexer::Token::Comptime)
+            || !matches!(tokens[index + 1].0, tyrus_core::lexer::Token::LParen)
+        {
+            continue;
+        }
+        let mut depth = 0usize;
+        for (token, range) in tokens.iter().skip(index + 1) {
+            match token {
+                tyrus_core::lexer::Token::LParen => depth += 1,
+                tyrus_core::lexer::Token::RParen => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        if tokens[index].1.start <= cause && cause <= range.end {
+                            candidates.push((
+                                tokens[index].1.start..tokens[index + 1].1.end,
+                                range.clone(),
+                            ));
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let Some((prefix, suffix)) = candidates
+        .into_iter()
+        .max_by_key(|(prefix, _)| prefix.start)
+    else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: "Evaluate this expression at runtime".to_string(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![
+                    TextEdit {
+                        range: byte_range_to_lsp(source, prefix),
+                        new_text: String::new(),
+                    },
+                    TextEdit {
+                        range: byte_range_to_lsp(source, suffix),
+                        new_text: String::new(),
+                    },
+                ],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
 }
 
 /// Quick fixes for the configured `.env` document.
@@ -1213,11 +1342,184 @@ fn push_replace_diagnostic_range_code_action(
     }));
 }
 
+pub(super) fn matching_lint_fix<'a>(
+    lint: &'a [tyrus_lint::LintDiagnostic],
+    source: &str,
+    diagnostic: &Diagnostic,
+) -> Option<&'a tyrus_lint::LintFix> {
+    let code = match &diagnostic.code {
+        Some(NumberOrString::String(code)) => code.as_str(),
+        _ => return None,
+    };
+    let offset = position_to_byte_offset(source, diagnostic.range.start);
+    lint.iter()
+        .find(|candidate| candidate.code == code && candidate.range.start == offset)
+        .and_then(|candidate| candidate.fix.as_ref())
+}
+
+pub(super) fn push_lint_fix_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+    fix: &tyrus_lint::LintFix,
+) {
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: fix.message.clone(),
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(
+                uri.clone(),
+                vec![TextEdit {
+                    range: byte_range_to_lsp(source, fix.range.clone()),
+                    new_text: fix.replacement.clone(),
+                }],
+            )])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
+}
+
 fn diagnostic_code_is(diagnostic: &Diagnostic, expected: &str) -> bool {
     matches!(
         diagnostic.code.as_ref(),
         Some(NumberOrString::String(code)) if code == expected
     )
+}
+
+pub(super) fn optional_presence_comparison_edit(
+    source: &str,
+    diagnostic_range: Range,
+) -> Option<TextEdit> {
+    let none_start = position_to_byte_offset(source, diagnostic_range.start);
+    let none_end = position_to_byte_offset(source, diagnostic_range.end);
+    let before = source.get(..none_start)?;
+    let after = source.get(none_end..)?;
+
+    let operator_end = before.trim_end().len();
+    if !["===", "!=="].iter().any(|candidate| {
+        before
+            .get(..operator_end)
+            .is_some_and(|text| text.ends_with(candidate))
+    }) {
+        let right = after.trim_start();
+        let right_offset = after.len() - right.len();
+        let operator = ["===", "!=="]
+            .iter()
+            .find(|candidate| right.starts_with(**candidate))
+            .copied()?;
+        let value = right[operator.len()..].trim_start();
+        let name_len = value
+            .char_indices()
+            .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
+            .last()
+            .map_or(0, |(offset, character)| offset + character.len_utf8());
+        let name = value.get(..name_len)?;
+        if name.is_empty()
+            || name
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        let replacement = if operator == "===" {
+            format!("!{name}")
+        } else {
+            name.to_string()
+        };
+        let value_offset = right_offset + operator.len() + (value.len() - value.trim_start().len());
+        return Some(TextEdit {
+            range: byte_range_to_lsp(source, none_start..none_end + value_offset + name_len),
+            new_text: replacement,
+        });
+    }
+    let (operator_start, operator) = ["===", "!=="].iter().find_map(|candidate| {
+        before
+            .get(..operator_end)?
+            .strip_suffix(candidate)
+            .map(|prefix| (prefix.trim_end().len(), *candidate))
+    })?;
+    let identifier_start = before[..operator_start]
+        .trim_end()
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
+        .last()
+        .map(|(offset, _)| offset)
+        .unwrap_or(operator_start);
+    let left_name = before.get(identifier_start..operator_start)?.trim();
+
+    let (range_start, range_end, name) = if !left_name.is_empty() {
+        if !left_name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '_')
+            || left_name
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        (identifier_start, none_end, left_name)
+    } else {
+        let right = after.trim_start();
+        let name_len = right
+            .char_indices()
+            .take_while(|(_, character)| character.is_ascii_alphanumeric() || *character == '_')
+            .last()
+            .map_or(0, |(offset, character)| offset + character.len_utf8());
+        let right_name = right.get(..name_len)?;
+        if right_name.is_empty()
+            || right_name
+                .chars()
+                .next()
+                .is_some_and(|character| character.is_ascii_digit())
+        {
+            return None;
+        }
+        let right_offset = after.len() - right.len();
+        (none_start, none_end + right_offset + name_len, right_name)
+    };
+
+    let replacement = if operator == "===" {
+        format!("!{name}")
+    } else {
+        name.to_string()
+    };
+    Some(TextEdit {
+        range: byte_range_to_lsp(source, range_start..range_end),
+        new_text: replacement,
+    })
+}
+
+fn push_optional_presence_code_action(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let Some(edit) = optional_presence_comparison_edit(source, diagnostic.range) else {
+        return;
+    };
+    actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+        title: if edit.new_text.starts_with('!') {
+            "Replace optional comparison with an absence check".to_string()
+        } else {
+            "Replace optional comparison with a presence check".to_string()
+        },
+        kind: Some(CodeActionKind::QUICKFIX),
+        diagnostics: Some(vec![diagnostic.clone()]),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..WorkspaceEdit::default()
+        }),
+        is_preferred: Some(true),
+        ..CodeAction::default()
+    }));
 }
 
 pub(super) fn push_unhandled_throw_code_actions(
@@ -1333,6 +1635,27 @@ pub(super) fn native_promise_hover_at(
             "`Promise<T>` is the native asynchronous result type. Async lowering, suspension, failure propagation, task scheduling, and ownership-aware runtime primitives are available; the public Promise method surface is enabled only as each method completes its runtime and codegen gates.",
         ]
         .join("\n"),
+    ))
+}
+
+pub(super) fn global_builtin_hover_at(
+    source: &str,
+    offset: usize,
+) -> Option<(std::ops::Range<usize>, String)> {
+    let tokens = tyrus_lint::lex(source);
+    let token = tokens.iter().find(|token| {
+        token.range.start <= offset
+            && offset <= token.range.end
+            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if name == "parseDecimal")
+    })?;
+    Some((
+        token.range.clone(),
+        hover_markdown(
+            "parseDecimal",
+            "(text: string) => decimal?",
+            Some("const value: decimal? = parseDecimal(\"19.3\");"),
+            None,
+        ),
     ))
 }
 
@@ -1796,6 +2119,7 @@ fn is_numeric_type_name(value: &str) -> bool {
             | "f32"
             | "f64"
             | "f128"
+            | "decimal"
     )
 }
 

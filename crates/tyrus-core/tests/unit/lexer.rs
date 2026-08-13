@@ -109,6 +109,38 @@ fn tokenizes_full_numeric_type_set() {
 }
 
 #[test]
+fn tokenizes_typed_numeric_literals_as_single_tokens() {
+    assert_eq!(
+        crate::lexer::lex("42u8 1000i16 3.14f32 2.0f128").unwrap(),
+        vec![
+            Token::TypedUIntLit((42, crate::ast::Type::U8)),
+            Token::TypedIntLit((1000, crate::ast::Type::I16)),
+            Token::TypedFloatLit((
+                crate::ast::FloatLiteral::new(3.14, "3.14"),
+                crate::ast::Type::F32,
+            )),
+            Token::TypedFloatLit((
+                crate::ast::FloatLiteral::new(2.0, "2.0"),
+                crate::ast::Type::F128,
+            )),
+        ]
+    );
+}
+
+#[test]
+fn rejects_unknown_numeric_suffixes() {
+    assert!(crate::lexer::lex("42x").is_err());
+}
+
+#[test]
+fn accepts_u128_literals_above_i128_max() {
+    assert_eq!(
+        crate::lexer::lex("340282366920938463463374607431768211455u128").unwrap(),
+        vec![Token::TypedUIntLit((u128::MAX, crate::ast::Type::U128))]
+    );
+}
+
+#[test]
 fn tokenizes_the_char_type_keyword() {
     let tokens = Token::lexer("char").collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(tokens, vec![Token::TyChar]);
@@ -191,13 +223,23 @@ fn tokenizes_scientific_notation() {
     let tokens = Token::lexer("1.5e10 2.5E-3 1e5 3E+2")
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
+    // The literal keeps the text the author wrote alongside its `f64` value:
+    // an `f128` binding is materialized from that text, because rounding into
+    // `f64` first would leave the wider type's extra mantissa bits as zeros.
+    let literals = tokens
+        .iter()
+        .map(|token| match token {
+            Token::FloatLit(literal) => (literal.value(), literal.text()),
+            other => panic!("expected a float literal, found {other:?}"),
+        })
+        .collect::<Vec<_>>();
     assert_eq!(
-        tokens,
+        literals,
         vec![
-            Token::FloatLit(1.5e10),
-            Token::FloatLit(2.5e-3),
-            Token::FloatLit(1e5),
-            Token::FloatLit(300.0),
+            (1.5e10, "1.5e10"),
+            (2.5e-3, "2.5E-3"),
+            (1e5, "1e5"),
+            (300.0, "3E+2"),
         ]
     );
 }

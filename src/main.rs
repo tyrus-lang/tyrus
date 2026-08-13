@@ -7,6 +7,9 @@ use std::process;
 use tyrus_codegen as codegen;
 use tyrus_core::{env as tyrus_env, module_loader, project};
 
+mod compile;
+mod repl;
+mod repl_transform;
 mod sealed_env;
 
 // ── CLI ───────────────────────────────────────────────────────────────────────
@@ -24,8 +27,8 @@ Usage:
                            Compile the project in the current directory
    tyrus check               Type-check and borrow-check the project without generating code
    tyrus test [--release]    Run every `@test` function and report pass/fail
-   tyrus run [--release] [--rotate-seal-key] [-- <args>...]
-                           Compile and run the project
+   tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]
+                           Compile and run `src/main.tyr`, or the specified file
                            arguments after `--` are passed to the program
    tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]
                            Format source files in the project
@@ -35,7 +38,8 @@ Usage:
                            Lint source files in the project
                            --init adds any missing rules to tyrus-lint.json (keeps existing)
                            --default resets tyrus-lint.json to default severities
-  tyrus lsp                 Start the Language Server over stdio
+    tyrus repl                 Start an interactive REPL session
+   tyrus lsp                 Start the Language Server over stdio
   tyrus --version, -v       Print version
   tyrus --help, -h          Print this help
 "#
@@ -62,6 +66,7 @@ fn main() {
                 args.iter().any(|arg| arg == "--release"),
                 args.iter().any(|arg| arg == "--rotate-seal-key"),
                 false,
+                None,
             );
         }
         Some("check") => {
@@ -70,7 +75,13 @@ fn main() {
         }
         Some("test") => {
             let dir = env::current_dir().unwrap();
-            let binary = cmd_build(&dir, args.iter().any(|arg| arg == "--release"), false, true);
+            let binary = cmd_build(
+                &dir,
+                args.iter().any(|arg| arg == "--release"),
+                false,
+                true,
+                None,
+            );
             cmd_run(&binary, &[]);
         }
         Some("info") => {
@@ -83,19 +94,12 @@ fn main() {
         }
         Some("run") => {
             let dir = env::current_dir().unwrap();
-            // Everything after `--` belongs to the program, not to `tyrus`, so
-            // the compiler's own flags are only read before that separator.
-            let separator = args.iter().position(|arg| arg == "--");
-            let tyrus_args = &args[..separator.unwrap_or(args.len())];
-            let forwarded = separator
-                .map(|index| args[index + 1..].to_vec())
-                .unwrap_or_default();
-            let binary = cmd_build(
-                &dir,
-                tyrus_args.iter().any(|arg| arg == "--release"),
-                tyrus_args.iter().any(|arg| arg == "--rotate-seal-key"),
-                false,
-            );
+            let (entry, release, rotate_seal_key, forwarded) = parse_run_args(&args[2..])
+                .unwrap_or_else(|error| {
+                    eprintln!("error: {error}\nRun `tyrus --help` for usage.");
+                    process::exit(1);
+                });
+            let binary = cmd_build(&dir, release, rotate_seal_key, false, entry.as_deref());
             cmd_run(&binary, &forwarded);
         }
         Some("fmt") => {
@@ -121,6 +125,7 @@ fn main() {
             let args: Vec<String> = args.iter().skip(2).cloned().collect();
             cmd_lint(&dir, &args);
         }
+        Some("repl") => repl::run(),
         Some("lsp") => tyrus_lsp::run(),
         Some("--version") | Some("-v") => {
             println!("tyrus 0.1.0");
@@ -994,7 +999,13 @@ fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
     program.items.push(harness);
 }
 
-fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) -> PathBuf {
+fn cmd_build(
+    dir: &Path,
+    release: bool,
+    rotate_seal_key: bool,
+    test_mode: bool,
+    entry_path: Option<&Path>,
+) -> PathBuf {
     // 1. Load project config
     let config = project::load_project(dir).unwrap_or_else(|e| {
         eprintln!("{e}");
@@ -1002,10 +1013,12 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
     });
 
     let project_name = &config.project.name;
-    let entry = dir.join("src/main.tyr");
+    let entry = entry_path
+        .map(|path| dir.join(path))
+        .unwrap_or_else(|| dir.join("src/main.tyr"));
 
     if !entry.exists() {
-        eprintln!("error: required entry file `src/main.tyr` not found");
+        eprintln!("error: entry file `{}` not found", entry.display());
         process::exit(1);
     }
 
@@ -1141,6 +1154,7 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
         clang_command.arg(runtime);
         clang_command.args(["-lpthread", "-ldl", "-lrt", "-lutil"]);
     }
+    compile::configure_sanitizer_linking(&mut clang_command);
     let binary_arg = binary_path.to_string_lossy().to_string();
     let status = clang_command
         .args(["-o", &binary_arg])
@@ -1157,6 +1171,33 @@ fn cmd_build(dir: &Path, release: bool, rotate_seal_key: bool, test_mode: bool) 
 
     println!("  Finished → {}", binary_path.display());
     binary_path
+}
+
+/// Parses the flags and optional standalone entry file for `tyrus run`.
+/// Everything after `--` is forwarded to the generated program.
+fn parse_run_args(args: &[String]) -> Result<(Option<PathBuf>, bool, bool, Vec<String>), String> {
+    let separator = args.iter().position(|arg| arg == "--");
+    let compiler_args = &args[..separator.unwrap_or(args.len())];
+    let forwarded = separator
+        .map(|index| args[index + 1..].to_vec())
+        .unwrap_or_default();
+    let mut entry = None;
+    let mut release = false;
+    let mut rotate_seal_key = false;
+
+    for arg in compiler_args {
+        match arg.as_str() {
+            "--release" => release = true,
+            "--rotate-seal-key" => rotate_seal_key = true,
+            _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
+            _ if entry.is_some() => {
+                return Err("only one standalone entry file may be specified".to_string())
+            }
+            _ => entry = Some(PathBuf::from(arg)),
+        }
+    }
+
+    Ok((entry, release, rotate_seal_key, forwarded))
 }
 
 fn find_runtime_library() -> Option<PathBuf> {
@@ -1240,6 +1281,26 @@ mod tests {
         assert!(matches!(Target::parse("api"), Some(Target::Api)));
         assert!(Target::parse("web").is_none());
         assert_eq!(Target::Cli.as_str(), "cli");
+    }
+
+    #[test]
+    fn run_args_accept_a_standalone_entry_and_forward_program_args() {
+        let args = ["example.tyr", "--release", "--", "--verbose", "report.txt"].map(String::from);
+
+        let (entry, release, rotate_seal_key, forwarded) = parse_run_args(&args).unwrap();
+        assert_eq!(entry, Some(PathBuf::from("example.tyr")));
+        assert!(release);
+        assert!(!rotate_seal_key);
+        assert_eq!(forwarded, vec!["--verbose", "report.txt"]);
+    }
+
+    #[test]
+    fn run_args_reject_multiple_standalone_entries() {
+        let args = ["first.tyr", "second.tyr"].map(String::from);
+        assert_eq!(
+            parse_run_args(&args),
+            Err("only one standalone entry file may be specified".to_string())
+        );
     }
 
     #[test]

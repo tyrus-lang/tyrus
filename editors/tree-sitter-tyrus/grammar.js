@@ -44,6 +44,8 @@ module.exports = grammar({
     [$.array_pattern, $.array_literal],
     [$.object_pattern, $.object],
     [$.array_pattern, $.primary_expression],
+    [$.object, $.primary_expression],
+    [$.behavior_interface_body, $.object_type],
     [$.parenthesized_type, $._function_type_parameter],
   ],
 
@@ -106,6 +108,7 @@ module.exports = grammar({
 
     import_specifier: $ =>
       seq(
+        optional('type'),
         field('name', choice($.identifier, 'default')),
         optional(seq('as', field('alias', $.identifier))),
       ),
@@ -146,7 +149,9 @@ module.exports = grammar({
     declaration: $ =>
       choice(
         $.variable_declaration,
+        $.comptime_arrow_declaration,
         $.function_declaration,
+        $.behavior_interface_declaration,
         $.interface_declaration,
         $.type_alias_declaration,
         $.enum_declaration,
@@ -161,12 +166,23 @@ module.exports = grammar({
         optional(';'),
       ),
 
+    comptime_arrow_declaration: $ =>
+      seq(
+        'comptime',
+        'const',
+        field('name', $.identifier),
+        optional(seq(':', field('type', $._type))),
+        '=',
+        field('value', $.arrow_function),
+        optional(';'),
+      ),
+
     array_pattern: $ => seq('[', commaSep($.identifier), ']'),
     object_pattern: $ => seq('{', commaSep($.identifier), '}'),
 
     function_declaration: $ =>
       seq(
-        optional('async'),
+        optional(choice('async', 'comptime')),
         'function',
         field('name', $.identifier),
         optional($.type_parameters),
@@ -184,6 +200,32 @@ module.exports = grammar({
         optional(seq('extends', commaSep(choice($.generic_type, $.type_identifier)))),
         field('body', $.object_type),
       ),
+
+    behavior_interface_declaration: $ =>
+      seq(
+        'interface',
+        field('name', $.identifier),
+        optional($.type_parameters),
+        'at',
+        field('targets', commaSep($._type)),
+        optional(seq('extends', commaSep(choice($.generic_type, $.type_identifier)))),
+        field('body', $.behavior_interface_body),
+      ),
+
+    behavior_interface_body: $ =>
+      seq('{', repeat(choice($.behavior_method, $.behavior_binding)), '}'),
+
+    behavior_method: $ =>
+      seq(
+        field('name', $.identifier),
+        optional($.type_parameters),
+        field('parameters', $.parameters),
+        optional(seq(':', field('return_type', $._type))),
+        optional(seq('throws', field('throws_type', $._type))),
+        field('body', $.block),
+      ),
+
+    behavior_binding: $ => seq(field('name', $.identifier), optional(';')),
 
     type_alias_declaration: $ =>
       seq(
@@ -293,15 +335,20 @@ module.exports = grammar({
 
     _match_pattern: $ =>
       choice(
+        $.match_range_pattern,
         $.identifier,
         $.number,
         $.string,
         $.true,
         $.false,
         $.null,
+        $.none,
         $.match_object_pattern,
         $.match_array_pattern,
       ),
+
+    match_range_pattern: $ =>
+      seq(optional($.number), choice('..', '..='), optional($.number)),
 
     match_object_pattern: $ => seq('{', commaSep($._match_object_field), optional(','), '}'),
 
@@ -352,13 +399,13 @@ module.exports = grammar({
         $.parenthesized_type,
       ),
 
-    literal_type: $ => choice($.string, $.number, $.true, $.false, $.null),
+    literal_type: $ => choice($.string, $.number, $.true, $.false, $.null, $.none),
 
     primitive_type: _ =>
       choice(
         'i32', 'i64', 'i128', 'isize',
         'u32', 'u64', 'u128', 'usize',
-        'f32', 'f64', 'f128',
+        'f32', 'f64', 'f128', 'decimal',
         'boolean', 'string', 'void', 'unknown', 'never',
       ),
 
@@ -425,11 +472,14 @@ module.exports = grammar({
         $.fallible_as_expression,
         $.as_expression,
         $.await_expression,
+        $.comptime_expression,
         $.unary_postfix_expression,
         $.primary_expression,
       ),
 
     borrow_expression: $ => prec.right(PREC.unary, seq('&', optional('mut'), $._expression)),
+
+    comptime_expression: $ => seq('comptime', '(', field('value', $._expression), ')'),
 
     primary_expression: $ =>
       choice(
@@ -441,6 +491,7 @@ module.exports = grammar({
         $.true,
         $.false,
         $.null,
+        $.none,
         $.array_literal,
         $.object,
         $.call_expression,
@@ -620,7 +671,8 @@ module.exports = grammar({
 
     array_literal: $ => seq('[', commaSep(choice($._expression, $.spread_element)), optional(','), ']'),
 
-    object: $ => seq('{', commaSep(choice($.pair, $.spread_element)), optional(','), '}'),
+    object: $ =>
+      seq('{', commaSep(choice($.pair, $.spread_element, $.identifier)), optional(','), '}'),
     pair: $ =>
       seq(field('key', choice($.identifier, $.string, $.number)), ':', field('value', $._expression)),
 
@@ -634,7 +686,10 @@ module.exports = grammar({
       const hex = /0[xX][0-9a-fA-F_]+/;
       const oct = /0[oO][0-7_]+/;
       const bin = /0[bB][01_]+/;
-      return token(choice(float, exp, hex, oct, bin, decimal));
+      const typedDecimal = /[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?[dD]/;
+      const typedFloat = /[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?f(32|64|128)/;
+      const typedInteger = /[0-9][0-9_]*(u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize)/;
+      return token(choice(typedDecimal, typedFloat, typedInteger, float, exp, hex, oct, bin, decimal));
     },
 
     string: _ =>
@@ -652,6 +707,7 @@ module.exports = grammar({
     true: _ => 'true',
     false: _ => 'false',
     null: _ => 'null',
+    none: _ => 'None',
   },
 });
 

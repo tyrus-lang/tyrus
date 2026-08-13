@@ -2,250 +2,56 @@
 
 use super::*;
 use tyrus_core::ast::ExprKind;
+use tyrus_core::ast::FloatLiteral;
 use tyrus_core::ast::StmtKind;
 
+/// Whether `text` is a plain finite decimal literal — optional sign, digits, an
+/// optional fraction, and an optional decimal exponent. This is the only shape
+/// [`const_float_literal`] will hand to LLVM's string parser, which has no
+/// error path of its own.
+fn is_plain_decimal_literal(text: &str) -> bool {
+    let text = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (text, None),
+    };
+    let (integer, fraction) = match mantissa.split_once('.') {
+        Some((integer, fraction)) => (integer, Some(fraction)),
+        None => (mantissa, None),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(integer)
+        && fraction.is_none_or(digits)
+        && exponent
+            .is_none_or(|exponent| digits(exponent.strip_prefix(['+', '-']).unwrap_or(exponent)))
+}
+
+/// Materialize a float constant of type `ty` from the literal's own decimal
+/// text, so LLVM rounds the decimal straight to the target format.
+///
+/// Going through the `f64` value instead would round twice: once into `f64` at
+/// parse time and again into `ty`. For `f128` that is not a rounding nicety but
+/// real data loss — the extra ~60 mantissa bits arrive as zeros, so the wider
+/// type silently delivered `f64` precision.
+pub(super) fn const_float_literal<'ctx>(
+    ty: FloatType<'ctx>,
+    literal: &FloatLiteral,
+) -> FloatValue<'ctx> {
+    if is_plain_decimal_literal(literal.text()) {
+        // SAFETY: `const_float_from_string` is unsafe because LLVM parses
+        // without reporting failure; it is only reached with text just proven
+        // to be a finite decimal literal, and never with the empty string its
+        // own assertion rejects.
+        unsafe { ty.const_float_from_string(literal.text()) }
+    } else {
+        // A synthesized literal whose text is not a plain decimal (an infinity
+        // parsed out of the environment, say) still has a well-defined `f64`.
+        ty.const_float(literal.value())
+    }
+}
+
 pub(super) fn closure_captures(params: &[Param], body: &[Stmt]) -> HashSet<String> {
-    fn expression(expr: &Expr, names: &mut HashSet<String>) {
-        match expr.kind() {
-            ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
-                names.insert(name.clone());
-            }
-            ExprKind::FnCall { callee, args, .. } => {
-                names.insert(callee.clone());
-                for arg in args {
-                    expression(arg, names);
-                }
-            }
-            ExprKind::CallValue { callee, args, .. } => {
-                expression(callee, names);
-                for arg in args {
-                    expression(arg, names);
-                }
-            }
-            ExprKind::ObjectLit(fields) => {
-                for (_, value) in fields {
-                    expression(value, names);
-                }
-            }
-            ExprKind::ObjectUpdate { base, fields } => {
-                expression(base, names);
-                for (_, value) in fields {
-                    expression(value, names);
-                }
-            }
-            ExprKind::ArrayLit(values) => {
-                for value in values {
-                    expression(value, names);
-                }
-            }
-            ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
-                expression(object, names)
-            }
-            ExprKind::IndexAccess { object, index } => {
-                expression(object, names);
-                expression(index, names);
-            }
-            ExprKind::BinOp { left, right, .. } => {
-                expression(left, names);
-                expression(right, names);
-            }
-            ExprKind::ChainedComparison { terms, .. } => {
-                for term in terms {
-                    expression(term, names);
-                }
-            }
-            ExprKind::Pipeline { left, right } => {
-                expression(left, names);
-                expression(right, names);
-            }
-            ExprKind::Not(value)
-            | ExprKind::Neg(value)
-            | ExprKind::BitNot(value)
-            | ExprKind::Typeof(value)
-            | ExprKind::Await(value)
-            | ExprKind::Unwrap(value) => expression(value, names),
-            ExprKind::TypeAssert { value, .. } => expression(value, names),
-            ExprKind::ConstAssert(inner) => expression(inner, names),
-            ExprKind::PrefixIncr(value)
-            | ExprKind::PrefixDecr(value)
-            | ExprKind::PostfixIncr(value)
-            | ExprKind::PostfixDecr(value) => expression(value, names),
-            ExprKind::Ternary {
-                cond,
-                then_expr,
-                else_expr,
-            } => {
-                expression(cond, names);
-                expression(then_expr, names);
-                expression(else_expr, names);
-            }
-            ExprKind::TemplateLit(parts) => {
-                for part in parts {
-                    if let TemplatePart::Expr(value, _) = part {
-                        expression(value, names);
-                    }
-                }
-            }
-            ExprKind::MethodCall { object, args, .. }
-            | ExprKind::OptionalMethodCall { object, args, .. } => {
-                expression(object, names);
-                for arg in args {
-                    expression(arg, names);
-                }
-            }
-            ExprKind::NewRegex { pattern, flags } => {
-                expression(pattern, names);
-                if let Some(flags) = flags {
-                    expression(flags, names);
-                }
-            }
-            ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
-                if let Some(initial) = initial {
-                    expression(initial, names);
-                }
-            }
-            ExprKind::ArrowFn { .. } => {}
-            ExprKind::If {
-                cond,
-                then_block,
-                else_block,
-            } => {
-                expression(cond, names);
-                statements(then_block, names);
-                if let Some(block) = else_block {
-                    statements(block, names);
-                }
-            }
-            ExprKind::In { key, object } => {
-                expression(key, names);
-                expression(object, names);
-            }
-            ExprKind::Range { start, end, .. } => {
-                expression(start, names);
-                expression(end, names);
-            }
-            ExprKind::StrLit(_)
-            | ExprKind::RegexLit { .. }
-            | ExprKind::IntLit(_)
-            | ExprKind::UIntLit(_)
-            | ExprKind::FloatLit(_)
-            | ExprKind::BoolLit(_)
-            | ExprKind::Null
-            | ExprKind::Topic => {}
-            ExprKind::Spread(inner) => expression(inner, names),
-        }
-    }
-    fn statements(body: &[Stmt], names: &mut HashSet<String>) {
-        for statement in body {
-            match statement.kind() {
-                StmtKind::VarDecl { value, .. } => {
-                    if let Some(value) = value {
-                        expression(value, names);
-                    }
-                }
-                StmtKind::Assign { value, .. }
-                | StmtKind::Return(Some(value))
-                | StmtKind::Expr(value) => expression(value, names),
-                StmtKind::IndexAssign { name, index, value } => {
-                    names.insert(name.clone());
-                    expression(index, names);
-                    expression(value, names);
-                }
-                StmtKind::FieldAssign { object, value, .. } => {
-                    expression(object, names);
-                    expression(value, names);
-                }
-                StmtKind::While { cond, body } => {
-                    expression(cond, names);
-                    statements(body, names);
-                }
-                StmtKind::DoWhile { body, cond } => {
-                    statements(body, names);
-                    expression(cond, names);
-                }
-                StmtKind::For {
-                    init,
-                    cond,
-                    update,
-                    body,
-                } => {
-                    statements(std::slice::from_ref(init), names);
-                    expression(cond, names);
-                    statements(std::slice::from_ref(update), names);
-                    statements(body, names);
-                }
-                StmtKind::ForOf { iterable, body, .. } => {
-                    expression(iterable, names);
-                    statements(body, names);
-                }
-                StmtKind::ForIn { object, body, .. } => {
-                    expression(object, names);
-                    statements(body, names);
-                }
-                StmtKind::Return(None) => {}
-                StmtKind::Break | StmtKind::Continue => {}
-                StmtKind::ArrayDestructure {
-                    bindings, value, ..
-                }
-                | StmtKind::ObjectDestructure {
-                    bindings, value, ..
-                } => {
-                    for binding in bindings {
-                        names.insert(binding.name.clone());
-                    }
-                    expression(value, names);
-                }
-                StmtKind::Switch {
-                    expr,
-                    cases,
-                    default,
-                    ..
-                } => {
-                    expression(expr, names);
-                    for case in cases {
-                        expression(&case.value, names);
-                        statements(&case.body, names);
-                    }
-                    if let Some(body) = default {
-                        statements(body, names);
-                    }
-                }
-                StmtKind::Match {
-                    expr,
-                    arms,
-                    default,
-                } => {
-                    expression(expr, names);
-                    for arm in arms {
-                        statements(&arm.body, names);
-                        if let Some(guard) = &arm.guard {
-                            expression(guard, names);
-                        }
-                    }
-                    if let Some(body) = default {
-                        statements(body, names);
-                    }
-                }
-                StmtKind::Throw(expr) => {
-                    expression(expr, names);
-                }
-                StmtKind::TryCatch {
-                    try_body,
-                    catch_body,
-                    finally_body,
-                    ..
-                } => {
-                    statements(try_body, names);
-                    statements(catch_body, names);
-                    if let Some(body) = finally_body {
-                        statements(body, names);
-                    }
-                }
-            }
-        }
-    }
-    let mut names = HashSet::new();
-    statements(body, &mut names);
+    let mut names = tyrus_core::ast::block_referenced_identifiers(body);
     for parameter in params {
         for name in parameter.pattern.binding_names() {
             names.remove(name);
@@ -452,6 +258,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::F32 => "f32".to_string(),
         Type::F64 => "f64".to_string(),
         Type::F128 => "f128".to_string(),
+        Type::Decimal => "decimal".to_string(),
         Type::Bool => "bool".to_string(),
         Type::Char => "char".to_string(),
         Type::Regex => "regexp".to_string(),
@@ -610,27 +417,11 @@ pub(super) fn numeric_constant_type(type_name: &str, field: &str) -> Option<Type
         "f32" => Some(Type::F32),
         "f64" => Some(Type::F64),
         "f128" => Some(Type::F128),
+        "decimal" => Some(Type::Decimal),
         _ => None,
     }
 }
 
 pub(super) fn is_functional_array_method(method: &str) -> bool {
-    matches!(
-        method,
-        "map"
-            | "filter"
-            | "some"
-            | "every"
-            | "find"
-            | "findLast"
-            | "findIndex"
-            | "findLastIndex"
-            | "forEach"
-            | "reduce"
-            | "reduceRight"
-            | "sort"
-            | "toSorted"
-            | "flat"
-            | "flatMap"
-    )
+    tyrus_core::type_checker::is_functional_array_method_surface(method) || method == "count"
 }

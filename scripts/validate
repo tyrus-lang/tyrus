@@ -12,8 +12,8 @@
 #   scripts/validate --rust     # only the Rust gates (fastest useful subset)
 #   scripts/validate --docs     # only the documentation gates
 #
-# The leak gate needs valgrind and skips itself when it is missing, so a machine
-# without it still gets every other gate.
+# The three leak gates need valgrind and skip themselves when it is missing,
+# so a machine without it still gets every other gate.
 
 set -euo pipefail
 
@@ -58,6 +58,8 @@ if [[ ${run_rust} -eq 1 ]]; then
     step "editor artifacts"  cargo run -q -p xtask -- --check
     # Skips itself when valgrind is absent, so this stays runnable anywhere.
     step "leaks"             ./scripts/leak-check
+    step "leaks (repl)"      ./scripts/leak-check-repl
+    step "leaks (jit)"       ./scripts/leak-check-jit
 fi
 
 if [[ ${run_docs} -eq 1 ]]; then

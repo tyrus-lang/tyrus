@@ -15,17 +15,25 @@ Los diagnósticos deben apuntar al token, expresión, declaración o inicializad
 
 Los errores de tipo detienen la compilación antes de la generación de código LLVM.
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/compiler-error-code.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/compiler-error-output.md -->
+:::
 
 ## Errores de borrow y move
 
 Los valores non-Copy se mueven por default. Después de un move, el binding anterior queda inválido.
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/borrow-move-code.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/borrow-move-output.md -->
+:::
 
 ::: warning Ownership se aplica antes del runtime
 Los errores de move y borrow son fallas de compilación. El binario generado nunca necesita un garbage collector para recuperarse de estos errores.
@@ -35,9 +43,13 @@ Los errores de move y borrow son fallas de compilación. El binario generado nun
 
 Los warnings de lint reportan código válido, pero riesgoso, ruidoso o inconsistente con la arquitectura del proyecto.
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/linter-warning-code.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/linter-warning-output.md -->
+:::
 
 Cuando la corrección es determinística, el Language Server expone la misma edición como Quick Fix.
 
@@ -45,9 +57,13 @@ Cuando la corrección es determinística, el Language Server expone la misma edi
 
 Los programas generados escriben fallas de runtime en stderr y terminan con status distinto de cero. La salida normal de `console.log` permanece en stdout.
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/runtime-failure-code.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/runtime-failure-output.md -->
+:::
 
 Las fallas de runtime incluyen comprobaciones de seguridad insertadas por el compilador, como overflow, división por cero, narrowing inválido, unwrap forzado de optional y fallas de validación.
 
@@ -55,9 +71,13 @@ Las fallas de runtime incluyen comprobaciones de seguridad insertadas por el com
 
 Validator decorations pueden fallar en tiempo de compilación para literales y en runtime para valores dinámicos.
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/validation-failure-code.md -->
+:::
 
+::: danger error
 <!-- @include: ../../.fragments/language/errors/validation-failure-output.md -->
+:::
 
 ::: danger Aborts de validación usan stderr
 Las fallas de validación en runtime llaman al helper de panic de validación del runtime, imprimen el diagnóstico en stderr y terminan el proceso con status distinto de cero.

@@ -1,11 +1,11 @@
 ---
 title: tyrus:fs
-description: APIs síncronas nativas de filesystem baseadas no runtime do tyrus.
+description: APIs nativas de filesystem com suporte a async, respaldadas pelo runtime do tyrus.
 ---
 
 # tyrus:fs
 
-`tyrus:fs` expõe operações nativas de filesystem baseadas em Rust `std::fs`. Hoje ele é síncrono por design, o que simplifica scripts, geradores de projeto e ferramentas CLI.
+`tyrus:fs` expõe operações nativas de filesystem baseadas em Rust `std::fs`. Ele fornece variantes síncronas e assíncronas com `FsError` recuperável.
 
 ## Imports
 
@@ -15,16 +15,43 @@ description: APIs síncronas nativas de filesystem baseadas no runtime do tyrus.
 
 | Função | Assinatura | Finalidade |
 |--------|------------|------------|
-| [`readFileSync`](./read-file.md) | `(path: string, encoding: string) => string` | Lê um arquivo UTF-8 como string. |
-| [`writeFileSync`](./write-file.md) | `(path: string, data: string, encoding?: string) => void` | Escreve uma string em um arquivo. |
+| [`readFile`](./read-file.md) | `(path: string) => Promise<string>` | Lê um arquivo UTF-8 de forma assíncrona. |
+| [`readFileSync`](./read-file-sync.md) | `(path: string) => string` | Lê um arquivo UTF-8 de forma síncrona. |
+| [`writeFile`](./write-file.md) | `(path: string, data: string) => Promise<void>` | Escreve uma string em um arquivo de forma assíncrona. |
+| [`writeFileSync`](./write-file-sync.md) | `(path: string, data: string) => void` | Escreve uma string em um arquivo de forma síncrona. |
+| [`exists`](./exists.md) | `(path: string) => boolean` | Verifica se um caminho existe. |
+| [`appendFile`](./append-file.md) | `(path: string, data: string) => Promise<void>` | Acrescenta dados a um arquivo de forma assíncrona. |
+| [`readdir`](./readdir.md) | `(path: string, options?: ReaddirOptions) => DirEntry[]` | Lê entradas de um diretório. |
+| [`mkdir`](./mkdir.md) | `(path: string) => void` | Cria um diretório. |
+| [`rm`](./rm.md) | `(path: string, options?: RmOptions) => void` | Remove um arquivo ou diretório. |
+| [`cp`](./cp.md) | `(src: string, dest: string, options?: CpOptions) => void` | Copia um arquivo ou diretório. |
+| [`mv`](./mv.md) | `(src: string, dest: string) => void` | Move um arquivo ou diretório. |
+| [`removeAll`](./remove-all.md) | `(path: string) => void` | Remove recursivamente um diretório. |
+| [`stat`](./stat.md) | `(path: string) => FileStats` | Obtém estatísticas do arquivo. |
+| [`metadata`](./metadata.md) | `(path: string) => Metadata` | Obtém metadados detalhados. |
+| [`diskUsage`](./disk-usage.md) | `(path: string) => DiskUsage` | Obtém informações de uso de disco. |
+| [`mime`](./mime.md) | `(path: string) => string?` | Obtém tipo MIME da extensão. |
+| [`chmod`](./chmod.md) | `(path: string, mode: FileMode) => void` | Altera permissões do arquivo. |
+| [`chown`](./chown.md) | `(path: string, uid: u32, gid: u32) => void` | Altera propriedade do arquivo. |
+| [`readlink`](./readlink.md) | `(path: string) => string` | Lê o alvo de um link simbólico. |
+| [`symlink`](./symlink.md) | `(original: string, link: string) => void` | Cria um link simbólico. |
+| [`hardLink`](./hard-link.md) | `(original: string, link: string) => void` | Cria um link físico. |
+| [`canonicalize`](./canonicalize.md) | `(path: string) => string` | Resolve para um caminho absoluto. |
+| [`glob`](./glob.md) | `(pattern: string) => string[]` | Encontra arquivos por padrão glob. |
+| [`search`](./search.md) | `(pattern: string, options?: SearchOptions) => string[]` | Busca arquivos por padrão. |
+| [`diff`](./diff.md) | `(path1: string, path2: string) => DiffResult` | Compara dois arquivos ou diretórios. |
+| [`atomicWrite`](./atomic-write.md) | `(path: string, data: string) => void` | Escreve atomicamente. |
+| [`tempDir`](./temp-dir.md) | `() => TempDir` | Retorna o diretório temporário. |
+| [`tempFile`](./temp-file.md) | `() => string` | Cria um arquivo temporário. |
+| [`watch`](./watch.md) | `(path: string) => FSWatcher` | Começa a observar um arquivo ou diretório. |
 
-::: warning Erros de arquivo abortam o programa
-Falhas de filesystem hoje são falhas de runtime. Elas imprimem um erro em stderr e encerram com status diferente de zero.
+::: warning Erros recuperáveis
+`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `metadata`, `diskUsage`, `chmod`, `chown`, `canonicalize`, `search`, `diff`, `atomicWrite`, `tempFile` e `watch` lançam um `FsError` em caso de falha. O erro possui um campo `code` estável (ex: `ERR_FS_NOT_FOUND`) e uma `message` legível. Trate-os com `try`/`catch` ou declare `throws FsError` na função envolvente.
 :::
 
 ## Caminhos multiplataforma
 
-Todo caminho passado para `readFileSync`/`writeFileSync` é resolvido de forma transparente antes de chegar ao sistema operacional, sem exigir nenhum import de módulo `path`:
+Todo caminho passado a qualquer função `fs` é resolvido de forma transparente antes de chegar ao sistema operacional, sem exigir nenhum import de módulo `path`:
 
 - **Separadores**: uma contrabarra escrita no estilo Windows (`"data\\file.txt"`) é normalizada para barra normal no Linux/macOS. O próprio Windows já aceita nativamente as duas formas, então nada muda lá.
 - **Segmentos relativos**: `./` e `../` são resolvidos contra o diretório de trabalho atual — `sub/../file.txt` e `file.txt` apontam para o mesmo lugar, e nenhum dos dois exige que `sub` de fato exista no disco.

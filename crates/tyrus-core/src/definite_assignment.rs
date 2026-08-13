@@ -427,6 +427,7 @@ impl Analyzer {
             | ExprKind::Await(inner)
             | ExprKind::Spread(inner)
             | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -516,8 +517,10 @@ impl Analyzer {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -625,6 +628,7 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
             | ExprKind::Typeof(inner)
             | ExprKind::Spread(inner)
             | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)

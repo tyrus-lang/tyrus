@@ -21,6 +21,7 @@ pub struct TyrusMap {
     key_size: usize,
     key_kind: i32,
     value_size: usize,
+    grouped_element_size: Option<usize>,
 }
 
 impl TyrusMap {
@@ -33,6 +34,14 @@ impl TyrusMap {
         if self.key_kind == 1 {
             let pointer = *(key.cast::<*const c_char>());
             text(pointer).ok().map(String::into_bytes)
+        } else if self.key_kind == 2 {
+            let value = *(key.cast::<f32>());
+            let bits = if value == 0.0 { 0 } else { value.to_bits() };
+            Some((bits as u32).to_ne_bytes().to_vec())
+        } else if self.key_kind == 3 {
+            let value = *(key.cast::<f64>());
+            let bits = if value == 0.0 { 0 } else { value.to_bits() };
+            Some(bits.to_ne_bytes().to_vec())
         } else {
             Some(std::slice::from_raw_parts(key, self.key_size).to_vec())
         }
@@ -102,7 +111,50 @@ pub extern "C" fn tyrus_map_new(
         key_size,
         key_kind,
         value_size,
+        grouped_element_size: None,
     }))
+}
+
+#[no_mangle]
+pub extern "C" fn tyrus_map_new_grouped(
+    key_size: usize,
+    key_kind: i32,
+    element_size: usize,
+) -> *mut TyrusMap {
+    Box::into_raw(Box::new(TyrusMap {
+        values: HashMap::new(),
+        order: Vec::new(),
+        key_size,
+        key_kind,
+        value_size: std::mem::size_of::<TyrusArray>(),
+        grouped_element_size: Some(element_size),
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_map_group_push(
+    map: *mut TyrusMap,
+    key: *const u8,
+    value: *const u8,
+) -> i32 {
+    let Some(map) = map.as_mut() else {
+        return -1;
+    };
+    let Some(element_size) = map.grouped_element_size else {
+        return -1;
+    };
+    let Some(key) = map.canonical_key(key) else {
+        return -1;
+    };
+    if value.is_null() {
+        return -1;
+    }
+    let entry = map.values.entry(key.clone()).or_insert_with(|| {
+        map.order.push(key);
+        Vec::new()
+    });
+    entry.extend_from_slice(std::slice::from_raw_parts(value, element_size));
+    0
 }
 
 /// Inserts (or overwrites) `key -> value`.
@@ -133,6 +185,29 @@ pub unsafe extern "C" fn tyrus_map_get(map: *const TyrusMap, key: *const u8) -> 
     let Some(bytes) = map.values.get(&key) else {
         return ptr::null_mut();
     };
+    if let Some(element_size) = map.grouped_element_size {
+        if element_size == 0 || bytes.len() % element_size != 0 {
+            return ptr::null_mut();
+        }
+        let data_bytes = bytes.len();
+        let data = if data_bytes == 0 {
+            ptr::null_mut()
+        } else {
+            malloc(data_bytes).cast::<u8>()
+        };
+        if data_bytes != 0 && data.is_null() {
+            return ptr::null_mut();
+        }
+        if data_bytes != 0 {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, data_bytes);
+        }
+        let output = Box::new(TyrusArray {
+            data,
+            length: bytes.len() / element_size,
+            capacity: bytes.len() / element_size,
+        });
+        return Box::into_raw(output).cast::<u8>();
+    }
     let storage = malloc(map.value_size.max(1)).cast::<u8>();
     if storage.is_null() {
         return ptr::null_mut();
@@ -212,6 +287,30 @@ pub unsafe extern "C" fn tyrus_map_free(map: *mut TyrusMap) {
 mod tests {
     use super::*;
 
+    /// Frees a buffer returned by `tyrus_map_get`, which is always a fresh
+    /// `malloc` copy owned by the caller.
+    unsafe fn free_value(ptr: *mut u8) {
+        if !ptr.is_null() {
+            libc::free(ptr.cast());
+        }
+    }
+
+    /// Frees a `TyrusArray` produced by `tyrus_map_keys`/`tyrus_map_values`:
+    /// string-keyed output additionally owns one `CString` per slot (from
+    /// `collect`'s `into_raw`), which must be reclaimed before the backing
+    /// `malloc` buffer itself.
+    unsafe fn free_collected(array: &TyrusArray, owns_strings: bool) {
+        if owns_strings {
+            let slots = array.data as *mut *mut c_char;
+            for index in 0..array.length {
+                drop(CString::from_raw(*slots.add(index)));
+            }
+        }
+        if !array.data.is_null() {
+            libc::free(array.data.cast());
+        }
+    }
+
     unsafe fn insert_str_i32(map: *mut TyrusMap, key: &str, value: i32) {
         let key = CString::new(key).unwrap();
         let key_ptr = key.as_ptr();
@@ -243,6 +342,7 @@ mod tests {
             let value = tyrus_map_get(map, (&present_ptr as *const *const c_char).cast());
             assert!(!value.is_null());
             assert_eq!(*value.cast::<i32>(), 1);
+            free_value(value);
 
             let absent = CString::new("z").unwrap();
             let absent_ptr = absent.as_ptr();
@@ -266,10 +366,9 @@ mod tests {
 
             let key = CString::new("a").unwrap();
             let key_ptr = key.as_ptr();
-            assert_eq!(
-                *tyrus_map_get(map, (&key_ptr as *const *const c_char).cast()).cast::<i32>(),
-                9
-            );
+            let value = tyrus_map_get(map, (&key_ptr as *const *const c_char).cast());
+            assert_eq!(*value.cast::<i32>(), 9);
+            free_value(value);
             assert!(tyrus_map_delete(
                 map,
                 (&key_ptr as *const *const c_char).cast()
@@ -309,6 +408,8 @@ mod tests {
             let value_slots = values.data.cast::<i32>();
             assert_eq!(*value_slots, 1);
             assert_eq!(*value_slots.add(1), 2);
+            free_collected(&keys, true);
+            free_collected(&values, false);
             tyrus_map_free(map);
         }
     }
@@ -327,6 +428,43 @@ mod tests {
             assert!(tyrus_map_has(map, (&key as *const i32).cast()));
             let got = tyrus_map_get(map, (&key as *const i32).cast());
             assert_eq!(*got.cast::<i32>(), 70);
+            free_value(got);
+            tyrus_map_free(map);
+        }
+    }
+
+    #[test]
+    fn grouped_maps_preserve_order_within_each_key() {
+        unsafe {
+            let map =
+                tyrus_map_new_grouped(std::mem::size_of::<i32>(), 0, std::mem::size_of::<i32>());
+            let key = 1_i32;
+            let first = 3_i32;
+            let second = 5_i32;
+            assert_eq!(
+                tyrus_map_group_push(
+                    map,
+                    (&key as *const i32).cast(),
+                    (&first as *const i32).cast()
+                ),
+                0
+            );
+            assert_eq!(
+                tyrus_map_group_push(
+                    map,
+                    (&key as *const i32).cast(),
+                    (&second as *const i32).cast()
+                ),
+                0
+            );
+            let value = tyrus_map_get(map, (&key as *const i32).cast()).cast::<TyrusArray>();
+            assert!(!value.is_null());
+            let array = &*value;
+            assert_eq!(array.length, 2);
+            assert_eq!(*array.data.cast::<i32>(), 3);
+            assert_eq!(*array.data.add(std::mem::size_of::<i32>()).cast::<i32>(), 5);
+            libc::free(array.data.cast());
+            libc::free(value.cast());
             tyrus_map_free(map);
         }
     }

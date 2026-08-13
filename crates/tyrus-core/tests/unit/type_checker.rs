@@ -131,57 +131,22 @@ fn infers_primitive_initializer_types() {
 #[test]
 fn accepts_regular_expression_literals() {
     assert_eq!(
-        diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/i;"),
-        Vec::<CheckDiagnostic>::new()
-    );
-}
-
-#[test]
-fn accepts_regexp_constructor_with_string_arguments() {
-    assert_eq!(
-        diagnostics(
-            r#"
-                const source: string = "^[a-z0-9-]+$";
-                const flags: string = "i";
-                const slugPattern = new RegExp(source, flags);
-                const ok: boolean = slugPattern.test("release-2026");
-            "#
-        ),
+        diagnostics("const slugPattern: Regex = /^[a-z0-9-]+$/i;"),
         Vec::<CheckDiagnostic>::new()
     );
 }
 
 #[test]
 fn rejects_unsupported_regular_expression_flags_during_type_check() {
-    let diagnostics = diagnostics("const slugPattern: RegExp = /^[a-z0-9-]+$/g;");
+    let diagnostics = diagnostics("const slugPattern: Regex = /^[a-z0-9-]+$/g;");
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.code == "E0309"
                 && diagnostic
                     .message
-                    .contains("`RegExp` flag `g` is not supported")
+                    .contains("`Regex` flag `g` is not supported")
         }),
-        "expected unsupported RegExp flag diagnostic, got {diagnostics:#?}"
-    );
-}
-
-#[test]
-fn rejects_regexp_constructor_type_mismatch() {
-    assert_error("const slugPattern = new RegExp(10);", "E0308");
-    assert_error(r#"const slugPattern = new RegExp("slug", 10);"#, "E0308");
-}
-
-#[test]
-fn rejects_invalid_regexp_constructor_literal_inputs() {
-    let diagnostics = diagnostics(r#"const slugPattern = new RegExp("(?=admin).*", "g");"#);
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0309"
-                && diagnostic
-                    .message
-                    .contains("`RegExp` flag `g` is not supported")),
-        "expected unsupported flag diagnostic, got {diagnostics:#?}"
+        "expected unsupported Regex flag diagnostic, got {diagnostics:#?}"
     );
 }
 
@@ -1581,6 +1546,81 @@ fn accepts_recursive_async_try_with_synchronous_handlers() {
 }
 
 #[test]
+fn accepts_recursive_async_try_with_a_suspending_catch() {
+    let source = r#"
+        async function step(shouldFail: boolean): Promise<void> throws Error {
+            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+        }
+        async function pause(): Promise<void> {}
+        async function run(): Promise<i32> {
+            let result: i32 = 0;
+            while (result < 1) {
+                try {
+                    await step(true);
+                } catch (error: Error) {
+                    await pause();
+                    await pause();
+                    result += 1;
+                } finally {
+                    console.log("cleanup");
+                }
+            }
+            return result;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_recursive_async_try_with_a_suspending_finally() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<i32> {
+            let result: i32 = 0;
+            while (result < 2) {
+                try {
+                    await pause();
+                    if (result === 0) { continue; }
+                    return result;
+                } catch (error: Error) {
+                    await pause();
+                } finally {
+                    await pause();
+                    await pause();
+                    result += 1;
+                }
+            }
+            return result;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn accepts_switches_inside_recursive_async_control_flow() {
+    let source = r#"
+        async function step(shouldFail: boolean): Promise<void> throws Error {
+            if (shouldFail) { const failure: Error = { message: "boom" }; throw failure; }
+        }
+        async function run(shouldFail: boolean): Promise<i32> {
+            let result: i32 = 0;
+            while (result < 2) {
+                result += 1;
+                try {
+                    switch (result) {
+                        case 1: { await step(shouldFail); }
+                        default: { await step(false); }
+                    }
+                } catch (error: Error) { console.log(error.message); }
+                finally { console.log("cleanup"); }
+            }
+            return result;
+        }
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
 fn accepts_a_direct_await_inside_an_if_branch() {
     let source = r#"
         async function pause(): Promise<void> {}
@@ -1904,6 +1944,8 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
         const pointerUnsigned: usize = 0;
         const unsignedMin: u64 = u64.MIN;
         const floatMax: f128 = f128.MAX;
+        const decimalMin: decimal = decimal.MIN;
+        const decimalMax: decimal = decimal.MAX;
         const promoted: f128 = unsigned as f128;
         const narrowed: u32 = promoted as u32;
         const signedAgain: i64 = narrowed as i64;
@@ -1918,6 +1960,22 @@ fn accepts_full_numeric_type_set_constants_and_explicit_conversions() {
 }
 
 #[test]
+fn accepts_parse_decimal_as_an_optional_decimal() {
+    assert_eq!(
+        diagnostics("const value: decimal? = parseDecimal(\"19.3\");"),
+        Vec::<CheckDiagnostic>::new()
+    );
+}
+
+#[test]
+fn rejects_implicit_decimal_mixing_with_integers_and_floats() {
+    assert_error("const value: decimal = 1d + 2;", "E0369");
+    assert_error("const value: decimal = 1d + 2.0;", "E0369");
+    assert_error("const equal: boolean = 1d === 1;", "E0308");
+    assert_error("const ordered: boolean = 1d < 1.0;", "E0369");
+}
+
+#[test]
 fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     assert_error("const byte: u8 = 300;", "E0706");
     assert_error("const small: i16 = 40000;", "E0706");
@@ -1925,6 +1983,11 @@ fn rejects_integer_literal_that_does_not_fit_its_annotation() {
     // The check is not about the new widths only: it closes the same hole on
     // every integer type, where the value used to wrap silently.
     assert_error("const wide: i32 = 3000000000;", "E0706");
+}
+
+#[test]
+fn rejects_constant_integer_expression_that_overflows_its_annotation() {
+    assert_error("const numberOverflow: i32 = i32.MAX + 1;", "E0706");
 }
 
 #[test]
@@ -2691,4 +2754,77 @@ fn try_catch_finally_no_errors() {
         d.is_empty(),
         "try/catch/finally should type-check cleanly: {d:#?}"
     );
+}
+
+#[test]
+fn print_and_print_raw_accept_any_printable_argument_count() {
+    let source = r#"
+        const main = (): void => {
+            print();
+            print("Ano:", 2026, true);
+            printRaw("sem quebra de linha");
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn print_rejects_a_non_printable_argument() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const main = (): void => { print(add); };
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
+fn print_raw_rejects_a_non_printable_argument() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const main = (): void => { printRaw(add); };
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
+fn print_cr_accepts_any_printable_argument_count() {
+    let source = r#"
+        const main = (): void => {
+            printCR();
+            printCR("Loading", 42, true);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn print_cr_rejects_a_non_printable_argument() {
+    let source = r#"
+        const add = (left: i32, right: i32): i32 => left + right;
+        const main = (): void => { printCR(add); };
+    "#;
+    assert_error(source, "E0277");
+}
+
+#[test]
+fn print_console_and_assert_cannot_be_redeclared() {
+    // `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` and
+    // `assertThrows` are ambient builtins, not language keywords -- but a
+    // declaration reusing one of these names must still be rejected (E0003),
+    // exactly like a real reserved keyword, so the same call always means the
+    // same thing everywhere.
+    for source in [
+        "function print(label: string): void { console.log(label); }",
+        "const printRaw = 1;",
+        "function main(): void { let console: i32 = 5; }",
+        "function assert(x: boolean): void {}",
+        "const assertEqual = 1;",
+        "function main(): void { const f = print => print + 1; }",
+    ] {
+        let tokens = crate::lexer::lex(source).unwrap();
+        let error = Parser::new(tokens)
+            .parse_program()
+            .expect_err(&format!("expected a parse error for: {source}"));
+        assert_eq!(error.code, Some("E0003"), "source: {source}");
+    }
 }

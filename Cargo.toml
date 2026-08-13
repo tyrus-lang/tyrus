@@ -21,9 +21,11 @@ include = [
 members = [
     ".",
     "crates/tyrus-core",
+    "crates/tyrus-decimal",
     "crates/tyrus-codegen",
     "crates/tyrus-lsp",
     "crates/tyrus-runtime",
+    "crates/tyrus-temporal-data",
     "crates/tyrus-validators",
     "crates/tyrus-fmt",
     "crates/tyrus-lint",
@@ -43,14 +45,24 @@ repository = "https://github.com/titenq/tyrus"
 [workspace.dependencies]
 anstyle = "1"
 age = "0.12"
+arboard = { version = "3", default-features = false }
 bytesize = "2"
+crossterm = "0.28"
+dark-light = "2"
+jiff = "0.2"
 directories = "6"
 figlet-rs = "1"
+fontdb = "0"
+hostname = "0.4"
+if-addrs = "0.10"
 inquire = "0.9"
 inkwell = { git = "https://github.com/TheDan64/inkwell", branch = "master", features = ["llvm17-0"] }
+libc = "0.2"
 logos = "0.16"
+notify-rust = "4"
+open = "5"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 regex = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "sync"] }
@@ -71,6 +83,12 @@ getrandom = "0.4"
 aes-gcm = "0.11"
 futures-util = "0.3"
 reqwest = { version = "0.13.4", default-features = false, features = ["rustls", "stream"] }
+starship-battery = "0.10"
+sys-locale = "0.3"
+sysinfo = "0.30"
+trash = "5"
+uom = "0.37"
+whoami = "1"
 
 [[bin]]
 name = "tyrus"
@@ -85,11 +103,23 @@ tyrus-lsp = { path = "crates/tyrus-lsp" }
 tyrus-runtime = { path = "crates/tyrus-runtime" }
 age.workspace = true
 directories.workspace = true
+figlet-rs.workspace = true
 inquire.workspace = true
+crossterm = "0.28"
+reedline = "0.37"
+nu-ansi-term = "0.50"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile = "3"
 zeroize.workspace = true
+
+[dev-dependencies]
+rexpect = "0.5"
+libc = "0.2"
+
+[build-dependencies]
+tyrus-runtime = { path = "crates/tyrus-runtime" }
 
 [profile.release]
 opt-level = 3

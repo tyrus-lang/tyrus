@@ -1,17 +1,17 @@
 ---
-title: RegExp
-description: Expressões regulares nativas, literais, construtor, flags, métodos, integração com string, validators e limitações.
+title: Regex
+description: Expressões regulares nativas, literais, flags, métodos, integração com string, validators e limitações.
 ---
 
-# RegExp
+# Regex
 
-`RegExp` é um tipo nativo do tyrus. Ele mantém a sintaxe no estilo TypeScript enquanto usa um motor de runtime implementado em Rust.
+`Regex` é um tipo nativo do tyrus. Ele representa uma expressão regular compilada e é escrito com um literal `/padrão/flags`.
 
 ## Construção
 
 <!-- @include: ../../.fragments/language/regexp/construction.md -->
 
-Padrões literais e argumentos literais do construtor são validados durante a checagem de tipos. Valores dinâmicos passados ao construtor são validados pelo runtime antes do uso.
+Padrões e flags são validados durante a checagem de tipos. `new` não faz parte da construção de `Regex`.
 
 ## Flags
 
@@ -19,10 +19,80 @@ As flags suportadas são `i` para correspondência sem distinção entre maiúsc
 
 ## Métodos
 
-<!-- @include: ../../.fragments/language/regexp/exec.md -->
+#### `test()`
 
-`test(str)` retorna `boolean`. `exec(str)` retorna `string[]?`. `execAll(str)` retorna `string[][]?`. Métodos de string como `.match(re)`, `.matchAll(re)`, `.search(re)`, `.replace(re, replacement)` e `.split(re)` aceitam `RegExp`.
+Retorna se o padrão corresponde em qualquer posição de uma string.
+
+<SignatureBlock>test(str: string): boolean</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/method-test.md -->
+
+#### `exec()`
+
+Retorna a primeira correspondência e suas capturas, ou um valor ausente quando não há correspondência.
+
+<SignatureBlock>exec(str: string): string[]?</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/method-exec.md -->
+
+#### `execAll()`
+
+Retorna todas as correspondências não sobrepostas e suas capturas, ou um valor ausente quando não há correspondência.
+
+<SignatureBlock>execAll(str: string): string[][]?</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/method-exec-all.md -->
+
+#### `toString()`
+
+Retorna o padrão delimitado por barras e as flags ativas.
+
+<SignatureBlock>toString(): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/method-to-string.md -->
+
+## Métodos de `String` com `Regex`
+
+#### `match()`
+
+Retorna a primeira correspondência e suas capturas, ou um valor ausente quando a string não corresponde.
+
+<SignatureBlock>match(re: Regex): string[]?</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/string-match.md -->
+
+#### `matchAll()`
+
+Retorna todas as correspondências não sobrepostas e suas capturas, ou um valor ausente quando a string não corresponde.
+
+<SignatureBlock>matchAll(re: Regex): string[][]?</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/string-match-all.md -->
+
+#### `search()`
+
+Retorna o índice inicial da primeira correspondência, ou `-1` quando a string não corresponde.
+
+<SignatureBlock>search(re: Regex): i32</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/string-search.md -->
+
+#### `replace()`
+
+Substitui a primeira correspondência pela string de substituição.
+
+<SignatureBlock>replace(re: Regex, replacement: string): string</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/string-replace.md -->
+
+#### `split()`
+
+Divide a string em cada correspondência não sobreposta.
+
+<SignatureBlock>split(re: Regex): string[]</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/regexp/string-split.md -->
 
 ## Limitações
 
-O tyrus não replica o `RegExp` do JavaScript byte a byte. Não existe `lastIndex` mutável, nem flag `g`, nem hooks de símbolos well-known, nem objeto `RegExpExecArray`, nem look-around ou backreferences.
+Valores `Regex` são imutáveis. Não existe `lastIndex` mutável, nem flag `g`, nem hooks de símbolos well-known, nem objeto de resultado de correspondência, nem look-around ou backreferences.

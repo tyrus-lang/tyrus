@@ -12,12 +12,14 @@ Native modules expose runtime functionality through stable `tyrus:*` import path
 | Module | Purpose |
 |--------|---------|
 | [`tyrus:fs`](./fs/) | Synchronous file reads and writes for native programs. |
+| [`tyrus:os`](./os/) | Cross-platform operating system identification: platform, architecture, hostname, locale. |
 | [`tyrus:http`](./http/) | HTTP server, route, response, status, and API-oriented helpers. |
 | [`tyrus:cli`](./cli/) | Interactive terminal prompt helpers. |
 | [`tyrus:utils`](./utils/) | Native text helpers such as ANSI styling and FIGlet banners. |
 | [`tyrus:crypto`](./crypto/) | Cryptographic primitives: digest, HMAC, AES-256-GCM, Argon2, JWT, and secure random. |
 | [`tyrus:tasks`](./tasks/) | Cooperative async task management: cancellation and timed suspension. |
-| [`tyrus:algorithm`](./algorithm/) | Native algorithm primitives: disjoint sets, priority queues, frequency counters, and double-ended queues. |
+| [`tyrus:math`](./math/) | Mathematical constants and functions. |
+| [`tyrus:temporal`](./temporal/) | Native instants, calendar values, durations, and IANA time zones. |
 
 ## Import Style
 

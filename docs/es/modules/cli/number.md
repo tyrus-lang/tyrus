@@ -7,6 +7,9 @@ description: Lee entrada numérica de punto flotante mediante tyrus:cli.
 
 `number` lee un valor de punto flotante y retorna `f64`.
 
+<SignatureBlock>number(options: NumberOptions): f64</SignatureBlock>
+
+
 ```tyrus
 import { number } from "tyrus:cli";
 
@@ -14,10 +17,4 @@ const ratio: f64 = number({
     message: "Ratio?",
     default: 1.5,
 });
-```
-
-## Firma
-
-```tyrus
-number(options: NumberOptions): f64
 ```

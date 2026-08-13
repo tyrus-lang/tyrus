@@ -1,4 +1,84 @@
 use crate::span::Span;
+
+/// A float literal: its `f64` value plus the exact decimal text it was written
+/// with.
+///
+/// The text is carried because `f64` cannot represent every literal an `f128`
+/// binding may hold. Parsing `0.1` into `f64` and widening the result to
+/// `f128` fills the extra ~60 mantissa bits with zeros, so the wider type
+/// silently delivered `f64` precision. Codegen builds an `f128` constant from
+/// the text instead, letting LLVM round the decimal straight to the target
+/// format, and `tyrus fmt` reprints the text so reformatting a file can never
+/// rewrite a literal into a different value.
+#[derive(Debug, Clone)]
+pub struct FloatLiteral {
+    value: f64,
+    text: Box<str>,
+}
+
+/// Two float literals are equal when they denote the same number. The text is
+/// provenance — how the author happened to write it — not identity, so `1.5`
+/// and `1.50` are one value, and comparison stays exactly what it was when
+/// this was a bare `f64`.
+///
+/// Deriving this instead would compare the text as well, which quietly broke
+/// IEEE equality: `@unique` stopped seeing `[0.0, -0.0]` as a duplicate pair
+/// because the texts differ, while the check emitted for the same array still
+/// rejected it — a program compiling clean and then aborting at runtime.
+impl PartialEq for FloatLiteral {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl FloatLiteral {
+    /// A literal read from source: `text` is exactly what the author wrote and
+    /// `value` its `f64` parse.
+    pub fn new(value: f64, text: impl Into<Box<str>>) -> Self {
+        Self {
+            value,
+            text: text.into(),
+        }
+    }
+
+    /// A literal the compiler synthesized, with no source text of its own. The
+    /// value is already an `f64`, so rendering it round-trips exactly and
+    /// nothing is lost by deriving the text from it.
+    pub fn from_value(value: f64) -> Self {
+        Self::new(value, format!("{value}"))
+    }
+
+    /// The `f64` approximation — what every consumer except `f128` constant
+    /// materialization works with.
+    pub fn value(&self) -> f64 {
+        self.value
+    }
+
+    /// The decimal text as written, for the two places that must not lose
+    /// precision: `f128` codegen and the formatter.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// A base-ten decimal literal whose source text is preserved exactly until the
+/// compiler materializes the bounded decimal value. Unlike [`FloatLiteral`],
+/// it deliberately has no binary floating-point approximation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecimalLiteral {
+    text: Box<str>,
+}
+
+impl DecimalLiteral {
+    pub fn new(text: impl Into<Box<str>>) -> Self {
+        Self { text: text.into() }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
 /// All types available in tyrus v1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Type {
@@ -19,6 +99,8 @@ pub enum Type {
     F32,
     F64,
     F128,
+    /// A bounded base-ten decimal value. Its runtime representation never passes through a binary float.
+    Decimal,
     Bool,
     /// A single Unicode scalar value (a code point, surrogates excluded).
     Char,
@@ -175,9 +257,10 @@ impl std::fmt::Display for Type {
             Type::F32 => write!(f, "f32"),
             Type::F64 => write!(f, "f64"),
             Type::F128 => write!(f, "f128"),
+            Type::Decimal => write!(f, "decimal"),
             Type::Bool => write!(f, "boolean"),
             Type::Char => write!(f, "char"),
-            Type::Regex => write!(f, "RegExp"),
+            Type::Regex => write!(f, "Regex"),
             Type::Str => write!(f, "string"),
             Type::Void => write!(f, "void"),
             Type::Named(name) => write!(f, "{name}"),
@@ -309,20 +392,22 @@ pub fn expr_display(expr: &Expr) -> String {
         ExprKind::NewRegex { pattern, flags } => {
             if let Some(flags) = flags {
                 format!(
-                    "new RegExp({}, {})",
+                    "new Regex({}, {})",
                     expr_display(pattern),
                     expr_display(flags)
                 )
             } else {
-                format!("new RegExp({})", expr_display(pattern))
+                format!("new Regex({})", expr_display(pattern))
             }
         }
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
-        ExprKind::FloatLit(n) => format!("{n}"),
+        ExprKind::FloatLit(n) => n.text().to_string(),
+        ExprKind::DecimalLit(n) => format!("{}d", n.text()),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::None => "None".to_string(),
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Topic => "%".to_string(),
         ExprKind::Pipeline { left, right } => {
@@ -382,7 +467,8 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
-        | ExprKind::ConstAssert(inner) => contains_outer_topic(inner),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => contains_outer_topic(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -417,8 +503,10 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => false,
     }
@@ -591,17 +679,12 @@ pub fn lit_display(expr: &Expr) -> String {
         ExprKind::StrLit(s) => format!("\"{s}\""),
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
-        ExprKind::FloatLit(n) => {
-            let s = format!("{n}");
-            if !s.contains('.') {
-                format!("{s}.0")
-            } else {
-                s
-            }
-        }
+        ExprKind::FloatLit(n) => float_literal_source(n),
+        ExprKind::DecimalLit(n) => format!("{}d", n.text()),
         ExprKind::BoolLit(true) => "true".to_string(),
         ExprKind::BoolLit(false) => "false".to_string(),
         ExprKind::Null => "null".to_string(),
+        ExprKind::None => "None".to_string(),
         _ => "<literal>".to_string(),
     }
 }
@@ -625,6 +708,7 @@ impl Type {
             | Type::F32
             | Type::F64
             | Type::F128
+            | Type::Decimal
             | Type::Bool
             | Type::Char
             | Type::Regex
@@ -635,6 +719,19 @@ impl Type {
             Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
             _ => false,
         }
+    }
+}
+
+/// Render a float literal the way it should appear in source: the author's own
+/// text, so nothing is rounded on the way out, with a `.0` appended when the
+/// text alone would read as an integer. Reprinting the `f64` value instead
+/// would rewrite an `f128` literal into a different number.
+pub fn float_literal_source(literal: &FloatLiteral) -> String {
+    let text = literal.text();
+    if text.contains(['.', 'e', 'E']) {
+        text.to_string()
+    } else {
+        format!("{text}.0")
     }
 }
 
@@ -805,9 +902,11 @@ pub enum ExprKind {
     TemplateLit(Vec<TemplatePart>),
     IntLit(i128),
     UIntLit(u128),
-    FloatLit(f64),
+    FloatLit(FloatLiteral),
+    DecimalLit(DecimalLiteral),
     BoolLit(bool),
     Null,
+    None,
     ObjectLit(Vec<(String, Expr)>),
     ObjectUpdate {
         base: Box<Expr>,
@@ -904,6 +1003,9 @@ pub enum ExprKind {
 
     // Const assertion: value as const
     ConstAssert(Box<Expr>),
+
+    /// `comptime(expr)` preserves the source expression until CTFE lowers it.
+    Comptime(Box<Expr>),
 
     // Optional chaining: expr?.method(args)
     OptionalMethodCall {
@@ -1257,6 +1359,30 @@ pub enum AssignOp {
     UShrAssign,
 }
 
+#[derive(Debug, Clone)]
+pub struct BehaviorMethod {
+    pub name: String,
+    pub type_params: Vec<TypeParam>,
+    pub params: Vec<Param>,
+    pub ret_type: Type,
+    pub throws: Vec<Type>,
+    pub body: Vec<Stmt>,
+    pub span: Span,
+}
+
+/// Signature metadata carried across module boundaries for a behavior
+/// interface. The implementation remains in the defining module; consumers
+/// only need the targets and method signatures to type-check member calls.
+#[derive(Debug, Clone)]
+pub struct BehaviorInterfaceInfo {
+    pub targets: Vec<Type>,
+    pub extends: Vec<Type>,
+    pub methods: Vec<BehaviorMethod>,
+    pub bindings: Vec<String>,
+    /// Signatures of shorthand bindings declared in the defining module.
+    pub binding_methods: Vec<BehaviorMethod>,
+}
+
 /// Top-level items in a .tyr file.
 #[derive(Debug, Clone)]
 #[allow(
@@ -1278,6 +1404,18 @@ pub enum Item {
         /// formatter.
         from_type_alias: bool,
         /// Where the declaration was written.
+        span: Span,
+    },
+    /// An extension-method interface declared with `at`. Unlike a data
+    /// interface, it has no runtime fields: its methods are attached to the
+    /// listed receiver types by the semantic checker and code generator.
+    BehaviorInterfaceDecl {
+        name: String,
+        type_params: Vec<TypeParam>,
+        targets: Vec<Type>,
+        extends: Vec<Type>,
+        methods: Vec<BehaviorMethod>,
+        bindings: Vec<String>,
         span: Span,
     },
     /// type Name = TypeExpr;
@@ -1303,6 +1441,8 @@ pub enum Item {
     FnDecl {
         name: String,
         is_async: bool,
+        /// Written with `comptime function` or `comptime const name = (...) =>`.
+        is_comptime: bool,
         type_params: Vec<TypeParam>,
         params: Vec<Param>,
         ret_type: Type,
@@ -1322,6 +1462,7 @@ impl Item {
     pub fn span(&self) -> Span {
         match self {
             Item::InterfaceDecl { span, .. }
+            | Item::BehaviorInterfaceDecl { span, .. }
             | Item::TypeAlias { span, .. }
             | Item::EnumDecl { span, .. }
             | Item::FnDecl { span, .. } => *span,
@@ -1372,6 +1513,8 @@ pub enum ImportKind {
     Default,
     /// `import * as m from "./m"`.
     Namespace,
+    /// `import { type a } from "./m"` — a type-only import.
+    Type,
 }
 
 #[derive(Debug, Clone)]
@@ -1663,6 +1806,274 @@ impl ExprKind {
     /// Attaches the position this expression was parsed from.
     pub fn spanned(self, span: Span) -> Expr {
         Expr::new(self, span)
+    }
+}
+
+/// Every identifier name referenced anywhere inside `expr` — a field name in
+/// `FieldAccess`, a method name in `MethodCall`, or a nested `ArrowFn`'s own
+/// parameters are not names it *references*, so none of those are collected;
+/// everything else that reads a variable (including a callee, which is a
+/// name lookup too) is. Shared by `tyrus-codegen`'s closure capture analysis
+/// and by `count`'s free-variable detection (`array.count(number % 2 == 0)`,
+/// where `number` is promoted to an implicit per-element parameter) — both
+/// need exactly "which names does this expression read," just answering a
+/// different question with it afterward.
+pub fn expr_referenced_identifiers(expr: &Expr) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    collect_expr_identifiers(expr, &mut names);
+    names
+}
+
+/// The block-level sibling of [`expr_referenced_identifiers`], for a
+/// statement list rather than a single expression (an `ArrowFn`/`If` body).
+pub fn block_referenced_identifiers(body: &[Stmt]) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    collect_block_identifiers(body, &mut names);
+    names
+}
+
+fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<String>) {
+    match expr.kind() {
+        ExprKind::Ident(name) | ExprKind::Borrow { name, .. } => {
+            names.insert(name.clone());
+        }
+        ExprKind::FnCall { callee, args, .. } => {
+            names.insert(callee.clone());
+            for arg in args {
+                collect_expr_identifiers(arg, names);
+            }
+        }
+        ExprKind::CallValue { callee, args, .. } => {
+            collect_expr_identifiers(callee, names);
+            for arg in args {
+                collect_expr_identifiers(arg, names);
+            }
+        }
+        ExprKind::ObjectLit(fields) => {
+            for (_, value) in fields {
+                collect_expr_identifiers(value, names);
+            }
+        }
+        ExprKind::ObjectUpdate { base, fields } => {
+            collect_expr_identifiers(base, names);
+            for (_, value) in fields {
+                collect_expr_identifiers(value, names);
+            }
+        }
+        ExprKind::ArrayLit(values) => {
+            for value in values {
+                collect_expr_identifiers(value, names);
+            }
+        }
+        ExprKind::FieldAccess { object, .. } | ExprKind::OptionalFieldAccess { object, .. } => {
+            collect_expr_identifiers(object, names)
+        }
+        ExprKind::IndexAccess { object, index } => {
+            collect_expr_identifiers(object, names);
+            collect_expr_identifiers(index, names);
+        }
+        ExprKind::BinOp { left, right, .. } => {
+            collect_expr_identifiers(left, names);
+            collect_expr_identifiers(right, names);
+        }
+        ExprKind::ChainedComparison { terms, .. } => {
+            for term in terms {
+                collect_expr_identifiers(term, names);
+            }
+        }
+        ExprKind::Pipeline { left, right } => {
+            collect_expr_identifiers(left, names);
+            collect_expr_identifiers(right, names);
+        }
+        ExprKind::Not(value)
+        | ExprKind::Neg(value)
+        | ExprKind::BitNot(value)
+        | ExprKind::Typeof(value)
+        | ExprKind::Await(value)
+        | ExprKind::Unwrap(value) => collect_expr_identifiers(value, names),
+        ExprKind::TypeAssert { value, .. } => collect_expr_identifiers(value, names),
+        ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
+            collect_expr_identifiers(inner, names)
+        }
+        ExprKind::PrefixIncr(value)
+        | ExprKind::PrefixDecr(value)
+        | ExprKind::PostfixIncr(value)
+        | ExprKind::PostfixDecr(value) => collect_expr_identifiers(value, names),
+        ExprKind::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
+            collect_expr_identifiers(cond, names);
+            collect_expr_identifiers(then_expr, names);
+            collect_expr_identifiers(else_expr, names);
+        }
+        ExprKind::TemplateLit(parts) => {
+            for part in parts {
+                if let TemplatePart::Expr(value, _) = part {
+                    collect_expr_identifiers(value, names);
+                }
+            }
+        }
+        ExprKind::MethodCall { object, args, .. }
+        | ExprKind::OptionalMethodCall { object, args, .. } => {
+            collect_expr_identifiers(object, names);
+            for arg in args {
+                collect_expr_identifiers(arg, names);
+            }
+        }
+        ExprKind::NewRegex { pattern, flags } => {
+            collect_expr_identifiers(pattern, names);
+            if let Some(flags) = flags {
+                collect_expr_identifiers(flags, names);
+            }
+        }
+        ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
+            if let Some(initial) = initial {
+                collect_expr_identifiers(initial, names);
+            }
+        }
+        ExprKind::ArrowFn { .. } => {}
+        ExprKind::If {
+            cond,
+            then_block,
+            else_block,
+        } => {
+            collect_expr_identifiers(cond, names);
+            collect_block_identifiers(then_block, names);
+            if let Some(block) = else_block {
+                collect_block_identifiers(block, names);
+            }
+        }
+        ExprKind::In { key, object } => {
+            collect_expr_identifiers(key, names);
+            collect_expr_identifiers(object, names);
+        }
+        ExprKind::Range { start, end, .. } => {
+            collect_expr_identifiers(start, names);
+            collect_expr_identifiers(end, names);
+        }
+        ExprKind::StrLit(_)
+        | ExprKind::RegexLit { .. }
+        | ExprKind::IntLit(_)
+        | ExprKind::UIntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::Null
+        | ExprKind::None
+        | ExprKind::Topic => {}
+        ExprKind::Spread(inner) => collect_expr_identifiers(inner, names),
+    }
+}
+
+fn collect_block_identifiers(body: &[Stmt], names: &mut std::collections::HashSet<String>) {
+    for statement in body {
+        match statement.kind() {
+            StmtKind::VarDecl { value, .. } => {
+                if let Some(value) = value {
+                    collect_expr_identifiers(value, names);
+                }
+            }
+            StmtKind::Assign { value, .. }
+            | StmtKind::Return(Some(value))
+            | StmtKind::Expr(value) => collect_expr_identifiers(value, names),
+            StmtKind::IndexAssign { name, index, value } => {
+                names.insert(name.clone());
+                collect_expr_identifiers(index, names);
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::FieldAssign { object, value, .. } => {
+                collect_expr_identifiers(object, names);
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::While { cond, body } => {
+                collect_expr_identifiers(cond, names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::DoWhile { body, cond } => {
+                collect_block_identifiers(body, names);
+                collect_expr_identifiers(cond, names);
+            }
+            StmtKind::For {
+                init,
+                cond,
+                update,
+                body,
+            } => {
+                collect_block_identifiers(std::slice::from_ref(init), names);
+                collect_expr_identifiers(cond, names);
+                collect_block_identifiers(std::slice::from_ref(update), names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::ForOf { iterable, body, .. } => {
+                collect_expr_identifiers(iterable, names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::ForIn { object, body, .. } => {
+                collect_expr_identifiers(object, names);
+                collect_block_identifiers(body, names);
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::ArrayDestructure {
+                bindings, value, ..
+            }
+            | StmtKind::ObjectDestructure {
+                bindings, value, ..
+            } => {
+                for binding in bindings {
+                    names.insert(binding.name.clone());
+                }
+                collect_expr_identifiers(value, names);
+            }
+            StmtKind::Switch {
+                expr,
+                cases,
+                default,
+                ..
+            } => {
+                collect_expr_identifiers(expr, names);
+                for case in cases {
+                    collect_expr_identifiers(&case.value, names);
+                    collect_block_identifiers(&case.body, names);
+                }
+                if let Some(body) = default {
+                    collect_block_identifiers(body, names);
+                }
+            }
+            StmtKind::Match {
+                expr,
+                arms,
+                default,
+            } => {
+                collect_expr_identifiers(expr, names);
+                for arm in arms {
+                    collect_block_identifiers(&arm.body, names);
+                    if let Some(guard) = &arm.guard {
+                        collect_expr_identifiers(guard, names);
+                    }
+                }
+                if let Some(body) = default {
+                    collect_block_identifiers(body, names);
+                }
+            }
+            StmtKind::Throw(expr) => {
+                collect_expr_identifiers(expr, names);
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                collect_block_identifiers(try_body, names);
+                collect_block_identifiers(catch_body, names);
+                if let Some(body) = finally_body {
+                    collect_block_identifiers(body, names);
+                }
+            }
+        }
     }
 }
 

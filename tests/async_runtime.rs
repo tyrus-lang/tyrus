@@ -53,9 +53,8 @@ impl AsyncProject {
     }
 
     fn run(&self) -> Output {
-        Command::new(self.root.join("target").join(&self.name))
-            .output()
-            .unwrap()
+        let binary = self.root.join("target").join(&self.name);
+        Command::new(binary).output().unwrap()
     }
 }
 
@@ -706,6 +705,205 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn suspending_switch_try_can_suspend_in_catch_and_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function fail(): Promise<void> throws Error {
+    const error: Error = { message: "boom" };
+    throw error;
+}
+
+async function run(flag: boolean): Promise<void> {
+    try {
+        switch (flag) {
+            case true: { await fail(); break; }
+            default: { await pause(); break; }
+        }
+    } catch (error: Error) {
+        await pause();
+        console.log(error.message);
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    await run(false);
+    await run(true);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "cleanup\nboom\ncleanup\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_routes_return_through_suspending_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function fail(): Promise<void> throws Error {
+    const error: Error = { message: "boom" };
+    throw error;
+}
+
+async function run(succeed: boolean): Promise<i32> {
+    try {
+        switch (succeed) {
+            case true: { await pause(); break; }
+            default: { await fail(); break; }
+        }
+        return 42;
+    } catch (error: Error) {
+        await pause();
+        console.log(error.message);
+        return 0;
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    const succeeded = await run(true);
+    console.log(succeeded);
+    const recovered = await run(false);
+    console.log(recovered);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "cleanup\n42\nboom\ncleanup\n0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_routes_throw_into_resumable_catch() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<void> {
+    try {
+        switch (true) {
+            case true: { await pause(); break; }
+        }
+        throw "boom".toUpperCase();
+    } catch (error: string) {
+        console.log("catch");
+        await pause();
+        console.log(error);
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    await run();
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "catch\nBOOM\ncleanup\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn suspending_switch_try_routes_catch_rethrow_through_suspending_finally() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<void> throws string {
+    try {
+        switch (true) {
+            case true: { await pause(); break; }
+        }
+        throw "boom".toUpperCase();
+    } catch (error: string) {
+        await pause();
+        console.log("rethrow");
+        throw error;
+    } finally {
+        await pause();
+        console.log("cleanup");
+    }
+}
+
+async function main(): Promise<void> {
+    try {
+        await run();
+    } catch (error: string) {
+        console.log("outer");
+        console.log(error);
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "rethrow\ncleanup\nouter\nBOOM\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn suspending_if_try_runs_a_suspending_finally_once() {
     let project = AsyncProject::new(
         r#"async function step(shouldFail: boolean): Promise<void> throws Error {
@@ -990,6 +1188,63 @@ async function main(): Promise<void> {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "200\nVALUE\ndone\nvalue\ndiscarded owned payload\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn promise_combinators_preserve_struct_payload_ownership() {
+    let project = AsyncProject::new(
+        r#"interface Profile {
+    name: string;
+    aliases: string[];
+}
+
+async function profile(name: string): Promise<Profile> {
+    return { name: name.toUpperCase(), aliases: name.split("") };
+}
+
+async function main(): Promise<void> {
+    const all: Profile[] = await Promise.all<Profile>([
+        profile("ada"),
+        profile("grace"),
+    ]);
+    console.log(all[0].name);
+    console.log(all[1].aliases[0]);
+
+    const settled = await Promise.allSettled<Profile>([
+        profile("margaret"),
+        Promise.reject<Profile>({ message: "no profile" }),
+    ]);
+    await Promise.resolve<void>();
+    console.log(settled.length);
+
+    const first: Profile = await Promise.race<Profile>([profile("linus")]);
+    console.log(first.name);
+
+    const any: Profile = await Promise.any<Profile>([profile("barbara")]);
+    console.log(any.name);
+
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ADA\ng\n2\nLINUS\nBARBARA\n"
     );
     assert!(output.stderr.is_empty());
 }
@@ -1367,6 +1622,104 @@ async function main(): Promise<void> {
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
         "number discarded\nstring discarded\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn both_if_branches_support_independent_multi_suspend_paths() {
+    let project = AsyncProject::new(
+        r#"let conditionChecks: i32 = 0;
+
+function choose(flag: boolean): boolean {
+    conditionChecks += 1;
+    return flag;
+}
+
+async function select(flag: boolean): Promise<void> {
+    if (choose(flag)) {
+        const number: i32 = await Promise.resolve<i32>(7);
+        await Promise.resolve();
+        const text: string = await Promise.resolve<string>("then-owned");
+        console.log(number);
+        console.log(text);
+    } else {
+        const text: string = await Promise.resolve<string>("else-owned");
+        const number: i32 = await Promise.resolve<i32>(9);
+        await Promise.resolve();
+        console.log(text);
+        console.log(number);
+    }
+    console.log("joined");
+}
+
+async function nested(flag: boolean): Promise<i32> {
+    let total: i32 = 0;
+    while (total < 1) {
+        await Promise.resolve();
+        if (flag) {
+            total = await Promise.resolve<i32>(3);
+            await Promise.resolve();
+        } else {
+            await Promise.resolve<string>("discarded");
+            total = await Promise.resolve<i32>(4);
+            await Promise.resolve();
+        }
+        await Promise.resolve();
+        break;
+    }
+    return total;
+}
+
+async function recovered(flag: boolean): Promise<void> {
+    let iteration: i32 = 0;
+    while (iteration < 1) {
+        iteration += 1;
+        try {
+            if (flag) {
+                await Promise.resolve();
+                await Promise.reject<void>({ message: "branch failure" });
+            } else {
+                await Promise.resolve<string>("kept separate");
+                await Promise.resolve();
+            }
+        } catch (error: Error) {
+            console.log(error.message);
+        } finally {
+            await Promise.resolve();
+            console.log("branch cleanup");
+        }
+    }
+}
+
+async function main(): Promise<void> {
+    await select(true);
+    await select(false);
+    console.log(conditionChecks);
+    console.log(await nested(true));
+    console.log(await nested(false));
+    await recovered(true);
+    await recovered(false);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "7\nthen-owned\njoined\nelse-owned\n9\njoined\n2\n3\n4\nbranch failure\nbranch cleanup\nbranch cleanup\n"
     );
     assert!(output.stderr.is_empty());
 }
@@ -2074,6 +2427,42 @@ async function main(): Promise<void> {
 }
 
 #[test]
+fn owned_string_array_results_can_replace_a_local_across_suspensions() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let labels: string[] = ["alpha"];
+    await pause();
+    labels = labels.concat(["beta".toUpperCase()]);
+    await pause();
+    labels = labels.slice(1).toReversed().values();
+    console.log(labels[0]);
+    console.log(labels.length);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "BETA\n1\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn recursively_nested_control_flow_preserves_branches_loops_and_transfers() {
     let project = AsyncProject::new(
         r#"async function pause(): Promise<void> {
@@ -2134,6 +2523,130 @@ async function main(): Promise<void> {
     assert!(output.stderr.is_empty());
 }
 
+/// Regression test: a `for` loop's own loop variable used to become
+/// unresolvable ("`r` not in codegen scope") once an `await` inside a
+/// *nested* loop forced the outer `for` through the async recursive-control
+/// codegen path. The outer `for`'s init scope (where `r` lives) was popped
+/// alongside its body scope before `update` (`r++`) ran, instead of staying
+/// open through it -- `while`/`do-while`/`for...of` never hit this because
+/// they only ever push one scope, not two. Covers `for`+`for`, `while`+`for`
+/// and `for`+`while` nesting, since the bug's presence depended on which
+/// nesting level (if any) was a `for`.
+#[test]
+fn nested_for_loops_keep_the_outer_loop_variable_in_scope_across_an_inner_await() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    for (let r: i32 = 0; r < 3; r += 1) {
+        for (let i: i32 = 0; i < 2; i += 1) {
+            await pause();
+            total += r * 10 + i;
+        }
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "63\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_while_loop_nesting_an_inner_for_loop_keeps_the_inner_variable_in_scope_across_await() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    let r: i32 = 0;
+    while (r < 3) {
+        for (let i: i32 = 0; i < 2; i += 1) {
+            await pause();
+            total += r * 10 + i;
+        }
+        r += 1;
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "63\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn a_for_loop_nesting_an_inner_while_loop_keeps_the_outer_variable_in_scope_across_await() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> {
+    return;
+}
+
+async function main(): Promise<void> {
+    let total: i32 = 0;
+    for (let r: i32 = 0; r < 3; r += 1) {
+        let i: i32 = 0;
+        while (i < 2) {
+            await pause();
+            total += r * 10 + i;
+            i += 1;
+        }
+    }
+    console.log(total);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "63\n");
+    assert!(output.stderr.is_empty());
+}
+
 #[test]
 fn recursive_async_try_preserves_return_rejection_and_finally_completion() {
     let project = AsyncProject::new(
@@ -2188,6 +2701,458 @@ async function main(): Promise<void> {
         String::from_utf8(output.stdout).unwrap(),
         "1\n7\nboom\n1\n-1\n"
     );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn recursive_async_finally_preserves_all_completion_modes_and_sibling_identity() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function fail(): Promise<void> throws Error {
+    const failure: Error = { message: "recursive finally failure" };
+    throw failure;
+}
+
+async function run(): Promise<i32> {
+    let total: i32 = 0;
+    let index: i32 = 0;
+    while (index < 2) {
+        index += 1;
+        try {
+            await fail();
+            total += 10;
+        } catch (error: Error) {
+            await pause();
+            total += 1;
+        } finally {
+            await pause();
+            await pause();
+            total += 100;
+        }
+    }
+    return total;
+}
+
+async function runReturn(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await pause();
+            return 7;
+        } catch (error: Error) {
+            return -2;
+        } finally {
+            await pause();
+            console.log("recursive return finally");
+        }
+    }
+    return -1;
+}
+
+async function runTransfers(): Promise<i32> {
+    let total: i32 = 0;
+    let index: i32 = 0;
+    while (index < 3) {
+        index += 1;
+        try {
+            await pause();
+            if (index === 1) { continue; }
+            if (index === 3) { break; }
+            total += index;
+        } catch (error: Error) {
+            total -= 100;
+        } finally {
+            await pause();
+            total += 10;
+        }
+    }
+    return total;
+}
+
+async function runRethrow(): Promise<void> throws Error {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await fail();
+        } catch (error: Error) {
+            await pause();
+            throw error;
+        } finally {
+            await pause();
+            console.log("recursive rethrow finally");
+        }
+    }
+}
+
+async function runSiblingFinalizers(): Promise<i32> {
+    let result: i32 = 0;
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await pause();
+            result = result * 10 + 1;
+        } catch (error: Error) {
+            result = -1;
+        } finally {
+            await pause();
+            result = result * 10 + 2;
+        }
+        try {
+            await pause();
+            result = result * 10 + 3;
+        } catch (error: Error) {
+            result = -2;
+        } finally {
+            await pause();
+            result = result * 10 + 4;
+        }
+    }
+    return result;
+}
+
+async function main(): Promise<void> {
+    console.log(await run());
+    console.log(await runReturn());
+    console.log(await runTransfers());
+    try {
+        await runRethrow();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(await runSiblingFinalizers());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "202\nrecursive return finally\n7\n32\nrecursive rethrow finally\nrecursive finally failure\n1234\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn recursive_async_catch_resumes_multiple_times_and_runs_finally_once() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const failure: Error = { message: "recursive catch failure" };
+        throw failure;
+    }
+}
+
+async function pause(): Promise<void> { return; }
+
+async function run(shouldFail: boolean): Promise<i32> {
+    let total: i32 = 0;
+    let cleanupCount: i32 = 0;
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(shouldFail);
+            total += 2;
+        } catch (error: Error) {
+            console.log(error.message);
+            await pause();
+            total += 1;
+            await pause();
+            total += 2;
+        } finally {
+            cleanupCount += 1;
+        }
+    }
+    return total + cleanupCount * 10;
+}
+
+async function runContinue(): Promise<i32> {
+    let total: i32 = 0;
+    let cleanupCount: i32 = 0;
+    let index: i32 = 0;
+    while (index < 2) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            if (index === 1) { continue; }
+            total += 2;
+        } finally {
+            cleanupCount += 1;
+        }
+    }
+    return total + cleanupCount * 10;
+}
+
+async function runReturn(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            return 7;
+        } finally {
+            console.log("recursive return cleanup");
+        }
+    }
+    return -1;
+}
+
+async function rejectFromCatch(): Promise<void> throws Error {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await step(true);
+        } finally {
+            console.log("recursive rejection cleanup");
+        }
+    }
+}
+
+async function rethrowFromCatch(): Promise<void> throws Error {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            throw error;
+        } finally {
+            console.log("recursive rethrow cleanup");
+        }
+    }
+}
+
+async function catchRethrowLocally(): Promise<i32> {
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            try {
+                throw error;
+            } catch (forwarded: Error) {
+                console.log(forwarded.message);
+                return 9;
+            }
+        } finally {
+            console.log("recursive local rethrow cleanup");
+        }
+    }
+    return -1;
+}
+
+async function runSiblingCatches(): Promise<i32> {
+    let result: i32 = 0;
+    let index: i32 = 0;
+    while (index < 1) {
+        index += 1;
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            result = result * 10 + 1;
+        }
+        try {
+            await step(true);
+        } catch (error: Error) {
+            await pause();
+            result = result * 10 + 2;
+        }
+    }
+    return result;
+}
+
+async function main(): Promise<void> {
+    console.log(await run(false));
+    console.log(await run(true));
+    console.log(await runContinue());
+    console.log(await runReturn());
+    try {
+        await rejectFromCatch();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    try {
+        await rethrowFromCatch();
+    } catch (error: Error) {
+        console.log(error.message);
+    }
+    console.log(await catchRethrowLocally());
+    console.log(await runSiblingCatches());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "12\nrecursive catch failure\n13\n22\nrecursive return cleanup\n7\nrecursive rejection cleanup\nrecursive catch failure\nrecursive rethrow cleanup\nrecursive catch failure\nrecursive catch failure\nrecursive local rethrow cleanup\n9\n12\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn recursive_switch_try_preserves_dispatch_rejection_and_loop_control() {
+    let project = AsyncProject::new(
+        r#"async function step(shouldFail: boolean): Promise<void> throws Error {
+    if (shouldFail) {
+        const failure: Error = { message: "boom" };
+        throw failure;
+    }
+}
+
+async function run(shouldFail: boolean): Promise<i32> {
+    let cleanupCount: i32 = 0;
+    let total: i32 = 0;
+    let index: i32 = 0;
+    while (index < 4) {
+        index += 1;
+        try {
+            switch (index) {
+                case 1: { await step(shouldFail); total += 10; continue; }
+                case 2: { await step(false); total += 20; break; }
+                default: { await step(false); total += 1; }
+            }
+        } catch (error: Error) {
+            console.log(error.message);
+            total -= 5;
+        } finally {
+            cleanupCount += 1;
+        }
+        if (index === 3) { break; }
+    }
+    console.log(cleanupCount);
+    return total;
+}
+
+async function sumValues(values: i32[]): Promise<i32> {
+    let total: i32 = 0;
+    for (const value of values) {
+        try {
+            switch (value) {
+                case 2: { await step(false); total += value; break; }
+                default: { await step(false); total += value; }
+            }
+        } catch (error: Error) {
+            return -1;
+        } finally {
+            total += 0;
+        }
+    }
+    return total;
+}
+
+async function main(): Promise<void> {
+    console.log(await run(false));
+    console.log(await run(true));
+    const values: i32[] = [1, 2, 3];
+    console.log(await sumValues(values));
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "3\n31\nboom\n3\n16\n6\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn recursive_sibling_switches_keep_independent_continuation_blocks() {
+    let project = AsyncProject::new(
+        r#"async function pause(): Promise<void> { return; }
+
+async function run(): Promise<i32> {
+    let count: i32 = 0;
+    let trace: i32 = 0;
+    while (count < 2) {
+        count += 1;
+        if (count > 0) {
+            switch (count) {
+                case 1: { await pause(); trace = trace * 10 + 1; break; }
+                default: { await pause(); trace = trace * 10 + 1; }
+            }
+            switch (count) {
+                case 1: { await pause(); trace = trace * 10 + 2; break; }
+                default: { await pause(); trace = trace * 10 + 2; }
+            }
+        }
+    }
+    return trace;
+}
+
+async function main(): Promise<void> {
+    console.log(await run());
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "1212\n");
     assert!(output.stderr.is_empty());
 }
 

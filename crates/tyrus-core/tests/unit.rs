@@ -1,7 +1,9 @@
 pub use tyrus_core::ast;
+pub use tyrus_core::comptime;
 pub use tyrus_core::crypto;
 pub use tyrus_core::env;
 pub use tyrus_core::lexer;
+pub use tyrus_core::module_loader;
 pub use tyrus_core::parser;
 pub use tyrus_core::span;
 pub use tyrus_core::tasks;

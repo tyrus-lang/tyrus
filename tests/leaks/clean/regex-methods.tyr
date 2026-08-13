@@ -1,0 +1,61 @@
+// Every allocating `RegExp`/`String` regex method leaked unconditionally:
+// `.exec()`/`.match()` box a fresh `string[]?`, `.execAll()`/`.matchAll()`
+// build a fresh `string[][]`, `.toString()`/`.source`/`.flags` on a runtime
+// (non-literal) pattern build a fresh `string`, and `new RegExp(...)` builds
+// its own fresh `/pattern/flags` string — none of these were registered
+// anywhere, in either the `RegExp` method dispatch or the parallel
+// `String.prototype` one (`.match()`/`.matchAll()` share the same runtime
+// calls through a second, independent codegen path).
+//
+// This battery also caught a genuine, self-introduced crash while it was
+// being written: `ReleasePlan::Box` (used to release a boxed `Optional`, as
+// `.exec()`/`.execAll()`/`.match()` return) unconditionally loaded through
+// and freed the box pointer, with no check for the "no match" case, which is
+// represented as a null pointer rather than an empty allocation. The very
+// first unbound, non-matching `.exec()` call below reliably segfaulted
+// until the release plan gained a null check and skips the load/free
+// entirely for an absent box.
+//
+// Expected output is 21200.
+const main = (): void => {
+    let total: usize = 0;
+    for (let i: i32 = 0; i < 200; i += 1) {
+        const pattern: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+        const result: string[]? = pattern.exec("hello@example.com");
+        if (result) {
+            total += result[0].length + result[1].length + result[2].length + result[3].length;
+        }
+
+        // Unbound temporary: never named, swept at end of scope.
+        pattern.exec("nope");
+
+        const matchResult: string[]? = "hello@example.com".match(/^([a-z]+)@([a-z]+)\.([a-z]{2,})$/);
+        if (matchResult) {
+            total += matchResult[0].length;
+        }
+
+        const simplePattern: RegExp = /\w+/;
+        const simpleResult: string[][]? = simplePattern.execAll("hello world");
+        if (simpleResult) {
+            total += simpleResult.length;
+            total += simpleResult[0][0].length + simpleResult[1][0].length;
+        }
+
+        const allMatches: string[][] = "hello world".matchAll(/\w+/);
+        total += allMatches.length;
+
+        const slug: string = /^[a-z0-9-]+$/.toString();
+        total += slug.length;
+
+        const dynamicPattern: RegExp = new RegExp("^[a-z0-9-]+$", "i");
+        total += dynamicPattern.source.length + dynamicPattern.flags.length;
+        total += dynamicPattern.toString().length;
+
+        // Rebind.
+        let rebound: RegExp = new RegExp("a", "i");
+        rebound = new RegExp("b", "i");
+        total += rebound.source.length;
+    }
+    console.log(total);
+    console.log("assert:", 21200);
+};

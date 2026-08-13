@@ -22,7 +22,7 @@ Tyrus bridges the two worlds: write code that looks like TypeScript, get binarie
 |-----------|--------|
 | **No tracing garbage collector** | Generated programs use native stack storage, explicit runtime allocation and compiler-inserted cleanup; complete deterministic destruction and freedom from memory leaks are not yet guaranteed |
 | **No `undefined`** | Variables must be initialized before use — the compiler rejects uninitialized reads |
-| **No `null` literal** | Nullable values are expressed as `T?`; absence comes from optional fields, optional parameters, and external boundaries |
+| **No `null` literal** | Optional values are expressed as `T?`/`Optional<T>`; absence comes from `None`, optional fields, optional parameters, and external boundaries |
 | **Move by default** | Non-Copy types are moved on assignment; the original variable becomes invalid |
 | **Copy for primitives** | `i32`, `i64`, `f32`, `f64`, `boolean` are implicitly copied — no move semantics |
 | **Strict equality** | Uses `===` and `!==` (no implicit coercion) |
@@ -315,13 +315,14 @@ The tyrus LSP runs `tyrus lsp` as a subprocess and communicates with the editor 
 
 A static library written in Rust that provides the runtime services the generated code calls into:
 
-- **Console I/O** — `console.log`, `console.error`, `console.warn` backed by Rust's `print!`/`eprintln!`
+- **Console I/O** — `print`, `printRaw`, `console.log`, `console.error`, `console.warn` share the same codegen emission path: a string-literal argument is written straight to a static buffer at compile time (no runtime string concatenation), and every argument is printed through direct `printf`/`dprintf` calls
 - **HTTP routing** — `tyrus:http` module (`createRouter`, declarative `app.get` route objects, `app.listen`, etc.) with native async request handling
-- **File system** — `tyrus:fs` module (`readFileSync`, `writeFileSync`) backed by `std::fs`
+- **File system** — `tyrus:fs` module (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `exists`, `appendFile`, `readdir`, `mkdir`, `rm`, `cp`, `mv`, `removeAll`, `stat`, `metadata`, `diskUsage`, `mime`, `chmod`, `chown`, `readlink`, `symlink`, `hardLink`, `canonicalize`, `glob`, `search`, `diff`, `atomicWrite`, `tempDir`, `tempFile`, `watch`) with recoverable `FsError`, async variants, and cross-platform path resolution
+- **Operating system** — `tyrus:os` module: system/user identification (`platform`, `arch`, `EOL`, `hostname`, `userInfo`, standard directories), hardware (`cpus`, `totalMem`, `battery`, `cpuTemp`), networking (`networkInterfaces`), notifications and desktop interaction (`notify`, `openUrl`, `trash`, clipboard), screen/session state and sleep prevention (`isDarkMode`, `terminalSize`, `preventSleep`), fonts and accessibility (`systemFonts`, `accessibleColorContrast`), and capability detection (`hasCapability`)
 - **Interactive prompts** — `tyrus:cli` module (`input`, `password`, `confirm`, `select`, `multiselect`, `integer`, `number`)
 - **Text utilities** — `tyrus:utils` module (`styleText`, `figlet`) with compile-time ANSI styles and font validation
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
-- **Algorithm** — `tyrus:algorithm` provides native algorithm data structures: `UnionFind` (disjoint set with path compression and union by rank), `BinaryHeap<T>` (binary max-heap priority queue), `BinomialHeap<T>` (binomial max-heap priority queue), `Counter<T>` (frequency counter with insertion-order preservation), `Deque<T>` (double-ended queue), `FenwickTree` (binary indexed tree for prefix sums), `SegmentTree` (segment tree for range queries and point updates), `SparseTable` (immutable RMQ table for range minimum queries), `SegmentTreeLazy` (segment tree for range queries and range additions), `BitSet` (compact bit set with set-theoretic operations), `BloomFilter` (probabilistic set membership with a configurable false-positive rate), `Trie` (prefix tree for string words), `LinkedList<T>` (singly linked list), `DoubleLinkedList<T>` (doubly linked list), `AvlTree<T>` (self-balancing AVL tree), `RedBlackTree<T>` (self-balancing red-black tree), `SplayTree<T>` (self-adjusting splay tree), `Treap<T>` (randomized treap), `SortedSet<T>` (ordered set backed by a balanced binary search tree), `SkipList<T>` (randomized skip list keeping elements sorted with expected O(log n) insert, remove and contains), and `SortedMap<K, V>` (ordered key → value map backed by a balanced binary search tree), `Graph<N, W>` (directed weighted graph with automatic node creation, neighbor/edge queries, `reverse`/`mapEdges`/`mapNodes` transformations, and Graphviz DOT rendering) backed by Rust implementations, plus the `suffixArray` free function returning the lexicographically sorted starting indices of every suffix of a string, the `suffixTreeUkkonen` constructor building a `SuffixTree` over a string with Ukkonen's linear-time algorithm and extracting the lexicographic suffix array via `getSuffixArray`, and the `lcaBinaryLifting` constructor building an `Lca` handle over an adjacency-list tree with binary lifting tables and answering lowest common ancestor queries via `query(u, v)` in O(log n), and the `heavyLightDecomposition` constructor building an `Hld` handle over an adjacency-list tree with heavy chains and answering path queries via `queryPath(u, v)` in O(log n), and the `centroidDecomposition` constructor building a `Centroid` handle over an adjacency-list tree with centroid-tree parent and depth per vertex
+- **Temporal values** — `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
@@ -525,8 +526,8 @@ tyrus new <name> [--target script|cli|api]
 tyrus info          # show name, version, description, and authors
 tyrus build [--rotate-seal-key]
                    # compile the project; rotate the sealed-env key when requested
-tyrus run [--rotate-seal-key]
-                   # compile and immediately run the binary
+tyrus run [<path>] [--rotate-seal-key]
+                   # compile and run src/main.tyr, or a standalone source file
 tyrus fmt [--check] # format source files (use --check to verify without writing)
 tyrus lsp           # start the Language Server over stdio (used by editors)
 tyrus --version     # print compiler version
@@ -684,14 +685,17 @@ The Language Server is written in Rust and reuses the compiler analysis. The VS 
 | `never` | bottom type — no value can inhabit this type | ✅ |
 | `void` | no value (function return) | — |
 
-Fixed-width numeric types expose `MIN` and `MAX` constants through type-name property syntax:
+Fixed-width numeric types and `decimal` expose `MIN` and `MAX` constants through type-name property syntax:
 
 ```typescript
 const lower: i64 = i64.MIN;
 const byte: u8 = u8.MAX;
 const upper: u128 = u128.MAX;
 const largestFloat: f128 = f128.MAX;
+const largestDecimal: decimal = decimal.MAX;
 ```
+
+`parseDecimal(text)` parses a complete base-ten decimal string and returns `decimal?`; invalid text, a `d`/`D` suffix, malformed separators, or a value outside the decimal range yield absence. Integer-to-decimal casts are exact, and a decimal cast to an integer requires an integral value that fits the destination.
 
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
 
@@ -728,7 +732,7 @@ An integer literal must fit the type it is written against. `const byte: u8 = 30
 
 Integer operations on unsigned types use LLVM wrapping semantics. Signed debug builds keep the existing runtime overflow checks for checked operations, while release builds emit the native LLVM arithmetic directly.
 
-`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`. Current decimal float literals are still parsed through the `f64` literal path before contextual lowering, so use `f128.MIN`, `f128.MAX`, or explicit conversions when exact 128-bit literal precision matters.
+`console.log` prints `f128` values through a native formatter. Ordinary values use fixed decimal output, while very large values such as `f128.MIN` and `f128.MAX` use scientific notation without narrowing through `f64`. Bare decimal float literals are still parsed through the `f64` literal path before contextual lowering; use an `f128` suffix when exact 128-bit literal precision matters.
 
 ### Numeric literals
 
@@ -828,9 +832,11 @@ const class = 1;
 //    ^^^^^ error[E0003]: `class` is reserved for future use in tyrus and cannot be used as an identifier
 ```
 
-Two groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
+Three groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
 
 `abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
+
+The third is the set of ambient builtin functions — `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, `assertThrows` — always callable without an import, but never given a dedicated token or keyword coloring: they lex as ordinary identifiers and a declaration can never redefine one, so the same call always means the same thing everywhere.
 
 A reserved word is still valid where it names a member rather than a binding: object-literal keys (`{ type: 1 }`) and member access (`config.type`) are accepted.
 
@@ -1003,7 +1009,7 @@ Rules enforced at compile time:
 
 ### Nullable types (`T?`)
 
-`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Nullable values use `T?`; absence is produced by optional fields, optional, parameters, and external boundaries:
+`tyrus` has no `undefined`, and the `null` keyword is rejected in user code. Optional values use `T?` or the equivalent `Optional<T>`; write `None` for explicit absence. Absence is also produced by optional fields, optional parameters, and external boundaries:
 
 ```typescript
 interface Profile {
@@ -1013,6 +1019,7 @@ interface Profile {
 const profile: Profile = {};
 const name: string? = profile.nickname; // absent optional field
 const other: string? = "hello";         // has a value
+const missing: string? = None;            // explicit absence
 
 // Nullish coalescing operator
 const value: string = name ?? "default";
@@ -1023,11 +1030,16 @@ const size: usize? = name?.length;
 if (name) {
     const present: string = name;
 }
+
+match (name) {
+    None => { console.log("missing"); }
+    present => { console.log(present); }
+}
 ```
 
 Forced unwrap (`name!`) is rejected. Check nullable values explicitly with `if (value)` before using them, or provide a fallback with `??`.
 
-`let message: string;` is valid deferred initialization, but `let message = null;` is rejected. Reading a variable before it has a value is rejected at compile time.
+`let message: string;` is valid deferred initialization, but `let message = None;` is rejected without an optional type annotation. Reading a variable before it has a value is rejected at compile time.
 
 ### Deferred initialization (`let x: T;`)
 
@@ -1081,6 +1093,35 @@ const result: i32 = double(21);
 ```
 
 Function values may capture `Copy` values from an outer scope. See [Closures](#closures) for the native representation and current ownership limitations.
+
+### Compile-time evaluation
+
+`comptime(expression)` evaluates a deterministic expression during compilation and materializes its result as an ordinary scalar or structural literal. A called function must be declared explicitly with `comptime function`, or as a `comptime const` arrow; qualified functions remain callable at runtime, and only calls wrapped in `comptime(...)` are removed from runtime execution.
+
+```tyrus
+comptime function fibonacci(index: i32): i64 {
+    let previous: i64 = 0;
+    let current: i64 = 1;
+
+    for (let position: i32 = 0; position < index; position++) {
+        const next: i64 = previous + current;
+        previous = current;
+        current = next;
+    }
+
+    return previous;
+}
+
+const fibonacci50: i64 = comptime(fibonacci(50));
+
+const main = (): void => {
+    console.log(fibonacci50); // 12586269025, with no runtime Fibonacci calculation
+};
+```
+
+Eligible code may use local mutation, conditionals, loops, recursion, `break`, `continue`, deterministic arithmetic, strings, arrays, tuples, records and enums. It cannot observe mutable external state, call ordinary or native functions, perform I/O, read time or randomness, throw or catch, use `async`/`await`, or produce closures, references, promises, regexes, `Map`, `Set` or native resources. A `comptime const` arrow may capture only compile-time constants.
+
+Each wrapper has deterministic limits of 1,000,000 steps, 256 nested calls, 65,536 structural elements and 16 MiB of temporary/materialized values. Diagnostics use stable `comptime-*` codes, preserve the wrapper and call trace as related information, and offer `Evaluate this expression at runtime` when removing the wrapper is a safe correction. Hovering the `comptime` keyword shows the evaluated type and a bounded value summary.
 
 A function can also return a function. The returned value keeps its function type, so a binding that receives it stays callable without an annotation:
 
@@ -1165,21 +1206,210 @@ console.warn("message");    // stderr
 
 All accept `string`, `i32`, `i64`, `f32`, `f64`, or `boolean`.
 
-### `fs` methods
+In a terminal, `console.warn` colors its whole line yellow and `console.error` colors it red — opened before the first argument and reset after the last, so inter-argument spaces stay colored too. The decision to colorize is made once per process from `stderr`'s own terminal detection, respecting `NO_COLOR` (wins if non-empty) and `FORCE_COLOR`, the same precedence [`styleText`](#text-styling-styletext) already documents. `console.log` never colorizes.
 
-Synchronous UTF-8 file operations use the same method names as Node.js:
+### `print`, `printRaw`, `printCR`
+
+`print`, `printRaw`, and `printCR` are ambient global functions — no import needed, just like `assert`. `print(...)` is `console.log(...)`'s sibling: identical space-joined arguments, identical trailing `\n`, identical accepted argument types. `printRaw(...)` is `print(...)` without the trailing `\n`, useful for building output on a single line across several calls (progress indicators, prompts). Because `printRaw` doesn't end in `\n`, tyrus flushes stdout explicitly after it — without a `\n`, the OS's own line buffering never gets a chance to flush it on its own, which would otherwise leave the text sitting in the buffer, invisible, until something else happened to flush it later:
 
 ```typescript
-import { readFileSync, writeFileSync } from "tyrus:fs";
-
-writeFileSync("message.txt", "hello from tyrus", "utf8");
-const message: string = readFileSync("message.txt", "utf8");
-console.log(message);
+print("Year:", 2026);        // stdout, same as console.log("Year:", 2026)
+printRaw("Loading");
+printRaw(".");
+printRaw(".");
+printRaw(".\n");              // "Loading...\n" on one line, no gaps between calls
 ```
 
-`writeFileSync` also accepts `"utf8"` or `"utf-8"` as an optional third argument. File errors terminate the program with a non-zero exit status.
+`printCR(...)` is `printRaw(...)` that also erases whatever the previous `printCR` call left on the current line first — `\r` (return to column 0) followed by the ANSI "clear to end of line" escape (`\x1B[K`), then the new text, then the same explicit flush as `printRaw`:
 
-Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+```typescript
+printCR("=====>");  // prints "=====>"
+printCR("=>");       // erases it in place, prints "=>"
+```
+
+The `\r\x1B[K` clearing sequence is skipped entirely when stdout is not a real terminal — a pipe, a CI log — since it would not clear anything there, only corrupt the log with raw escape bytes; `printCR` degrades to writing its text plainly, like `printRaw`, in that case.
+
+`console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual`, and `assertThrows` are reserved: they lex as ordinary identifiers (not language keywords), but a declaration reusing one of these names — a function, variable, type, parameter, catch binding, import alias, or destructured name — is rejected with `E0003`, exactly like a real reserved keyword such as `const` or `throw`. This guarantees the same call always means the same thing, in every file.
+
+### `fs` methods
+
+UTF-8 file operations use the same method names as Node.js, with both synchronous and asynchronous variants:
+
+```typescript
+import { readFile, readFileSync, writeFile, writeFileSync, exists, appendFile } from "tyrus:fs";
+
+writeFileSync("message.txt", "hello from tyrus");
+const message: string = readFileSync("message.txt");
+console.log(message);
+
+const ok: boolean = exists("message.txt");
+appendFile("message.txt", "\nappended text");
+
+await writeFile("output.txt", "hello from tyrus");
+const data: string = await readFile("output.txt");
+console.log(data);
+```
+
+Directory and path manipulation:
+
+```typescript
+import { mkdir, readdir, rm, cp, mv, removeAll } from "tyrus:fs";
+
+mkdir("./test-dir");
+await readdir("./"); // DirEntry[]
+rm("./test.txt");
+cp("./a.txt", "./b.txt", { recursive: true, force: true });
+mv("./a.txt", "./b.txt");
+removeAll("./test-dir");
+```
+
+Functions that can fail recoverably (`readFile`, `readFileSync`, `writeFile`, `writeFileSync`, `appendFile`) throw an `FsError` with a stable `code` field (e.g. `ERR_FS_NOT_FOUND`, `ERR_FS_PERMISSION_DENIED`) and a human-readable `message`. Wrap them in `try`/`catch` or declare `throws FsError`:
+
+```typescript
+import { readFile, type FsError } from "tyrus:fs";
+
+function loadConfig(path: string): string
+    throws FsError
+{
+    return readFile(path);
+}
+```
+
+`exists` returns `boolean` and never throws. Every path is resolved transparently before it reaches the operating system: separators are normalized (a backslash written the Windows way becomes a forward slash on Linux/macOS; Windows itself already accepts both natively) and `./`/`../` segments are resolved against the current working directory, so the same source runs unmodified on every platform without importing a `path` module. This is a lexical resolution — the same semantics as Node's `path.resolve` — not filesystem canonicalization: it never requires the path to already exist, so `writeFileSync` creating a brand-new file still works.
+
+### `os` methods
+
+`tyrus:os` exposes cross-platform information about the operating system the compiled binary is running on. `platform()` and `arch()` return native enums; everything else returns `string`:
+
+```typescript
+import {
+    BatteryInfo, CpuInfo, EOL, NetworkInterface, OsArch, OsPlatform, UserInfo,
+    appDataDir, arch, battery, cacheDir, configDir, cpuTemp, cpus, dataDir,
+    desktopDir, documentsDir, freeMem, homeDir, hostname, language, loadAvg,
+    locale, networkInterfaces, platform, release, systemName, tempDir,
+    totalMem, uptime, userInfo, userName, whoami,
+} from "tyrus:os";
+
+const currentPlatform: OsPlatform = platform();     // OsPlatform.Linux, .MacOS, .Windows, or .Other
+const currentArch: OsArch = arch();                 // OsArch.X86_64, .Aarch64, .X86, .Arm, or .Other
+console.log(`${systemName()} ${release()} (${hostname()})${EOL}locale ${locale()} (${language()})`);
+
+const info: UserInfo = userInfo(); // { username, homedir, shell }
+console.log(`${userName()} at ${homeDir()}`);
+
+const realName: string? = whoami(); // e.g. "Ada Lovelace" — the GECOS real name, not the login
+const desktop: string? = desktopDir(); // absent on headless systems
+
+console.log(`cache: ${cacheDir()}, config: ${configDir()}, data: ${dataDir()}, temp: ${tempDir()}`);
+console.log(appDataDir("my-app"));
+
+const cores: CpuInfo[] = cpus(); // one entry per logical core: { model, speed }
+console.log(`${cores.length} cores, ${cores[0].model}`);
+
+console.log(`${freeMem()} of ${totalMem()} bytes free, up for ${uptime()}s`);
+
+const load: f64[] = loadAvg(); // [one, five, fifteen] — [0.0, 0.0, 0.0] on Windows
+const batteryInfo: BatteryInfo? = battery(); // absent on desktops/servers
+const celsius: f32? = cpuTemp(); // defaults to "celsius"; or cpuTemp("fahrenheit")
+
+const interfaces: NetworkInterface[] = networkInterfaces(); // one entry per local IP address
+console.log(`${interfaces[0].name}: ${interfaces[0].address} (${interfaces[0].family})`);
+```
+
+`platform()`/`arch()` reflect the target the binary was compiled for. `systemName()` is the POSIX-style (`uname -s`) name — `"Linux"`, `"Darwin"`, or `"Windows"` — deliberately not the Linux distribution name. `release()` is the kernel release/build version. `hostname()`, `release()`, and `systemName()` fall back to `"unknown"` if the operating system does not report a value. `locale()` returns the full locale tag (e.g. `"en-US"`); `language()` returns just its leading language subtag (e.g. `"en"`); both fall back to `"und"` (the standard "undetermined locale" subtag) if the OS-reported locale cannot be read. `EOL` is a native constant — `"\r\n"` on Windows, `"\n"` elsewhere — resolved when the compiler itself was built, not a function call.
+
+`userName()`/`userInfo().username` return the login name; `whoami()` returns the real name (the user database's GECOS field) as `string?`, since not every account has one set. `homeDir()`/`cacheDir()`/`configDir()`/`dataDir()` are the platform's standard per-user directories; `tempDir()` is the system temporary directory. `desktopDir()`/`documentsDir()` return `string?` because not every platform (e.g. a headless server) has them. `appDataDir(app)` returns an application-specific subdirectory of the data directory.
+
+`cpus()` returns one `CpuInfo` (`model: string`, `speed: u32` in MHz) per logical core. `totalMem()`/`freeMem()` are in bytes; `uptime()` is the seconds since the system itself booted (not the current process's own uptime — see [`process.uptime()`](#process-information)). `loadAvg()` always returns exactly 3 values (1/5/15-minute averages). `battery()` returns `BatteryInfo?` (`level: f32` from `0.0` to `1.0`, `charging: boolean`, `timeToFull`/`timeToEmpty: u32?` in seconds) — absent on desktops and most servers. `cpuTemp(unit?: "celsius" | "fahrenheit")` returns the highest reported sensor temperature as `f32?` — an approximation of the CPU package temperature, since sensors are not labeled consistently across platforms; `unit` defaults to `"celsius"` when omitted, and any other value is a compile-time type error. `networkInterfaces()` returns one `NetworkInterface` (`name: string`, `address: string`, `netmask: string`, `family: string` — `"IPv4"` or `"IPv6"`) per local IP address; an adapter with both an IPv4 and an IPv6 address contributes two entries.
+
+All native interfaces above (`UserInfo`, `CpuInfo`, `BatteryInfo`, `NetworkInterface`) must be imported by name to use their fields — importing only the function that returns one (e.g. `cpus` without `CpuInfo`) is not enough, even when the type is never spelled out in an annotation.
+
+`tyrus:os` also exposes notifications and desktop interaction:
+
+```typescript
+import { NotifyOptions, NotifyUrgency, OsError, notify, openUrl, requestAttention, revealInFolder, trash } from "tyrus:os";
+
+notify("Build complete", "All 42 tests passed.");
+const options: NotifyOptions = { urgency: NotifyUrgency.Critical, timeout: 5000 };
+notify("Build failed", "3 tests failed.", options);
+
+requestAttention(false); // rings the terminal bell — Tyrus has no GUI window of its own
+revealInFolder("./report.txt"); // opens the file manager at the containing directory
+
+try {
+  openUrl("https://example.com");
+  trash("./stale-report.txt"); // moves to the trash/recycle bin, not a permanent delete
+} catch (error: OsError) {
+  console.log(`${error.code}: ${error.message}`);
+}
+```
+
+`notify(title, body, options?)` shows a native desktop notification; `options` defaults to the platform's own defaults for every field (`icon?: string`, `urgency?: NotifyUrgency` — `Low`/`Normal`/`Critical` — `timeout?: u32` in milliseconds) — a silent no-op on a headless machine with no notification daemon. `requestAttention(critical)` rings the terminal bell (`BEL`) on stderr, since Tyrus programs have no GUI window of their own to flash a taskbar icon on; `critical` rings it three times instead of once. `revealInFolder(path)` opens the platform's file manager at `path`'s containing directory — best effort, since no cross-platform crate can guarantee `path` itself ends up pre-selected. `openUrl(url)`/`trash(path)` throw `OsError` (`code: string`, `message: string`, the same structured shape as `HttpError`) on failure — `openUrl` when no application is registered for `url`, `trash` when `path` does not exist or cannot be moved.
+
+`tyrus:os` also exposes the system clipboard:
+
+```typescript
+import { clipboardRead, clipboardWrite } from "tyrus:os";
+
+clipboardWrite("Copied from a tyrus program!");
+const clipboard: string? = clipboardRead();
+if (clipboard) {
+  console.log(clipboard);
+}
+```
+
+`clipboardWrite(text)` writes to the system clipboard; `clipboardRead()` reads its current text as `string?` — absent, not an error, if the clipboard is empty, holds non-text content, or cannot be reached (e.g. a headless machine). On Linux under X11, unlike Wayland/macOS/Windows, the clipboard is not centrally stored by the OS: the writing program keeps serving its content on request, handing that duty to a short-lived background process once it exits, so reading it back immediately afterward in the same program can transiently see it as absent before that handoff finishes — a real human paste a moment later is never fast enough to hit this.
+
+`tyrus:os` also exposes screen/session state and sleep prevention:
+
+```typescript
+import { OsError, allowSleep, isDarkMode, isScreenLocked, isSessionLocked, preventSleep, terminalSize } from "tyrus:os";
+
+const dark: boolean = isDarkMode();
+const size: [u16, u16]? = terminalSize(); // absent when stdout is not a real terminal
+if (size) {
+  console.log(`${size[0]} columns x ${size[1]} rows`);
+}
+
+const locked: boolean = isScreenLocked() || isSessionLocked();
+
+try {
+  preventSleep(); // e.g. during a long build
+  // ... long-running work ...
+  allowSleep();
+} catch (error: OsError) {
+  console.log(`${error.code}: ${error.message}`);
+}
+```
+
+`isDarkMode()` returns whether the desktop is in dark mode — best effort, `false` when no queryable setting is reachable (headless, unsupported desktop). `terminalSize()` returns `[columns, rows]` as `[u16, u16]?` — absent when stdout is not attached to a terminal. `isScreenLocked()`/`isSessionLocked()` report the screensaver/lock-screen and session-lock state respectively; both are Linux-only for now (via the freedesktop screensaver D-Bus interface and `systemd-logind`'s session state) and fall back to `false` on other platforms or when the underlying service cannot be reached. `preventSleep()`/`allowSleep()` inhibit and re-allow automatic system/display sleep — idempotent (calling either again while already in that state is a no-op success) and implemented per platform (`systemd-inhibit` on Linux, `caffeinate` on macOS, `SetThreadExecutionState` on Windows); both throw `OsError` if the platform's mechanism is unavailable.
+
+`tyrus:os` also exposes system fonts and a color-contrast check:
+
+```typescript
+import { Color, FontInfo, accessibleColorContrast, systemFonts } from "tyrus:os";
+
+const fonts: FontInfo[] = systemFonts(); // one entry per font face
+console.log(`${fonts.length} faces, first: ${fonts[0].name} (${fonts[0].style})`);
+
+const black: Color = { r: 0, g: 0, b: 0 };
+const white: Color = { r: 255, g: 255, b: 255 };
+console.log(accessibleColorContrast(black, white)); // true — 21:1, the maximum possible ratio
+```
+
+`systemFonts()` returns one `FontInfo` (`name: string`, `style: string` — `"normal"`, `"italic"`, or `"oblique"` — `path: string`, empty for a font embedded in memory rather than backed by a file) per font face installed on the system; a family with regular/bold/italic/bold-italic variants contributes one entry per variant. `accessibleColorContrast(fg, bg)` returns whether the pair clears the WCAG 2.x AA contrast ratio (`4.5:1`) for normal-size text, computed from each color's relative luminance; `Color` (`r`/`g`/`b: u8`, each `0`-`255`) is built as a plain object literal, the same way `NotifyOptions` is.
+
+`tyrus:os` also exposes a capability check:
+
+```typescript
+import { SystemCapability, hasCapability } from "tyrus:os";
+
+if (hasCapability(SystemCapability.Notification)) {
+  // safe to call notify() — the notification service is reachable
+}
+```
+
+`hasCapability(cap)` answers "can I find out?"/"would this work?" for a `SystemCapability` (`Notification`, `Clipboard`, `Battery`, `DarkMode`, `ScreenLock`, `SessionLock`, `SleepPrevention`, `Fonts`) without triggering the real effect — checking `Notification` does not pop up a notification, checking `SleepPrevention` does not spawn an inhibitor process.
 
 ### Text styling (`styleText`)
 
@@ -1238,7 +1468,7 @@ const port: i64 = integer({ message: "Port?", default: 3000, min: 1, max: 65535 
 const ratio: f64 = number({ message: "Ratio?", default: 1.5 });
 ```
 
-The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `RegExp`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
+The prompts and their return types are: `input`/`password`/`select` → `string`, `confirm` → `boolean`, `multiselect` → `string[]`, `integer` → `i64`, `number` → `f64`. Every options object requires a `message`; the rest are optional (`default`, `help`, `placeholder`, `minLength`/`maxLength`, `pattern`/`patternMessage` for `input`, `choices` for `select`/`multiselect`, `pageSize`, `min`/`max` for `integer`/`number`, `confirm`/`confirmMessage` for `password`, `yes`/`no` labels for `confirm`, `required` for `multiselect`). Validation is enforced at the prompt: `integer`/`number` reject non-numeric input and out-of-range values and re-ask until valid; `input` enforces the length bounds; `pattern` (a `Regex`) requires the answer to match, showing `patternMessage` otherwise; `multiselect` with `required: true` needs at least one selection.
 
 `confirm` renders as an arrow-navigable Yes/No selection (relabel with `yes`/`no`, e.g. `yes: "Sim", no: "Não"`); `default: true` starts the cursor on the affirmative option. `password` masks input with `*`, and `confirm: true` asks a second time to verify (customizable with `confirmMessage`).
 
@@ -1472,6 +1702,30 @@ const users: User[] = [
 ];
 ```
 
+Behavior interfaces attach executable methods to named interfaces or primitive receivers with `at`. The receiver is an explicit first parameter, and the method is called with ordinary member syntax. An inferred receiver in a behavior with multiple `at` targets is specialized and checked separately for each target. Shorthand bindings can reference a local or imported function, and their signatures remain available across module boundaries:
+
+```typescript
+interface AgedUser {
+    id: i32;
+    name: string;
+    age: u32;
+    active: boolean;
+}
+
+interface UserMethods at AgedUser {
+    isAdult(user: AgedUser): boolean {
+        return user.age >= 18;
+    }
+}
+
+const ageText = (user: AgedUser): string => user.age.toString();
+interface UserText at AgedUser { ageText; }
+
+const user: AgedUser = { id: 1, name: "Ada", age: 21, active: true };
+console.log(user.isAdult()); // true
+console.log(user.ageText()); // "21"
+```
+
 Fields can be marked `readonly` to prevent reassignment after initialization or with `?` to make them optional. Reading an optional field produces `T?`, so the value must be handled with the same null-safety rules as any other optional value. Object literals are checked for missing, extra, and incorrectly typed fields, and `{ ...object, key: value }` creates an immutable update with the same interface layout as the source object. Field-level validation metadata is covered separately in [Validator Decorations](#validator-decorations).
 
 A field can be assigned in place with `object.field = value` (and the compound forms such as `+=`), including through nested receivers like `line.start.x = 42` and indexed elements like `points[0].x = 99`. In-place assignment requires a mutable binding: a `const` binding is deeply immutable, and a `readonly` field or a value of a `readonly` type rejects the write at compile time. In-place field mutation is currently lowered for `Copy`-typed fields (numbers, booleans, chars); to replace a heap field such as a `string`, an array, or a nested object, build a new value with `{ ...object, key: value }`.
@@ -1580,7 +1834,7 @@ When the keys are open (`Record<string, T>` instead of a literal-key union), the
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `m["k"]` | Read the value at a key. | `T?` (`null` when absent) |
+| `m["k"]` | Read the value at a key. | `T?` (`None` when absent) |
 | `m["k"] = v` | Insert or overwrite an entry. | — |
 | `m.size` | Number of entries. | `usize` |
 | `m.has("k")` | Whether the key is present. | `boolean` |
@@ -1636,7 +1890,8 @@ for (const value of seen) {
 |-----------|--------------|--------|
 | `new Map<K, V>()` / `new Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
-| `m.get(k)` | Read a value. | `V?` (`null` when absent) |
+| `m.get(k)` | Read a value. | `V?` (`None` when absent) |
+| `m.getOrInsert(k, v)` | Return a mutable reference to the value, inserting `v` only when the key is absent. The fallback is lazy. | `&mut V` |
 | `m.has(k)` / `m.delete(k)` | Test or remove a key. | `boolean` |
 | `m.size` | Number of entries. | `usize` |
 | `m.keys()` / `m.values()` / `m.entries()` | Keys, values, or `[key, value]` pairs, in insertion order. | `K[]` / `V[]` / `[K, V][]` |
@@ -1658,6 +1913,9 @@ for (const entry of scores) {
 let byId: Map<i32, string> = new Map<i32, string>();
 byId.set(7, "seven");
 console.log(byId.get(7) ?? "missing");
+
+const visits = byId.getOrInsert(8, "new");
+// The fallback expression is evaluated only when key 8 is absent.
 ```
 
 ### Validator Decorations
@@ -1913,9 +2171,9 @@ interface StringRules {
 | `@startsWith(string)` | string | `value must start with <string>` |
 | `@endsWith(string)` | string | `value must end with <string>` |
 | `@includes(string)` | string | `value must include <string>` |
-| `@regex(RegExp, string?)` | string | `value must match <pattern>` |
+| `@regex(Regex, string?)` | string | `value must match <pattern>` |
 
-`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use TypeScript-style `/pattern/flags` syntax; their type is `RegExp`. Supported flags are `i`, `m`, `s`, and `x`; unsupported JavaScript flags are rejected by the compiler. Common JavaScript-style regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
+`@regex(/pattern/flags)` uses a native regular expression engine with predictable performance. Regex literals are part of the tyrus language and use `/pattern/flags` syntax; their type is `Regex`. Supported flags are `i`, `m`, `s`, and `x`; unsupported flags are rejected by the compiler. Common regular expression constructs are supported, including anchors, character classes, groups, alternation, and quantifiers. Look-ahead, look-behind, and backreferences are intentionally not supported.
 
 #### String format validators
 
@@ -2121,1132 +2379,25 @@ console.log(Role.Admin); // admin
 const name: string = Role.Admin as string; // explicit cast to use as a string
 ```
 
-### Algorithms
+### Regex
 
-The `tyrus:algorithm` module provides native, opaque-handle data structures backed by Rust. Types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
-
-```typescript
-import {
-    UnionFind,
-    BinaryHeap,
-    BinomialHeap,
-    Counter,
-    Deque,
-    FenwickTree,
-    SegmentTree,
-    SparseTable,
-    SegmentTreeLazy,
-    BitSet,
-    BloomFilter,
-    SkipList,
-    Trie,
-    suffixArray,
-    suffixTreeUkkonen,
-    lcaBinaryLifting,
-    heavyLightDecomposition,
-    centroidDecomposition,
-    LinkedList,
-    DoubleLinkedList,
-} from "tyrus:algorithm";
-```
-
-#### UnionFind
-
-`UnionFind<T>` implements a disjoint set (union-find) with path compression and union by rank. The type parameter `T` must be an unsigned integer (`u8`, `u16`, `u32`, or `u64`).
+`Regex` is a native tyrus type for regular expressions. It uses `/pattern/flags` literals and native, deterministic matching.
 
 ```typescript
-const uf: UnionFind<u32> = UnionFind<u32>(10);
-uf.union(0, 1);
-uf.union(2, 3);
-uf.union(0, 2);
-console.log(uf.connected(0, 3)); // true
-console.log(uf.setCount());      // 7
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `UnionFind<u32>(n)` | Create a new disjoint set with `n` elements indexed from `0` to `n - 1` |
-| `UnionFind<u8>(n)` | Same, with `u8` element type |
-| `UnionFind<u16>(n)` | Same, with `u16` element type |
-| `UnionFind<u64>(n)` | Same, with `u64` element type |
-
-Only unsigned integer types are allowed as the element type. The size argument is truncated to the element type's range.
-
-##### Methods — UnionFind
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `find` | `(T) => T` | `T` | Root representative of the set containing `x` |
-| `union` | `(T, T) => boolean` | `boolean` | Merge sets; returns `true` if a merge occurred |
-| `connected` | `(T, T) => boolean` | `boolean` | Whether `x` and `y` belong to the same set |
-| `setCount` | `() => T` | `T` | Number of disjoint sets |
-
-```typescript
-const uf: UnionFind<u32> = UnionFind<u32>(5);
-
-// Merge consecutive pairs
-uf.union(0, 1);
-uf.union(2, 3);
-uf.union(3, 4);
-
-// Union returns false when already connected
-console.log(uf.union(2, 4)); // false
-console.log(uf.connected(0, 2)); // false
-console.log(uf.connected(2, 3)); // true
-
-console.log(uf.setCount()); // 3
-```
-
-##### Complexity — UnionFind
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `find` | Amortized O(α(n)) — nearly constant |
-| `union` | Amortized O(α(n)) — nearly constant |
-| `connected` | Amortized O(α(n)) — nearly constant |
-| `setCount` | O(1) |
-
-Where α is the inverse Ackermann function, which is effectively constant for all practical inputs.
-
-#### Counter
-
-`Counter<T>` implements a frequency counter (multiset) for scalar values. It counts occurrences, supports positive incremental additions and removals, and preserves first-insertion order when frequencies tie.
-
-```typescript
-const c: Counter<i32> = Counter<i32>();
-c.add(1);
-c.add(1);
-c.add(2);
-console.log(c.count(1)); // 2
-console.log(c.total());  // 3
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `Counter<T>()` | Create a new empty counter |
-
-The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
-
-##### Methods — Counter
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `add` | `(T, i32?) => void` | `void` | Increment the count of an element (default count: 1) |
-| `remove` | `(T, i32?) => void` | `void` | Decrement the count of an element (default count: 1) |
-| `count` | `(T) => i32` | `i32` | Count of the element (0 if not present) |
-| `mostCommon` | `(usize) => [T, i32][]` | `[T, i32][]` | Most frequent items in descending count order, stable on ties |
-| `total` | `() => i32` | `i32` | Sum of all counts |
-| `unique` | `() => usize` | `usize` | Number of distinct elements with count > 0 |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the counter has no entries |
-| `clear` | `() => void` | `void` | Remove all entries |
-
-```typescript
-const c: Counter<i32> = Counter<i32>();
-
-c.add(7, 5);
-console.log(c.count(7)); // 5
-
-c.add(7, 3);
-console.log(c.count(7)); // 8
-
-c.remove(7, 2);
-console.log(c.count(7)); // 6
-
-console.log(c.total());  // 6
-console.log(c.unique()); // 1
-```
-
-##### Complexity — Counter
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `add` | O(1) average |
-| `remove` | O(1) average |
-| `count` | O(1) average |
-| `total` | O(n) |
-| `unique` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(n) |
-
-#### Deque
-
-`Deque<T>` implements a double-ended queue with amortized O(1) insertion and removal at both ends.
-
-```typescript
-const dq: Deque<i32> = Deque<i32>();
-dq.pushBack(1);
-dq.pushBack(2);
-dq.pushFront(0);
-console.log(dq.popFront()); // 0
-console.log(dq.popBack());  // 2
-console.log(dq.len());      // 1
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `Deque<T>()` | Create a new empty deque |
-
-The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
-
-##### Methods — Deque
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `pushFront` | `(T) => void` | `void` | Add an element to the front |
-| `pushBack` | `(T) => void` | `void` | Add an element to the back |
-| `popFront` | `() => T?` | `T?` | Remove and return the front element, or empty if empty |
-| `popBack` | `() => T?` | `T?` | Remove and return the back element, or empty if empty |
-| `peekFront` | `() => T?` | `T?` | Return the front element without removing, or empty if empty |
-| `peekBack` | `() => T?` | `T?` | Return the back element without removing, or empty if empty |
-| `len` | `() => usize` | `usize` | Number of elements |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the deque has no elements |
-| `clear` | `() => void` | `void` | Remove all elements |
-
-`popFront`, `popBack`, `peekFront`, and `peekBack` return `T?` — call with a presence check or default value:
-
-```typescript
-const dq: Deque<i32> = Deque<i32>();
-dq.pushBack(10);
-dq.pushBack(20);
-
-const front: i32? = dq.peekFront();
-if (front) {
-    console.log(front); // 10
-}
-
-const val: i32? = dq.popBack();
-if (val) {
-    console.log(val); // 20
-}
-
-const empty: i32? = dq.popBack();
-console.log(empty ?? -1); // -1
-```
-
-##### Complexity — Deque
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `pushFront` | O(1) |
-| `pushBack` | Amortized O(1) |
-| `popFront` | O(1) |
-| `popBack` | O(1) |
-| `peekFront` | O(1) |
-| `peekBack` | O(1) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(1) |
-
-#### BinaryHeap
-
-`BinaryHeap<T>` implements a binary **max-heap** priority queue. Elements are ordered by value using a native comparator generated per element type; the largest element is always at the top.
-
-```typescript
-const bh: BinaryHeap<i32> = BinaryHeap<i32>();
-bh.push(3);
-bh.push(1);
-bh.push(4);
-console.log(bh.peek()); // 4
-console.log(bh.pop());  // 4
-console.log(bh.pop());  // 3
-console.log(bh.len());  // 1
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `BinaryHeap<T>()` | Create a new empty heap with default capacity |
-
-The type parameter `T` determines the element type. `T` can be an ordered numeric type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, or `f128`).
-
-##### Methods — BinaryHeap
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `push` | `(T) => void` | `void` | Insert an element |
-| `pop` | `() => T?` | `T?` | Remove and return the largest element, or empty if empty |
-| `peek` | `() => T?` | `T?` | Return the largest element without removing it, or empty if empty |
-| `len` | `() => usize` | `usize` | Number of elements |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the heap has no elements |
-| `clear` | `() => void` | `void` | Remove all elements |
-
-`pop()` and `peek()` return `T?` — call with a presence check or default value:
-
-```typescript
-const bh: BinaryHeap<i32> = BinaryHeap<i32>();
-bh.push(10);
-bh.push(20);
-
-const top: i32? = bh.peek();
-if (top) {
-    console.log(top); // 20
-}
-
-const val: i32? = bh.pop();
-if (val) {
-    console.log(val); // 20
-}
-
-const empty: i32? = bh.pop();
-console.log(empty ?? -1); // -1
-```
-
-##### Complexity — BinaryHeap
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `push` | O(log n) |
-| `pop` | O(log n) |
-| `peek` | O(1) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(n) |
-
-#### BinomialHeap
-
-`BinomialHeap<T>` implements a **max-heap** priority queue as a forest of binomial trees, with the largest element always at the top. Unlike a binary heap, its merge operation is O(log n), which makes it a natural building block for larger priority-queue compositions.
-
-```typescript
-const bh: BinomialHeap<i32> = BinomialHeap<i32>();
-bh.push(3);
-bh.push(1);
-bh.push(4);
-
-const top: i32? = bh.peek();
-if (top) {
-    console.log(top); // 4
-}
-
-const val: i32? = bh.pop();
-if (val) {
-    console.log(val); // 4
-}
-
-const val2: i32? = bh.pop();
-if (val2) {
-    console.log(val2); // 3
-}
-
-console.log(bh.len()); // 1
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `BinomialHeap<T>()` | Create a new empty heap |
-
-The type parameter `T` determines the element type. `T` can be an ordered numeric type (`i8`–`i128`, `u8`–`u128`, `f32`, `f64`, or `f128`).
-
-##### Methods — BinomialHeap
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `push` | `(T) => void` | `void` | Insert an element |
-| `pop` | `() => T?` | `T?` | Remove and return the largest element, or empty if empty |
-| `peek` | `() => T?` | `T?` | Return the largest element without removing it, or empty if empty |
-| `len` | `() => usize` | `usize` | Number of elements |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the heap has no elements |
-| `clear` | `() => void` | `void` | Remove all elements |
-
-`pop()` and `peek()` return `T?` — call with a presence check or default value:
-
-```typescript
-const bh: BinomialHeap<i32> = BinomialHeap<i32>();
-bh.push(10);
-bh.push(20);
-
-const top: i32? = bh.peek();
-if (top) {
-    console.log(top); // 20
-}
-
-const val: i32? = bh.pop();
-if (val) {
-    console.log(val); // 20
-}
-
-const empty: i32? = bh.pop();
-console.log(empty ?? -1); // -1
-```
-
-##### Complexity — BinomialHeap
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `push` | Amortized O(1), worst-case O(log n) |
-| `pop` | O(log n) |
-| `peek` | O(log n) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(n) |
-
-#### FenwickTree
-
-`FenwickTree` implements a Fenwick tree (binary indexed tree) over a fixed-size array of 32-bit integers, supporting prefix sums and point updates in O(log n).
-
-```typescript
-const bit = FenwickTree(6);
-
-bit.add(0, 1);
-bit.add(1, 2);
-bit.add(2, 3);
-bit.add(3, 4);
-bit.add(4, 5);
-bit.add(5, 6);
-
-console.log(bit.sum(3)); // 1 + 2 + 3
-console.log(bit.sum(6)); // 1 + 2 + 3 + 4 + 5 + 6
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `FenwickTree(n)` | Create a tree over `n` zero-initialized positions |
-
-Positions are zero-indexed from `0` to `n - 1`. The length `n` may be zero.
-
-##### Methods — FenwickTree
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `add` | `(index: usize, delta: i32) => void` | `void` | Add `delta` to the element at `index` |
-| `sum` | `(index: usize) => i32` | `i32` | Sum of the first `index` elements, that is the range `[0, index)` |
-| `len` | `() => usize` | `usize` | Number of positions |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the tree has no positions |
-
-`sum(index)` uses an exclusive upper bound: `sum(0)` is `0` and `sum(n)` is the total over all positions. `add` aborts with a runtime error when `index >= n`; `sum` aborts when `index > n`.
-
-```typescript
-const bit = FenwickTree(4);
-
-bit.add(0, 10);
-bit.add(1, 20);
-bit.add(2, 30);
-bit.add(3, 40);
-
-console.log(bit.sum(2)); // 10 + 20
-console.log(bit.sum(4)); // 10 + 20 + 30 + 40
-
-bit.add(1, -5);
-
-console.log(bit.sum(2)); // 10 + 15
-```
-
-##### Complexity — FenwickTree
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `add` | O(log n) |
-| `sum` | O(log n) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-
-#### SegmentTree
-
-`SegmentTree` implements a segment tree over a fixed-size array of 32-bit integers, supporting range queries and point updates in O(log n).
-
-```typescript
-const st = SegmentTree([1, 3, 5, 7, 9, 11]);
-
-console.log(st.query(0, 6)); // 1 + 3 + 5 + 7 + 9 + 11
-console.log(st.query(2, 5)); // 5 + 7 + 9
-
-st.update(2, 0);
-
-console.log(st.query(0, 6)); // 1 + 3 + 0 + 7 + 9 + 11
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `SegmentTree(data)` | Create a tree over the values in `data` |
-
-The tree is built from a non-generic array of `i32` values. Positions are zero-indexed from `0` to `len - 1`. The length may be zero.
-
-##### Methods — SegmentTree
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `update` | `(index: usize, value: i32) => void` | `void` | Replace the element at `index` with `value` |
-| `query` | `(from: usize, to: usize) => i32` | `i32` | Sum of the range `[from, to)` |
-| `len` | `() => usize` | `usize` | Number of positions |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the tree has no positions |
-
-Ranges use an exclusive upper bound: `query(from, to)` sums the elements at positions `from` through `to - 1`, so `query(0, len)` is the total over all positions and `query(k, k)` is `0`. `update` aborts with a runtime error when `index >= len`; `query` aborts when `from > to` or `to > len`.
-
-```typescript
-const st = SegmentTree([10, 20, 30]);
-
-st.update(1, -5);
-
-console.log(st.query(0, 2)); // 10 + (-5)
-console.log(st.query(0, 3)); // 10 + (-5) + 30
-```
-
-##### Complexity — SegmentTree
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `update` | O(log n) |
-| `query` | O(log n) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-
-#### SparseTable
-
-`SparseTable` precomputes an immutable range-minimum table over a fixed-size array of 32-bit integers, answering minimum queries in O(1) time after O(n log n) preprocessing.
-
-```typescript
-const st = SparseTable([7, 2, 9, 1, 5, 8, 3]);
-
-console.log(st.query(0, 7)); // minimum of all seven values
-console.log(st.query(2, 5)); // min(9, 1, 5)
-
-st.query(1, 2); // 2
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `SparseTable(data)` | Build an RMQ table over the values in `data` |
-
-The table is built from a non-generic array of `i32` values. Positions are zero-indexed from `0` to `len - 1`. The length may be zero. Once constructed the table is immutable: use `SegmentTree` when you need point updates.
-
-##### Methods — SparseTable
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `query` | `(from: usize, to: usize) => i32` | `i32` | Minimum of the range `[from, to)` |
-| `len` | `() => usize` | `usize` | Number of positions |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the table has no positions |
-
-Ranges use an exclusive upper bound: `query(from, to)` returns the minimum of the elements at positions `from` through `to - 1`, so `query(0, len)` is the minimum over all positions. `query` aborts with a runtime error when `from >= to` or `to > len`.
-
-##### Complexity — SparseTable
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `query` | O(1) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-
-#### SegmentTreeLazy
-
-`SegmentTreeLazy` implements a segment tree over a fixed-size array of 32-bit integers, supporting range queries and range additions in O(log n) through lazy propagation.
-
-```typescript
-const st = SegmentTreeLazy([1, 3, 5, 7, 9, 11]);
-
-st.updateRange(1, 4, 10);
-
-console.log(st.query(0, 6)); // 66
-console.log(st.query(1, 4)); // 45
-```
-
-##### Construction
-
-| Syntax | Description |
-|--------|-------------|
-| `SegmentTreeLazy(data)` | Create a tree over the values in `data` |
-
-The tree is built from a non-generic array of `i32` values. Positions are zero-indexed from `0` to `len - 1`. The length may be zero.
-
-##### Methods — SegmentTreeLazy
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `updateRange` | `(from: usize, to: usize, delta: i32) => void` | `void` | Add `delta` to every element in `[from, to)` |
-| `query` | `(from: usize, to: usize) => i32` | `i32` | Sum of the range `[from, to)` |
-| `len` | `() => usize` | `usize` | Number of positions |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the tree has no positions |
-
-Ranges use an exclusive upper bound: `query(from, to)` sums the elements at positions `from` through `to - 1`, and `updateRange(from, to, delta)` adds `delta` to those same positions. `query(k, k)` returns `0` and `updateRange(k, k, delta)` has no effect. Both range methods abort with a runtime error when `from > to` or `to > len`.
-
-##### Complexity — SegmentTreeLazy
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `updateRange` | O(log n) |
-| `query` | O(log n) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-
-#### BitSet
-
-`BitSet` implements a compact set of bits with set-theoretic operations, backed by an array of 64-bit words. It is non-generic: `BitSet(size)` allocates capacity for `size` bits, all initially cleared.
-
-```typescript
-const bs = BitSet(100);
-
-bs.set(5);
-bs.set(10, true);
-bs.set(3, false);
-
-console.log(bs.get(5));  // true
-console.log(bs.count()); // 2
-
-bs.flip(3);
-
-console.log(bs.get(3)); // true
-
-const other = BitSet(100);
-other.set(3);
-other.set(5);
-other.set(7);
-
-console.log(bs.union(other).count());        // 4
-console.log(bs.intersection(other).count()); // 2
-console.log(bs.difference(other).count());   // 1
-console.log(other.complement().count());     // 97
-```
-
-##### Construction — BitSet
-
-| Syntax | Description |
-|--------|-------------|
-| `BitSet(n)` | Create a bit set with capacity for `n` bits, all cleared |
-| `BitSet.fromArray(arr)` | Create a bit set with the bits at the positions in `arr` set |
-
-`fromArray` requires a `usize[]` argument. Bit positions are zero-indexed from `0` to `n - 1`.
-
-##### Methods — BitSet
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `set` | `(index: usize, value?: boolean) => void` | `void` | Set, clear, or conditionally set the bit at `index` (default: `true`) |
-| `flip` | `(index: usize) => void` | `void` | Toggle the bit at `index` |
-| `get` | `(index: usize) => boolean` | `boolean` | Whether the bit at `index` is set |
-| `count` | `() => usize` | `usize` | Number of set bits |
-| `isEmpty` | `() => boolean` | `boolean` | Whether no bits are set |
-| `isSubset` | `(other: BitSet) => boolean` | `boolean` | Whether every set bit is also set in `other` |
-| `isSuperset` | `(other: BitSet) => boolean` | `boolean` | Whether every set bit in `other` is also set |
-| `union` | `(other: BitSet) => BitSet` | `BitSet` | Bit set with all bits from both sets |
-| `intersection` | `(other: BitSet) => BitSet` | `BitSet` | Bit set with bits set in both sets |
-| `difference` | `(other: BitSet) => BitSet` | `BitSet` | Bit set with bits set here but not in `other` |
-| `complement` | `() => BitSet` | `BitSet` | Bit set with every bit flipped over the capacity |
-| `clear` | `() => void` | `void` | Clear all bits |
-
-`union`, `intersection`, `difference`, and `complement` return a fresh `BitSet` owned by the caller.
-
-```typescript
-const indexes: usize[] = [3, 5, 10];
-const bs = BitSet.fromArray(indexes);
-
-console.log(bs.count());  // 3
-console.log(bs.get(10));  // true
-console.log(bs.get(4));   // false
-```
-
-##### Complexity — BitSet
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `set` | O(1) |
-| `flip` | O(1) |
-| `get` | O(1) |
-| `count` | O(n) — number of machine words |
-| `isEmpty` | O(n) — number of machine words |
-| `isSubset` | O(n) — number of machine words |
-| `isSuperset` | O(n) — number of machine words |
-| `union` | O(n) — number of machine words |
-| `intersection` | O(n) — number of machine words |
-| `difference` | O(n) — number of machine words |
-| `complement` | O(n) — number of machine words |
-| `clear` | O(n) — number of machine words |
-
-#### Trie
-
-`Trie` implements a prefix tree for string words with O(m) search, prefix, insertion, and lookup, where m is the length of the word. It is non-generic: `Trie()` creates an empty trie storing arbitrary-length strings.
-
-```typescript
-const t = Trie();
-
-t.insert("apple");
-t.insert("app");
-t.insert("banana");
-
-console.log(t.search("apple"));     // true
-console.log(t.search("apricot"));   // false
-console.log(t.startsWith("app"));   // true
-console.log(t.len());               // 3
-
-t.clear();
-console.log(t.isEmpty());           // true
-```
-
-##### Construction — Trie
-
-| Syntax | Description |
-|--------|-------------|
-| `Trie()` | Create a new empty trie |
-
-##### Methods — Trie
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `insert` | `(word: string) => void` | `void` | Insert a copy of `word`; duplicate insertions are ignored |
-| `search` | `(word: string) => boolean` | `boolean` | Whether `word` is stored as a complete word |
-| `startsWith` | `(prefix: string) => boolean` | `boolean` | Whether any stored word has the given prefix |
-| `len` | `() => usize` | `usize` | Number of distinct stored words |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the trie stores no words |
-| `clear` | `() => void` | `void` | Remove all words |
-
-##### Complexity — Trie
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `insert` | O(m) — word length |
-| `search` | O(m) — word length |
-| `startsWith` | O(m) — prefix length |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(n) — number of stored nodes |
-
-#### BloomFilter
-
-`BloomFilter` implements a probabilistic set-membership structure for `string` keys. A `BloomFilter(k, m)` stores keys across `m` bits using `k` independent hash functions: `contains` never reports a false negative, but may report a false positive with a probability that shrinks as the number of bits per key grows. It is non-generic: both constructor arguments are `usize`.
-
-```typescript
-const bf = BloomFilter(3, 256);
-
-bf.insert("apple");
-bf.insert("banana");
-bf.insert("cherry");
-bf.insert("date");
-
-console.log(bf.contains("apple"));  // true
-console.log(bf.contains("banana")); // true
-console.log(bf.contains("egg"));    // false
-console.log(bf.contains("fig"));    // false
-```
-
-The hashing is deterministic, so the misses above are guaranteed, not probabilistic. `contains` still allows false positives in general: once the filter is dense, an absent key may share all `k` bit positions with inserted keys.
-
-##### Construction — BloomFilter
-
-| Syntax | Description |
-|--------|-------------|
-| `BloomFilter(k, m)` | Create a new empty filter with `k` hash functions over `m` bits |
-
-##### Methods — BloomFilter
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `insert` | `(key: string) => void` | `void` | Add `key` to the filter |
-| `contains` | `(key: string) => boolean` | `boolean` | Whether `key` may have been inserted; never a false negative |
-
-##### Complexity — BloomFilter
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `insert` | O(k) |
-| `contains` | O(k) |
-| `BloomFilter(k, m)` | O(m / 64 + k) |
-
-#### SkipList
-
-`SkipList<T>` implements an ordered set as a randomized skip list: a linked list of nodes threaded with express lanes whose levels are drawn at random up to 16. It keeps every element in sorted order, ignores duplicate inserts, and needs no rebalancing, so search, insertion and removal are O(log n) expected. The type parameter `T` can be any integer type, any float type, `boolean`, or `string`.
-
-```typescript
-const s = SkipList<i32>();
-s.insert(3);
-s.insert(1);
-s.insert(2);
-s.insert(2);
-console.log(s.len());        // 3 (duplicates are ignored)
-console.log(s.contains(2));  // true
-console.log(s.min() ?? 0);   // 1
-console.log(s.max() ?? 0);   // 3
-
-s.remove(2);
-console.log(s.contains(2));  // false
-console.log(s.isEmpty());    // false
-
-s.clear();
-console.log(s.isEmpty());    // true
-console.log(s.len());        // 0
-```
-
-##### Construction — SkipList
-
-| Syntax | Description |
-|--------|-------------|
-| `SkipList<T>()` | Create a new empty skip list |
-
-##### Methods — SkipList
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `insert` | `(T) => boolean` | `boolean` | Add an element; returns `true` when it was not present |
-| `remove` | `(T) => boolean` | `boolean` | Remove an element; returns `true` when it was present |
-| `contains` | `(T) => boolean` | `boolean` | Whether the element is in the list |
-| `min` | `() => T?` | `T?` | Smallest element, or no value when empty |
-| `max` | `() => T?` | `T?` | Largest element, or no value when empty |
-| `len` | `() => usize` | `usize` | Number of elements |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the list is empty |
-| `clear` | `() => void` | — | Remove all elements |
-
-##### Complexity — SkipList
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `insert` | O(log n) expected |
-| `remove` | O(log n) expected |
-| `contains` | O(log n) expected |
-| `min` | O(1) |
-| `max` | O(n) |
-| `len` / `isEmpty` | O(1) |
-| `clear` | O(n) |
-
-#### suffixArray
-
-`suffixArray(text: string): usize[]` returns the starting index of every suffix of `text`, sorted lexicographically by comparing the suffix bytes. It is a free function, not a type: import it like any other name from `tyrus:algorithm`. The result is a fresh array owned by the caller, with one entry per input character.
-
-```typescript
-const indices = suffixArray("banana");
-console.log(indices);  // [5, 3, 1, 0, 4, 2]
-```
-
-| Signature | Returns | Description |
-|-----------|---------|-------------|
-| `suffixArray(text: string)` | `usize[]` | Starting index of every suffix, sorted lexicographically |
-
-##### Complexity — suffixArray
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| construction | O(n² log n) — direct suffix sorting |
-| memory | O(n) |
-
-#### suffixTreeUkkonen
-
-`suffixTreeUkkonen(text: string): SuffixTree` builds a suffix tree over `text` using Ukkonen's linear-time algorithm. The returned `SuffixTree` is an owned handle; its `getSuffixArray(): usize[]` yields the starting index of every suffix of `text`, sorted lexicographically, as a fresh array owned by the caller with one entry per input character.
-
-```typescript
-const tree = suffixTreeUkkonen("banana");
-const indices = tree.getSuffixArray();
-console.log(indices);  // [5, 3, 1, 0, 4, 2]
-```
-
-| Signature | Returns | Description |
-|-----------|---------|-------------|
-| `suffixTreeUkkonen(text: string)` | `SuffixTree` | Suffix tree over `text`, built with Ukkonen's algorithm |
-| `SuffixTree.getSuffixArray()` | `usize[]` | Starting index of every suffix, sorted lexicographically |
-
-##### Complexity — suffixTreeUkkonen
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| construction | O(n) — Ukkonen's algorithm |
-| `getSuffixArray` | O(n) — single traversal of the tree |
-| memory | O(n) |
-
-#### lcaBinaryLifting
-
-`lcaBinaryLifting(adj: usize[][], root: usize): Lca` builds binary lifting tables over the undirected tree described by the adjacency list `adj` (where `adj[v]` holds the neighbors of vertex `v`) anchored at `root`. The returned `Lca` is an owned handle; its `query(u: usize, v: usize): usize` answers lowest common ancestor queries in O(log n).
-
-```typescript
-const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
-const lca = lcaBinaryLifting(adj, 0);
-console.log(lca.query(3, 4));  // 1
-console.log(lca.query(5, 6));  // 2
-console.log(lca.query(3, 6));  // 0
-```
-
-| Signature | Returns | Description |
-|-----------|---------|-------------|
-| `lcaBinaryLifting(adj: usize[][], root: usize)` | `Lca` | LCA tables over the tree `adj`, rooted at `root` |
-| `Lca.query(u: usize, v: usize)` | `usize` | Lowest common ancestor of vertices `u` and `v` |
-
-##### Complexity — lcaBinaryLifting
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| construction | O(n log n) — binary lifting tables |
-| `query` | O(log n) |
-| memory | O(n log n) |
-
-#### heavyLightDecomposition
-
-`heavyLightDecomposition(adj: usize[][], root: usize): Hld` builds a heavy-light decomposition over the undirected tree described by the adjacency list `adj` (where `adj[v]` holds the neighbors of vertex `v`) anchored at `root`. The returned `Hld` is an owned handle; its `queryPath(u: usize, v: usize): [usize, usize][]` returns the contiguous chain ranges whose union covers the tree path `u → v` in O(log n), and its `position(v: usize): usize` and `head(v: usize): usize` expose the chain-linear position and chain head of any vertex.
-
-```typescript
-const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
-const hld = heavyLightDecomposition(adj, 0);
-console.log(hld.queryPath(3, 4));  // [[3, 3], [1, 2]]
-console.log(hld.position(3));  // 2
-console.log(hld.head(3));  // 0
-```
-
-| Signature | Returns | Description |
-|-----------|---------|-------------|
-| `heavyLightDecomposition(adj: usize[][], root: usize)` | `Hld` | Heavy-light decomposition over the tree `adj`, rooted at `root` |
-| `Hld.queryPath(u: usize, v: usize)` | `[usize, usize][]` | Chain ranges whose union covers the tree path `u → v` |
-| `Hld.position(v: usize)` | `usize` | Chain-linear position of vertex `v` |
-| `Hld.head(v: usize)` | `usize` | Topmost vertex of the heavy chain containing `v` |
-
-##### Complexity — heavyLightDecomposition
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| construction | O(n) — one DFS plus chain assignment |
-| `queryPath` | O(log n) — at most O(log n) chain ranges |
-| `position`, `head` | O(1) |
-| memory | O(n) |
-
-#### centroidDecomposition
-
-`centroidDecomposition(adj: usize[][]): Centroid` builds the centroid decomposition over the undirected tree described by the adjacency list `adj` (where `adj[v]` holds the neighbors of vertex `v`). The returned `Centroid` is an owned handle; its `parentOf(v: usize): usize?` returns the centroid-tree parent of `v` as an optional value (the global centroid root has none), and its `depth(v: usize): usize` returns the depth of `v` in the centroid tree (root depth 0), which is O(log n) for any tree.
-
-```typescript
-const adj: usize[][] = [[1, 2], [0, 3, 4], [0, 5, 6], [1], [1], [2], [2]];
-const ct = centroidDecomposition(adj);
-console.log(ct.parentOf(0) ?? 0);  // 0 (no parent — global centroid)
-console.log(ct.depth(0));  // 0
-console.log(ct.parentOf(3) ?? 0);  // 1
-console.log(ct.depth(3));  // 2
-```
-
-| Signature | Returns | Description |
-|-----------|---------|-------------|
-| `centroidDecomposition(adj: usize[][])` | `Centroid` | Centroid decomposition over the tree `adj` |
-| `Centroid.parentOf(v: usize)` | `usize?` | Centroid-tree parent of `v`; absent for the global centroid root |
-| `Centroid.depth(v: usize)` | `usize` | Depth of `v` in the centroid tree (root depth 0) |
-
-##### Complexity — centroidDecomposition
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| construction | O(n) — iterative per-component subtree sizing and centroid search |
-| `parentOf`, `depth` | O(1) |
-| memory | O(n) |
-
-#### LinkedList
-
-`LinkedList<T>` implements a singly linked list with O(1) insertion and removal at the front and O(n) traversal to the back.
-
-```typescript
-const ll: LinkedList<i32> = LinkedList<i32>();
-
-ll.pushFront(10);
-ll.pushBack(20);
-ll.pushBack(30);
-
-console.log(ll.len());  // 3
-
-const front: i32? = ll.popFront();
-if (front) {
-    console.log(front); // 10
-}
-
-console.log(ll.len()); // 2
-```
-
-##### Construction — LinkedList
-
-| Syntax | Description |
-|--------|-------------|
-| `LinkedList<T>()` | Create a new empty linked list |
-| `LinkedList.fromArray(arr)` | Create a linked list with the elements of `arr` in order |
-
-The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
-
-##### Methods — LinkedList
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `pushFront` | `(T) => void` | `void` | Add an element to the front |
-| `pushBack` | `(T) => void` | `void` | Add an element to the back |
-| `popFront` | `() => T?` | `T?` | Remove and return the front element, or empty if empty |
-| `popBack` | `() => T?` | `T?` | Remove and return the back element, or empty if empty |
-| `front` | `() => T?` | `T?` | Return the front element without removing it, or empty if empty |
-| `back` | `() => T?` | `T?` | Return the back element without removing it, or empty if empty |
-| `len` | `() => usize` | `usize` | Number of elements |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the list has no elements |
-| `clear` | `() => void` | `void` | Remove all elements |
-
-`popFront`, `popBack`, `front`, and `back` return `T?` — call with a presence check or default value:
-
-```typescript
-const ll: LinkedList<i32> = LinkedList<i32>();
-
-ll.pushBack(7);
-ll.pushBack(8);
-ll.pushBack(9);
-
-const first: i32? = ll.front();
-if (first) {
-    console.log(first); // 7
-}
-
-const last: i32? = ll.back();
-if (last) {
-    console.log(last); // 9
-}
-```
-
-##### Complexity — LinkedList
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `pushFront` | O(1) |
-| `pushBack` | O(n) |
-| `popFront` | O(1) |
-| `popBack` | O(n) |
-| `front` | O(1) |
-| `back` | O(n) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(n) |
-
-#### DoubleLinkedList
-
-`DoubleLinkedList<T>` implements a doubly linked list with O(1) insertion and removal at both ends.
-
-```typescript
-const dll: DoubleLinkedList<u8> = DoubleLinkedList<u8>();
-
-dll.pushBack(1);
-dll.pushFront(0);
-dll.pushBack(2);
-
-console.log(dll.len()); // 3
-
-const first: u8? = dll.front();
-if (first) {
-    console.log(first); // 0
-}
-
-const last: u8? = dll.back();
-if (last) {
-    console.log(last); // 2
-}
-```
-
-##### Construction — DoubleLinkedList
-
-| Syntax | Description |
-|--------|-------------|
-| `DoubleLinkedList<T>()` | Create a new empty doubly linked list |
-| `DoubleLinkedList.fromArray(arr)` | Create a doubly linked list with the elements of `arr` in order |
-
-The type parameter `T` determines the element type. `T` can be a scalar value type (`boolean`, `char`, integer, or float); heap-owned values such as `string` are not supported.
-
-##### Methods — DoubleLinkedList
-
-| Method | Signature | Returns | Description |
-|--------|-----------|---------|-------------|
-| `pushFront` | `(T) => void` | `void` | Add an element to the front |
-| `pushBack` | `(T) => void` | `void` | Add an element to the back |
-| `popFront` | `() => T?` | `T?` | Remove and return the front element, or empty if empty |
-| `popBack` | `() => T?` | `T?` | Remove and return the back element, or empty if empty |
-| `front` | `() => T?` | `T?` | Return the front element without removing it, or empty if empty |
-| `back` | `() => T?` | `T?` | Return the back element without removing it, or empty if empty |
-| `len` | `() => usize` | `usize` | Number of elements |
-| `isEmpty` | `() => boolean` | `boolean` | Whether the list has no elements |
-| `clear` | `() => void` | `void` | Remove all elements |
-
-`popFront`, `popBack`, `front`, and `back` return `T?` — call with a presence check or default value:
-
-```typescript
-const dll: DoubleLinkedList<u8> = DoubleLinkedList<u8>();
-
-dll.pushFront(3);
-dll.pushBack(4);
-
-const first: u8? = dll.front();
-if (first) {
-    console.log(first); // 3
-}
-
-const last: u8? = dll.back();
-if (last) {
-    console.log(last); // 4
-}
-```
-
-##### Complexity — DoubleLinkedList
-
-| Operation | Time Complexity |
-|-----------|-----------------|
-| `pushFront` | O(1) |
-| `pushBack` | O(1) |
-| `popFront` | O(1) |
-| `popBack` | O(1) |
-| `front` | O(1) |
-| `back` | O(1) |
-| `len` | O(1) |
-| `isEmpty` | O(1) |
-| `clear` | O(n) |
-
-#### Graph
-
-`Graph<N, W>` represents a directed weighted graph. Nodes are identified by values of type `N` and edges carry a weight of type `W`; nodes are created automatically when an edge is added. Supported node and weight types are `string`, `bool`, and the numeric types `i8`–`i64`, `u8`–`u64`, `f32`, and `f64`.
-
-```typescript
-import { Graph } from "tyrus:algorithm";
-
-const g = Graph<string, i32>();
-g.addEdge("a", "b", 1);
-g.addEdge("b", "c", 2);
-g.addEdge("a", "c", 3);
-console.log(g.nodeCount());         // 3
-console.log(g.edge("a", "c") ?? 0); // 3
-console.log(g.neighbors("a"));      // ["b", "c"]
-
-const reversed = g.reverse();
-console.log(reversed.hasEdge("c", "b")); // true
-
-const doubled = g.mapEdges((w: i32): i32 => w * 2);
-console.log(doubled.edge("a", "b") ?? 0); // 2
-
-console.log(g.toDot());
-// digraph {
-//     "a" -> "b" [label="1"];
-//     "a" -> "c" [label="3"];
-//     "b" -> "c" [label="2"];
-// }
-```
-
-`addNode(node)` adds an isolated node; `removeNode(node)` removes a node and all its incident edges; `removeEdge(source, target)` removes an edge while keeping both nodes. Queries include `hasNode`, `hasEdge`, `edge(source, target): W?`, `degree(node)` (out-degree), `nodeCount`, `edgeCount`, and `isEmpty`. `nodes()` returns all nodes in insertion order; `neighbors(node)` returns out-neighbors; `edges()` returns `[N, N, W][]` tuples; `mapNodes((n: N) => N')` builds a `Graph<N', W>`. `toString()` renders a compact one-line adjacency representation.
-
-### RegExp
-
-`RegExp` is a native tyrus type for regular expressions. It keeps the familiar TypeScript syntax while using a native regular expression engine in the runtime, so matching is native, deterministic, and does not depend on JavaScript or Node.js.
-
-```typescript
-const regex: RegExp = /hello world/i;
-const literal: RegExp = /^[a-z0-9-]+$/;
-const dynamic: RegExp = new RegExp("^[a-z0-9-]+$", "i");
+const regex: Regex = /hello world/i;
+const literal: Regex = /^[a-z0-9-]+$/;
 ```
 
 #### Construction
 
 | Syntax | Description |
 |--------|-------------|
-| `/pattern/flags` | RegExp literal with compile-time pattern and flags |
-| `new RegExp(pattern: string)` | Runtime constructor with no flags |
-| `new RegExp(pattern: string, flags: string)` | Runtime constructor with flags |
+| `/pattern/flags` | Regex literal with compile-time pattern and flags |
 
-`new RegExp(...)` accepts string expressions only. Literal constructor arguments are validated during type checking; dynamic values are validated by the native runtime before use.
+Patterns and flags are validated during type checking. `new` is not part of Regex construction.
 
 ```typescript
-const slugLiteral: RegExp = /^[a-z0-9-]+$/i;
-
-const source: string = "^[a-z0-9-]+$";
-const flags: string = "i";
-const slugDynamic: RegExp = new RegExp(source, flags);
+const slugLiteral: Regex = /^[a-z0-9-]+$/i;
 ```
 
 #### Flags
@@ -3258,11 +2409,10 @@ const slugDynamic: RegExp = new RegExp(source, flags);
 | `s` | `dotAll` | `.` also matches newlines |
 | `x` | none | Extended/free-spacing mode |
 
-Unsupported flags are compile-time errors when written literally and runtime errors when supplied dynamically:
+Unsupported flags are compile-time errors:
 
 ```typescript
-const invalidLiteral: RegExp = /test/g;          // error E0309
-const invalidDynamic: RegExp = new RegExp("test", "g"); // error E0309
+const invalidLiteral: Regex = /test/g; // error E0309
 ```
 
 The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matching is explicit through `execAll()` and `matchAll()` instead of implicit stateful `lastIndex` mutation.
@@ -3283,7 +2433,7 @@ The `g`, `u`, `y`, and `d` flags are intentionally not supported. Global matchin
 | `lastIndex` | `i32` | Always `0` (immutable — no global state) |
 
 ```typescript
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/i;
 
 console.log(email.source);
 console.log(email.flags);
@@ -3291,19 +2441,19 @@ console.log(email.ignoreCase);
 console.log(email.lastIndex); // 0
 ```
 
-#### Methods — `RegExp`
+#### Methods — `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
 | `test(str: string)` | `boolean` | Whether the pattern matches anywhere in `str` |
-| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `null` if none |
-| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `null` if none |
+| `exec(str: string)` | `string[]?` | First match as `[fullMatch, ...captures]`, or `None` if none |
+| `execAll(str: string)` | `string[][]?` | All non-overlapping matches as an array of match arrays, or `None` if none |
 | `toString()` | `string` | String representation of the regex pattern |
 
 `exec()` returns `string[]?` because matching can fail. The returned array contains the full match at index `0`, followed by capture groups.
 
 ```typescript
-const email: RegExp = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
+const email: Regex = /^([a-z]+)@([a-z]+)\.([a-z]{2,})$/;
 const result: string[]? = email.exec("hello@example.com");
 
 if (result) {
@@ -3335,15 +2485,15 @@ if (words) {
 }
 ```
 
-#### Methods — `String` with `RegExp`
+#### Methods — `String` with `Regex`
 
 | Signature | Returns | Description |
 |-----------|---------|-------------|
-| `.match(re: RegExp)` | `string[]?` | First match (same as `re.exec(str)`) |
-| `.matchAll(re: RegExp)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
-| `.search(re: RegExp)` | `i32` | Start position of the first match, or `-1` if none |
-| `.replace(re: RegExp, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
-| `.split(re: RegExp)` | `string[]` | Split the string at every match |
+| `.match(re: Regex)` | `string[]?` | First match (same as `re.exec(str)`) |
+| `.matchAll(re: Regex)` | `string[][]?` | All non-overlapping matches (same as `re.execAll(str)`) |
+| `.search(re: Regex)` | `i32` | Start position of the first match, or `-1` if none |
+| `.replace(re: Regex, replacement: string)` | `string` | Replace first occurrence only (no `g` flag) |
+| `.split(re: Regex)` | `string[]` | Split the string at every match |
 
 `replace` and `split` also accept a `string` as the first argument (falling back to the literal string runtime).
 
@@ -3365,7 +2515,7 @@ console.log(parts[0]);  // hello
 
 #### Validators
 
-Validator decorations can use `RegExp` literals through `@regex`:
+Validator decorations can use `Regex` literals through `@regex`:
 
 ```typescript
 interface UserInput {
@@ -3379,20 +2529,18 @@ The validator runs for compile-time literal validation and for emitted runtime c
 #### Diagnostics and Safety
 
 - Unsupported literal flags are reported as `E0309` at the offending flag range.
-- Constructor argument type errors are reported as `E0308`.
 - Invalid literal patterns are reported during type checking.
-- Dynamic constructor inputs are checked by the runtime before the regex is used.
 - `match()` and `exec()` return `string[]?`, so direct indexed access requires narrowing with `if (result)`.
 - Force unwrap (`result!`) is an error-prone escape hatch and is diagnosed by the language tooling; prefer presence checks.
 
 #### Limitations
 
-tyrus does not aim to be a byte-for-byte clone of JavaScript `RegExp`. Current intentional differences:
+Regex values are immutable. Current intentional differences:
 
 - No mutable `lastIndex`.
 - No `g`, `u`, `y`, or `d` flags.
 - No well-known symbol hooks such as `[Symbol.match]`.
-- No `RegExpExecArray` object with `.index`, `.input`, or `.groups`; matches are represented as arrays of strings.
+- No match-result object with `.index`, `.input`, or `.groups`; matches are represented as arrays of strings.
 - Look-around assertions and backreferences are not supported because the runtime uses Rust `regex`.
 
 ### Arrays
@@ -3421,7 +2569,29 @@ Both `T[]` and `Array<T>` are accepted. Elements are checked against the declare
 
 Indexing with a `Range` is sugar for `.slice()`: `statuses[0..2]` is `statuses.slice(0, 2)`, `statuses[0..=1]` is inclusive of index `1`, and every open-ended form works too — `statuses[1..]`, `statuses[..1]`, `statuses[..=1]`, and the full-range `statuses[..]`. Like `.slice()` itself, this always copies into a new array — tyrus arrays have no zero-copy borrowed-slice representation yet.
 
-The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sort`, `toSorted`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+The native backend implements the static `Array.isArray(value)`, `Array.of(...)` and `Array.from(array)` builtins and the instance methods `at`, `first`, `last`, `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `rotate`, `includes`, `indexOf`, `lastIndexOf`, `slice`, `splitAt`, `count`, `concat`, `fill`, `copyWithin`, `toReversed`, `with`, `join`, `keys`, `values`, `entries`, `map`, `filter`, `partition`, `windows`, `scan`, `cartesianProduct`, `transpose`, `unique`, `uniqueBy`, `groupBy`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `forEach`, `reduce`, `reduceRight`, `sum`, `product`, `avg`, `sort`, `toSorted`, `sortBy`, `sortedBy`, `flat`, and `flatMap`. Mutating methods require a `let` receiver. Because tyrus values have static types, `Array.isArray(value)` evaluates `value` once and returns `true` for array values and `false` for non-array values.
+
+#### Array utility benchmarks
+
+The runtime includes Criterion benchmarks for the native `unique()` and `groupBy()` paths, plus a deliberately quadratic `unique()` baseline. They measure input sizes 32, 1,024, and 16,384 using the same ABI entry points used by generated programs. Run them with:
+
+```text
+cargo bench -p tyrus-runtime --features benchmarking --bench array_utils
+```
+
+The benchmark is an engineering baseline for native throughput and allocation behavior; results depend on the host, compiler profile, and runtime environment.
+
+`count()` returns the array's length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)`, with no arrow function to write:
+
+```typescript
+const numbers: i32[] = [1, 2, 3, 4, 5, 6];
+console.log(numbers.count());                 // 6
+console.log(numbers.count(3));                // 1
+console.log(numbers.count(value % 2 === 0));   // 3
+console.log(numbers.count(value > 3));         // 3
+```
+
+An identifier that already resolves in scope — `let value = 10; numbers.count(value % 2 === 0);` — is not free, so this is not sugar: it is checked as an ordinary `count(value: T)` call, comparing the (constant) `boolean` result against `T`, which is a compile error naming the shadowed identifier. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
 
 `splitAt(index)` splits an array into `[T[], T[]]` at `index`: the roadmap describes it in terms of a fixed-size `[T; N]` array type, which tyrus does not have, so it always returns two ordinary, dynamically-sized arrays instead. `index` may equal the array's length (yielding an empty second half), but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
@@ -3463,7 +2633,7 @@ console.log(sum); // 10 -- 0..5 excludes 5
 | Access | `at`, indexing (bounds-checked), `length`, `capacity` | — |
 | Mutation | `push`, `pop`, `shift`, `splice`, `unshift`, `reverse`, `fill`, `copyWithin`, `sort` (require `let`) | — |
 | Copying | `slice`, `splitAt`, `concat`, `toReversed`, `toSorted`, `with`, `Array.of`, `Array.from` | `splitAt` returns `[T[], T[]]`, never a fixed-size `[T; N]` pair |
-| Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex` | — |
+| Search | `includes`, `indexOf`, `lastIndexOf`, `find`, `findLast`, `findIndex`, `findLastIndex`, `count` | — |
 | Iteration | `keys`, `values`, `entries`, `forEach`, `map`, `filter`, `some`, `every`, `reduce`, `reduceRight`, `flat`, `flatMap` | `flat` depth is a literal (static result type) |
 | Joining | `join` (string arrays) | — |
 
@@ -3488,7 +2658,7 @@ Array capacity cannot currently be assigned or reserved explicitly. A literal st
 
 ### Conversions and parsing
 
-Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`null` when the text does not parse), keeping tyrus null-safe instead of producing `NaN`.
+Primitives convert to strings explicitly, and strings parse to numbers. `x.toString()` and `String(x)` render any numeric type, `boolean`, or `string`; parsing returns `T?` (`None` when the text does not parse), keeping tyrus safe instead of producing `NaN`.
 
 | Function | What it does | Result |
 |----------|--------------|--------|
@@ -3502,7 +2672,7 @@ const label: string = (42).toString();     // "42"
 const flag: string = String(true);         // "true"
 const port: i64? = parseInt("8080/tcp");    // 8080 (leading integer)
 const ratio: f64? = parseFloat("3.5e2!");   // 350.0
-const strict: f64? = Number("2.5abc");      // null — whole string must parse
+const strict: f64? = Number("2.5abc");      // None — whole string must parse
 console.log(port ?? -1);
 ```
 
@@ -3573,9 +2743,29 @@ const main = (): void => {
 };
 ```
 
+### Process information
+
+`process.pid` and `process.ppid` are the current process's own PID and its parent's PID, both `u32`. `process.cwd()` returns the current working directory as a `string`. `process.uptime()` returns how many milliseconds the process has been running, as a `u64`. `process.memoryUsage()` returns a `MemoryInfo` with the process's resident set size in bytes (`rss: u64`) — tyrus compiles to native code and allocates through the libc allocator directly, so there is no separate managed heap to report the way Node does on V8. `process.cpuUsage()` returns a `CpuUsage` with cumulative user/system CPU time in microseconds since the process started (`user: u64`, `system: u64`), matching Node's real `process.cpuUsage()` rather than an instantaneous percentage; on non-Unix targets it returns `{ user: 0, system: 0 }`.
+
+```typescript
+const main = (): void => {
+    console.log(`pid ${process.pid}, ppid ${process.ppid}`);
+    console.log(`running from ${process.cwd()}`);
+    console.log(`up for ${process.uptime()}ms`);
+
+    const memory = process.memoryUsage();
+    console.log(`rss ${memory.rss} bytes`);
+
+    const cpu = process.cpuUsage();
+    console.log(`cpu ${cpu.user}us user, ${cpu.system}us system`);
+};
+```
+
 ### Checking and testing
 
 `tyrus check` runs the full semantic analysis — types, ownership and borrows — across every module without generating a binary, so it is the fastest way to validate a change. Any error is reported with a `rustc`-style code frame (`^^^^`), related information, and a concrete `help:` line for the common cases, and the command exits non-zero.
+
+`tyrus run <path>` compiles and executes the specified source file as a standalone entry point. This is useful for quick experiments and examples with top-level statements; without a path, `tyrus run` continues to execute `src/main.tyr`.
 
 Tests are functions annotated with `@test`. `tyrus test` runs each one in isolation and reports `ok`/`FAIL` per test, exiting non-zero if any assertion fails (`tyrus run` runs `main` and ignores tests). The built-in `assert(condition, message?)` and `assertEqual(a, b)` (for scalar values) throw on failure — the message becomes the reported reason.
 
@@ -3614,7 +2804,7 @@ failures: 0
 
 ### Tuples
 
-Tuples use TypeScript-style `[T, U]` type syntax and fixed-length array literal syntax. They compile to native LLVM structs (`{ T, U, … }`) and support heterogeneous elements, constant index access, destructuring, nesting, and use as function parameters and return types:
+Tuples use TypeScript-style `[T, U]` type syntax or the equivalent generic `Tuple<T, U>` spelling, with fixed-length array literal syntax. They compile to native LLVM structs (`{ T, U, … }`) and support heterogeneous elements, constant index access, destructuring, nesting, and use as function parameters and return types:
 
 ```typescript
 const point: [f64, f64] = [3.0, 4.0];
@@ -3624,6 +2814,7 @@ const y: f64 = point[1];
 const [left, right] = point;
 
 const pair: [i32, string] = [1, "one"];
+const namedPair: Tuple<i32, string> = [1, "one"];
 const nested: [[i32, i32], boolean] = [[3, 4], true];
 
 const lengthSquared = (point: [f64, f64]): f64 => {
@@ -3754,13 +2945,17 @@ async function main(): Promise<void> {
 }
 ```
 
-An async function may return either its payload or a native `Promise` for that payload. Direct Promise returns are adopted without an additional suspension while preserving fulfillment, rejection, cancellation, and payload ownership; `no-unnecessary-await` reports and safely fixes redundant `return await expr`. Rejections use the native `Error` type with a readonly `message`; arbitrary rejection values are rejected. `AggregateError` adds a stable message and an ordered readonly `errors: Error[]` list. Supported async `try`/`catch`/`finally` paths recover rejected awaits and execute `finally` once. The LSP provides native hover, completion, and signature metadata for these types and the Promise method surface. The executable subset supports named async functions returning `Promise<void>` or supported payloads, top-level suspension points, awaited payload bindings, explicit value returns, direct Promise delegation, `return await`, required Copy parameters, owned string parameters, native `Promise<T>` handles, optional parameters with supported Copy or owned payloads, arrays with Copy or string elements, Copy and string `rest` arrays, Copy and string array destructuring, Copy object destructuring, objects whose stored fields are Copy, string, or string arrays, defaulted and validated Copy parameters, supported locals, immutable or mutable strings preserved across suspensions when every value comes from a string literal or a string method that guarantees a newly allocated buffer, immutable array literals whose elements are Copy values or string literals, fresh Copy-element results from non-mutating array methods, owned `string.split` results, mutable Copy-element arrays reassigned only from fresh owned forms, mutable string arrays reassigned between string-literal arrays and owned `string.split` results, immutable object literals whose required fields contain Copy values, string literals, or string-literal arrays, and mutable object literals with recursively supported fields, including whole-object and individual owned-field replacement. A promise may be started first and awaited later through a local binding, an `async` closure stored in a local may suspend inside its own body while capturing supported values from the enclosing scope, a suspension inside a `try` block may be discarded, bound, or assigned to an existing binding, a `try` body that is a single `if` with one suspending branch reuses the if-branch lowering while routing a rejection to the local `catch` and running the `finally` once on every path, an `if` outside a `try` may suspend in either or both branches, and when both suspend a frame discriminator resumes the selected branch so direct awaits may be discarded, assigned to the same existing binding, or bound under distinct branch-local names used by following statements, and an awaited payload widens into an optional binding such as `const value: T? = await operation`. A `throw` that no `catch` of the async function itself handles rejects the `Promise` the function returns, carrying the `message` of a thrown `Error` or the thrown `string`, and `throw await promise` follows the same path. An `if` condition may be a direct `await` or contain one nested suspension evaluated first, as in `if ((await score()) > 0)`, before selecting exactly one branch. Loop conditions support the same direct or first nested suspension and are re-evaluated on every resumption; nested condition payloads must be Copy. Mutable string frame slots carry an ownership bit: reassignment releases the previous owned buffer before replacing it, and frame destruction releases the final owned value exactly once without freeing static literals. Mutable Copy-array frame slots release the previous buffer before replacement and release the final buffer during frame destruction; mutable string-array slots carry a cleanup mode that selects shallow buffer cleanup for static elements or deep cleanup for owned `string.split` elements; indexed assignment and `push`/`unshift` first normalize shallow arrays to deep ownership and clone inserted elements, while `pop`/`shift` transfer removed elements into owned optionals, `reverse` and `sort` reorder unique owned pointers in place, `fill` and `copyWithin` replace destinations with independent clones, and `splice` transactionally transfers removed elements while cloning insertions. Other Copy-array slots release their data buffer once, immutable `string.split` frame slots deeply release every allocated element and the buffer, and supported object locals release each nested string-array buffer once while retaining static string fields. Recursively owned frame locals carry initialization bits, and async frames are zero-initialized and use generated cleanup callbacks for retained dependencies, owned string locals, owned array buffers, supported object locals, and owned parameter storage, including deep clone/drop of string arrays, direct string fields, and string-array fields in supported object parameters. Temporary widening boxes for optional async arguments are released after the callee clones them into its frame; expression-aware recursive cleanup releases owned fields produced for the argument without freeing static literals or borrowed bindings. A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await. Arbitrary function-returned strings without a proven ownership contract, arrays returned by arbitrary functions, mutable Copy-array assignments without a proven fresh buffer, mutable string-array assignments outside string-literal arrays or `string.split`, owned types without native representation or recursive clone/drop glue are rejected semantically by `async-owned-local-unsupported`, with the primary range on the declaration, related information on the suspension, and actionable help. Capturing async closures use the equivalent `async-unsupported-capture` diagnostic; unsupported control-flow suspension positions and the remaining owned parameter patterns also use stable analyzer diagnostics.
+An async function may return either its payload or a native `Promise` for that payload. Direct Promise returns are adopted without an additional suspension while preserving fulfillment, rejection, cancellation, and payload ownership; `no-unnecessary-await` reports and safely fixes redundant `return await expr`. Rejections use the native `Error` type with a readonly `message`; arbitrary rejection values are rejected. `AggregateError` adds a stable message and an ordered readonly `errors: Error[]` list. The LSP provides native hover, completion, signature metadata, diagnostics, and deterministic Quick Fixes from the same semantic analysis used by the compiler.
+
+The native state machine supports suspensions in expressions and through recursively nested blocks, conditions, branches, loops, switches, and `try`/`catch`/`finally`. Multiple sibling paths preserve their common CFG prefix without recreating active loops. When both sides of an `if` suspend, each side has an independent continuation chain, so suspension counts, payload types, discarded values, assignments, and branch-local bindings may differ while the condition is evaluated exactly once. Rejections route to the nearest active `catch`; synchronous or suspending `catch` and `finally` bodies may resume repeatedly before control converges.
+
+Async frames persist every live supported local, parameter, capture, pending dependency, error, and abrupt completion across suspension. Copy values use direct frame slots; strings, arrays, optionals, and recursively supported objects use generated type-specific clone/drop glue and initialization flags. Rebinding evaluates and clones the replacement before releasing the old value, and frame destruction or cancellation drops every initialized owned value exactly once. Any type that lacks a native owned representation or recursive clone/drop glue is rejected semantically before code generation by the applicable stable diagnostic. A Promise cannot be discarded as a bare expression: `async-unused-promise` requires callers to await it, return it, or keep it for an explicit later await.
 
 A `switch` in an async function may await its subject, arbitrarily composed case expressions with one or more suspensions, and multiple direct suspensions across its cases and `default`. Case expressions preserve left-to-right evaluation and short-circuiting, run sequentially, and stop after the first match; the subject is consumed once before dispatch, unselected cases bypass their suspensions, and each resumption preserves case-local bindings, fallthrough, `break`, rejection, and supported payload ownership. A clause may contain a suspending `if` or a suspending `while`, `do...while`, `for`, or Copy-element `for...of`; loop state survives every suspension and `break`/`continue` retain their normal targets. One suspending `switch` may also appear directly inside those control-flow forms or a `try` whose handlers are synchronous.
 
 Synchronous Tyrus functions that return a supported owned value use a caller-owned return ABI. Strings, Copy arrays, string arrays, and recursively supported objects returned this way may be stored in async frames, reassigned from another owned return where the local form permits it, and destroyed exactly once.
 
-When the `try` itself suspends, `catch` and `finally` may contain repeated direct `await` statements, awaited bindings, and awaited assignments. A `catch` may also suspend after a synchronous `try` throws. A single `if` may suspend in either or both branches; when both suspend, each direct await may be discarded, assigned to the same existing binding, or bound under a distinct branch-local name used by its following statements. Inside a `try`, rejected dependencies route to the local `catch`; both `catch` and `finally` may suspend before all paths converge. An asynchronous `finally` runs exactly once; successful cleanup preserves a pending rejection, and a rejection from `finally` replaces the pending rejection.
+When the `try` itself suspends, `catch` and `finally` may contain repeated direct `await` statements, awaited bindings, and awaited assignments. A `catch` may also suspend after a synchronous `try` throws. A single `if` may suspend in either or both branches; when both suspend, the branches may contain different numbers of direct awaits with independent payload types, assignments, discarded values, and branch-local bindings. Inside a `try`, rejected dependencies route to the local `catch`; both `catch` and `finally` may suspend before all paths converge. An asynchronous `finally` runs exactly once; successful cleanup preserves a pending rejection, and a rejection from `finally` replaces the pending rejection.
 
 Suspensions may cross arbitrarily nested blocks, `if` branches, and loops. The native state machine preserves common enclosing loop instances and lexical scopes between sibling suspension paths, including nested `if` statements whose two branches suspend, so `break`, `continue`, branch-local bindings, and surrounding statements retain their normal behavior.
 

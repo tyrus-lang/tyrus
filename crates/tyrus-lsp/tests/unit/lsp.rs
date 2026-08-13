@@ -94,6 +94,24 @@ fn validator_redundant_is_language_owned_not_lint_owned() {
 }
 
 #[test]
+fn undeclared_initializer_identifier_publishes_its_own_lsp_range() {
+    let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let initializer = source.find("u8MIN;").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, initializer..initializer + "u8MIN".len())
+    );
+}
+
+#[test]
 fn hover_markdown_includes_documentation() {
     let doc = DocComment {
         range: 0..1,
@@ -104,6 +122,36 @@ fn hover_markdown_includes_documentation() {
     let markdown = hover_markdown("greet", "(name: string) => void", None, Some(&doc));
     assert!(markdown.starts_with("Greets the caller."));
     assert!(markdown.contains("```tyrus\ngreet: (name: string) => void\n```"));
+}
+
+#[test]
+fn parse_decimal_builtin_has_completion_hover_and_signature_metadata() {
+    use crate::backend::global_builtin_call_signature;
+    use crate::completion::global_builtin_completion_items;
+    use crate::server::global_builtin_hover_at;
+
+    let completion = global_builtin_completion_items()
+        .into_iter()
+        .find(|item| item.label == "parseDecimal")
+        .unwrap();
+    assert_eq!(
+        completion.detail.as_deref(),
+        Some("(text: string) => decimal?")
+    );
+    assert_eq!(
+        completion.insert_text.as_deref(),
+        Some("parseDecimal(${1:text})")
+    );
+    let signature = global_builtin_call_signature("parseDecimal").unwrap();
+    assert_eq!(signature.parameters, ["text"]);
+    assert_eq!(
+        signature.detail.as_deref(),
+        Some("(text: string) => decimal?")
+    );
+    let source = "const value = parseDecimal(\"19.3\");";
+    let (range, markdown) = global_builtin_hover_at(source, 18).unwrap();
+    assert_eq!(&source[range], "parseDecimal");
+    assert!(markdown.contains("decimal?"));
 }
 
 #[test]
@@ -519,7 +567,7 @@ fn inferred_type_hints_only_for_omitted_annotations() {
             "boolean",
             "string[]",
             "string[]?",
-            "RegExp"
+            "Regex"
         ]
     );
     // The explicitly annotated binding gets no hint.
@@ -591,14 +639,49 @@ fn inferred_type_hints_use_pipeline_initializer_types() {
 }
 
 #[test]
-fn inferred_type_hints_render_async_arrow_promise_return() {
+fn inferred_type_hints_skip_arrow_function_initializers() {
+    // An arrow function initializer already spells out its own parameter and
+    // return types, so a variable-level hint here would just repeat them:
+    // `const load: (value: i32) => Promise<i32> = async (value: i32) => value + 1;`.
     let source = "const load = async (value: i32) => value + 1;\n";
     let analysis = analyze(source);
     let hints = inferred_type_hints(source, &analysis);
     let offset = source.find("load").unwrap() + "load".len();
-    assert!(hints
-        .iter()
-        .any(|(hint_offset, ty)| *hint_offset == offset && ty == "(value: i32) => Promise<i32>"));
+    assert!(!hints.iter().any(|(hint_offset, _)| *hint_offset == offset));
+}
+
+#[test]
+fn inferred_type_hints_skip_arrow_function_with_explicit_return_type() {
+    let source = "const main = async (): Promise<void> => {};\n";
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("main").unwrap() + "main".len();
+    assert!(!hints.iter().any(|(hint_offset, _)| *hint_offset == offset));
+}
+
+#[test]
+fn inferred_type_hints_skip_bindings_rejected_by_e0310() {
+    // An object literal the checker rejects (ambiguous or missing interface
+    // match) leaves the binding's type unresolved. The fallback that recovers
+    // a type from the initializer's raw expression used to surface the
+    // pre-error type (`object`) here instead of showing no hint at all.
+    let source = concat!(
+        "interface User {\n",
+        "    name: string;\n",
+        "}\n",
+        "\n",
+        "export function main() {\n",
+        "    const user = { name: \"Eu\" };\n",
+        "    console.log(user);\n",
+        "}\n",
+    );
+    let analysis = analyze(source);
+    let hints = inferred_type_hints(source, &analysis);
+    let offset = source.find("user").unwrap() + "user".len();
+    assert!(
+        !hints.iter().any(|(hint_offset, _)| *hint_offset == offset),
+        "unexpected inlay hint for a binding the checker rejected: {hints:?}"
+    );
 }
 
 #[test]
@@ -972,6 +1055,63 @@ fn recursively_nested_sibling_await_paths_are_accepted_by_lsp_analysis() {
 }
 
 #[test]
+fn independent_multi_suspend_branches_are_accepted_by_lsp_analysis() {
+    let source = "async function run(flag: boolean): Promise<void> { while (flag) { await Promise.resolve(); if (flag) { const number: i32 = await Promise.resolve<i32>(7); await Promise.resolve(); const text: string = await Promise.resolve<string>(\"then\"); console.log(number); console.log(text); } else { const text: string = await Promise.resolve<string>(\"else\"); const number: i32 = await Promise.resolve<i32>(9); console.log(text); console.log(number); } await Promise.resolve(); break; } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn recursive_switch_try_awaits_are_accepted_by_lsp_analysis() {
+    let source = "async function step(): Promise<void> { return; }\nasync function run(values: i32[]): Promise<void> { for (const value of values) { try { switch (value) { case 1: { await step(); break; } default: { await step(); } } } catch (error: Error) { console.log(error.message); } finally { console.log(\"cleanup\"); } } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn recursive_suspending_catches_are_accepted_by_lsp_analysis() {
+    let source = "async function step(shouldFail: boolean): Promise<void> throws Error { if (shouldFail) { const failure: Error = { message: \"boom\" }; throw failure; } }\nasync function pause(): Promise<void> { return; }\nasync function run(): Promise<void> { let index: i32 = 0; while (index < 1) { index += 1; try { await step(true); } catch (error: Error) { await pause(); await pause(); console.log(error.message); } finally { console.log(\"cleanup\"); } } }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn recursive_suspending_finally_is_accepted_by_lsp_analysis() {
+    let source = r#"
+async function pause(): Promise<void> {}
+async function run(): Promise<void> {
+    while (true) {
+        try { await pause(); break; }
+        catch (error: Error) { await pause(); }
+        finally { await pause(); }
+    }
+}
+"#;
+    assert!(analyze(source).diagnostics.is_empty());
+}
+
+#[test]
 fn abrupt_completions_through_suspending_finally_are_accepted_by_lsp_analysis() {
     let source = "async function pause(): Promise<void> { return; }\nasync function selected(): Promise<i32> { try { return 7; } catch (error: Error) { return 0; } finally { await pause(); } }\nasync function transferred(flag: boolean): Promise<void> { while (flag) { try { if (flag) { continue; } break; } catch (error: Error) {} finally { await pause(); } } }\n";
     let analysis = analyze(source);
@@ -1152,29 +1292,17 @@ fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() 
 }
 
 #[test]
-fn owned_async_local_diagnostic_exposes_declaration_and_related_await() {
+fn deeply_cloned_string_array_rebind_is_accepted_by_lsp_analysis() {
     let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"before\"];\nawait load();\nvalues = values.concat([\"after\"]);\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let uri = Url::parse("file:///test.tyr").unwrap();
-    let lsp = diagnostic_to_lsp(&uri, source, diagnostic);
-    let declaration = source.find("values").unwrap();
-    assert_eq!(
-        lsp.range,
-        byte_range_to_lsp(source, declaration..declaration + "values".len())
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
     );
-    let related = lsp.related_information.unwrap();
-    assert_eq!(related.len(), 1);
-    let await_start = source.find("await").unwrap();
-    assert_eq!(
-        related[0].location.range,
-        byte_range_to_lsp(source, await_start..await_start + "await".len())
-    );
-    assert!(related[0].message.contains("suspension point"));
 }
 
 #[test]
@@ -1312,6 +1440,132 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
 }
 
 #[test]
+fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
+    let source = "let dynamic: i32 = 21;\nconst result: i32 = comptime(dynamic + 1);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == tyrus_core::comptime::NON_CONSTANT)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let dynamic_use = source.rfind("dynamic").unwrap();
+    assert_eq!(diagnostic.range, dynamic_use..dynamic_use + "dynamic".len());
+    assert!(!diagnostic.related.is_empty());
+    assert!(!diagnostic.help.is_empty());
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, diagnostic.range.clone())
+    );
+    assert!(lsp_diagnostic
+        .related_information
+        .as_ref()
+        .is_some_and(|related| !related.is_empty()));
+    let mut actions = Vec::new();
+    crate::server::push_remove_comptime_wrapper_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one comptime code action");
+    };
+    assert_eq!(action.title, "Evaluate this expression at runtime");
+    let edits = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .expect("expected wrapper edits");
+    assert_eq!(edits.len(), 2);
+    assert_eq!(
+        edits[0].range,
+        byte_range_to_lsp(
+            source,
+            source.find("comptime(").unwrap()
+                ..source.find("comptime(").unwrap() + "comptime(".len()
+        )
+    );
+    let closing = source.rfind(')').unwrap();
+    assert_eq!(
+        edits[1].range,
+        byte_range_to_lsp(source, closing..closing + 1)
+    );
+    assert!(edits.iter().all(|edit| edit.new_text.is_empty()));
+}
+
+#[test]
+fn comptime_evaluation_failure_publishes_the_cause_range_related_info_and_help() {
+    let source = "const result: i32 = comptime(42 / 0);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == tyrus_core::comptime::UNSUPPORTED_VALUE)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let zero = source.rfind('0').unwrap();
+    assert_eq!(diagnostic.range, zero..zero + 1);
+    assert!(diagnostic.message.contains("division by zero"));
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| related.message.contains("wrapper")));
+    assert!(diagnostic.help.iter().any(|help| help.contains("non-zero")));
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, zero..zero + 1)
+    );
+    assert!(lsp_diagnostic
+        .related_information
+        .as_ref()
+        .is_some_and(|related| !related.is_empty()));
+}
+
+#[test]
+fn comptime_hover_shows_the_evaluated_type_and_bounded_value() {
+    let source = "comptime function build(): i32[] { return [20, 22]; }\nconst result: i32[] = comptime(build());\n";
+    let analysis = analyze(source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+    let start = source.rfind("comptime").unwrap();
+    let (range, markdown) =
+        crate::positions::comptime_hover_at(&analysis, start + 2).expect("expected comptime hover");
+    assert_eq!(range, start..start + "comptime".len());
+    assert!(markdown.contains("Evaluated at compile time."));
+    assert!(markdown.contains("```tyrus\ni32[]\n```"), "{markdown}");
+    assert!(markdown.contains("Value: `[20, 22]`"));
+    assert!(
+        crate::positions::comptime_hover_at(&analysis, source.rfind("build").unwrap()).is_none()
+    );
+}
+
+#[test]
+fn comptime_hover_truncates_large_values() {
+    let value = "a".repeat(200);
+    let source = format!("const result: string = comptime(\"{value}\");\n");
+    let analysis = analyze(&source);
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "{:#?}",
+        analysis.diagnostics
+    );
+    let start = source.find("comptime").unwrap();
+    let (_, markdown) =
+        crate::positions::comptime_hover_at(&analysis, start).expect("expected comptime hover");
+    assert!(markdown.contains('…'), "{markdown}");
+    assert!(markdown.chars().count() < 180, "{markdown}");
+}
+
+#[test]
 fn unhandled_validation_error_offers_catch_and_propagation_quick_fixes() {
     let source = "const accept = (@min(18) age: i32): void => {};\nconst run = (age: i32): void => {\n    accept(age);\n};\n";
     let analysis = analyze(source);
@@ -1417,6 +1671,97 @@ fn definite_assignment_diagnostics_are_lint_owned_in_lsp() {
         lsp.severity,
         Some(tower_lsp::lsp_types::DiagnosticSeverity::WARNING)
     );
+}
+
+#[test]
+fn prefer_const_quick_fix_rewrites_let_to_const() {
+    let source =
+        "const main = (): void => {\n    let retries: i32 = 3;\n    console.log(retries);\n};\n";
+    let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
+    let lint = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "prefer-const")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let fix = lint
+        .fix
+        .as_ref()
+        .expect("expected safe `let` to `const` fix");
+    assert_eq!(&source[fix.range.clone()], "let");
+    assert_eq!(fix.replacement, "const");
+
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp = lint_diagnostic_to_lsp(source, lint);
+    let matched = crate::server::matching_lint_fix(&diagnostics, source, &lsp)
+        .expect("expected the published diagnostic to match the lint fix");
+    let mut actions = Vec::new();
+    crate::server::push_lint_fix_code_action(&mut actions, &uri, source, &lsp, matched);
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one code action");
+    };
+    assert_eq!(action.title, "replace `let` with `const`");
+    assert_eq!(action.kind, Some(CodeActionKind::QUICKFIX));
+    assert_eq!(action.is_preferred, Some(true));
+    assert!(action
+        .diagnostics
+        .as_ref()
+        .is_some_and(|diagnostics| diagnostics.iter().any(|d| d == &lsp)));
+    let edit = action
+        .edit
+        .as_ref()
+        .and_then(|edit| edit.changes.as_ref())
+        .and_then(|changes| changes.get(&uri))
+        .and_then(|edits| edits.first())
+        .expect("expected edit");
+    assert_eq!(edit.new_text, "const");
+    assert_eq!(edit.range, byte_range_to_lsp(source, fix.range.clone()));
+}
+
+#[test]
+fn reassigned_let_offers_no_prefer_const_quick_fix() {
+    let source = "const main = (): void => {\n    let counter: i32 = 0;\n    counter += 1;\n    console.log(counter);\n};\n";
+    let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.code != "prefer-const"),
+        "diagnostics: {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn lint_rule_without_fix_offers_no_quick_fix() {
+    let source = "const main = (): void => {\n    const unused: string = \"x\";\n};\n";
+    let diagnostics = tyrus_lint::lint_source(source, &tyrus_lint::LintConfig::default());
+    let lint = diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "no-unused-vars")
+        .unwrap_or_else(|| panic!("diagnostics: {diagnostics:#?}"));
+    let lsp = lint_diagnostic_to_lsp(source, lint);
+    assert!(crate::server::matching_lint_fix(&diagnostics, source, &lsp).is_none());
+}
+
+#[test]
+fn optional_presence_comparison_offers_a_quick_fix() {
+    let source = "const check = (value: string?): boolean => value === None;\n";
+    let none_start = source.find("None").unwrap();
+    let range = byte_range_to_lsp(source, none_start..none_start + 4);
+    let edit = crate::server::optional_presence_comparison_edit(source, range)
+        .expect("expected optional comparison quick fix");
+    assert_eq!(edit.new_text, "!value");
+    assert_eq!(
+        edit.range,
+        byte_range_to_lsp(
+            source,
+            source.find("value === None").unwrap()..source.find("None").unwrap() + 4
+        )
+    );
+
+    let source = "const check = (value: string?): boolean => None !== value;\n";
+    let none_start = source.find("None").unwrap();
+    let range = byte_range_to_lsp(source, none_start..none_start + 4);
+    let edit = crate::server::optional_presence_comparison_edit(source, range)
+        .expect("expected reversed optional comparison quick fix");
+    assert_eq!(edit.new_text, "value");
 }
 
 #[test]
@@ -1539,7 +1884,7 @@ fn completes_console_methods_as_statement_snippets() {
 #[test]
 fn completes_array_methods() {
     let items = array_completion_items();
-    assert_eq!(items.len(), 38);
+    assert_eq!(items.len(), 39);
     let push = items.iter().find(|item| item.label == "push").unwrap();
     assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
     assert_eq!(push.insert_text.as_deref(), Some("push(${1:item})"));
@@ -1807,7 +2152,7 @@ fn completes_string_members() {
     let match_item = items.iter().find(|item| item.label == "match").unwrap();
     assert_eq!(
         match_item.detail.as_deref(),
-        Some("(pattern: RegExp) => string[]?")
+        Some("(pattern: Regex) => string[]?")
     );
     assert_eq!(
         match_item.insert_text.as_deref(),
@@ -1816,7 +2161,7 @@ fn completes_string_members() {
     let split = items.iter().find(|item| item.label == "split").unwrap();
     assert_eq!(
         split.detail.as_deref(),
-        Some("(separator: string | RegExp) => string[]")
+        Some("(separator: string | Regex) => string[]")
     );
 }
 
@@ -1854,7 +2199,7 @@ fn member_completion_does_not_fall_back_to_globals_for_dangling_dot() {
 #[test]
 fn member_completion_offers_regexp_members() {
     let source = r#"
-        const pattern: RegExp = /tyrus/i;
+        const pattern: Regex = /tyrus/i;
 
         console.log(pattern.
     "#;
@@ -1881,7 +2226,7 @@ fn completes_keywords_literals_and_types() {
         "readonly",
         "of",
         "new",
-        "null",
+        "None",
         "true",
         "async",
         "await",
@@ -1947,6 +2292,7 @@ fn completes_keywords_literals_and_types() {
         "u64",
         "u128",
         "f128",
+        "decimal",
         "string",
         "unknown",
         "never",
@@ -2173,6 +2519,52 @@ fn exposes_native_module_signatures() {
         .contains("HttpError.custom"));
     assert!(native_import_type("tyrus:http", "serve").is_none());
     assert!(native_import_detail("tyrus:http", "serve").is_none());
+    assert_eq!(
+        native_import_type("tyrus:temporal", "PlainDate")
+            .unwrap()
+            .to_string(),
+        "PlainDate"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateFrom"),
+        Some("(value: string) => PlainDate throws TemporalError")
+    );
+    assert_eq!(
+        native_import_type("tyrus:temporal", "plainDateAddDays")
+            .unwrap()
+            .to_string(),
+        "(PlainDate, i64) => PlainDate"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateDaysUntil"),
+        Some("(start: PlainDate, end: PlainDate) => i64 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainDateDayOfWeek"),
+        Some("(date: PlainDate) => u32 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_type("tyrus:temporal", "PlainTime")
+            .unwrap()
+            .to_string(),
+        "PlainTime"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeFrom"),
+        Some("(value: string) => PlainTime throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeSecondsUntil"),
+        Some("(start: PlainTime, end: PlainTime) => i64 throws TemporalError")
+    );
+    assert_eq!(
+        native_import_detail("tyrus:temporal", "plainTimeAddNanoseconds"),
+        Some("(time: PlainTime, nanoseconds: i64) => PlainTime throws TemporalError")
+    );
+    assert!(native_enum_member_names("tyrus:temporal", "TimeZone")
+        .unwrap()
+        .iter()
+        .any(|name| name == "Europe_Paris"));
     // tyrus:cli prompts resolve to their options-object function signatures.
     assert_eq!(
         native_import_type("tyrus:cli", "multiselect")
@@ -2856,6 +3248,17 @@ fn reserved_keyword_ranges_skips_member_access() {
 }
 
 #[test]
+fn comptime_keyword_ranges_marks_expressions_functions_and_arrow_declarations() {
+    let source = "comptime function build(): i32 { return 42; }\ncomptime const arrow = (): i32 => 42;\nconst result = comptime(build());\n";
+    let ranges = crate::positions::comptime_keyword_ranges(source);
+    let words = ranges
+        .iter()
+        .map(|range| &source[range.clone()])
+        .collect::<Vec<_>>();
+    assert_eq!(words, ["comptime", "comptime", "const", "comptime"]);
+}
+
+#[test]
 fn encode_semantic_tokens_delta_encodes_by_type() {
     // Two keywords on the same line: `class` (0..5) and `public` (6..12).
     let source = "class public\n";
@@ -3039,6 +3442,37 @@ fn out_of_range_integer_literal_quick_fix_widens_the_annotation() {
         edit.range,
         byte_range_to_lsp(source, annotation..annotation + 2)
     );
+}
+
+#[test]
+fn constant_integer_overflow_publishes_the_operation_range_and_widens_the_annotation() {
+    let source =
+        "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let lsp_diagnostic = diagnostic_to_lsp(&uri, source, diagnostic);
+    let operation = source.find("i32.MAX + 1").unwrap();
+    assert_eq!(
+        lsp_diagnostic.range,
+        byte_range_to_lsp(source, operation..operation + "i32.MAX + 1".len())
+    );
+
+    let mut actions = Vec::new();
+    crate::server::push_widen_integer_annotation_code_action(
+        &mut actions,
+        &uri,
+        source,
+        &lsp_diagnostic,
+    );
+    let [CodeActionOrCommand::CodeAction(action)] = actions.as_slice() else {
+        panic!("expected one code action");
+    };
+    assert_eq!(action.title, "Change type annotation to `i64`");
 }
 
 #[test]

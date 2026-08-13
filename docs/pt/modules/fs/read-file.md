@@ -1,24 +1,24 @@
 ---
-title: readFileSync
-description: Leia arquivos UTF-8 pelo módulo nativo tyrus:fs.
+title: readFile
+description: Lê arquivos UTF-8 de forma assíncrona pelo módulo nativo tyrus:fs.
 ---
 
-# readFileSync
+# readFile
 
-`readFileSync` lê um arquivo pelo módulo nativo de filesystem e retorna seu conteúdo como string.
+`readFile` lê um arquivo de forma assíncrona e retorna um `Promise<string>` com o conteúdo UTF-8 do arquivo.
 
-<!-- @include: ../../../.fragments/modules/fs/basic-usage.md -->
+<SignatureBlock>readFile(path: string): Promise&lt;string&gt; throws FsError</SignatureBlock>
 
-## Assinatura
+<!-- @include: ../../../.fragments/modules/fs/read-file/basic-usage.md -->
 
-<!-- @include: ../../../.fragments/modules/fs/signature.md -->
+## Tratamento de erros
 
-`encoding` aceita `"utf8"` e `"utf-8"`.
+Se o arquivo não puder ser lido, a promise retornada é rejeitada com um `FsError`. O erro possui um campo `code` estável (ex: `ERR_FS_READ_FAILED`, `ERR_FS_NOT_FOUND`) e uma `message` legível. Trate-o com `try`/`catch`:
 
-::: danger Falha de runtime
-Se o arquivo não puder ser lido, o programa gerado escreve o erro de filesystem em stderr e encerra com status diferente de zero.
+::: danger error
+<!-- @include: ../../../.fragments/modules/fs/read-file/error-handling.md -->
 :::
 
 ## Com tipos explícitos
 
-<!-- @include: ../../../.fragments/modules/fs/with-explicit-types.md -->
+<!-- @include: ../../../.fragments/modules/fs/read-file/with-explicit-types.md -->

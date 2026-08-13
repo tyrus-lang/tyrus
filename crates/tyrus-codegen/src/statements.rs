@@ -31,14 +31,6 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         match stmt.kind() {
             StmtKind::VarDecl {
-                value: Some(value), ..
-            }
-            | StmtKind::Assign { value, .. }
-            | StmtKind::Return(Some(value)) => self.transfer_validation_issues_in_expr(value),
-            _ => {}
-        }
-        match stmt.kind() {
-            StmtKind::VarDecl {
                 mutable,
                 name,
                 ty,
@@ -83,7 +75,7 @@ impl<'ctx> Codegen<'ctx> {
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
                         .unwrap_or_else(|| self.builder.build_alloca(union_ty, name).unwrap());
-                    if self
+                    let (val, concrete) = if self
                         .expr_type_hint(value)
                         .map(|hint| {
                             matches!(
@@ -93,11 +85,26 @@ impl<'ctx> Codegen<'ctx> {
                         })
                         .unwrap_or(false)
                     {
-                        let val = self.emit_expr_as(value, &ty)?;
-                        self.builder.build_store(alloca, val).unwrap();
+                        (self.emit_expr_as(value, &ty)?, None)
                     } else {
                         let (val, concrete) = self.build_union_value(&variants, value, name)?;
+                        (val, Some(concrete))
+                    };
+                    let nested_owned = self.has_nested_owned_native_results(val, &ty);
+                    if self.async_frame_owns_value(name) {
+                        self.emit_async_clone_value_into(alloca, val, &ty)?;
+                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        self.mark_async_frame_value_initialized(name, true);
+                    } else if nested_owned {
+                        self.emit_async_clone_value_into(alloca, val, &ty)?;
+                        self.emit_async_cleanup_source_expression(val, &ty, value)?;
+                        self.mark_owned_synchronous_value(name);
+                    } else {
                         self.builder.build_store(alloca, val).unwrap();
+                        self.transfer_owned_native_result(name, val);
+                        self.transfer_conditionally_owned_result(name, val);
+                    }
+                    if let Some(concrete) = concrete {
                         self.store_concrete_type(name, concrete);
                     }
                     self.store_var(name, alloca, ty);
@@ -131,16 +138,33 @@ impl<'ctx> Codegen<'ctx> {
                         if is_owned {
                             self.forget_owned_native_result(val);
                         }
+                        // A value whose ownership is only known at runtime
+                        // (`reduce` with a string accumulator, for one) is
+                        // tracked in a separate pending list under its own
+                        // `i1` rather than a plan — reusing that bit directly
+                        // instead of collapsing it to the constant `is_owned`
+                        // above is what makes this correct: the constant
+                        // would either free a borrowed value or leak an owned
+                        // one, depending on which runtime path actually ran.
+                        let conditional_bit = self
+                            .pending_conditionally_owned_results
+                            .iter()
+                            .position(|(pending, _, _)| {
+                                pending.as_value_ref() == val.as_value_ref()
+                            })
+                            .map(|index| {
+                                let (_, _, bit) =
+                                    self.pending_conditionally_owned_results.remove(index);
+                                bit
+                            });
+                        let owned_bit = conditional_bit.unwrap_or_else(|| {
+                            self.context.bool_type().const_int(is_owned as u64, false)
+                        });
                         let bit_slot = self
                             .builder
                             .build_alloca(self.context.bool_type(), &format!("{name}.owned"))
                             .unwrap();
-                        self.builder
-                            .build_store(
-                                bit_slot,
-                                self.context.bool_type().const_int(is_owned as u64, false),
-                            )
-                            .unwrap();
+                        self.builder.build_store(bit_slot, owned_bit).unwrap();
                         self.register_mutable_string_ownership(name, bit_slot);
                         self.store_var(name, alloca, ty);
                         self.discard_owned_native_result();
@@ -179,7 +203,7 @@ impl<'ctx> Codegen<'ctx> {
                     // a leak and not a second corruption in the same file.
                     let value_is_boxed_here =
                         matches!(transparent_codegen_type(&ty), Type::Optional(_))
-                            && !matches!(value.kind(), ExprKind::Null)
+                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
                             && !self
                                 .expr_type_hint(value)
                                 .map(|hint| self.resolve_type(&hint))
@@ -397,6 +421,32 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 };
                 if matches!(op, AssignOp::Assign) {
+                    // A `T?` reassigned from a bare value — a literal, a
+                    // numeric cast, anything whose own type is not already
+                    // `Optional` — passes through `emit_optional_box` inside
+                    // `emit_expr_as` above, which never registers its own
+                    // release. `VarDecl` already guards this exact shape for
+                    // an initializer; a later reassignment of the same
+                    // binding needs the identical registration; otherwise
+                    // `prepare_owned_native_assignment` below has no pending
+                    // entry to find and the box leaks every time.
+                    let value_is_boxed_here =
+                        matches!(transparent_codegen_type(&target_ty), Type::Optional(_))
+                            && !matches!(value.kind(), ExprKind::Null | ExprKind::None)
+                            && !self
+                                .expr_type_hint(value)
+                                .map(|hint| self.resolve_type(&hint))
+                                .is_some_and(|hint| {
+                                    matches!(transparent_codegen_type(&hint), Type::Optional(_))
+                                })
+                            && self.pending_owned_native_results.is_empty();
+                    if value_is_boxed_here {
+                        self.record_owned_native_result_with(
+                            val,
+                            target_ty.clone(),
+                            crate::ReleasePlan::Value,
+                        );
+                    }
                     self.prepare_owned_native_assignment(name, ptr, &target_ty, val);
                     self.prepare_conditionally_owned_assignment(name, ptr, &target_ty, val);
                 }
@@ -565,18 +615,19 @@ impl<'ctx> Codegen<'ctx> {
                         )
                         .unwrap()
                 };
-                let mut value = self.emit_expr_as(value, element)?;
+                let source_value = self.emit_expr_as(value, element)?;
+                let mut stored_value = source_value;
                 if self.async_frame_string_array_ownership(name).is_some()
                     && matches!(transparent_codegen_type(element), Type::Str)
                 {
                     let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
                     let strdup =
                         self.declare_libc_fn("strdup", &[pointer.into()], Some(pointer.into()));
-                    value = self
+                    stored_value = self
                         .builder
                         .build_call(
                             strdup,
-                            &[value.into_pointer_value().into()],
+                            &[source_value.into_pointer_value().into()],
                             "async.string.array.element.clone",
                         )
                         .unwrap()
@@ -592,8 +643,9 @@ impl<'ctx> Codegen<'ctx> {
                     self.builder
                         .build_call(free, &[previous.into()], "")
                         .unwrap();
+                    self.emit_async_cleanup_source_expression(source_value, element, value)?;
                 }
-                self.builder.build_store(target, value).unwrap();
+                self.builder.build_store(target, stored_value).unwrap();
                 Ok(())
             }
 
@@ -677,7 +729,17 @@ impl<'ctx> Codegen<'ctx> {
                                 return Err("error: direct Promise return through a suspending `finally` is not implemented yet".to_string());
                             }
                             let emitted = self.emit_expr_as(value, expected)?;
-                            self.builder.build_store(*slot, emitted).unwrap();
+                            if self.async_owned_value_supported(expected) {
+                                self.emit_async_clone_value_into(*slot, emitted, expected)?;
+                                if let Some(storage) = completion.return_storage.as_deref() {
+                                    self.mark_async_frame_value_initialized(storage, true);
+                                }
+                                self.emit_async_cleanup_source_expression(
+                                    emitted, expected, value,
+                                )?;
+                            } else {
+                                self.builder.build_store(*slot, emitted).unwrap();
+                            }
                         }
                         (None, None) => {}
                         (None, Some((slot, expected)))
@@ -700,7 +762,9 @@ impl<'ctx> Codegen<'ctx> {
                             self.context.i32_type().const_int(2, false),
                         )
                         .unwrap();
+                    self.emit_active_async_catch_cleanup(fn_val)?;
                     self.emit_pending_validation_cleanups(None);
+                    self.emit_owned_value_cleanups(None)?;
                     self.emit_owned_closure_cleanups(transferred_local)?;
                     self.builder
                         .build_unconditional_branch(completion.entry)
@@ -756,10 +820,31 @@ impl<'ctx> Codegen<'ctx> {
                     if self.current_block_terminated() {
                         return Ok(());
                     }
-                    self.emit_pending_validation_cleanups(None);
-                    self.transfer_owned_native_return(emitted);
-                    self.emit_owned_closure_cleanups(transferred_local)?;
-                    self.emit_async_value_ready(result, emitted, &expected, value);
+                    if self.async_owned_value_supported(&expected)
+                        && !self.validation_cleanup_scopes.is_empty()
+                    {
+                        // `error.issues` is borrowed from the catch binding.
+                        // Clone it before catch cleanup releases the original,
+                        // then transfer that clone directly into the Promise.
+                        let slot = self
+                            .builder
+                            .build_alloca(self.llvm_type(&expected), "owned.async.return")
+                            .unwrap();
+                        self.emit_async_clone_value_into(slot, emitted, &expected)?;
+                        let owned = self
+                            .builder
+                            .build_load(self.llvm_type(&expected), slot, "owned.async.return.value")
+                            .unwrap();
+                        self.emit_pending_validation_cleanups(None);
+                        self.emit_async_cleanup_source_expression(emitted, &expected, value)?;
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        self.emit_async_transferred_value_ready(result, owned, &expected);
+                    } else {
+                        self.emit_pending_validation_cleanups(None);
+                        self.transfer_owned_native_return(emitted);
+                        self.emit_owned_closure_cleanups(transferred_local)?;
+                        self.emit_async_value_ready(result, emitted, &expected, value);
+                    }
                     return Ok(());
                 }
                 if expr.is_none() {
@@ -812,7 +897,6 @@ impl<'ctx> Codegen<'ctx> {
                         if self.current_block_terminated() {
                             return Ok(());
                         }
-                        self.emit_pending_validation_cleanups(None);
                         if let Some(expected) = expected
                             .as_ref()
                             .filter(|expected| self.async_owned_value_supported(expected))
@@ -826,6 +910,9 @@ impl<'ctx> Codegen<'ctx> {
                                 .builder
                                 .build_load(self.llvm_type(expected), slot, "owned.return.value")
                                 .unwrap();
+                            // The return value must be cloned before cleanup of
+                            // a `ValidationError` catch releases `error.issues`.
+                            self.emit_pending_validation_cleanups(None);
                             self.emit_async_cleanup_source_expression(val, expected, e)?;
                             self.emit_owned_closure_cleanups(None)?;
                             // Like every other `return` path, release any owned
@@ -837,6 +924,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.discard_all_owned_native_results();
                             self.builder.build_return(Some(&owned)).unwrap();
                         } else {
+                            self.emit_pending_validation_cleanups(None);
                             // A closure returned by borrow (a parameter) or by
                             // copy (a field, a ternary) hands the caller a new
                             // owner, so a reference is added for it. A fresh
@@ -905,6 +993,13 @@ impl<'ctx> Codegen<'ctx> {
                     .last()
                     .copied()
                     .ok_or("internal: break outside loop or switch")?;
+                if self
+                    .async_catch_cleanup_scopes
+                    .last()
+                    .is_some_and(|scope| self.break_targets.len() <= scope.break_depth)
+                {
+                    self.emit_active_async_catch_cleanup(fn_val)?;
+                }
                 if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
                     if completion
                         .break_target
@@ -938,6 +1033,13 @@ impl<'ctx> Codegen<'ctx> {
 
             StmtKind::Continue => {
                 let loop_depth = self.loop_stack.len();
+                if self
+                    .async_catch_cleanup_scopes
+                    .last()
+                    .is_some_and(|scope| loop_depth <= scope.loop_depth)
+                {
+                    self.emit_active_async_catch_cleanup(fn_val)?;
+                }
                 if let Some(completion) = self.async_finally_completion_scopes.last().cloned() {
                     if completion.continue_target.is_some_and(|(target, _)| {
                         self.loop_stack
@@ -1107,7 +1209,10 @@ impl<'ctx> Codegen<'ctx> {
                         let llvm_ty = self.llvm_type(&resolved_ty);
                         let alloca = self.builder.build_alloca(llvm_ty, &binding.name).unwrap();
                         self.builder.build_store(alloca, value).unwrap();
-                        self.store_var(&binding.name, alloca, resolved_ty);
+                        self.store_var(&binding.name, alloca, resolved_ty.clone());
+                        if matches!(resolved_ty, Type::Str) {
+                            self.mark_owned_synchronous_value(&binding.name);
+                        }
                     }
                     return Ok(());
                 }
@@ -1853,10 +1958,27 @@ impl<'ctx> Codegen<'ctx> {
         }
         // A set iterates its values; a map iterates its `[K, V]` entries. Both
         // are materialized into an array and iterated the same way.
-        let pending_start = self.pending_owned_native_results.len();
-        let (array, element_type, owns_materialized_array) =
+        //
+        // Either shape can hand back a fresh allocation nothing has claimed
+        // yet, and the loop body below runs arbitrary statements of its own —
+        // each with the ordinary per-statement sweep that frees whatever
+        // temporary is still pending once it finishes. Left registered (the
+        // `.keys()`/`.values()` method-call case, claimed the moment
+        // `emit_expr` returns) that sweep fired on the *first* iteration's own
+        // statements, freeing the array data/length this loop had already
+        // captured as plain SSA values — a genuine use-after-free on every
+        // iteration after the first, reproduced by `for (const item of
+        // stock.keys())`. Left unregistered (a `Set`/`Map` iterated directly,
+        // materialized fresh by `emit_collection_array`/`emit_map_entries`
+        // with no registration of their own) it was simply never freed at
+        // all. Both are closed the same way: take whatever registration
+        // exists (forgetting it before the loop body can sweep it early), or
+        // supply the correct one when there is none to take, and release it
+        // exactly once, after the loop has fully finished with it.
+        let (array, element_type, release_type, always_owned) =
             if let Some((array, element)) = self.emit_collection_iterable(iterable, &array_type)? {
-                (array.into_struct_value(), element, true)
+                let release_type = Type::Array(Box::new(element.clone()));
+                (array.into_struct_value(), element, release_type, true)
             } else {
                 let Type::Array(element) = transparent_codegen_type(&array_type) else {
                     return Err(format!(
@@ -1864,29 +1986,15 @@ impl<'ctx> Codegen<'ctx> {
                     ));
                 };
                 let element_type = self.resolve_type(element);
-                (
-                    self.emit_expr(iterable)?.into_struct_value(),
-                    element_type,
-                    false,
-                )
+                let array = self.emit_expr(iterable)?.into_struct_value();
+                (array, element_type, array_type.clone(), false)
             };
-        // An owned native result the iterable expression produced — a direct
-        // `for (const node of g.nodes())` — is recorded as pending so that
-        // *something* releases the array. But the loop body is emitted inside
-        // this very statement, and any expression-statement in the body drains
-        // the whole pending list (`discard_owned_native_result`), which would
-        // free the iterable's array in the middle of the loop and then free it
-        // again when the enclosing statement finally released it: a double
-        // free, followed by the loop reading a freed buffer. A guard records
-        // how many pending entries belong to the iterable; the loop body's own
-        // expression statements only drain the entries they create themselves,
-        // and this statement releases the guarded entries exactly once, in the
-        // loop's single exit block. A `return` out of the loop clears the
-        // guard (`discard_all_owned_native_results`), releasing the iterable
-        // through the return path instead, because the exit block is
-        // unreachable there.
-        self.pending_owned_native_guard
-            .push((pending_start, self.pending_owned_native_results.len()));
+        let release_plan = if always_owned {
+            self.forget_owned_native_result(array.into());
+            Some(crate::ReleasePlan::Deep)
+        } else {
+            self.take_owned_native_result(array.into())
+        };
         let element_llvm = self.llvm_type(&element_type);
         let data = self
             .builder
@@ -1899,21 +2007,8 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
         self.emit_for_of_indexed(name, data, element_llvm, element_type, length, body, fn_val)?;
-        if owns_materialized_array {
-            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder
-                .build_call(free, &[data.into()], "forof.collection.free")
-                .map_err(|error| error.to_string())?;
-        }
-        let (pending_start, pending_guard) =
-            self.pending_owned_native_guard.pop().unwrap_or((0, 0));
-        let iterable_pending: Vec<_> = self
-            .pending_owned_native_results
-            .drain(pending_start..pending_guard)
-            .collect();
-        for (value, ty, plan) in iterable_pending {
-            self.emit_owned_native_release(value, &ty, &plan);
+        if let Some(plan) = release_plan {
+            self.emit_owned_native_release(array.into(), &release_type, &plan);
         }
         Ok(())
     }
@@ -2903,8 +2998,20 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<IntValue<'ctx>, String> {
         match pattern {
             MatchPattern::Lit(lit) => {
-                let case_val = self.emit_expr(lit)?;
-                let eq = if is_string_match {
+                let subject_ty = self
+                    .expr_type_hint(subject_expr)
+                    .map(|ty| self.resolve_type(&ty));
+                let is_optional_none_pattern =
+                    matches!(lit.kind(), ExprKind::Null | ExprKind::None)
+                        && subject_ty.as_ref().is_some_and(|ty| {
+                            matches!(transparent_codegen_type(ty), Type::Optional(_))
+                        });
+                let eq = if is_optional_none_pattern {
+                    self.builder
+                        .build_is_null(subject.into_pointer_value(), &format!("match.none.{index}"))
+                        .unwrap()
+                } else if is_string_match {
+                    let case_val = self.emit_expr(lit)?;
                     self.emit_string_equality(
                         subject.into_pointer_value(),
                         case_val.into_pointer_value(),
@@ -2912,6 +3019,7 @@ impl<'ctx> Codegen<'ctx> {
                     )?
                     .into_int_value()
                 } else {
+                    let case_val = self.emit_expr(lit)?;
                     self.builder
                         .build_int_compare(
                             IntPredicate::EQ,
@@ -2943,10 +3051,26 @@ impl<'ctx> Codegen<'ctx> {
                 let subject_type = self.expr_type_hint(subject_expr).ok_or_else(|| {
                     format!("error: cannot infer type for match binding `{name}`")
                 })?;
-                let resolved_ty = self.resolve_type(&subject_type);
+                let resolved_subject_ty = self.resolve_type(&subject_type);
+                let (resolved_ty, bound_value) =
+                    match transparent_codegen_type(&resolved_subject_ty) {
+                        Type::Optional(inner) => {
+                            let payload_ty = inner.as_ref().clone();
+                            let payload = self
+                                .builder
+                                .build_load(
+                                    self.llvm_type(&payload_ty),
+                                    subject.into_pointer_value(),
+                                    &format!("match.binding.{name}.payload"),
+                                )
+                                .unwrap();
+                            (payload_ty, payload)
+                        }
+                        _ => (resolved_subject_ty, subject),
+                    };
                 let llvm_ty = self.llvm_type(&resolved_ty);
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
-                self.builder.build_store(alloca, subject).unwrap();
+                self.builder.build_store(alloca, bound_value).unwrap();
                 self.store_var(name, alloca, resolved_ty);
 
                 if let Some(guard_expr) = guard {
@@ -3377,26 +3501,50 @@ impl<'ctx> Codegen<'ctx> {
                     return Err("error: this thrown value cannot be preserved through a suspending `finally` yet".to_string());
                 }
             };
+            let strdup = self.declare_libc_fn(
+                "strdup",
+                &[self
+                    .context
+                    .ptr_type(inkwell::AddressSpace::default())
+                    .into()],
+                Some(
+                    self.context
+                        .ptr_type(inkwell::AddressSpace::default())
+                        .into(),
+                ),
+            );
+            let preserved = self
+                .builder
+                .build_call(strdup, &[message.into()], "async.finally.throw.clone")
+                .unwrap()
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_pointer_value();
             self.builder
-                .build_store(completion.throw_slot, message)
+                .build_store(completion.throw_slot, preserved)
                 .unwrap();
+            self.mark_async_frame_value_initialized(&completion.throw_storage, true);
             self.builder
                 .build_store(
                     completion.mode_slot,
                     self.context.i32_type().const_int(5, false),
                 )
                 .unwrap();
+            self.emit_active_async_catch_cleanup(fn_val)?;
             self.emit_pending_validation_cleanups_for_throw(expr);
-            let thrown_local = match expr.kind() {
-                ExprKind::Ident(name) => Some(name.as_str()),
-                _ => None,
-            };
-            self.emit_owned_value_cleanups(thrown_local)?;
+            let thrown_type = self
+                .expr_type_hint(expr)
+                .map(|ty| self.resolve_type(&ty))
+                .unwrap_or(Type::Str);
+            self.emit_async_cleanup_source_expression(value, &thrown_type, expr)?;
+            self.emit_owned_value_cleanups(None)?;
             self.builder
-                .build_unconditional_branch(completion.entry)
+                .build_unconditional_branch(completion.throw_entry.unwrap_or(completion.entry))
                 .unwrap();
             return Ok(());
         }
+        self.transfer_active_async_catch_binding(expr);
         self.emit_pending_finally(fn_val, true, None)?;
         if self.current_block_terminated() {
             return Ok(());
@@ -3438,10 +3586,15 @@ impl<'ctx> Codegen<'ctx> {
     /// Static: everything else, via `thrown_value_is_owned`.
     fn emit_thrown_value_owned_bit(&self, thrown: ThrownValue, expr: &Expr) -> IntValue<'ctx> {
         let bool_ty = self.context.bool_type();
-        if !matches!(thrown, ThrownValue::Str) {
-            return bool_ty.const_zero();
-        }
         if let ExprKind::Ident(name) = expr.kind() {
+            if self
+                .async_catch_cleanup_scopes
+                .iter()
+                .rev()
+                .any(|scope| scope.binding == *name && scope.transferred)
+            {
+                return bool_ty.const_int(1, false);
+            }
             if let Some((_, slot)) = self
                 .catch_error_owned_slots
                 .iter()
@@ -3455,7 +3608,11 @@ impl<'ctx> Codegen<'ctx> {
                     .into_int_value();
             }
         }
-        bool_ty.const_int(self.thrown_value_is_owned(expr) as u64, false)
+        if matches!(thrown, ThrownValue::Str) {
+            bool_ty.const_int(self.thrown_value_is_owned(expr) as u64, false)
+        } else {
+            bool_ty.const_zero()
+        }
     }
 
     /// Whether `expr`, thrown as a `string`, is provably an allocation the
@@ -3623,6 +3780,30 @@ impl<'ctx> Codegen<'ctx> {
                     "async.throw.reject",
                 )
                 .unwrap();
+            let release = self
+                .context
+                .append_basic_block(fn_val, "async.throw.release");
+            let completed = self
+                .context
+                .append_basic_block(fn_val, "async.throw.completed");
+            self.builder
+                .build_conditional_branch(owned, release, completed)
+                .unwrap();
+            self.builder.position_at_end(release);
+            let owned_value = match thrown {
+                ThrownValue::Str => value,
+                ThrownValue::Other => self
+                    .builder
+                    .build_extract_value(value.into_struct_value(), 0, "async.throw.owned.message")
+                    .map_err(|error| error.to_string())?,
+                ThrownValue::Validation => value,
+            };
+            let free = self.declare_libc_fn("free", &[ptr_ty.into()], None);
+            self.builder
+                .build_call(free, &[owned_value.into()], "")
+                .unwrap();
+            self.builder.build_unconditional_branch(completed).unwrap();
+            self.builder.position_at_end(completed);
             self.builder
                 .build_return(Some(&i32_ty.const_int(1, false)))
                 .unwrap();
@@ -3717,6 +3898,19 @@ impl<'ctx> Codegen<'ctx> {
         continue_block: BasicBlock<'ctx>,
         break_block: BasicBlock<'ctx>,
     ) {
+        self.push_loop_control_with_finally_depth(
+            continue_block,
+            break_block,
+            self.finally_scopes.len(),
+        );
+    }
+
+    pub(super) fn push_loop_control_with_finally_depth(
+        &mut self,
+        continue_block: BasicBlock<'ctx>,
+        break_block: BasicBlock<'ctx>,
+        finally_depth: usize,
+    ) {
         let body_scope = self
             .owned_native_vars
             .len()
@@ -3725,6 +3919,10 @@ impl<'ctx> Codegen<'ctx> {
         self.loop_stack
             .push((continue_block, break_block, body_scope));
         self.push_break_target_at(break_block, body_scope);
+        self.break_targets
+            .last_mut()
+            .expect("internal: loop break target was not pushed")
+            .finally_depth = finally_depth;
     }
 
     pub(super) fn pop_loop_control(&mut self) {
@@ -3801,6 +3999,13 @@ impl<'ctx> Codegen<'ctx> {
         for_throw: bool,
         exiting_loop_depth: Option<usize>,
     ) -> Result<(), String> {
+        if self.async_catch_cleanup_scopes.last().is_some_and(|scope| {
+            for_throw
+                || exiting_loop_depth.is_none()
+                || exiting_loop_depth.is_some_and(|depth| depth <= scope.loop_depth)
+        }) {
+            self.emit_active_async_catch_cleanup(fn_val)?;
+        }
         let saved = self.finally_scopes.clone();
         while let Some(scope) = self.finally_scopes.pop() {
             if for_throw && !scope.catches_throw {
@@ -3883,37 +4088,6 @@ impl<'ctx> Codegen<'ctx> {
                 continue;
             }
             self.emit_validation_error_cleanup_slot(scope.error_slot);
-        }
-    }
-
-    fn transfer_validation_issues_in_expr(&mut self, expr: &Expr) {
-        let Expr {
-            kind: ExprKind::FieldAccess { object, field },
-            ..
-        } = expr
-        else {
-            return;
-        };
-        if field != "issues" {
-            return;
-        }
-        let Expr {
-            kind: ExprKind::Ident(name),
-            ..
-        } = object.as_ref()
-        else {
-            return;
-        };
-        let Some((slot, _)) = self.load_var(name) else {
-            return;
-        };
-        if let Some(scope) = self
-            .validation_cleanup_scopes
-            .iter_mut()
-            .rev()
-            .find(|scope| scope.error_slot == slot)
-        {
-            scope.transferred = true;
         }
     }
 
@@ -4024,16 +4198,21 @@ impl<'ctx> Codegen<'ctx> {
 
         // ── Try body ──────────────────────────────────────────────────────────
         self.builder.position_at_end(try_body_bb);
-        if let Some(body) = finally_body {
-            self.finally_scopes.push(FinallyScope {
-                body: body.to_vec(),
-                catches_throw: false,
-                loop_depth: self.loop_stack.len(),
-            });
-        }
+        // Every active `try` is a throw boundary, even without `finally`.
+        // The empty sentinel prevents a throw handled by this `catch` from
+        // unwinding an enclosing `finally` before the local handler runs.
+        self.finally_scopes.push(FinallyScope {
+            body: finally_body.unwrap_or_default().to_vec(),
+            catches_throw: false,
+            loop_depth: self.loop_stack.len(),
+        });
         self.push_scope();
-        self.catch_context_restores
-            .push((catch_top_ptr, prev.into_pointer_value()));
+        let catch_scope_depth = self.owned_native_vars.len().saturating_sub(1);
+        self.catch_context_restores.push((
+            catch_top_ptr,
+            prev.into_pointer_value(),
+            catch_scope_depth,
+        ));
         for stmt in try_body {
             if self.current_block_terminated() {
                 break;
@@ -4042,9 +4221,7 @@ impl<'ctx> Codegen<'ctx> {
         }
         self.catch_context_restores.pop();
         self.pop_scope();
-        if finally_body.is_some() {
-            self.finally_scopes.pop();
-        }
+        self.finally_scopes.pop();
         if !self.current_block_terminated() {
             // Normal exit: restore tyrus.catch.top to prev before continuing.
             self.builder.build_store(catch_top_ptr, prev).unwrap();
@@ -4092,7 +4269,8 @@ impl<'ctx> Codegen<'ctx> {
         // check would always answer "not owned" and the string would leak
         // further up rather than continuing to be tracked. Only meaningful for
         // a `string` catch type, since that is the only one the bit is read for.
-        let tracks_owned_rethrow = matches!(catch_type, Type::Str);
+        let tracks_owned_rethrow = matches!(catch_type, Type::Str)
+            || matches!(catch_type, Type::Named(name) if name == "Error");
         if tracks_owned_rethrow {
             self.catch_error_owned_slots
                 .push((catch_binding.to_string(), owned_slot));
@@ -4100,6 +4278,24 @@ impl<'ctx> Codegen<'ctx> {
         for stmt in catch_body {
             if self.current_block_terminated() {
                 break;
+            }
+            let transfers_binding = match stmt.kind() {
+                StmtKind::Return(Some(expression)) | StmtKind::Throw(expression) => {
+                    matches!(expression.kind(), ExprKind::Ident(name) if name == catch_binding)
+                }
+                _ => false,
+            };
+            if !transfers_binding
+                && matches!(
+                    stmt.kind(),
+                    StmtKind::Return(_) | StmtKind::Throw(_) | StmtKind::Break | StmtKind::Continue
+                )
+            {
+                if matches!(catch_type, Type::Str) {
+                    self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
+                } else if matches!(catch_type, Type::Named(name) if name == "Error") {
+                    self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
+                }
             }
             self.emit_stmt(stmt, fn_val)?;
         }
@@ -4124,6 +4320,8 @@ impl<'ctx> Codegen<'ctx> {
                 // call stack, some owned and some not, and there is no static
                 // way to tell which one fired.
                 self.emit_conditional_catch_string_release(fn_val, owned_slot, e_slot)?;
+            } else if matches!(catch_type, Type::Named(name) if name == "Error") {
+                self.emit_conditional_catch_error_release(fn_val, owned_slot, e_slot)?;
             }
             self.builder.build_unconditional_branch(after_bb).unwrap();
         }

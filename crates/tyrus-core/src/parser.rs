@@ -155,6 +155,7 @@ fn slice_end(end: Expr, inclusive: bool) -> Expr {
 pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
     Some(match token {
         Token::Const => "const",
+        Token::Comptime => "comptime",
         Token::Let => "let",
         Token::If => "if",
         Token::Else => "else",
@@ -181,12 +182,14 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Import => "import",
         Token::Export => "export",
         Token::Interface => "interface",
+        Token::At => "at",
         Token::Enum => "enum",
         Token::Type => "type",
         Token::From => "from",
         Token::As => "as",
         Token::Extends => "extends",
         Token::Null => "null",
+        Token::None => "None",
         Token::TyI8 => "i8",
         Token::TyI16 => "i16",
         Token::TyI32 => "i32",
@@ -202,6 +205,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::TyF32 => "f32",
         Token::TyF64 => "f64",
         Token::TyF128 => "f128",
+        Token::TyDecimal => "decimal",
         Token::TyChar => "char",
         Token::TyBool => "boolean",
         Token::TyString => "string",
@@ -325,9 +329,19 @@ impl Parser {
                 self.advance();
                 Err(self.stash_reserved_error(&name, crate::keywords::ReservedKind::Future, span))
             }
+            Some(Token::Ident(name)) if crate::keywords::is_ambient_builtin(&name) => {
+                self.advance();
+                Err(self.stash_reserved_error(&name, crate::keywords::ReservedKind::Builtin, span))
+            }
             Some(Token::Ident(name)) => {
                 self.advance();
                 Ok(name)
+            }
+            // `at` is a contextual keyword: it introduces behavior-interface
+            // targets, but remains available as an ordinary binding name.
+            Some(Token::At) => {
+                self.advance();
+                Ok("at".to_string())
             }
             Some(ref token) if keyword_as_name(token).is_some() => {
                 let name = keyword_as_name(token).unwrap().to_string();
@@ -356,21 +370,28 @@ impl Parser {
             crate::keywords::ReservedKind::Future => format!(
                 "`{name}` is reserved for future use in tyrus and cannot be used as an identifier"
             ),
+            crate::keywords::ReservedKind::Builtin => {
+                format!("`{name}` is an ambient builtin in tyrus and cannot be redeclared")
+            }
+        };
+        let help = match crate::keywords::reserved_kind(name) {
+            Some(crate::keywords::ReservedKind::Builtin) => format!(
+                "rename `{name}` to an identifier that does not collide with a builtin function"
+            ),
+            _ => format!("rename `{name}` to an identifier that is not a reserved keyword"),
         };
         self.pending_error = Some(ParseError {
             message: message.clone(),
             code: Some("E0003"),
             span,
-            help: vec![format!(
-                "rename `{name}` to an identifier that is not a reserved keyword"
-            )],
+            help: vec![help],
         });
         message
     }
 
     /// Rejects a name already consumed as an `Ident` when it is reserved for a
-    /// future feature. Active keywords never reach here (they do not lex as
-    /// `Ident`), so only the future-reserved set is checked.
+    /// future feature or is an ambient builtin. Active keywords never reach
+    /// here (they do not lex as `Ident`).
     fn reject_reserved_name(
         &mut self,
         name: &str,
@@ -380,6 +401,13 @@ impl Parser {
             return Err(self.stash_reserved_error(
                 name,
                 crate::keywords::ReservedKind::Future,
+                span,
+            ));
+        }
+        if crate::keywords::is_ambient_builtin(name) {
+            return Err(self.stash_reserved_error(
+                name,
+                crate::keywords::ReservedKind::Builtin,
                 span,
             ));
         }
@@ -419,10 +447,12 @@ impl Parser {
                 | Token::True
                 | Token::False
                 | Token::Null
+                | Token::None
                 | Token::Percent
                 | Token::Typeof
                 | Token::Function
                 | Token::Async
+                | Token::Comptime
                 | Token::LBrace
                 | Token::LBracket
                 | Token::LParen
@@ -442,6 +472,7 @@ impl Parser {
                 | Token::TyF32
                 | Token::TyF64
                 | Token::TyF128
+                | Token::TyDecimal
                 | Token::If
         )
     }
@@ -911,6 +942,7 @@ impl Parser {
             Some(Token::TyF32) => Ok(Type::F32),
             Some(Token::TyF64) => Ok(Type::F64),
             Some(Token::TyF128) => Ok(Type::F128),
+            Some(Token::TyDecimal) => Ok(Type::Decimal),
             Some(Token::TyChar) => Ok(Type::Char),
             Some(Token::TyBool) => Ok(Type::Bool),
             Some(Token::TyString) => Ok(Type::Str),
@@ -924,7 +956,7 @@ impl Parser {
                 ExprKind::IntLit(*n).spanned(self.finish_span(__start)),
             ))),
             Some(Token::FloatLit(n)) => Ok(Type::Lit(Box::new(
-                ExprKind::FloatLit(*n).spanned(self.finish_span(__start)),
+                ExprKind::FloatLit(n.clone()).spanned(self.finish_span(__start)),
             ))),
             Some(Token::True) => Ok(Type::Lit(Box::new(
                 ExprKind::BoolLit(true).spanned(self.finish_span(__start)),
@@ -947,7 +979,7 @@ impl Parser {
                     let args = self.parse_type_arguments()?;
                     return Ok(Type::Apply { name, args });
                 }
-                if name == "RegExp" {
+                if name == "Regex" {
                     Ok(Type::Regex)
                 } else if self
                     .type_parameter_scopes
@@ -1082,6 +1114,7 @@ impl Parser {
                         | Some(Token::Const)
                         | Some(Token::Let)
                         | Some(Token::Async)
+                        | Some(Token::Comptime)
                 ) {
                     let item = self.parse_item()?;
                     let name = match &item {
@@ -1117,6 +1150,7 @@ impl Parser {
                     items.push(Item::FnDecl {
                         name: local.clone(),
                         is_async: false,
+                        is_comptime: false,
                         type_params,
                         params,
                         ret_type,
@@ -1159,6 +1193,7 @@ impl Parser {
             if exported {
                 let name = match &item {
                     Item::InterfaceDecl { name, .. }
+                    | Item::BehaviorInterfaceDecl { name, .. }
                     | Item::FnDecl { name, .. }
                     | Item::TypeAlias { name, .. }
                     | Item::EnumDecl { name, .. }
@@ -1238,6 +1273,12 @@ impl Parser {
                 while !matches!(self.peek(), Some(Token::RBrace) | None) {
                     let specifier_start = self.start_span();
                     let imported_span = self.token_ranges.get(self.pos).cloned();
+                    // `import { type X }` is an inline type-only import: `type`
+                    // is a modifier, not the imported name.
+                    let is_type_only = matches!(self.peek(), Some(Token::Type));
+                    if is_type_only {
+                        self.advance();
+                    }
                     // `import { default as x }` is the explicit spelling of a
                     // default import, so `default` is accepted as a name here.
                     let imported = match self.advance() {
@@ -1262,7 +1303,11 @@ impl Parser {
                     specifiers.push(ImportSpecifier {
                         imported,
                         local,
-                        kind: ImportKind::Named,
+                        kind: if is_type_only {
+                            ImportKind::Type
+                        } else {
+                            ImportKind::Named
+                        },
                         span: self.finish_span(specifier_start),
                     });
                     if matches!(self.peek(), Some(Token::Comma)) {
@@ -1478,6 +1523,18 @@ impl Parser {
             let type_params = self.parse_type_params()?;
             self.type_parameter_scopes
                 .push(type_params.iter().map(|param| param.name.clone()).collect());
+            let mut targets = Vec::new();
+            if matches!(self.peek(), Some(Token::At)) {
+                self.advance();
+                loop {
+                    targets.push(self.parse_type()?);
+                    if matches!(self.peek(), Some(Token::Comma)) {
+                        self.advance();
+                    } else {
+                        break;
+                    }
+                }
+            }
             // extends Super1, Super2, ...
             let mut extends = Vec::new();
             if matches!(self.peek(), Some(Token::Extends)) {
@@ -1492,6 +1549,50 @@ impl Parser {
                 }
             }
             self.expect(&Token::LBrace)?;
+            let behavior_body = matches!(
+                (self.peek(), self.peek2()),
+                (
+                    Some(Token::Ident(_)),
+                    Some(Token::LParen | Token::Semicolon)
+                )
+            );
+            if !targets.is_empty() || behavior_body {
+                let mut methods = Vec::new();
+                let mut bindings = Vec::new();
+                while !matches!(self.peek(), Some(Token::RBrace) | None) {
+                    let method_start = self.start_span();
+                    let method_name = self.expect_binding_ident(BindingKind::Function)?;
+                    if !matches!(self.peek(), Some(Token::LParen)) {
+                        bindings.push(method_name);
+                        self.skip_semicolon();
+                        continue;
+                    }
+                    let (method_type_params, params, ret_type, throws, body) =
+                        self.parse_fn_body_parts()?;
+                    methods.push(BehaviorMethod {
+                        name: method_name,
+                        type_params: method_type_params,
+                        params,
+                        ret_type,
+                        throws,
+                        body,
+                        span: self.finish_span(method_start),
+                    });
+                    self.skip_semicolon();
+                }
+                self.expect(&Token::RBrace)?;
+                self.skip_semicolon();
+                self.type_parameter_scopes.pop();
+                return Ok(Item::BehaviorInterfaceDecl {
+                    name,
+                    type_params,
+                    targets,
+                    extends,
+                    methods,
+                    bindings,
+                    span: self.finish_span(__stmt_start),
+                });
+            }
             let mut fields = Vec::new();
             while !matches!(self.peek(), Some(Token::RBrace) | None) {
                 // The field's span opens on its first token, which is the first
@@ -1541,11 +1642,19 @@ impl Parser {
                 span: self.finish_span(__stmt_start),
             });
         }
-        // [async] function name<T>(params): RetType { body }
-        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) {
+        // [async|comptime] function name<T>(params): RetType { body }
+        let comptime_function = matches!(
+            (self.peek(), self.peek2()),
+            (Some(Token::Comptime), Some(Token::Function))
+        );
+        if matches!(self.peek(), Some(Token::Async) | Some(Token::Function)) || comptime_function {
             let is_async = matches!(self.peek(), Some(Token::Async));
+            let is_comptime = matches!(self.peek(), Some(Token::Comptime));
             if matches!(self.peek(), Some(Token::Async)) {
                 self.advance(); // consume async
+            }
+            if matches!(self.peek(), Some(Token::Comptime)) {
+                self.advance(); // consume comptime
             }
             if matches!(self.peek(), Some(Token::Function)) {
                 self.advance(); // consume function
@@ -1555,6 +1664,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1568,9 +1678,20 @@ impl Parser {
         // const name: Type = expr;                      ← variable declaration
         // const [a, b] = expr;                          ← array destructure
         // const { x, y } = expr;                        ← object destructure
+        let is_comptime = matches!(self.peek(), Some(Token::Comptime));
+        if is_comptime {
+            self.advance();
+        }
         if matches!(self.peek(), Some(Token::Const) | Some(Token::Let)) {
             let mutable = matches!(self.peek(), Some(Token::Let));
             self.advance();
+
+            if is_comptime && mutable {
+                return Err(
+                    "`comptime` may only qualify `function` or a `const` arrow function"
+                        .to_string(),
+                );
+            }
 
             // Array destructure: const [a, b] = expr;
             if matches!(self.peek(), Some(Token::LBracket)) {
@@ -1591,6 +1712,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async: false,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1623,6 +1745,7 @@ impl Parser {
                     return Ok(Item::FnDecl {
                         name,
                         is_async,
+                        is_comptime,
                         type_params,
                         params,
                         ret_type,
@@ -1637,6 +1760,7 @@ impl Parser {
                 return Ok(Item::FnDecl {
                     name,
                     is_async,
+                    is_comptime,
                     type_params,
                     params,
                     ret_type,
@@ -1644,6 +1768,10 @@ impl Parser {
                     body,
                     span: self.finish_span(__stmt_start),
                 });
+            }
+
+            if is_comptime {
+                return Err("`comptime const` requires an arrow function initializer".to_string());
             }
 
             // variable declaration
@@ -1661,6 +1789,8 @@ impl Parser {
                 }
                 .spanned(self.finish_span(__stmt_start)),
             ));
+        } else if is_comptime {
+            return Err("expected `function` or `const` after `comptime`".to_string());
         }
 
         // Everything else is a statement
@@ -2548,22 +2678,6 @@ impl Parser {
             }
         };
         match constructor.as_str() {
-            "RegExp" => {
-                self.expect(&Token::LParen)?;
-                let args = self.parse_args()?;
-                if args.is_empty() || args.len() > 2 {
-                    return Err(format!(
-                        "new RegExp expects 1 to 2 argument(s), but {} were provided",
-                        args.len()
-                    ));
-                }
-                let mut args = args.into_iter();
-                Ok(ExprKind::NewRegex {
-                    pattern: Box::new(args.next().unwrap()),
-                    flags: args.next().map(Box::new),
-                }
-                .spanned(self.finish_span(__start)))
-            }
             "Set" => {
                 let type_args = if matches!(self.peek(), Some(Token::Lt)) {
                     self.parse_type_arguments()?
@@ -2884,6 +2998,28 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::TypedIntLit(_)) => {
+                if let Some(Token::TypedIntLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::IntLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::TypedUIntLit(_)) => {
+                if let Some(Token::TypedUIntLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::UIntLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::IntOverflowLit(_)) => {
                 let Some(Token::IntOverflowLit(raw)) = self.peek().cloned() else {
                     unreachable!();
@@ -2903,6 +3039,24 @@ impl Parser {
                     unreachable!()
                 }
             }
+            Some(Token::DecimalLit(_)) => {
+                if let Some(Token::DecimalLit(value)) = self.advance().cloned() {
+                    Ok(ExprKind::DecimalLit(value).spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
+            Some(Token::TypedFloatLit(_)) => {
+                if let Some(Token::TypedFloatLit((value, ty))) = self.advance().cloned() {
+                    Ok(ExprKind::TypeAssert {
+                        value: Box::new(ExprKind::FloatLit(value).spanned(self.previous_span())),
+                        ty,
+                    }
+                    .spanned(self.finish_span(__start)))
+                } else {
+                    unreachable!()
+                }
+            }
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => {
                 self.advance();
@@ -2916,6 +3070,10 @@ impl Parser {
                 self.advance();
                 Ok(ExprKind::Null.spanned(self.finish_span(__start)))
             }
+            Some(Token::None) => {
+                self.advance();
+                Ok(ExprKind::None.spanned(self.finish_span(__start)))
+            }
             Some(Token::Percent) => {
                 self.advance();
                 Ok(ExprKind::Topic.spanned(self.finish_span(__start)))
@@ -2925,6 +3083,14 @@ impl Parser {
                 self.advance();
                 let expr = self.parse_unary()?;
                 Ok(ExprKind::Typeof(Box::new(expr)).spanned(self.finish_span(__start)))
+            }
+
+            Some(Token::Comptime) => {
+                self.advance();
+                self.expect(&Token::LParen)?;
+                let expr = self.parse_expr()?;
+                self.expect(&Token::RParen)?;
+                Ok(ExprKind::Comptime(Box::new(expr)).spanned(self.finish_span(__start)))
             }
 
             // [async] function [name](params): RetType { body }  — function expression
@@ -3112,8 +3278,26 @@ impl Parser {
                 // single-parameter arrow binding. Rejecting it here (E0003) also
                 // covers `(and) => ...`, which backtracks into a parenthesized
                 // expression whose inner primary is this identifier.
-                self.reject_reserved_name(&name, span)?;
+                if crate::keywords::is_reserved_future(&name) {
+                    return Err(self.stash_reserved_error(
+                        &name,
+                        crate::keywords::ReservedKind::Future,
+                        span,
+                    ));
+                }
                 if matches!(self.peek(), Some(Token::Arrow)) {
+                    // Unlike a future-reserved word, an ambient builtin (`print`,
+                    // `assert`, ...) *is* a valid value on its own -- only
+                    // rejected once confirmed as becoming a new binding here (a
+                    // bare-identifier arrow parameter), never as a plain
+                    // reference/call below.
+                    if crate::keywords::is_ambient_builtin(&name) {
+                        return Err(self.stash_reserved_error(
+                            &name,
+                            crate::keywords::ReservedKind::Builtin,
+                            span,
+                        ));
+                    }
                     self.advance();
                     let body = if matches!(self.peek(), Some(Token::LBrace)) {
                         self.parse_block()?
@@ -3158,7 +3342,8 @@ impl Parser {
                 | Token::TyUsize
                 | Token::TyF32
                 | Token::TyF64
-                | Token::TyF128,
+                | Token::TyF128
+                | Token::TyDecimal,
             ) => {
                 let name = match self.advance() {
                     Some(Token::TyI8) => "i8",
@@ -3176,6 +3361,7 @@ impl Parser {
                     Some(Token::TyF32) => "f32",
                     Some(Token::TyF64) => "f64",
                     Some(Token::TyF128) => "f128",
+                    Some(Token::TyDecimal) => "decimal",
                     _ => unreachable!(),
                 };
                 self.parse_expr_from_ident(name.to_string())
@@ -3877,12 +4063,13 @@ impl Parser {
                 .map(|value| ExprKind::UIntLit(value).spanned(self.finish_span(__start)))
                 .map_err(|_| "integer literal does not fit in u128".to_string()),
             Some(Token::FloatLit(f)) => {
-                Ok(ExprKind::FloatLit(*f).spanned(self.finish_span(__start)))
+                Ok(ExprKind::FloatLit(f.clone()).spanned(self.finish_span(__start)))
             }
             Some(Token::FloatOverflowLit) => Err("float literal does not fit in f64".to_string()),
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
             Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
             Some(Token::Null) => Ok(ExprKind::Null.spanned(self.finish_span(__start))),
+            Some(Token::None) => Ok(ExprKind::None.spanned(self.finish_span(__start))),
             other => Err(format!("Expected literal, found {other:?}")),
         }
     }
@@ -3944,7 +4131,8 @@ impl Parser {
                             | Some(Token::FloatLit(_))
                             | Some(Token::True)
                             | Some(Token::False)
-                            | Some(Token::Null) => {
+                            | Some(Token::Null)
+                            | Some(Token::None) => {
                                 let value = self.parse_literal_expr()?;
                                 fields.push(ObjectMatchField {
                                     key,
@@ -4055,7 +4243,8 @@ impl Parser {
                     | ExprKind::FloatLit(_)
                     | ExprKind::StrLit(_)
                     | ExprKind::BoolLit(_)
-                    | ExprKind::Null => Ok(MatchPattern::Lit(expr)),
+                    | ExprKind::Null
+                    | ExprKind::None => Ok(MatchPattern::Lit(expr)),
                     _ => Err(
                         "Expected pattern (wildcard _, binding, destructure, literal, or range)"
                             .to_string(),

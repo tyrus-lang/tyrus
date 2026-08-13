@@ -1353,6 +1353,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Str => "tyrus_json_get_string",
             Type::Bool => "tyrus_json_get_bool",
             Type::F32 | Type::F64 => "tyrus_json_get_f64",
+            Type::Decimal => "tyrus_json_get_decimal",
             Type::I32 | Type::I64 | Type::Isize => "tyrus_json_get_i64",
             Type::U32 | Type::U64 | Type::Usize => "tyrus_json_get_u64",
             other => {
@@ -1363,7 +1364,7 @@ impl<'ctx> Codegen<'ctx> {
         };
         let uses_direct_out = matches!(
             transparent_codegen_type(ty),
-            Type::Str | Type::Bool | Type::F64 | Type::I64 | Type::U64
+            Type::Str | Type::Bool | Type::F64 | Type::I64 | Type::U64 | Type::Decimal
         );
         let raw_out = if uses_direct_out {
             out
@@ -1656,6 +1657,16 @@ impl<'ctx> Codegen<'ctx> {
                     "tyrus_json_builder_add_f64",
                     value.into_float_value().into(),
                 ),
+                Type::Decimal => {
+                    let decimal = self
+                        .builder
+                        .build_alloca(self.llvm_type(&Type::Decimal), "http.json.decimal")
+                        .map_err(|error| error.to_string())?;
+                    self.builder
+                        .build_store(decimal, value)
+                        .map_err(|error| error.to_string())?;
+                    ("tyrus_json_builder_add_decimal", decimal.into())
+                }
                 Type::I32 | Type::Isize => {
                     let widened = self
                         .builder
@@ -1691,6 +1702,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::Str => pointer.into(),
             Type::Bool => self.context.bool_type().into(),
             Type::F32 | Type::F64 => self.context.f64_type().into(),
+            Type::Decimal => pointer.into(),
             Type::I32 | Type::I64 | Type::Isize | Type::U32 | Type::U64 | Type::Usize => {
                 self.context.i64_type().into()
             }

@@ -2,6 +2,115 @@ use super::*;
 use crate::span::Span;
 
 #[test]
+fn comptime_invalid_target_points_to_the_call_and_relates_the_wrapper() {
+    let source = "function runtime(value: i32): i32 { return value; }\nconst result: i32 = comptime(runtime(21));\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == crate::comptime::INVALID_TARGET
+                && diagnostic.message.contains("runtime")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call_start = source.rfind("runtime(21)").unwrap();
+    assert_eq!(
+        diagnostic.range,
+        call_start..call_start + "runtime(21)".len()
+    );
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "comptime(runtime(21))"
+            && related.message.contains("required by this wrapper")
+    }));
+    assert!(diagnostic.help.iter().any(|help| help.contains("runtime")));
+}
+
+#[test]
+fn comptime_effect_analysis_publishes_the_transitive_call_chain() {
+    let source = "function runtime(): i32 { return 1; }\ncomptime function leaf(): i32 { return runtime(); }\ncomptime function root(): i32 { return leaf(); }\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("`root` transitively"))
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(diagnostic.code, crate::comptime::INVALID_TARGET);
+    assert_eq!(&source[diagnostic.range.clone()], "runtime()");
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "leaf()"
+            && related.message.contains("`root` calls `leaf`")
+    }));
+}
+
+#[test]
+fn comptime_arrow_mutable_capture_points_to_use_and_declaration() {
+    let source = "let seed: i32 = 2;\ncomptime const scale = (value: i32): i32 => value * seed;\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == crate::comptime::NON_CONSTANT)
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let use_start = source.rfind("seed").unwrap();
+    assert_eq!(diagnostic.range, use_start..use_start + "seed".len());
+    assert!(diagnostic
+        .related
+        .iter()
+        .any(|related| { &source[related.range.clone()] == "let seed: i32 = 2;" }));
+}
+
+#[test]
+fn comptime_effect_analysis_allows_local_structured_mutation_only() {
+    let source = "let external: i32[] = [1];\ncomptime function local(): i32 { let values: i32[] = [1]; values[0] = 2; let record = { value: values[0] }; record.value += 1; return record.value; }\ncomptime function observable(): void { external[0] = 2; }\nconst result: i32 = comptime(local());\n";
+    let analysis = analyze(source);
+    assert!(!analysis
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("`local`")));
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
+            diagnostic.code == crate::comptime::FORBIDDEN_EFFECT
+                && diagnostic
+                    .message
+                    .contains("external indexed value `external`")
+        })
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    assert_eq!(&source[diagnostic.range.clone()], "external[0] = 2;");
+}
+
+#[test]
+fn ambiguous_behavior_method_points_to_call_and_both_origins() {
+    let source = r#"
+interface User { age: u32; }
+interface FirstRules at User { label(user: User): string { return user.age.toString(); } }
+interface SecondRules at User { label(user: User): string { return "user"; } }
+const main = (): void => {
+    const user: User = { age: 21 };
+    console.log(user.label());
+};
+"#;
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0034")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let call = source.rfind("label").unwrap();
+    assert_eq!(diagnostic.range, call..call + "label".len());
+    assert_eq!(diagnostic.related.len(), 2);
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "FirstRules"
+            && related.message.contains("contributes this method")
+    }));
+    assert!(diagnostic.related.iter().any(|related| {
+        &source[related.range.clone()] == "SecondRules"
+            && related.message.contains("contributes this method")
+    }));
+}
+
+#[test]
 fn md5_security_warning_points_to_the_method_and_explains_safe_alternatives() {
     let source = r#"import { digest } from "tyrus:crypto";
 const legacy: u8[] = digest.md5("data");
@@ -174,7 +283,7 @@ fn huge_float_diagnostic_uses_literal_range() {
 
 #[test]
 fn unsupported_regex_flag_diagnostic_uses_flag_range() {
-    let source = "const slugPattern: RegExp = /^[a-z0-9-]+$/g;\n";
+    let source = "const slugPattern: Regex = /^[a-z0-9-]+$/g;\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
@@ -182,20 +291,6 @@ fn unsupported_regex_flag_diagnostic_uses_flag_range() {
         .find(|diagnostic| diagnostic.code == "E0309")
         .expect("expected unsupported regex flag diagnostic");
     let start = source.find("/g").unwrap() + 1;
-    assert_eq!(diagnostic.range, start..start + "g".len());
-    assert_eq!(&source[diagnostic.range.clone()], "g");
-}
-
-#[test]
-fn unsupported_regexp_constructor_flag_diagnostic_uses_flag_range() {
-    let source = "const slugPattern = new RegExp(\"^[a-z0-9-]+$\", \"g\");\n";
-    let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0309")
-        .expect("expected unsupported regex flag diagnostic");
-    let start = source.find("\"g\"").unwrap() + 1;
     assert_eq!(diagnostic.range, start..start + "g".len());
     assert_eq!(&source[diagnostic.range.clone()], "g");
 }
@@ -213,6 +308,19 @@ fn reports_unused_import_and_unknown_function() {
     assert!(analysis.diagnostics.iter().any(|diagnostic| diagnostic
         .message
         .contains("undeclared identifier `missing`")));
+}
+
+#[test]
+fn undeclared_initializer_identifier_points_to_its_initializer_use() {
+    let source = "const u8MIN = u8MIN;\nconsole.log(u8MIN);\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0425")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+    let initializer = source.find("u8MIN;").unwrap();
+    assert_eq!(diagnostic.range, initializer..initializer + "u8MIN".len());
 }
 
 #[test]
@@ -1198,22 +1306,17 @@ fn compound_string_assignment_across_await_is_lowerable() {
 }
 
 #[test]
-fn dynamic_array_async_local_explains_the_supported_literal_form() {
+fn dynamically_replaced_string_array_async_local_is_lowerable() {
     let source = "async function load(): Promise<void> {}\nasync function main(): Promise<void> {\nlet values: string[] = [\"dynamic\"];\nawait load();\nvalues = values.concat([\"changed\"]);\nconsole.log(values[0]);\n}\n";
     let analysis = analyze(source);
-    let diagnostic = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "async-owned-local-unsupported")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let declaration = source.find("values").unwrap();
-    assert_eq!(diagnostic.range, declaration..declaration + "values".len());
-    assert_eq!(diagnostic.related.len(), 1);
-    assert_eq!(&source[diagnostic.related[0].range.clone()], "await");
-    assert!(diagnostic
-        .help
-        .iter()
-        .any(|help| help.contains("fresh owned forms")));
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-owned-local-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
 }
 
 #[test]
@@ -1560,8 +1663,8 @@ fn await_in_finally_after_a_suspending_if_try_body_lowers() {
 
 #[test]
 fn await_in_both_branches_of_an_if_lowers() {
-    // Both branches with a direct discarded await suspend into a shared resume
-    // state, so no `async-await-position-unsupported` is reported.
+    // Both branches receive independent continuation states, so no
+    // `async-await-position-unsupported` is reported.
     let source = "async function step(): Promise<void> { return; }\nasync function run(flag: boolean): Promise<void> { if (flag) { console.log(\"then\"); await step(); } else { console.log(\"else\"); await step(); } console.log(\"after\"); }\n";
     let analysis = analyze(source);
     assert!(
@@ -1577,6 +1680,20 @@ fn await_in_both_branches_of_an_if_lowers() {
 #[test]
 fn await_in_both_branches_preserves_distinct_bindings_and_following_statements() {
     let source = "async function value(input: i32): Promise<i32> { return input; }\nasync function run(flag: boolean): Promise<void> { if (flag) { const left: i32 = await value(7); console.log(left); } else { const right: i32 = await value(9); console.log(right); } console.log(\"after\"); }\n";
+    let analysis = analyze(source);
+    assert!(
+        !analysis
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "async-await-position-unsupported"),
+        "diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+}
+
+#[test]
+fn both_if_branches_accept_independent_multi_suspend_chains() {
+    let source = "async function run(flag: boolean): Promise<void> { if (flag) { const number: i32 = await Promise.resolve<i32>(7); await Promise.resolve(); const text: string = await Promise.resolve<string>(\"then\"); console.log(number); console.log(text); } else { const text: string = await Promise.resolve<string>(\"else\"); const number: i32 = await Promise.resolve<i32>(9); console.log(text); console.log(number); } }\n";
     let analysis = analyze(source);
     assert!(
         !analysis
@@ -1840,15 +1957,16 @@ fn env_not_configured_diagnostic_anchors_on_process_env() {
 
 #[test]
 fn invalid_process_use_diagnostic_anchors_on_the_access() {
-    let source = "const id = process.pid;\nconsole.log(id);\n";
+    // `bogus` is not a real `process` member (unlike `pid`/`ppid`/`argv`/`env`).
+    let source = "const id = process.bogus;\nconsole.log(id);\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics
         .iter()
         .find(|diagnostic| diagnostic.code == "env-invalid-process-use")
         .expect("expected env-invalid-process-use");
-    let start = source.find("process.pid").unwrap();
-    assert_eq!(diagnostic.range, start..start + "process.pid".len());
+    let start = source.find("process.bogus").unwrap();
+    assert_eq!(diagnostic.range, start..start + "process.bogus".len());
 
     let source = "const p = process;\nconsole.log(p);\n";
     let analysis = analyze(source);
@@ -2452,6 +2570,26 @@ fn integer_literal_out_of_range_is_reported_for_the_wider_types_too() {
 }
 
 #[test]
+fn constant_integer_overflow_points_at_the_operation_and_suggests_a_wider_type() {
+    let source = "const main = (): void => {\n    const numberOverflow: i32 = i32.MAX + 1;\n    console.log(numberOverflow);\n};\n";
+    let analysis = analyze(source);
+    let diagnostic = analysis
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.code == "E0706")
+        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
+
+    assert_eq!(&source[diagnostic.range.clone()], "i32.MAX + 1");
+    assert!(diagnostic
+        .message
+        .contains("integer constant result `2147483648`"));
+    assert!(diagnostic
+        .help
+        .iter()
+        .any(|help| help.contains("the narrowest type that holds this value is `i64`")));
+}
+
+#[test]
 fn pointer_sized_types_have_no_min_or_max() {
     let source = "const main = (): void => {\n\
                   const limit: usize = usize.MAX;\n\
@@ -2519,656 +2657,132 @@ fn char_literal_of_the_wrong_length_points_at_the_literal() {
 }
 
 #[test]
-fn suffix_array_type_checks_and_reports_arity_and_argument_mismatch() {
-    let source = "import { suffixArray } from \"tyrus:algorithm\";\n\
-                  const indices: usize[] = suffixArray(\"banana\");\n\
-                  const length: usize = indices.length;\n\
-                  const bad: usize[] = suffixArray();\n\
-                  const wrong: usize[] = suffixArray(42);\n\
-                  console.log(length);\n";
-    let import_types = HashMap::from([(
-        "suffixArray".to_string(),
-        Type::Function {
-            params: vec![Type::Str],
-            ret: Box::new(Type::Array(Box::new(Type::Usize))),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+fn destructured_param_binding_does_not_leak_its_prototype_to_a_later_same_named_local() {
+    // A destructured object parameter used to be recorded with a node span
+    // covering only its opening `{`, so its own binding names (`name`,
+    // `aliases`, `score`) were never recognized as declarations at their own
+    // site. Each one's queued type prototype stayed unconsumed and was later
+    // grabbed by the next unrelated declaration sharing the same name
+    // anywhere else in the file — here, `main`'s own local `let name`, which
+    // wrongly inherited the parameter's kind (`Parameter`) and interface type
+    // (`AsyncUser`) instead of its own (`Variable`, `string`).
+    let source = "interface AsyncUser {\n\
+                  \x20   name: string;\n\
+                  \x20   aliases: string[];\n\
+                  \x20   score: i32;\n\
+                  }\n\
+                  \n\
+                  const readAsyncUserPattern = async ({name, aliases, score}: AsyncUser): Promise<i32> => {\n\
+                  \x20   return 1;\n\
+                  };\n\
+                  \n\
+                  const main = async (): Promise<void> => {\n\
+                  \x20   let name = \"Thomas\";\n\
+                  \x20   console.log(name);\n\
+                  };\n";
+    let analysis = analyze(source);
 
-    let arity = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0061")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("suffixArray()").unwrap();
-    assert_eq!(&source[arity.range.clone()], "suffixArray()");
-    assert_eq!(arity.range, call_span..call_span + "suffixArray()".len());
-    assert!(arity
-        .message
-        .contains("function `suffixArray` expects at least 1 argument(s), but 0 were provided"));
+    let main_name_offset = source.rfind("let name").unwrap() + 4;
+    let symbol = analysis.symbol_at(main_name_offset).unwrap_or_else(|| {
+        panic!(
+            "no symbol at `main`'s `name`; symbols: {:#?}",
+            analysis.symbols
+        )
+    });
+    assert_eq!(symbol.kind, SymbolKind::Variable, "symbol: {symbol:#?}");
+    assert_eq!(symbol.ty, "string", "symbol: {symbol:#?}");
 
-    let mismatch = analysis
-        .diagnostics
+    // The destructured parameter's own bindings must each get their own
+    // declaration site too, not just the opening brace.
+    let param_names: Vec<&str> = analysis
+        .symbols
         .iter()
-        .find(|diagnostic| diagnostic.code == "E0308")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(mismatch.message.contains("argument 1 of `suffixArray`"));
-    assert!(mismatch.message.contains("expected `string`"));
-
-    let errors = analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+        .filter(|s| s.kind == SymbolKind::Parameter)
+        .map(|s| s.name.as_str())
+        .collect();
+    assert!(param_names.contains(&"name"), "params: {param_names:?}");
+    assert!(param_names.contains(&"aliases"), "params: {param_names:?}");
+    assert!(param_names.contains(&"score"), "params: {param_names:?}");
 }
 
 #[test]
-fn heavy_light_decomposition_type_checks_and_reports_arity_argument_and_method_errors() {
-    let source = "import { heavyLightDecomposition } from \"tyrus:algorithm\";\n\
-                  const adj: usize[][] = [[1], [0, 2], [1]];\n\
-                  const hld = heavyLightDecomposition(adj, 0);\n\
-                  const ok: [usize, usize][] = hld.queryPath(1, 2);\n\
-                  const pos: usize = hld.position(1);\n\
-                  const head: usize = hld.head(1);\n\
-                  const bad: usize = heavyLightDecomposition();\n\
-                  const wrong: usize = heavyLightDecomposition(42, 0);\n\
-                  const badMethod: [usize, usize][] = hld.queryPathSum(1, 2);\n\
-                  const tooFew: [usize, usize][] = hld.queryPath(1);\n\
-                  console.log(ok.length + pos + head);\n";
-    let import_types = HashMap::from([(
-        "heavyLightDecomposition".to_string(),
-        Type::Function {
-            params: vec![
-                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
-                Type::Usize,
-            ],
-            ret: Box::new(Type::Hld),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
-
-    let arity = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("expects at least 2 argument(s), but 0 were provided")
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("heavyLightDecomposition()").unwrap();
-    assert_eq!(&source[arity.range.clone()], "heavyLightDecomposition()");
-    assert_eq!(
-        arity.range,
-        call_span..call_span + "heavyLightDecomposition()".len()
-    );
-    assert!(arity.message.contains("function `heavyLightDecomposition`"));
-
-    let mismatch = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        mismatch
-            .message
-            .contains("argument 1 of `heavyLightDecomposition`"),
-        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
-        mismatch.message,
-        analysis.diagnostics
-    );
-    assert!(mismatch.message.contains("expected `usize[][]`"));
-
-    let unknown_method = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0599")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let method_span = source.find("hld.queryPathSum(1, 2)").unwrap();
-    assert_eq!(
-        &source[unknown_method.range.clone()],
-        "hld.queryPathSum(1, 2)"
-    );
-    assert_eq!(
-        unknown_method.range,
-        method_span..method_span + "hld.queryPathSum(1, 2)".len()
-    );
-    assert!(
-        unknown_method
-            .message
-            .contains("no method named `queryPathSum` for `Hld`"),
-        "E0599 message: {:?}\ndiagnostics: {:#?}",
-        unknown_method.message,
-        analysis.diagnostics
-    );
-    assert!(unknown_method.message.contains("`queryPath`"));
-
-    assert!(
+fn destructured_object_param_bindings_resolve_to_their_own_field_type() {
+    let source = "interface AsyncUser {\n\
+                  \x20   name: string;\n\
+                  \x20   aliases: string[];\n\
+                  \x20   score: i32;\n\
+                  }\n\
+                  \n\
+                  const readAsyncUserPattern = async ({name, aliases, score}: AsyncUser): Promise<i32> => {\n\
+                  \x20   return 1;\n\
+                  };\n";
+    let analysis = analyze(source);
+    let by_name = |n: &str| {
         analysis
-            .diagnostics
+            .symbols
             .iter()
-            .any(|diagnostic| diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("`queryPath` expects 2 argument(s), but 1 were provided")),
-        "missing E0061 for `hld.queryPath(1)`\ndiagnostics: {:#?}",
-        analysis.diagnostics
-    );
-
-    let errors = analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
-}
-
-#[test]
-fn centroid_decomposition_type_checks_and_reports_arity_argument_and_method_errors() {
-    let source = "import { centroidDecomposition } from \"tyrus:algorithm\";\n\
-                  const adj: usize[][] = [[1], [0, 2], [1]];\n\
-                  const ct = centroidDecomposition(adj);\n\
-                  const parent: usize? = ct.parentOf(1);\n\
-                  const dep: usize = ct.depth(1);\n\
-                  const bad: usize = centroidDecomposition();\n\
-                  const wrong: usize = centroidDecomposition(42);\n\
-                  const badMethod: usize? = ct.parentOff(1);\n\
-                  const tooFew: usize? = ct.parentOf();\n\
-                  console.log(parent ?? 0 + dep);\n";
-    let import_types = HashMap::from([(
-        "centroidDecomposition".to_string(),
-        Type::Function {
-            params: vec![Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))],
-            ret: Box::new(Type::Centroid),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
-
-    let arity = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("expects at least 1 argument(s), but 0 were provided")
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("centroidDecomposition()").unwrap();
-    assert_eq!(&source[arity.range.clone()], "centroidDecomposition()");
-    assert_eq!(
-        arity.range,
-        call_span..call_span + "centroidDecomposition()".len()
-    );
-    assert!(arity.message.contains("function `centroidDecomposition`"));
-
-    let mismatch = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        mismatch
-            .message
-            .contains("argument 1 of `centroidDecomposition`"),
-        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
-        mismatch.message,
-        analysis.diagnostics
-    );
-    assert!(mismatch.message.contains("expected `usize[][]`"));
-
-    let unknown_method = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0599")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let method_span = source.find("ct.parentOff(1)").unwrap();
-    assert_eq!(&source[unknown_method.range.clone()], "ct.parentOff(1)");
-    assert_eq!(
-        unknown_method.range,
-        method_span..method_span + "ct.parentOff(1)".len()
-    );
-    assert!(
-        unknown_method
-            .message
-            .contains("no method named `parentOff` for `Centroid`"),
-        "E0599 message: {:?}\ndiagnostics: {:#?}",
-        unknown_method.message,
-        analysis.diagnostics
-    );
-    assert!(unknown_method.message.contains("`parentOf`"));
-
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("`parentOf` expects 1 argument(s), but 0 were provided")),
-        "missing E0061 for `ct.parentOf()`\ndiagnostics: {:#?}",
-        analysis.diagnostics
-    );
-
-    let errors = analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
-}
-
-#[test]
-fn bloom_filter_type_checks_and_reports_arity_argument_and_method_errors() {
-    let source = "import { BloomFilter } from \"tyrus:algorithm\";\n\
-                  const bf = BloomFilter(3, 256);\n\
-                  const hit: boolean = bf.contains(\"apple\");\n\
-                  const bad: BloomFilter = BloomFilter(3);\n\
-                  const wrong: BloomFilter = BloomFilter(\"apple\", 256);\n\
-                  const badMethod: boolean = bf.insertX(\"apple\");\n\
-                  const tooFew: boolean = bf.contains();\n\
-                  console.log(hit);\n";
-    let import_types = HashMap::from([(
-        "BloomFilter".to_string(),
-        Type::Function {
-            params: vec![Type::Usize, Type::Usize],
-            ret: Box::new(Type::BloomFilter),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
-
-    let arity = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "E0061" && diagnostic.message.contains("function `BloomFilter`")
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("BloomFilter(3)").unwrap();
-    assert_eq!(&source[arity.range.clone()], "BloomFilter(3)");
-    assert_eq!(arity.range, call_span..call_span + "BloomFilter(3)".len());
-    assert!(arity
-        .message
-        .contains("expects at least 2 argument(s), but 1 were provided"));
-
-    let mismatch = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        mismatch.message.contains("argument 1 of `BloomFilter`"),
-        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
-        mismatch.message,
-        analysis.diagnostics
-    );
-    assert!(mismatch.message.contains("expected `usize`"));
-
-    let unknown_method = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0599")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let method_span = source.find("bf.insertX(\"apple\")").unwrap();
-    assert_eq!(
-        &source[unknown_method.range.clone()],
-        "bf.insertX(\"apple\")"
-    );
-    assert_eq!(
-        unknown_method.range,
-        method_span..method_span + "bf.insertX(\"apple\")".len()
-    );
-    assert!(
-        unknown_method
-            .message
-            .contains("no method named `insertX` for `BloomFilter`"),
-        "E0599 message: {:?}\ndiagnostics: {:#?}",
-        unknown_method.message,
-        analysis.diagnostics
-    );
-    assert!(unknown_method.message.contains("`insert` or `contains`"));
-
-    assert!(
-        analysis
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("`contains` expects 1 argument(s), but 0 were provided")),
-        "missing E0061 for `bf.contains()`\ndiagnostics: {:#?}",
-        analysis.diagnostics
-    );
-
-    let errors = analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
-}
-
-#[test]
-fn skip_list_type_checks_and_reports_type_arity_argument_and_method_errors() {
-    let source = "import { SkipList } from \"tyrus:algorithm\";\n\
-                  const s: SkipList<i32> = SkipList<i32>();\n\
-                  const hit: boolean = s.contains(1);\n\
-                  const missing: SkipList<i32> = SkipList();\n\
-                  const unorderable: SkipList<boolean[]> = SkipList<boolean[]>();\n\
-                  const withArgs: SkipList<i32> = SkipList<i32>(3);\n\
-                  const badMethod: boolean = s.insertX(1);\n\
-                  const wrongArg: boolean = s.insert(\"apple\");\n\
-                  console.log(hit);\n";
-    let import_types = HashMap::from([(
-        "SkipList".to_string(),
-        Type::Function {
-            params: vec![],
-            ret: Box::new(Type::Named("SkipList".to_string())),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
-
-    let missing_type = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0107")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        missing_type
-            .message
-            .contains("`SkipList` requires exactly one explicit element type"),
-        "E0107 message: {:?}\ndiagnostics: {:#?}",
-        missing_type.message,
-        analysis.diagnostics
-    );
-    let missing_span = source.find("SkipList()").unwrap();
-    assert_eq!(&source[missing_type.range.clone()], "SkipList()");
-    assert_eq!(
-        missing_type.range,
-        missing_span..missing_span + "SkipList()".len()
-    );
-
-    let unorderable = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0277")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        unorderable.message.contains(
-            "`SkipList` element type must be an ordered type (numeric, boolean, or string), found `boolean[]`"
-        ),
-        "E0277 message: {:?}\ndiagnostics: {:#?}",
-        unorderable.message,
-        analysis.diagnostics
-    );
-    let unorderable_span = source.find("SkipList<boolean[]>()").unwrap();
-    assert_eq!(&source[unorderable.range.clone()], "SkipList<boolean[]>()");
-    assert_eq!(
-        unorderable.range,
-        unorderable_span..unorderable_span + "SkipList<boolean[]>()".len()
-    );
-
-    let with_args = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("`SkipList` expects 0 arguments")
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("SkipList<i32>(3)").unwrap();
-    assert_eq!(&source[with_args.range.clone()], "SkipList");
-    assert_eq!(with_args.range, call_span..call_span + "SkipList".len());
-
-    let unknown_method = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0599")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let method_span = source.find("s.insertX(1)").unwrap();
-    assert_eq!(&source[unknown_method.range.clone()], "s.insertX(1)");
-    assert_eq!(
-        unknown_method.range,
-        method_span..method_span + "s.insertX(1)".len()
-    );
-    assert!(
-        unknown_method
-            .message
-            .contains("no method named `insertX` for `SkipList<i32>`"),
-        "E0599 message: {:?}\ndiagnostics: {:#?}",
-        unknown_method.message,
-        analysis.diagnostics
-    );
-    assert!(unknown_method
-        .message
-        .contains("`insert`, `remove`, `contains`, `min`, `max`, `len`, `isEmpty`, or `clear`"));
-
-    let wrong_arg = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "E0308"
-                && diagnostic
-                    .message
-                    .contains("expected `i32`, found `string`")
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        wrong_arg.message.contains("type mismatch for `insert`"),
-        "E0308 message: {:?}\ndiagnostics: {:#?}",
-        wrong_arg.message,
-        analysis.diagnostics
-    );
-
-    let errors = analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(
-                    diagnostic.code.as_str(),
-                    "E0107" | "E0277" | "E0061" | "E0308" | "E0599"
+            .find(|s| s.kind == SymbolKind::Parameter && s.name == n)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no Parameter symbol named `{n}`; symbols: {:#?}",
+                    analysis.symbols
                 )
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+            })
+    };
+    assert_eq!(by_name("name").ty, "string");
+    assert_eq!(by_name("aliases").ty, "string[]");
+    assert_eq!(by_name("score").ty, "i32");
 }
 
 #[test]
-fn suffix_tree_ukkonen_type_checks_and_reports_arity_argument_and_method_errors() {
-    let source = "import { suffixTreeUkkonen } from \"tyrus:algorithm\";\n\
-                  const tree = suffixTreeUkkonen(\"banana\");\n\
-                  const indices: usize[] = tree.getSuffixArray();\n\
-                  const bad: usize[] = suffixTreeUkkonen();\n\
-                  const wrong: usize[] = suffixTreeUkkonen(42);\n\
-                  const unknownCount: usize[] = tree.getSuffixArrayCount();\n\
-                  console.log(indices.length);\n";
-    let import_types = HashMap::from([(
-        "suffixTreeUkkonen".to_string(),
-        Type::Function {
-            params: vec![Type::Str],
-            ret: Box::new(Type::SuffixTree),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
-
-    let arity = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0061")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("suffixTreeUkkonen()").unwrap();
-    assert_eq!(&source[arity.range.clone()], "suffixTreeUkkonen()");
-    assert_eq!(
-        arity.range,
-        call_span..call_span + "suffixTreeUkkonen()".len()
-    );
-    assert!(arity.message.contains(
-        "function `suffixTreeUkkonen` expects at least 1 argument(s), but 0 were provided"
-    ));
-
-    let mismatch = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        mismatch
-            .message
-            .contains("argument 1 of `suffixTreeUkkonen`"),
-        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
-        mismatch.message,
-        analysis.diagnostics
-    );
-    assert!(mismatch.message.contains("expected `string`"));
-
-    let unknown_method = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0599")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let method_span = source.find("tree.getSuffixArrayCount()").unwrap();
-    assert_eq!(
-        &source[unknown_method.range.clone()],
-        "tree.getSuffixArrayCount()"
-    );
-    assert_eq!(
-        unknown_method.range,
-        method_span..method_span + "tree.getSuffixArrayCount()".len()
-    );
-    assert!(
-        unknown_method
-            .message
-            .contains("no method named `getSuffixArrayCount` for `SuffixTree`"),
-        "E0599 message: {:?}\ndiagnostics: {:#?}",
-        unknown_method.message,
-        analysis.diagnostics
-    );
-    assert!(unknown_method.message.contains("`getSuffixArray`"));
-
-    let errors = analysis
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
-}
-
-#[test]
-fn lca_binary_lifting_type_checks_and_reports_arity_argument_and_method_errors() {
-    let source = "import { lcaBinaryLifting } from \"tyrus:algorithm\";\n\
-                  const adj: usize[][] = [[1], [0, 2], [1]];\n\
-                  const lca = lcaBinaryLifting(adj, 0);\n\
-                  const ok: usize = lca.query(1, 2);\n\
-                  const bad: usize = lcaBinaryLifting();\n\
-                  const wrong: usize = lcaBinaryLifting(42, 0);\n\
-                  const badMethod: usize = lca.querySum(1, 2);\n\
-                  const tooFew: usize = lca.query(1);\n\
-                  console.log(ok);\n";
-    let import_types = HashMap::from([(
-        "lcaBinaryLifting".to_string(),
-        Type::Function {
-            params: vec![
-                Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
-                Type::Usize,
-            ],
-            ret: Box::new(Type::Lca),
-        },
-    )]);
-    let analysis = analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
-
-    let arity = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| {
-            diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("expects at least 2 argument(s), but 0 were provided")
-        })
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let call_span = source.find("lcaBinaryLifting()").unwrap();
-    assert_eq!(&source[arity.range.clone()], "lcaBinaryLifting()");
-    assert_eq!(
-        arity.range,
-        call_span..call_span + "lcaBinaryLifting()".len()
-    );
-    assert!(arity.message.contains("function `lcaBinaryLifting`"));
-
-    let mismatch = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0308" && diagnostic.message.contains("argument 1"))
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    assert!(
-        mismatch
-            .message
-            .contains("argument 1 of `lcaBinaryLifting`"),
-        "E0308 mismatch: {:?}\ndiagnostics: {:#?}",
-        mismatch.message,
-        analysis.diagnostics
-    );
-    assert!(mismatch.message.contains("expected `usize[][]`"));
-
-    let unknown_method = analysis
-        .diagnostics
-        .iter()
-        .find(|diagnostic| diagnostic.code == "E0599")
-        .unwrap_or_else(|| panic!("diagnostics: {:#?}", analysis.diagnostics));
-    let method_span = source.find("lca.querySum(1, 2)").unwrap();
-    assert_eq!(&source[unknown_method.range.clone()], "lca.querySum(1, 2)");
-    assert_eq!(
-        unknown_method.range,
-        method_span..method_span + "lca.querySum(1, 2)".len()
-    );
-    assert!(
-        unknown_method
-            .message
-            .contains("no method named `querySum` for `Lca`"),
-        "E0599 message: {:?}\ndiagnostics: {:#?}",
-        unknown_method.message,
-        analysis.diagnostics
-    );
-    assert!(unknown_method.message.contains("`query`"));
-
-    assert!(
-        analysis
-            .diagnostics
+fn destructured_array_param_bindings_resolve_to_the_element_type() {
+    let source = "const sum = ([a, b]: i32[]): i32 => a + b;\n";
+    let analysis = analyze(source);
+    for name in ["a", "b"] {
+        let symbol = analysis
+            .symbols
             .iter()
-            .any(|diagnostic| diagnostic.code == "E0061"
-                && diagnostic
-                    .message
-                    .contains("`query` expects 2 argument(s), but 1 were provided")),
-        "missing E0061 for `lca.query(1)`\ndiagnostics: {:#?}",
-        analysis.diagnostics
-    );
+            .find(|s| s.kind == SymbolKind::Parameter && s.name == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no Parameter symbol named `{name}`; symbols: {:#?}",
+                    analysis.symbols
+                )
+            });
+        assert_eq!(symbol.ty, "i32", "symbol: {symbol:#?}");
+    }
+}
 
-    let errors = analysis
+// An object literal the checker rejects under E0310 (ambiguous or missing
+// interface match) left `symbol.ty` as `<inferred>`, which used to make the
+// inlay-hint fallback in `tyrus-lsp` pick up the initializer's raw pre-error
+// expression type (`object`) instead of showing no hint at all.
+#[test]
+fn rejected_object_literal_binding_has_no_resolved_type() {
+    let source = r#"
+interface User {
+    name: string;
+}
+
+export function main() {
+    const user = { name: "Eu" };
+    console.log(user);
+}
+"#;
+    let analysis = analyze(source);
+    let symbol = analysis
+        .symbols
+        .iter()
+        .find(|s| s.kind == SymbolKind::Variable && s.name == "user")
+        .unwrap_or_else(|| {
+            panic!(
+                "no Variable symbol named `user`; symbols: {:#?}",
+                analysis.symbols
+            )
+        });
+    assert_eq!(symbol.ty, "<inferred>", "symbol: {symbol:#?}");
+    assert!(analysis
         .diagnostics
         .iter()
-        .filter(|diagnostic| {
-            diagnostic.severity == DiagnosticSeverity::Error
-                && !matches!(diagnostic.code.as_str(), "E0061" | "E0308" | "E0599")
-        })
-        .collect::<Vec<_>>();
-    assert!(errors.is_empty(), "unexpected errors: {errors:#?}");
+        .any(|d| d.code == "E0310" && d.range == symbol.declaration));
 }

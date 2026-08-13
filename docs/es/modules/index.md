@@ -12,12 +12,14 @@ Los módulos nativos exponen funcionalidades de runtime mediante rutas de import
 | Módulo | Finalidad |
 |--------|-----------|
 | [`tyrus:fs`](./fs/) | Lectura y escritura síncrona de archivos para programas nativos. |
+| [`tyrus:os`](./os/) | Identificación multiplataforma del sistema operativo: plataforma, arquitectura, hostname, locale. |
 | [`tyrus:http`](./http/) | Servidor HTTP, rutas, respuesta, status y helpers orientados a API. |
 | [`tyrus:cli`](./cli/) | Helpers interactivos de prompt de terminal. |
 | [`tyrus:utils`](./utils/) | Helpers nativos de texto como estilo ANSI y banners FIGlet. |
 | [`tyrus:crypto`](./crypto/) | Primitivas criptográficas: digest, HMAC, AES-256-GCM, Argon2, JWT y aleatorio seguro. |
 | [`tyrus:tasks`](./tasks/) | Gestión cooperativa de tareas async: cancelación y suspensión temporizada. |
-| [`tyrus:algorithm`](./algorithm/) | Primitivas nativas de algoritmos: conjuntos disjuntos, colas de prioridad, contadores de frecuencia y colas de doble extremo. |
+| [`tyrus:math`](./math/) | Constantes y funciones matemáticas. |
+| [`tyrus:temporal`](./temporal/) | Instantes nativos, valores de calendario, duraciones y zonas horarias IANA. |
 
 ## Estilo de import
 

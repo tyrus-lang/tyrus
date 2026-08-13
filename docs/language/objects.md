@@ -5,13 +5,23 @@ description: Interfaces, type aliases, optional and readonly fields, object upda
 
 # Objects and Interfaces
 
-tyrus uses TypeScript-style object syntax, but named interfaces and object aliases lower to native struct layouts.
+Tyrus uses TypeScript-style object syntax, but named interfaces and object aliases lower to native struct layouts.
 
 ## Interfaces
 
 <!-- @include: ../.fragments/language/objects/interfaces.md -->
 
 `readonly` prevents field reassignment. Optional fields read as `T?` and must be handled with narrowing or `??`. Object literals are checked for missing, extra and incorrectly typed fields. Object spread creates immutable updates with the same interface layout as the source object. When a field's value is a local variable with the same name, write the name once — `{ active }` is shorthand for `{ active: active }`, and mixes freely with explicit `key: value` fields and with a spread update.
+
+## Behavior Interfaces with `at`
+
+Behavior interfaces attach executable methods to one or more receiver types with `at`. The receiver is an explicit first parameter, so the method remains ordinary and its call-site syntax is `value.method()`. When its annotation is omitted for multiple targets, the compiler specializes and checks the implementation separately for every target. A behavior interface contains methods or shorthand bindings, not data fields.
+
+<!-- @include: ../.fragments/language/objects/behavior-interfaces.md -->
+
+Shorthand bindings name functions declared in the same module or imported from another module. Their signatures are checked when the behavior is declared, and the imported signature is retained across module boundaries for type checking and native code generation. Behavior interfaces can also `extend` other behavior interfaces to inherit their methods.
+
+The receiver of `at` may be a named interface or a primitive type. The same member-call syntax works for numeric values, strings, booleans and chars.
 
 ## Field assignment
 
@@ -45,13 +55,136 @@ For object shapes, `type` and `interface` are equivalent in native layout. A `ty
 
 ## Type Utilities
 
-tyrus provides compile-time utilities such as `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` and `Extract<T, U>`.
+| Category | Utilities |
+| --- | --- |
+| Object transformation | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Key selection | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Key/value mapping | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
+| Function types | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
+| Union manipulation | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
+| Conditional types | [`T extends U ? X : Y`](#t-extends-u-x-y), [`infer R`](#infer-r) |
 
-<!-- @include: ../.fragments/language/objects/type-utilities.md -->
+### Object transformation
 
-Type utilities compose to create precise types from existing definitions:
+#### `Partial<T>`
 
-<!-- @include: ../.fragments/language/objects/type-utilities-composition.md -->
+Makes every field optional — the caller can provide any subset.
+
+<SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/partial.md -->
+
+::: danger error
+<!-- @include: ../.fragments/language/objects/type-utilities/partial-error.md -->
+:::
+
+#### `Required<T>`
+
+Turns every optional field into a mandatory one — all fields must be provided.
+
+<SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/required.md -->
+
+#### `Readonly<T>`
+
+Prevents field reassignment — the entire object becomes deeply immutable.
+
+<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: T[K] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/readonly.md -->
+
+### Key selection
+
+#### `Pick<T, K>`
+
+Selects a subset of fields by key — the result has only the listed keys.
+
+<SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/pick.md -->
+
+#### `Omit<T, K>`
+
+Removes a subset of fields by key — the result has everything except the listed keys.
+
+<SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/omit.md -->
+
+### Key/value mapping
+
+#### `keyof`
+
+Extracts the keys of a type as a string literal union.
+
+<SignatureBlock>keyof T = string literal union of T's keys</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/keyof.md -->
+
+#### `Record<K, T>`
+
+Creates an object type with key type `K` and value type `T` — every key must be present.
+
+<SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/record.md -->
+
+### Function types
+
+#### `ReturnType<T>`
+
+Infers the return type of a function type — extracts what the function produces.
+
+<SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/returntype.md -->
+
+#### `Parameters<T>`
+
+Infers the parameter types of a function type as a tuple — extracts what the function expects.
+
+<SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Union manipulation
+
+#### `Exclude<T, U>`
+
+Removes members of `U` from `T` — keeps everything in `T` that is not in `U`.
+
+<SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/exclude.md -->
+
+#### `Extract<T, U>`
+
+Keeps only members of `T` that also belong to `U` — computes the intersection.
+
+<SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/extract.md -->
+
+### Conditional types
+
+Conditional types choose between two types at compile time. The `extends` constraint selects the branch, and `infer` extracts a type from inside the matched structure.
+
+#### `T extends U ? X : Y`
+
+A conditional type resolves to `X` when `T` satisfies the constraint `U`, and to `Y` otherwise.
+
+<SignatureBlock>T extends U ? Then : Else</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/conditional.md -->
+
+#### `infer R`
+
+Binds a type variable inside the constraint of a conditional — when the constraint holds, the inferred type becomes the true branch.
+
+<SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
+
+<!-- @include: ../.fragments/language/objects/type-utilities/infer.md -->
 
 ## Union Types
 

@@ -5,13 +5,23 @@ description: Interfaces, type aliases, campos opcionais e readonly, updates de o
 
 # Objetos e Interfaces
 
-tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
+Tyrus usa sintaxe de objeto no estilo TypeScript, mas interfaces nomeadas e aliases de objeto fazem lowering para layouts de struct nativos.
 
 ## Interfaces
 
 <!-- @include: ../../.fragments/language/objects/interfaces.md -->
 
 `readonly` impede reatribuição do campo. Campos opcionais leem como `T?` e devem ser tratados com narrowing ou `??`. Literais de objeto são checados para campos ausentes, extras e com tipo incorreto. Object spread cria updates imutáveis com o mesmo layout de interface do objeto de origem. Quando o valor de um campo é uma variável local com o mesmo nome, escreva o nome uma única vez — `{ active }` é açúcar sintático para `{ active: active }`, e combina livremente com campos explícitos `key: value` e com um spread update.
+
+## Interfaces de comportamento com `at`
+
+Interfaces de comportamento anexam métodos executáveis a um ou mais tipos receptores com `at`. O receptor é o primeiro parâmetro explícito, então o método continua sendo comum e a chamada usa a sintaxe `value.method()`. Quando sua anotação é omitida para múltiplos alvos, o compilador especializa e verifica a implementação separadamente para cada alvo. Uma interface de comportamento contém métodos ou shorthand bindings, não campos de dados.
+
+<!-- @include: ../../.fragments/language/objects/behavior-interfaces.md -->
+
+Shorthand bindings nomeiam funções declaradas no mesmo módulo ou importadas de outro módulo. As assinaturas são checadas quando o comportamento é declarado, e a assinatura importada é preservada entre módulos para a checagem de tipos e a geração de código nativo. Interfaces de comportamento também podem usar `extend` para herdar métodos de outras interfaces de comportamento.
+
+O receptor de `at` pode ser uma interface nomeada ou um tipo primitivo. A mesma sintaxe de chamada por membro funciona para valores numéricos, strings, booleanos e chars.
 
 ## Atribuição de campo
 
@@ -43,15 +53,138 @@ Para guardar valores de várias formas numa mesma coleção, use uma tagged unio
 
 Para formatos de objeto, `type` e `interface` são equivalentes no layout nativo. Um alias `type` também pode nomear unions, tuplas, tipos de função e utility types.
 
-## Type Utilities
+## Utilitários de Tipo
 
-tyrus fornece utilities em tempo de compilação como `keyof`, `Partial<T>`, `Required<T>`, `Readonly<T>`, `Pick<T, K>`, `Omit<T, K>`, `Record<K, T>`, conditional types, `infer`, `ReturnType<T>`, `Parameters<T>`, `Exclude<T, U>` e `Extract<T, U>`.
+| Categoria | Utilities |
+| --- | --- |
+| Transformação de objeto | [`Partial<T>`](#partial-t), [`Required<T>`](#required-t), [`Readonly<T>`](#readonly-t) |
+| Seleção de chaves | [`Pick<T, K>`](#pick-t-k), [`Omit<T, K>`](#omit-t-k) |
+| Mapeamento chave/valor | [`keyof`](#keyof), [`Record<K, T>`](#record-k-t) |
+| Tipos de função | [`ReturnType<T>`](#returntype-t), [`Parameters<T>`](#parameters-t) |
+| Manipulação de union | [`Exclude<T, U>`](#exclude-t-u), [`Extract<T, U>`](#extract-t-u) |
+| Tipos condicionais | [`T extends U ? X : Y`](#t-extends-u-x-y), [`infer R`](#infer-r) |
 
-<!-- @include: ../../.fragments/language/objects/type-utilities.md -->
+### Transformação de objeto
 
-Type utilities se compõem para criar tipos precisos a partir de definições existentes:
+#### `Partial<T>`
 
-<!-- @include: ../../.fragments/language/objects/type-utilities-composition.md -->
+Torna todo campo opcional — quem chama pode fornecer qualquer subconjunto.
+
+<SignatureBlock>Partial&lt;T&gt; = { [K in keyof T]?: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/partial.md -->
+
+::: danger error
+<!-- @include: ../../.fragments/language/objects/type-utilities/partial-error.md -->
+:::
+
+#### `Required<T>`
+
+Torna todo campo opcional em obrigatório — todos os campos devem ser fornecidos.
+
+<SignatureBlock>Required&lt;T&gt; = { [K in keyof T]-?: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/required.md -->
+
+#### `Readonly<T>`
+
+Impede a reatribuição de campos — o objeto inteiro se torna profundamente imutável.
+
+<SignatureBlock>Readonly&lt;T&gt; = { readonly [K in keyof T]: T[K] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/readonly.md -->
+
+### Seleção de chaves
+
+#### `Pick<T, K>`
+
+Seleciona um subconjunto de campos por chave — o resultado tem apenas as chaves listadas.
+
+<SignatureBlock>Pick&lt;T, K extends keyof T&gt; = { [P in K]: T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/pick.md -->
+
+#### `Omit<T, K>`
+
+Remove um subconjunto de campos por chave — o resultado tem tudo exceto as chaves listadas.
+
+<SignatureBlock>Omit&lt;T, K extends keyof T&gt; = { [P in Exclude&lt;keyof T, K&gt;]: T[P] }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/omit.md -->
+
+### Mapeamento chave/valor
+
+#### `keyof`
+
+Extrai as chaves de um tipo como uma union literal de string.
+
+<SignatureBlock>keyof T = string literal union of T's keys</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/keyof.md -->
+
+#### `Record<K, T>`
+
+Cria um tipo objeto com chave `K` e valor `T` — toda chave deve estar presente.
+
+<SignatureBlock>Record&lt;K extends string, T&gt; = { [P in K]: T }</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/record.md -->
+
+### Tipos de função
+
+#### `ReturnType<T>`
+
+Infere o tipo de retorno de um tipo função — extrai o que a função produz.
+
+<SignatureBlock>ReturnType&lt;T extends (...args: any) =&gt; any&gt; = T's return type</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/returntype.md -->
+
+#### `Parameters<T>`
+
+Infere os tipos dos parâmetros de um tipo função como tupla — extrai o que a função espera.
+
+<SignatureBlock>Parameters&lt;T extends (...args: any) =&gt; any&gt; = T's parameter tuple</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/parameters.md -->
+
+### Manipulação de união
+
+#### `Exclude<T, U>`
+
+Remove membros de `U` de `T` — mantém tudo em `T` que não está em `U`.
+
+<SignatureBlock>Exclude&lt;T, U&gt; = T extends U ? never : T</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/exclude.md -->
+
+#### `Extract<T, U>`
+
+Mantém apenas membros de `T` que também pertencem a `U` — calcula a interseção.
+
+<SignatureBlock>Extract&lt;T, U&gt; = T extends U ? T : never</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/extract.md -->
+
+### Tipos condicionais
+
+Tipos condicionais escolhem entre dois tipos em tempo de compilação. A restrição `extends` seleciona o ramo, e `infer` extrai um tipo de dentro da estrutura correspondente.
+
+#### `T extends U ? X : Y`
+
+Um tipo condicional resolve para `X` quando `T` satisfaz a restrição `U`, e para `Y` caso contrário.
+
+<SignatureBlock>T extends U ? Then : Else</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/conditional.md -->
+
+#### `infer R`
+
+Vincula uma variável de tipo dentro da restrição de um condicional — quando a restrição se mantém, o tipo inferido vira o ramo verdadeiro.
+
+<SignatureBlock>T extends (arg: i32) =&gt; infer R ? R : never</SignatureBlock>
+
+<!-- @include: ../../.fragments/language/objects/type-utilities/infer.md -->
 
 ## Union Types
 

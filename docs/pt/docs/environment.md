@@ -35,6 +35,14 @@ Execute com `tyrus run -- tyrus`; argumentos depois de `--` vão para o programa
 Um binário compilado não tem interpretador na frente, então o primeiro argumento do usuário fica no índice `1`. Código portado de um runtime onde o índice `0` é o interpretador e o índice `1` é o script precisa de `slice(1)` aqui, e não `slice(2)`.
 :::
 
+## Informações do Processo
+
+`process.pid` e `process.ppid` são o PID do processo atual e o PID do seu pai, ambos `u32`. `process.cwd()` devolve o diretório de trabalho atual como `string`. `process.uptime()` devolve há quantos milissegundos o processo está em execução, como `u64`. `process.memoryUsage()` devolve um `MemoryInfo` com o tamanho residente do processo em bytes (`rss: u64`) — o tyrus compila para código nativo e aloca direto pelo alocador da libc, então não existe um heap gerenciado separado para reportar como o Node faz sobre o V8. `process.cpuUsage()` devolve um `CpuUsage` com tempo de CPU de usuário/sistema acumulado em microssegundos desde que o processo começou (`user: u64`, `system: u64`), igual ao `process.cpuUsage()` real do Node em vez de uma porcentagem instantânea; em alvos não-Unix devolve `{ user: 0, system: 0 }`.
+
+<!-- @include: ../../.fragments/docs/environment/process-info.md -->
+
+`process.exit(code)` encerra o programa imediatamente com um código de saída explícito (um `i32`); seu tipo é `never`, então statements depois dele são inalcançáveis. Um programa que retorna normalmente sai com `0`.
+
 ## Diagnósticos
 
 Diagnósticos comuns incluem `env-missing-type`, `env-missing-value`, `env-unknown-type`, `env-undefined-reference`, `env-cyclic-reference`, `env-export-raw-decorator`, `env-index-access`, `env-syntax`, `env-duplicate-variable`, `env-value-invalid`, `env-undeclared-variable`, `env-not-configured`, `env-invalid-process-use` e `env-file-missing`.

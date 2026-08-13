@@ -1,0 +1,484 @@
+//! Built-in interfaces shared by the type checker and codegen.
+//!
+//! Both consumers need the exact same field list, in the exact same order,
+//! for every interface registered here: the type checker uses it for
+//! member-access type checking, and codegen's `llvm_type` lowers a
+//! `Type::Named` interface to an LLVM struct whose field order must match
+//! what the runtime's `#[repr(C)]` FFI structs (or, for `HttpRequest`, the
+//! native HTTP server) actually produce. A single source keeps the two from
+//! drifting out of sync — see `crates/tyrus-core/src/type_checker.rs` and
+//! `crates/tyrus-codegen/src/core.rs`.
+//!
+//! An interface whose fields are themselves parameterized by another native
+//! module (e.g. crypto's namespace interfaces, CLI's prompt option
+//! interfaces) is not here — each of those already has its own dedicated,
+//! already-shared function (`crypto::crypto_namespace_interface_fields`,
+//! `cli::option_interfaces`) that both consumers call directly.
+//!
+//! Codegen calls [`builtin_interfaces`] and always gets every interface
+//! here: it needs a native call's full struct layout to generate correct IR
+//! regardless of which type names the file being compiled happens to
+//! import. The type checker calls [`ambient_builtin_interfaces`] instead —
+//! a deliberately smaller set. An interface tied to a language feature
+//! (`@validate`'s `ValidationIssue`/`ValidationError`) or an ambient
+//! namespace (`process`'s `MemoryInfo`/`CpuUsage`) has nothing to import, so
+//! it stays ambient; `tyrus:os`'s own interfaces (`UserInfo`, `CpuInfo`,
+//! `BatteryInfo`, `NetworkInterface`) do not — the checker only accepts
+//! those by name once the file imports them, registered as importable
+//! exports in `os_builtins` (`os.rs`), which calls the same per-interface
+//! field functions below to avoid a second, divergent field list.
+
+use crate::ast::{Expr, ExprKind, Field, ResolvedEnum, Type};
+use crate::span::Span;
+use std::collections::HashMap;
+
+fn field(name: &str, ty: Type) -> Field {
+    Field {
+        name: name.to_string(),
+        ty,
+        readonly: false,
+        optional: false,
+        decorators: Vec::new(),
+        span: Span::DUMMY,
+    }
+}
+
+fn readonly_field(name: &str, ty: Type) -> Field {
+    Field {
+        readonly: true,
+        ..field(name, ty)
+    }
+}
+
+/// An omittable field in an options-style object literal (`NotifyOptions`'s
+/// `icon`/`urgency`/`timeout`): `ty` is the plain, present-value type — the
+/// `optional` flag alone is what lets a literal leave it out, and codegen's
+/// `field_storage_type` derives the boxed `Optional<ty>` storage from it
+/// (the same convention `tyrus:cli`'s prompt options already use).
+fn optional_field(name: &str, ty: Type) -> Field {
+    Field {
+        optional: true,
+        ..field(name, ty)
+    }
+}
+
+pub fn user_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("username", Type::Str),
+        readonly_field("homedir", Type::Str),
+        readonly_field("shell", Type::Str),
+    ]
+}
+
+pub fn cpu_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("model", Type::Str),
+        readonly_field("speed", Type::U32),
+    ]
+}
+
+pub fn battery_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("level", Type::F32),
+        readonly_field("charging", Type::Bool),
+        readonly_field("timeToFull", Type::Optional(Box::new(Type::U32))),
+        readonly_field("timeToEmpty", Type::Optional(Box::new(Type::U32))),
+    ]
+}
+
+pub fn network_interface_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("address", Type::Str),
+        readonly_field("netmask", Type::Str),
+        readonly_field("family", Type::Str),
+    ]
+}
+
+pub fn os_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn temporal_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn instant_fields() -> Vec<Field> {
+    vec![
+        readonly_field("seconds", Type::I64),
+        readonly_field("nanoseconds", Type::U32),
+    ]
+}
+
+pub fn zoned_date_time_fields() -> Vec<Field> {
+    vec![
+        readonly_field("seconds", Type::I64),
+        readonly_field("nanoseconds", Type::U32),
+        readonly_field("timeZone", Type::Named("TimeZone".to_string())),
+    ]
+}
+
+pub fn plain_date_fields() -> Vec<Field> {
+    vec![
+        readonly_field("year", Type::I32),
+        readonly_field("month", Type::U32),
+        readonly_field("day", Type::U32),
+    ]
+}
+
+pub fn plain_time_fields() -> Vec<Field> {
+    vec![
+        readonly_field("hour", Type::U32),
+        readonly_field("minute", Type::U32),
+        readonly_field("second", Type::U32),
+        readonly_field("nanosecond", Type::U32),
+    ]
+}
+
+pub fn duration_fields() -> Vec<Field> {
+    [
+        "years",
+        "months",
+        "weeks",
+        "days",
+        "hours",
+        "minutes",
+        "seconds",
+        "milliseconds",
+        "microseconds",
+        "nanoseconds",
+    ]
+    .into_iter()
+    .map(|name| readonly_field(name, Type::I64))
+    .collect()
+}
+
+pub fn plain_date_time_fields() -> Vec<Field> {
+    vec![
+        readonly_field("date", Type::Named("PlainDate".to_string())),
+        readonly_field("time", Type::Named("PlainTime".to_string())),
+    ]
+}
+
+pub fn plain_year_month_fields() -> Vec<Field> {
+    vec![
+        readonly_field("year", Type::I32),
+        readonly_field("month", Type::U32),
+    ]
+}
+
+pub fn plain_month_day_fields() -> Vec<Field> {
+    vec![
+        readonly_field("month", Type::U32),
+        readonly_field("day", Type::U32),
+    ]
+}
+
+pub fn notify_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("icon", Type::Str),
+        optional_field("urgency", Type::Named("NotifyUrgency".to_string())),
+        optional_field("timeout", Type::U32),
+    ]
+}
+
+pub fn font_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("style", Type::Str),
+        readonly_field("path", Type::Str),
+    ]
+}
+
+/// `Color`'s fields are plain (not `readonly`): unlike every other
+/// `tyrus:os` interface, this one is consumed as an argument
+/// (`accessibleColorContrast(fg: Color, bg: Color)`), not returned, so a
+/// caller constructs it as an object literal (`{ r: 255, g: 0, b: 0 }`) the
+/// same way `tyrus:os`'s own `NotifyOptions` is built by the caller.
+pub fn color_fields() -> Vec<Field> {
+    vec![
+        field("r", Type::U8),
+        field("g", Type::U8),
+        field("b", Type::U8),
+        field("a", Type::U8),
+    ]
+}
+
+pub fn fs_error_fields() -> Vec<Field> {
+    vec![
+        readonly_field("code", Type::Str),
+        readonly_field("message", Type::Str),
+    ]
+}
+
+pub fn file_stats_fields() -> Vec<Field> {
+    vec![
+        readonly_field("size", Type::U64),
+        readonly_field("isFile", Type::Bool),
+        readonly_field("isDirectory", Type::Bool),
+        readonly_field("isSymlink", Type::Bool),
+        readonly_field("modified", Type::U64),
+        readonly_field("created", Type::U64),
+        readonly_field("permissions", Type::U32),
+    ]
+}
+
+pub fn dir_entry_fields() -> Vec<Field> {
+    vec![
+        readonly_field("name", Type::Str),
+        readonly_field("type", Type::Named("DirEntryType".to_string())),
+    ]
+}
+
+pub fn readdir_options_fields() -> Vec<Field> {
+    vec![optional_field("recursive", Type::Bool)]
+}
+
+pub fn rm_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("recursive", Type::Bool),
+        optional_field("force", Type::Bool),
+    ]
+}
+
+pub fn cp_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("recursive", Type::Bool),
+        optional_field("force", Type::Bool),
+    ]
+}
+
+pub fn metadata_fields() -> Vec<Field> {
+    vec![
+        readonly_field("size", Type::U64),
+        readonly_field("isFile", Type::Bool),
+        readonly_field("isDirectory", Type::Bool),
+        readonly_field("isSymlink", Type::Bool),
+        readonly_field("modified", Type::U64),
+        readonly_field("created", Type::U64),
+        readonly_field("accessed", Type::U64),
+        readonly_field("permissions", Type::U32),
+        readonly_field("uid", Type::U32),
+        readonly_field("gid", Type::U32),
+        readonly_field("mode", Type::U32),
+    ]
+}
+
+pub fn disk_usage_fields() -> Vec<Field> {
+    vec![
+        readonly_field("total", Type::U64),
+        readonly_field("used", Type::U64),
+        readonly_field("free", Type::U64),
+    ]
+}
+
+pub fn search_options_fields() -> Vec<Field> {
+    vec![
+        optional_field("recursive", Type::Bool),
+        optional_field("maxResults", Type::U32),
+    ]
+}
+
+pub fn temp_dir_fields() -> Vec<Field> {
+    vec![readonly_field("path", Type::Str)]
+}
+
+pub fn diff_result_fields() -> Vec<Field> {
+    vec![
+        readonly_field("added", Type::Array(Box::new(Type::Str))),
+        readonly_field("removed", Type::Array(Box::new(Type::Str))),
+        readonly_field("modified", Type::Array(Box::new(Type::Str))),
+        readonly_field("unchanged", Type::Array(Box::new(Type::Str))),
+    ]
+}
+
+pub fn fs_watcher_fields() -> Vec<Field> {
+    vec![]
+}
+
+pub fn fs_watcher_event_fields() -> Vec<Field> {
+    vec![
+        readonly_field("kind", Type::Str),
+        readonly_field("path", Type::Str),
+    ]
+}
+
+/// The interfaces the type checker registers in every file, whether or not
+/// it imports anything: each is tied to a language feature or an ambient
+/// namespace, not to an explicit `tyrus:x` module import, so there is
+/// nothing to require importing.
+pub fn ambient_builtin_interfaces() -> HashMap<String, Vec<Field>> {
+    HashMap::from([
+        (
+            "HttpRequest".to_string(),
+            vec![
+                field("method", Type::Str),
+                field("path", Type::Str),
+                field("body", Type::Str),
+                field("params", Type::Str),
+                field("query", Type::Str),
+                field("headers", Type::Str),
+                field("cookies", Type::Str),
+            ],
+        ),
+        (
+            "HttpResponse".to_string(),
+            vec![
+                field("status", Type::I32),
+                field("body", Type::Str),
+                field("cookies", Type::Str),
+            ],
+        ),
+        (
+            "HttpError".to_string(),
+            vec![
+                readonly_field("status", Type::I32),
+                readonly_field("error", Type::Str),
+                readonly_field("message", Type::Str),
+            ],
+        ),
+        (
+            "CorsOptions".to_string(),
+            vec![
+                field("origin", Type::Array(Box::new(Type::Str))),
+                field("methods", Type::Array(Box::new(Type::Str))),
+                field("allowedHeaders", Type::Array(Box::new(Type::Str))),
+                field("exposedHeaders", Type::Array(Box::new(Type::Str))),
+                field("credentials", Type::Bool),
+                field("maxAge", Type::I32),
+            ],
+        ),
+        (
+            "ValidationIssue".to_string(),
+            vec![
+                readonly_field("target", Type::Str),
+                readonly_field("validator", Type::Str),
+                readonly_field("message", Type::Str),
+            ],
+        ),
+        (
+            "ValidationError".to_string(),
+            vec![
+                // A literal type, not a plain `Str`: `error.name` is
+                // statically known to always be `"ValidationError"`. Codegen
+                // resolves `Type::Lit` to its underlying primitive's LLVM
+                // type before laying out the struct, so this does not change
+                // the struct layout — it just gives the checker narrower
+                // information than `Str` would.
+                readonly_field(
+                    "name",
+                    Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(
+                        "ValidationError".to_string(),
+                    )))),
+                ),
+                readonly_field("message", Type::Str),
+                readonly_field(
+                    "issues",
+                    Type::Readonly(Box::new(Type::Array(Box::new(Type::Named(
+                        "ValidationIssue".to_string(),
+                    ))))),
+                ),
+            ],
+        ),
+        (
+            "MemoryInfo".to_string(),
+            vec![readonly_field("rss", Type::U64)],
+        ),
+        (
+            "CpuUsage".to_string(),
+            vec![
+                readonly_field("user", Type::U64),
+                readonly_field("system", Type::U64),
+            ],
+        ),
+    ])
+}
+
+/// Every built-in interface, ambient or import-required. Codegen is the only
+/// caller — see the module docs for why it needs the full set unconditionally.
+pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
+    let mut interfaces = ambient_builtin_interfaces();
+    interfaces.insert("UserInfo".to_string(), user_info_fields());
+    interfaces.insert("CpuInfo".to_string(), cpu_info_fields());
+    interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
+    interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
+    interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("TemporalError".to_string(), temporal_error_fields());
+    interfaces.insert("Instant".to_string(), instant_fields());
+    interfaces.insert("ZonedDateTime".to_string(), zoned_date_time_fields());
+    interfaces.insert("PlainDate".to_string(), plain_date_fields());
+    interfaces.insert("PlainTime".to_string(), plain_time_fields());
+    interfaces.insert("Duration".to_string(), duration_fields());
+    interfaces.insert("PlainDateTime".to_string(), plain_date_time_fields());
+    interfaces.insert("PlainYearMonth".to_string(), plain_year_month_fields());
+    interfaces.insert("PlainMonthDay".to_string(), plain_month_day_fields());
+    interfaces.insert("NotifyOptions".to_string(), notify_options_fields());
+    interfaces.insert("FontInfo".to_string(), font_info_fields());
+    interfaces.insert("Color".to_string(), color_fields());
+    interfaces.insert("FsError".to_string(), fs_error_fields());
+    interfaces.insert("FileStats".to_string(), file_stats_fields());
+    interfaces.insert("DirEntry".to_string(), dir_entry_fields());
+    interfaces.insert("ReaddirOptions".to_string(), readdir_options_fields());
+    interfaces.insert("RmOptions".to_string(), rm_options_fields());
+    interfaces.insert("CpOptions".to_string(), cp_options_fields());
+    interfaces.insert("Metadata".to_string(), metadata_fields());
+    interfaces.insert("DiskUsage".to_string(), disk_usage_fields());
+    interfaces.insert("SearchOptions".to_string(), search_options_fields());
+    interfaces.insert("TempDir".to_string(), temp_dir_fields());
+    interfaces.insert("DiffResult".to_string(), diff_result_fields());
+    interfaces.insert("FSWatcher".to_string(), fs_watcher_fields());
+    interfaces.insert("FSWatcherEvent".to_string(), fs_watcher_event_fields());
+    for (name, fields) in crate::algorithm::algorithm_interface_fields() {
+        interfaces.insert(name, fields);
+    }
+    interfaces
+}
+
+/// Every built-in `ResolvedEnum`, regardless of import — the enum-typed
+/// sibling of [`builtin_interfaces`], for the same reason: codegen's
+/// `async_owned_value_supported`/`is_copy_for_async` (`crates/tyrus-codegen/
+/// src/core.rs`) needs to know a field like `DirEntry.type: DirEntryType` is
+/// a plain integer repr, not a heap-owning value, to decide whether an
+/// aggregate containing it needs drop glue at all. That lookup used to go
+/// through `Codegen::enums`, populated only from `Item::EnumDecl` nodes the
+/// *user's own source* declares — so a native enum the type checker already
+/// knew about (registered as `ResolvedEnum` in each module's `ExportInfo`,
+/// per `AGENTS.md`'s convention) was invisible to it unless the file
+/// happened to import that exact enum by name. `readdir()`'s result leaked
+/// its whole `Array<DirEntry>` — buffer and every entry's `name` — whenever
+/// the file imported `readdir`/`DirEntry` without also importing the
+/// `DirEntryType` it never spells out by name, because `is_copy_for_async`
+/// answered "not Copy, not supported" for a field it did not recognize.
+pub fn builtin_enums() -> HashMap<String, ResolvedEnum> {
+    HashMap::from([
+        (
+            "DirEntryType".to_string(),
+            crate::module_loader::dir_entry_type_enum(),
+        ),
+        (
+            "FileMode".to_string(),
+            crate::module_loader::file_mode_enum(),
+        ),
+        (
+            "HttpStatus".to_string(),
+            crate::module_loader::http_status_enum(),
+        ),
+        ("OsPlatform".to_string(), crate::os::os_platform_enum()),
+        ("OsArch".to_string(), crate::os::os_arch_enum()),
+        (
+            "NotifyUrgency".to_string(),
+            crate::os::notify_urgency_enum(),
+        ),
+        (
+            "SystemCapability".to_string(),
+            crate::os::system_capability_enum(),
+        ),
+        ("TimeZone".to_string(), crate::temporal::time_zone_enum()),
+    ])
+}

@@ -19,4 +19,7 @@ for (const [id, user] of users.entries()) {
     // 1: Ada
     // 2: Grace
 }
+
+const visits = users.getOrInsert(1, { name: "Ada", email: "ada@example.com" });
+// The fallback expression is evaluated only when key `1` is absent.
 ```

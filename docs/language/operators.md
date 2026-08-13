@@ -95,9 +95,13 @@ A plain `as T` preserves the value or aborts; it never wraps around. What fits d
 
 `as` converts between numbers; it never reinterprets a value as an unrelated type. An enum reads back as the primitive it is represented by, but nothing else crosses: a string is not a number, and one interface is not another even when their fields line up. A value of the target type has to be *built*, and asserting it instead is an error.
 
+::: danger error
 <!-- @include: ../.fragments/language/operators/interface-assertion-error.md -->
+:::
 
+::: danger error
 <!-- @include: ../.fragments/language/operators/validation-error-output.md -->
+:::
 
 This matters most where a type carries validators. A `User` is guaranteed to satisfy `@min(18)`, and that guarantee is what lets the rest of the program skip the check. A conversion that produced a `User` without running its validators would make the guarantee a lie, so it is rejected: build the `User` — and handle the `ValidationError` it may throw.
 
@@ -115,7 +119,7 @@ Rest parameters collect trailing arguments into an array:
 
 `in` and `not in` check whether a value belongs to an array, a `Range`, a `Map`, or a `Set`, replacing `.includes()`/`!.includes()` and `.has()`/`!.has()` calls. `not in` is the negated form, spelled with the `not` keyword rather than a separate operator.
 
-`a..b` is a `Range` from `a` up to, but excluding, `b`; `a..=b` includes `b`. A `Range` has its own `.contains(x)` method — `x in a..b` and `(a..b).contains(x)` are the same check.
+`a..b` is a `Range` from `a` up to, but excluding, `b`; `a..=b` includes `b`. A range can be annotated as `Range<T>`, such as `const ids: Range<i32> = 1..4;`. A `Range` has its own `.contains(x)` method — `x in a..b` and `(a..b).contains(x)` are the same check.
 
 <!-- @include: ../.fragments/language/operators/membership-and-ranges.md -->
 

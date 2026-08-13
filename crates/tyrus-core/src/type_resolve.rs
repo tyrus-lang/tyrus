@@ -238,6 +238,7 @@ impl GenericDefs {
             "Extract" => return self.exclude_extract(name, &args, diags, true),
             "ReturnType" => return self.return_type(&args, diags),
             "Parameters" => return self.parameters(&args, diags),
+            "KeysOfByType" => return self.keys_of_by_type(&args, diags),
             "HttpReply" if args.len() == 1 => {
                 return Type::Apply {
                     name: name.to_string(),
@@ -272,7 +273,38 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
-            // Runtime collections written with generic syntax.
+            // Built-in type constructors written with generic syntax.
+            // `Array<T>` is lowered by the parser because it also has the `T[]`
+            // spelling; the remaining constructors are normalized here.
+            "Tuple" => return Type::Tuple(args),
+            "Optional" if args.len() == 1 => {
+                return Type::Optional(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Optional" => {
+                diags.push(ResolveDiag {
+                    code: "generic-arity",
+                    message: format!(
+                        "type `Optional` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
+            "Range" if args.len() == 1 => {
+                return Type::Range(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Range" => {
+                diags.push(ResolveDiag {
+                    code: "generic-arity",
+                    message: format!(
+                        "type `Range` expects 1 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             "Set" if args.len() == 1 => {
                 return Type::Set(Box::new(args.into_iter().next().unwrap()))
             }
@@ -676,6 +708,26 @@ impl GenericDefs {
         Type::Never
     }
 
+    fn keys_of_by_type(&self, args: &[Type], diags: &mut Vec<ResolveDiag>) -> Type {
+        if !self.check_utility_arity("KeysOfByType", args, 2, diags) {
+            return Type::Unknown;
+        }
+        let Some(fields) = self.object_fields(&args[0], diags) else {
+            return self.utility_non_object("KeysOfByType", &args[0], diags);
+        };
+        let wanted = &args[1];
+        let variants = fields
+            .into_iter()
+            .filter(|field| self.resolve_depth(&field.ty, &mut Vec::new(), 0) == *wanted)
+            .map(|field| Type::Lit(Box::new(Expr::synthetic(ExprKind::StrLit(field.name)))))
+            .collect::<Vec<_>>();
+        if variants.is_empty() {
+            Type::Never
+        } else {
+            Type::Union(variants)
+        }
+    }
+
     fn resolve_keyof(&self, inner: &Type, diags: &mut Vec<ResolveDiag>) -> Type {
         let fields = match inner {
             Type::Object(fields) => Some(fields.clone()),
@@ -984,6 +1036,30 @@ fn normalize_item(item: &mut Item, defs: &GenericDefs, diags: &mut Vec<ResolveDi
                 resolve_in_place(&mut field.ty, defs, diags);
             }
         }
+        Item::BehaviorInterfaceDecl {
+            type_params,
+            targets,
+            extends,
+            methods,
+            ..
+        } => {
+            normalize_type_params(type_params, defs, diags);
+            for target in targets {
+                resolve_in_place(target, defs, diags);
+            }
+            for supertype in extends {
+                resolve_in_place(supertype, defs, diags);
+            }
+            for method in methods {
+                normalize_type_params(&mut method.type_params, defs, diags);
+                normalize_params(&mut method.params, defs, diags);
+                resolve_in_place(&mut method.ret_type, defs, diags);
+                for ty in &mut method.throws {
+                    resolve_in_place(ty, defs, diags);
+                }
+                normalize_block(&mut method.body, defs, diags);
+            }
+        }
         Item::TypeAlias {
             type_params, ty, ..
         } => {
@@ -1275,14 +1351,17 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
         | ExprKind::Spread(inner)
-        | ExprKind::ConstAssert(inner) => normalize_expr(inner, defs, diags),
+        | ExprKind::ConstAssert(inner)
+        | ExprKind::Comptime(inner) => normalize_expr(inner, defs, diags),
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
         | ExprKind::UIntLit(_)
         | ExprKind::FloatLit(_)
+        | ExprKind::DecimalLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::Null
+        | ExprKind::None
         | ExprKind::Topic
         | ExprKind::Ident(_)
         | ExprKind::Borrow { .. } => {}
@@ -1340,6 +1419,28 @@ mod tests {
     }
 
     #[test]
+    fn resolves_builtin_generic_type_constructors() {
+        let (defs, _) = defs("");
+        let apply = |name: &str, args: Vec<Type>| Type::Apply {
+            name: name.into(),
+            args,
+        };
+
+        assert_eq!(
+            resolve_ok(&defs, &apply("Tuple", vec![Type::Str, Type::I32])),
+            Type::Tuple(vec![Type::Str, Type::I32])
+        );
+        assert_eq!(
+            resolve_ok(&defs, &apply("Optional", vec![Type::I32])),
+            Type::Optional(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(&defs, &apply("Range", vec![Type::I32])),
+            Type::Range(Box::new(Type::I32))
+        );
+    }
+
+    #[test]
     fn resolves_keyof_to_a_literal_union() {
         let (defs, _) = defs("interface User { name: string; age: i32; }");
         let keys = resolve_ok(&defs, &Type::KeyOf(Box::new(Type::Named("User".into()))));
@@ -1360,6 +1461,25 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["name", "age"]);
+    }
+
+    #[test]
+    fn resolves_keys_of_by_type_to_exact_field_matches() {
+        let (defs, _) = defs("interface Product { id: i32; name: string; optional: string?; }");
+        let keys = resolve_ok(
+            &defs,
+            &Type::Apply {
+                name: "KeysOfByType".into(),
+                args: vec![Type::Named("Product".into()), Type::Str],
+            },
+        );
+        let Type::Union(variants) = keys else {
+            panic!("expected union");
+        };
+        assert_eq!(variants.len(), 1);
+        assert!(
+            matches!(&variants[0], Type::Lit(expr) if matches!(&expr.kind, ExprKind::StrLit(name) if name == "name"))
+        );
     }
 
     #[test]

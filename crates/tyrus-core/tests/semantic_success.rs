@@ -35,6 +35,37 @@ fn assert_well_typed(source: &str) {
 }
 
 #[test]
+fn accepts_none_as_explicit_optional_absence() {
+    assert_well_typed(
+        r#"
+            interface User { name: string; }
+            const absent: User? = None;
+            const find = (id: i32): User? => {
+                if (id === 1) { return { name: "Ada" }; }
+                return None;
+            };
+            const result = find(2);
+            if (result) { console.log(result.name); }
+        "#,
+    );
+}
+
+#[test]
+fn accepts_none_as_an_optional_match_pattern() {
+    assert_well_typed(
+        r#"
+            const describe = (value: string?): void => {
+                match (value) {
+                    None => { console.log("missing"); }
+                    text => { console.log(text); }
+                }
+            };
+            describe(None);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_well_typed_language_constructs() {
     assert_well_typed(
         r#"
@@ -51,6 +82,20 @@ fn accepts_well_typed_language_constructs() {
             console.log(ratio);
             console.log(message);
             console.log(optional ?? "none");
+        "#,
+    );
+}
+
+#[test]
+fn accepts_typed_numeric_literals_and_infers_their_exact_types() {
+    assert_well_typed(
+        r#"
+            const byte = 10u8;
+            const wide = 1000u64;
+            const ratio = 3.14f32;
+            const values = [0u64, 1u64, 2u64];
+            const converted: i32 = 10u8 as i32;
+            console.log(byte, wide, ratio, values, converted);
         "#,
     );
 }
@@ -284,6 +329,22 @@ fn accepts_interface_typed_objects() {
                 active: true
             };
             console.log(user.name);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_extension_methods_at_their_declared_receiver_type() {
+    assert_well_typed(
+        r#"
+        interface User { age: u32; }
+        interface UserMethods at User {
+            isAdult(user: User): boolean { return user.age >= 18; }
+        }
+        const main = (): void => {
+            const user: User = { age: 30 };
+            console.log(user.isAdult());
+        };
         "#,
     );
 }
@@ -577,6 +638,22 @@ fn accepts_typed_arrays_indexing_and_length() {
             console.log(first);
             console.log(count);
             console.log(capacity);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_generic_tuple_optional_and_range_type_annotations() {
+    assert_well_typed(
+        r#"
+            const pair: Tuple<string, i32> = ["one", 1];
+            const first: string = pair[0];
+            const count: Optional<i32> = 1;
+            const span: Range<i32> = 1..4;
+            const containsTwo: boolean = 2 in span;
+            console.log(first);
+            console.log(count ?? 0);
+            console.log(containsTwo);
         "#,
     );
 }
@@ -962,6 +1039,25 @@ fn accepts_type_assertions() {
                 console.log(z);
                 console.log(a);
             };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_decimal_as_a_primitive_type() {
+    assert_well_typed(
+        r#"
+            const identity = (value: decimal): decimal => value;
+        "#,
+    );
+}
+
+#[test]
+fn accepts_explicit_and_contextual_decimal_literals() {
+    assert_well_typed(
+        r#"
+            const explicit = 0.1d;
+            const contextual: decimal = 0.2;
         "#,
     );
 }
@@ -1502,6 +1598,21 @@ fn accepts_dynamic_map_operations() {
                 if (alice) {
                     console.log(alice);
                 }
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_map_get_or_insert_with_a_mutable_value_reference() {
+    assert_well_typed(
+        r#"
+            type Counters = Map<string, i32>;
+            const run = (): void => {
+                let counters: Counters = new Map<string, i32>();
+                let counter = counters.getOrInsert("visits", 0);
+                counter += 1;
+                console.log(counter);
             };
         "#,
     );
@@ -2346,6 +2457,137 @@ fn accepts_split_at_with_a_statically_known_index_and_an_unknown_one() {
                 const wordParts = words.splitAt(1);
                 console.log(wordParts[0]);
                 console.log(wordParts[1]);
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_string_and_array_count_in_every_form() {
+    assert_well_typed(
+        r#"
+            const main = (): void => {
+                const text: string = "banana";
+                const len: usize = text.count();
+                const an: usize = text.count("an");
+                console.log(len);
+                console.log(an);
+
+                const numbers: i32[] = [1, 2, 3, 4, 5, 6];
+                const total: usize = numbers.count();
+                const threes: usize = numbers.count(3);
+                const evens: usize = numbers.count(number % 2 === 0);
+                const highs: usize = numbers.count(number > 3);
+                console.log(total);
+                console.log(threes);
+                console.log(evens);
+                console.log(highs);
+
+                const empty: i32[] = [];
+                console.log(empty.count());
+                console.log(empty.count(1));
+                console.log(empty.count(x > 0));
+
+                const words: string[] = ["ada", "grace"];
+                console.log(words.count(w.length > 4));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_math_constant_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { PI, E, TAU, SQRT2 } from "tyrus:math";
+            const circumference: f64 = TAU * 3.0;
+            const area: f64 = PI * SQRT2;
+            const natural: f64 = E;
+            console.log(circumference);
+            console.log(area);
+            console.log(natural);
+        "#,
+    );
+}
+
+#[test]
+fn accepts_math_function_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { abs, sign, sqrt, cbrt, floor, ceil, trunc, round, sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh, exp, log, log10, log2, pow, max, min, imul, clz32 } from "tyrus:math";
+            const main = (): void => {
+                console.log(abs(-4.5));
+                console.log(sign(-4.5));
+                console.log(sqrt(9.0));
+                console.log(cbrt(27.0));
+                console.log(floor(4.9));
+                console.log(ceil(4.1));
+                console.log(trunc(4.7));
+                console.log(round(4.5));
+                console.log(sin(0.5));
+                console.log(cos(0.5));
+                console.log(tan(0.5));
+                console.log(asin(0.0));
+                console.log(acos(1.0));
+                console.log(atan(1.0));
+                console.log(atan2(1.0, 1.0));
+                console.log(sinh(0.0));
+                console.log(cosh(0.0));
+                console.log(tanh(0.0));
+                console.log(exp(1.0));
+                console.log(log(2.718281828459045));
+                console.log(log10(100.0));
+                console.log(log2(8.0));
+                console.log(pow(2.0, 3.0));
+                console.log(max(3.0, 7.0));
+                console.log(min(3.0, 7.0));
+                console.log(imul(5, 3));
+                console.log(clz32(8));
+            };
+        "#,
+    );
+}
+
+#[test]
+fn accepts_math_advanced_function_imports_and_usage() {
+    assert_well_typed(
+        r#"
+            import { approxEqual, clamp, clampMin, clampMax, lerp, inverseLerp, remap, degToRad, radToDeg, gcd, lcm, randomRange, smoothstep, roundTo, mean, median, mode, variance, stdDev, percentile, factorial, permutation, combination, isPrime, nextPrime, primeFactors, fibonacci, hypot, copysign, fmod, logBase, powi, toPolar, toCartesian } from "tyrus:math";
+            const main = (): void => {
+                console.log(approxEqual(0.1 + 0.2, 0.3));
+                console.log(clamp(15.0, 0.0, 10.0));
+                console.log(clampMin(-5.0, 0.0));
+                console.log(clampMax(150.0, 100.0));
+                console.log(lerp(0.0, 100.0, 0.5));
+                console.log(inverseLerp(0.0, 100.0, 50.0));
+                console.log(remap(5.0, 0.0, 10.0, 0.0, 100.0));
+                console.log(degToRad(180.0));
+                console.log(radToDeg(3.141592653589793));
+                console.log(gcd(12, 8));
+                console.log(lcm(4, 6));
+                console.log(randomRange(0.0, 1.0));
+                console.log(smoothstep(0.0, 1.0, 0.5));
+                console.log(roundTo(3.14159, 2));
+                console.log(mean([1.0, 2.0, 3.0]));
+                console.log(median([1.0, 2.0, 3.0, 4.0, 5.0]));
+                console.log(mode([1.0, 2.0, 2.0, 3.0]));
+                console.log(variance([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]));
+                console.log(stdDev([2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]));
+                console.log(percentile(50.0, [1.0, 2.0, 3.0, 4.0, 5.0]));
+                console.log(factorial(5));
+                console.log(permutation(5, 3));
+                console.log(combination(5, 3));
+                console.log(isPrime(7));
+                console.log(nextPrime(7));
+                console.log(primeFactors(12));
+                console.log(fibonacci(10));
+                console.log(hypot(3.0, 4.0));
+                console.log(copysign(-5.0, 3.0));
+                console.log(fmod(7.5, 2.0));
+                console.log(logBase(8.0, 2.0));
+                console.log(powi(2.0, 3));
+                console.log(toPolar(3.0, 4.0));
+                console.log(toCartesian(5.0, 0.9272952180016122));
             };
         "#,
     );

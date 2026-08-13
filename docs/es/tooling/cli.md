@@ -34,8 +34,16 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus info` | Imprime metadatos del proyecto. |
 | `tyrus check` | Hace parse, type-check y borrow-check sin generar binario nativo. |
 | `tyrus build [--release] [--rotate-seal-key]` | Compila el proyecto. |
-| `tyrus run [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta el proyecto; los argumentos después de `--` se pasan al programa. |
+| `tyrus run [<path>] [--release] [--rotate-seal-key] [-- <args>...]` | Compila y ejecuta `src/main.tyr`, o el archivo especificado como entrada independiente; los argumentos después de `--` se pasan al programa. |
 | `tyrus test [--release]` | Ejecuta funciones marcadas para el test harness. |
+
+Pasa una ruta de fuente a `tyrus run` para ejecutar un archivo separado sin cambiar `src/main.tyr`. Esto es útil para experimentos rápidos y ejemplos que contienen statements de nivel superior:
+
+```bash
+tyrus run example.tyr
+```
+
+Sin una ruta, `tyrus run` sigue compilando y ejecutando `src/main.tyr`.
 
 ## Comandos de tooling
 
@@ -44,6 +52,7 @@ Ejecuta `tyrus new` sin información suficiente para usar el flujo interactivo. 
 | `tyrus fmt [--check] [--stdout] [--init] [--default] [<path>...]` | Formatea archivos fuente. |
 | `tyrus lint [--fix] [--format json] [--max-warnings <n>] [--explain <rule>] [--init] [--default] [<path>...]` | Reporta diagnósticos de lint. |
 | `tyrus lsp` | Inicia el Language Server por stdio. |
+| `tyrus repl` | Inicia la consola interactiva REPL. |
 
 ## Aserciones
 

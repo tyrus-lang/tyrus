@@ -4,8 +4,8 @@ use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    expr_display, resolve_enum, Expr, Field, Item, Param, Program, ResolvedEnum, Stmt, Type,
-    ValidatorDecorator,
+    expr_display, resolve_enum, Expr, Field, FloatLiteral, Item, Param, Program, ResolvedEnum,
+    Stmt, Type, ValidatorDecorator,
 };
 
 pub fn resolve_membership_decorator_constants(
@@ -118,7 +118,7 @@ fn resolve_membership_constant(
             .map(|value| resolve_membership_constant(value, constants, enums, resolving))
             .collect::<Option<Vec<_>>>()
             .map(|values| Expr::synthetic(ExprKind::ArrayLit(values))),
-        ExprKind::ConstAssert(value) => {
+        ExprKind::ConstAssert(value) | ExprKind::Comptime(value) => {
             resolve_membership_constant(value, constants, enums, resolving)
         }
         ExprKind::Ident(name) => {
@@ -1090,7 +1090,7 @@ fn validator_arg_display(expr: &Expr) -> String {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
         ExprKind::IntLit(value) => value.to_string(),
-        ExprKind::FloatLit(value) => value.to_string(),
+        ExprKind::FloatLit(value) => value.text().to_string(),
         ExprKind::BoolLit(value) => value.to_string(),
         ExprKind::Null => "null".to_string(),
         ExprKind::ArrayLit(values) => {
@@ -1491,7 +1491,7 @@ fn numeric_literal(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value as f64),
         ExprKind::UIntLit(value) => Some(*value as f64),
-        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::FloatLit(value) => Some(value.value()),
         _ => None,
     }
 }
@@ -1528,7 +1528,7 @@ fn numeric_value(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value as f64),
         ExprKind::UIntLit(value) => Some(*value as f64),
-        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::FloatLit(value) => Some(value.value()),
         ExprKind::Neg(inner) => numeric_value(inner).map(|value| -value),
         _ => None,
     }
@@ -1584,7 +1584,9 @@ fn primitive_value(expr: &Expr) -> Option<Expr> {
             Expr {
                 kind: ExprKind::FloatLit(value),
                 ..
-            } => Some(Expr::synthetic(ExprKind::FloatLit(-value))),
+            } => Some(Expr::synthetic(ExprKind::FloatLit(
+                FloatLiteral::from_value(-value.value()),
+            ))),
             _ => None,
         },
         _ => None,
@@ -1796,7 +1798,7 @@ fn float_literal(expr: &Expr) -> Option<f64> {
     match expr.kind() {
         ExprKind::IntLit(value) => Some(*value as f64),
         ExprKind::UIntLit(value) => Some(*value as f64),
-        ExprKind::FloatLit(value) => Some(*value),
+        ExprKind::FloatLit(value) => Some(value.value()),
         ExprKind::Neg(inner) => float_literal(inner).map(|value| -value),
         _ => None,
     }
@@ -2033,7 +2035,7 @@ fn arg_kind_signature(kind: ArgKind, optional: bool) -> String {
         ArgKind::Number => "number",
         ArgKind::Integer => "integer",
         ArgKind::String => "string",
-        ArgKind::Regex => "RegExp",
+        ArgKind::Regex => "Regex",
         ArgKind::Primitive => "primitive",
         ArgKind::Array => "array",
     };

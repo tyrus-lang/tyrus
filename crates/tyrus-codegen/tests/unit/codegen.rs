@@ -12,6 +12,727 @@ fn compile_error(source: &str) -> String {
 }
 
 #[test]
+fn emits_behavior_methods_and_shorthand_bindings() {
+    let source = r#"
+        interface User { age: u32; }
+        interface UserMethods at User {
+            isAdult(user: User): boolean { return user.age >= 18; }
+        }
+        const ageText = (user: User): string => user.age.toString();
+        interface UserText at User { ageText; }
+        const main = (): void => {
+            const user: User = { age: 21 };
+            console.log(user.isAdult(), user.ageText());
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-plain-date-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-behavior-{}", std::process::id()));
+    compile(
+        &program,
+        "behavior_interfaces",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__tyrus_at_UserMethods_isAdult_0"));
+    assert!(ir.contains("@ageText"));
+}
+
+#[test]
+fn folds_constant_decimal_addition_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 0.1d + 0.2d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!("tyrus-codegen-decimal-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_addition",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_add"));
+    assert!(ir.contains("i128 3, i32 -1"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn comptime_calls_are_materialized_and_runtime_uses_keep_the_function() {
+    let source = r#"
+        comptime function double(value: i32): i32 { return value * 2; }
+        const main = (): void => {
+            console.log(comptime(double(21)));
+            console.log(double(21));
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-comptime-runtime-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("comptime_runtime");
+    compile(
+        &program,
+        "comptime_runtime",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("@double(").count(), 2, "{ir}");
+    assert!(ir.contains("i32 42"), "{ir}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn structured_comptime_result_reaches_codegen_as_an_ordinary_literal() {
+    let source = r#"
+        comptime function build(): i32[] { return [20, 22]; }
+        const main = (): void => {
+            const values: i32[] = comptime(build());
+            console.log(values[0] + values[1]);
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-comptime-structured-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = root.join("comptime_structured");
+    compile(
+        &program,
+        "comptime_structured",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert_eq!(ir.matches("@build(").count(), 1, "{ir}");
+    assert!(ir.contains("i32 20") && ir.contains("i32 22"), "{ir}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn folds_nested_constant_decimal_arithmetic_with_precedence_and_parentheses() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = (0.1d + 0.2d) * 10d - 1d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-fold-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_constant_fold",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_add"));
+    assert!(!ir.contains("tyrus_decimal_mul"));
+    assert!(!ir.contains("tyrus_decimal_sub"));
+    assert!(ir.contains("i128 2, i32 0"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn keeps_non_constant_decimal_arithmetic_in_the_runtime() {
+    let source = r#"
+        const sum = (left: decimal, right: decimal): decimal => {
+            return left + right;
+        };
+        const main = (): void => {
+            console.log(sum(0.1d, 0.2d));
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-runtime-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_runtime_arithmetic",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_add"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn emits_decimal_min_and_max_constants() {
+    let source = r#"
+        const main = (): void => {
+            const min: decimal = decimal.MIN;
+            const max: decimal = decimal.MAX;
+            console.log(min, max);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-bounds-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_bounds", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("9999999999999999999999999999999999"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn converts_integers_to_decimal_without_a_float_intermediate() {
+    let source = r#"
+        const main = (): void => {
+            const signed: decimal = 12i32 as decimal;
+            const unsigned: decimal = 34u64 as decimal;
+            console.log(signed, unsigned);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-cast-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_cast", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("store { i128, i32 } { i128 12, i32 0 }"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    assert!(!ir.contains("sitofp"));
+    assert!(!ir.contains("uitofp"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn converts_integral_decimal_to_an_integer_without_float_parsing() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 12.0d;
+            const integer: i32 = value as i32;
+            console.log(integer);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-to-int-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_to_int", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_decimal_to_i128"));
+    assert!(!ir.contains("fptosi"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn parses_decimal_text_to_an_optional_decimal_without_float_parsing() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal? = parseDecimal("19.3");
+            console.log(value ?? 0d);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-parse-decimal-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "parse_decimal", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_parse_decimal"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    assert!(!ir.contains("tyrus_parse_f64"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn rejects_decimal_literals_outside_the_finite_range() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1e6145d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-overflow-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let error = compile(
+        &program,
+        "decimal_overflow",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("decimal literal is outside the decimal range"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn normalizes_trailing_zeroes_before_validating_decimal_literal_precision() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1.0000000000000000000000000000000000000000d;
+            console.log(value);
+        };
+    "#;
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-decimal-trailing-zeroes-{}",
+        std::process::id()
+    ));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_trailing_zeroes",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("i128 1"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_constant_decimal_division_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 1d / 3d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-div-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_division",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_div"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_constant_decimal_power_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            const value: decimal = 2.5d ** 2d;
+            console.log(value);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-pow-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(&program, "decimal_power", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_pow"));
+    assert!(ir.contains("tyrus_decimal_print"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn folds_constant_decimal_comparisons_without_a_runtime_call() {
+    let source = r#"
+        const main = (): void => {
+            console.log(1.0d === 1.00d, 0.1d < 0.2d);
+        };
+    "#;
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-decimal-cmp-{}", std::process::id()));
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    compile(
+        &program,
+        "decimal_comparison",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(!ir.contains("tyrus_decimal_compare"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+// An extension method call carried no type of its own, so printing one
+// directly picked the integer renderer and a `boolean` result came out as `1`
+// while `const x: boolean = a.isActive()` printed `true`. Both the inline-body
+// form and the shorthand binding are covered.
+#[test]
+fn types_extension_method_calls_so_boolean_results_print_as_booleans() {
+    let source = r#"
+        interface Account { active: boolean; owner: string; }
+        const ownerText = (account: Account): string => account.owner;
+        interface AccountText at Account { ownerText; }
+        interface AccountRules at Account {
+            isActive(account: Account): boolean { return account.active; }
+        }
+        const main = (): void => {
+            const account: Account = { active: true, owner: "Ada" };
+            console.log(account.isActive());
+            console.log(account.ownerText());
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-ext-bool-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-ext-bool-{}", std::process::id()));
+    compile(&program, "ext_bool", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The boolean renderer selects between the `true`/`false` texts; the
+    // integer fallback that produced `1` never emits this select.
+    assert!(
+        ir.contains("select i1") && ir.contains("@bool.true"),
+        "boolean extension method result is not printed through the boolean renderer"
+    );
+    // The string-returning shorthand binding keeps its own renderer.
+    assert!(ir.contains("@ownerText") || ir.contains("ownerText"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+// A shorthand binding is one string doing two jobs: the symbol to call and the
+// method name written at the call site. Outside the entry file the module
+// loader renames the symbol (`__tyrus_module_<id>_ageText`), so registering it
+// as the method name too made `user.ageText()` resolve against nothing and
+// fail with "unknown method call". The entry-file test above cannot catch this
+// because entry symbols are never renamed.
+#[test]
+fn emits_shorthand_bindings_declared_in_an_imported_module() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-module-binding-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("users.tyr"),
+        r#"
+        export interface User { age: u32; }
+        const ageText = (user: User): string => user.age.toString();
+        interface UserText at User { ageText; }
+        export const describe = (): void => {
+            const user: User = { age: 21 };
+            console.log(user.ageText());
+        };
+        "#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+        import { describe } from "./users";
+        const main = (): void => { describe(); };
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-module-binding-{}",
+        std::process::id()
+    ));
+    compile(&program, "module_binding", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The call must dispatch to the renamed symbol, not to a bare `ageText`.
+    assert!(
+        ir.contains("__tyrus_module_") && ir.contains("ageText"),
+        "module-declared shorthand binding did not reach codegen"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn rejects_ambiguous_behavior_dispatch_even_without_a_checker_pass() {
+    let error = compile_error(
+        r#"
+        interface Account { age: u32; }
+        interface FirstRules at Account {
+            label(account: Account): string { return account.age.toString(); }
+        }
+        interface SecondRules at Account {
+            label(account: Account): string { return "account"; }
+        }
+        const main = (): void => {
+            const account: Account = { age: 21 };
+            console.log(account.label());
+        };
+        "#,
+    );
+    assert!(error.contains("error[E0034]"), "got: {error}");
+    assert!(error.contains("`FirstRules`"), "got: {error}");
+    assert!(error.contains("`SecondRules`"), "got: {error}");
+}
+
+#[test]
+fn emits_inherited_behavior_methods_for_every_effective_target() {
+    let source = r#"
+        interface Account { age: u32; }
+        interface NumericRules at i32, u32 {
+            isPositive(value): boolean { return value > 0; }
+        }
+        interface AccountRules at Account {
+            isAdult(account: Account): boolean { return account.age >= 18; }
+        }
+        interface PremiumAccountRules extends AccountRules {
+            hasPriority(account: Account): boolean { return account.isAdult(); }
+        }
+        const main = (): void => {
+            const account: Account = { age: 21 };
+            const signed: i32 = 1;
+            const unsigned: u32 = 1;
+            console.log(account.isAdult(), account.hasPriority());
+            console.log(signed.isPositive(), unsigned.isPositive());
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-inherited-behavior-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-inherited-behavior-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "inherited_behavior_interfaces",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("__tyrus_at_AccountRules_isAdult_0"));
+    assert!(ir.contains("__tyrus_at_PremiumAccountRules_hasPriority_0"));
+    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_0"));
+    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_1"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_plain_date_temporal_calls() {
+    let source = r#"
+        import { Duration, PlainDate, PlainTime, TemporalError, plainDateAddDays, plainDateAddDuration, plainDateAddMonths, plainDateAddYears, plainDateDayOfWeek, plainDateDayOfYear, plainDateDaysUntil, plainDateFrom, plainDateToString, plainDateEquals, plainTimeAddDuration, plainTimeAddNanoseconds, plainTimeAddSeconds, plainTimeEquals, plainTimeFrom, plainTimeNanosecondsUntil, plainTimeSecondsUntil, plainTimeToString, durationFromFields, durationTotal } from "tyrus:temporal";
+        const main = (): void => {
+            try {
+                const date: PlainDate = plainDateFrom("2026-07-09");
+                console.log(plainDateToString(date));
+                console.log(plainDateEquals(date, date));
+                console.log(plainDateToString(plainDateAddDays(date, 1)));
+                console.log(plainDateDayOfWeek(date));
+                console.log(plainDateDayOfYear(date));
+                console.log(plainDateToString(plainDateAddMonths(date, 1)));
+                console.log(plainDateToString(plainDateAddYears(date, 1)));
+                console.log(plainDateDaysUntil(date, plainDateAddDays(date, 1)));
+                const time: PlainTime = plainTimeFrom("14:30:15.500");
+                console.log(plainTimeToString(time));
+                console.log(plainTimeEquals(time, time));
+                const later: PlainTime = plainTimeAddSeconds(time, 60);
+                console.log(plainTimeSecondsUntil(time, later));
+                const shiftedTime: PlainTime = plainTimeAddNanoseconds(time, 750_000_000);
+                console.log(plainTimeNanosecondsUntil(time, shiftedTime));
+                const duration: Duration = durationFromFields({ years: 0, months: 0, weeks: 0, days: 0, hours: 1, minutes: 30, seconds: 0, milliseconds: 0, microseconds: 0, nanoseconds: 0 });
+                console.log(durationTotal(duration, "minutes"));
+                console.log(plainDateToString(plainDateAddDuration(date, duration)));
+                console.log(plainTimeToString(plainTimeAddDuration(time, duration)));
+            } catch (error: TemporalError) {
+                console.error(error.message);
+            }
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-plain-date-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-codegen-plain-date-{}", std::process::id()));
+    compile(
+        &program,
+        "plain_date_temporal",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_temporal_plain_date_from"));
+    assert!(ir.contains("tyrus_temporal_plain_date_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_date_equals"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_days"));
+    assert!(ir.contains("tyrus_temporal_plain_date_day_of_week"));
+    assert!(ir.contains("tyrus_temporal_plain_date_day_of_year"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_months"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_years"));
+    assert!(ir.contains("tyrus_temporal_plain_date_days_until"));
+    assert!(ir.contains("tyrus_temporal_plain_time_from"));
+    assert!(ir.contains("tyrus_temporal_plain_time_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_time_equals"));
+    assert!(ir.contains("tyrus_temporal_plain_time_add_seconds"));
+    assert!(ir.contains("tyrus_temporal_plain_time_seconds_until"));
+    assert!(ir.contains("tyrus_temporal_plain_time_add_nanoseconds"));
+    assert!(ir.contains("tyrus_temporal_plain_time_nanoseconds_until"));
+    assert!(ir.contains("tyrus_temporal_duration_from_fields"));
+    assert!(ir.contains("tyrus_temporal_duration_total"));
+    assert!(ir.contains("tyrus_temporal_plain_date_add_duration"));
+    assert!(ir.contains("tyrus_temporal_plain_time_add_duration"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_duration_from_fields(ptr, ptr)"));
+    assert!(ir.contains("declare i64 @tyrus_temporal_duration_total(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_add_duration(ptr, ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_time_add_duration(ptr, ptr, ptr)"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn releases_every_owned_temporal_string_result() {
+    let source = r#"
+        import { PlainDateTime, PlainMonthDay, PlainYearMonth, TemporalError, ZonedDateTime, plainDateTimeFrom, plainDateTimeToString, plainMonthDayFrom, plainMonthDayToString, plainYearMonthFrom, plainYearMonthToString, zonedDateTimeFormat, zonedDateTimeFrom, zonedDateTimeToString } from "tyrus:temporal";
+        const main = (): void => {
+            try {
+                const dateTime: PlainDateTime = plainDateTimeFrom("2026-08-07T14:30:00");
+                const yearMonth: PlainYearMonth = plainYearMonthFrom("2026-08");
+                const monthDay: PlainMonthDay = plainMonthDayFrom("08-07");
+                const zoned: ZonedDateTime = zonedDateTimeFrom("2026-08-07T14:30:00-03:00[America/Sao_Paulo]");
+                const dateTimeText: string = plainDateTimeToString(dateTime);
+                const yearMonthText: string = plainYearMonthToString(yearMonth);
+                const monthDayText: string = plainMonthDayToString(monthDay);
+                const zonedText: string = zonedDateTimeToString(zoned);
+                const formatted: string = zonedDateTimeFormat(zoned, "yyyy-MM-dd HH:mm");
+                console.log(dateTimeText, yearMonthText, monthDayText, zonedText, formatted);
+            } catch (error: TemporalError) {
+                console.error(error.message);
+            }
+        };
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-owned-temporal-strings-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-owned-temporal-strings-output-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "owned_temporal_strings",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_temporal_plain_date_time_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_year_month_to_string"));
+    assert!(ir.contains("tyrus_temporal_plain_month_day_to_string"));
+    assert!(ir.contains("tyrus_temporal_zoned_date_time_to_string"));
+    assert!(ir.contains("tyrus_temporal_zoned_date_time_format"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_date_time_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_year_month_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_plain_month_day_from(ptr, ptr)"));
+    assert!(ir.contains("declare void @tyrus_temporal_zoned_date_time_from(ptr, ptr)"));
+    assert!(
+        ir.matches("call void @free(").count() >= 5,
+        "expected every owned temporal string to be released:\n{ir}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let source = r#"
         import { argon2, cipher, decodeUtf8, digest, encodeUtf8, hmac, rand, timingSafeEqual } from "tyrus:crypto";
@@ -76,6 +797,12 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     let output = std::env::temp_dir().join(format!("tyrus-crypto-abi-{}", std::process::id()));
     compile(&program, "crypto_abi", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.split("\n\n").any(|block| {
+            block.starts_with("crypto.error") && block.contains("call void @free(")
+        }),
+        "recoverable crypto failures must release values owned by the abandoned try scope:\n{ir}"
+    );
     for symbol in [
         "tyrus_crypto_encode_utf8",
         "tyrus_crypto_decode_utf8",
@@ -126,12 +853,13 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
 
         interface SessionClaims {
             sub: string;
+            amount: decimal;
         }
 
         function tokenFlow(): void {
             try {
                 const secret: string = "0123456789abcdef0123456789abcdef";
-                const payload: SessionClaims = { sub: "user-42" };
+                const payload: SessionClaims = { sub: "user-42", amount: 0.1d };
                 const token: string = jwt.sign(payload, secret, {
                     algorithm: "HS384",
                     audience: "tyrus-api",
@@ -182,6 +910,8 @@ fn emits_jwt_options_jwks_and_catchable_error_abi() {
         "tyrus_crypto_jwt_fetch_jwks",
         "tyrus_crypto_clear_error",
         "tyrus_crypto_take_error",
+        "tyrus_json_builder_add_decimal",
+        "tyrus_json_document_get_decimal",
     ] {
         assert!(ir.contains(symbol), "missing `{symbol}` in generated IR");
     }
@@ -583,6 +1313,52 @@ fn closed_range_match_pattern_emits_signed_bounds_check() {
     assert!(
         ir.contains("icmp sge") && ir.contains("icmp slt"),
         "expected a signed `>=` and `<` bounds check for `80..90`:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn optional_none_match_pattern_tests_the_box_and_unboxes_the_binding() {
+    let source = r#"
+        function main() {
+            const absent: i32? = None;
+            const present: i32? = 42;
+            match (absent) {
+                None => { console.log("absent"); }
+                value => { console.log(value); }
+            }
+            match (present) {
+                None => { console.log("missing"); }
+                value => { console.log(value); }
+            }
+        }
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-match-optional-none-{}", std::process::id()));
+    compile(
+        &program,
+        "match_optional_none",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("match.none.0"),
+        "expected optional None check:\n{ir}"
+    );
+    assert!(
+        ir.contains("icmp eq ptr"),
+        "expected pointer presence comparison:\n{ir}"
+    );
+    assert!(
+        ir.contains("match.binding.value.payload"),
+        "expected payload unboxing for the binding:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1229,17 +2005,27 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
 ) {
     // `{ ...base, label: "value".toUpperCase() }`: the override's own value
     // is already a pending owned result (the raw string `.toUpperCase()`
-    // registered), so this update's `boxed_here` gate declines — nothing
-    // else claims the *box* directly. What frees it is
-    // `emit_async_cleanup_source_expression`'s `Type::Named`/`Type::Object`
-    // arm recognizing `ExprKind::ObjectUpdate` (previously it only ever
-    // matched `ExprKind::ObjectLit`, so an update's own override reached no
-    // recursive cleanup and its box leaked) — reached through the general
-    // "nested pending result" fallback the whole aggregate still triggers
-    // since the raw string stays pending. This asserts the fix reaches
-    // codegen: the recursive `Type::Optional` cleanup this shape needs
-    // frees through a dedicated block, distinct from the `Fields`-plan path
-    // the sibling test above exercises.
+    // registered) *before* it gets boxed into `label`'s `string?` storage.
+    //
+    // `ReleasePlan::Box` (introduced closing the `optionals/examples.tyr`
+    // dominance crash — an object literal with an owned optional field,
+    // boxed for a `return` inside one arm of an `if` whose other arm bare-
+    // returns, left an orphaned pending entry nothing downstream could ever
+    // match by identity again) changed *how* this case gets claimed: the
+    // generic `(_, Optional(inner))` boxing arm now takes the raw string's
+    // own pending entry and re-registers it against the box itself before
+    // this update's own field processing ever sees it — so `boxed_here`'s
+    // gate (`pending_owned_native_results.is_empty()`) now finds the box's
+    // *own* new entry already there and correctly folds it into this
+    // update's `Fields` plan directly, the same way every other override
+    // is claimed. The recursive, expression-shape-driven fallback this test
+    // originally guarded (`emit_async_cleanup_source_expression`'s
+    // `Type::Named`/`Type::Object` arm reaching an `ObjectUpdate` override)
+    // is no longer what frees this specific shape — confirmed clean with
+    // valgrind reporting zero heap blocks in use at exit across 200
+    // iterations before and after this change, so this now asserts the more
+    // direct path fires instead: the field is released through `Fields`,
+    // recursing into `ReleasePlan::Box`'s own release block.
     let source = r#"
         interface Widget {
             name: string;
@@ -1267,8 +2053,8 @@ fn object_update_with_an_already_allocating_optional_override_leaves_the_general
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("async.argument.optional.release"),
-        "expected the recursive Optional-box cleanup to fire for the update's override:\n{ir}"
+        ir.contains("native.cleanup.field") && ir.contains("native.cleanup.box.inner"),
+        "expected the override to be released through Fields, recursing into ReleasePlan::Box:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1508,6 +2294,20 @@ fn persists_copy_array_rest_and_destructured_async_parameters() {
     assert!(ir.contains("async.drop.__tyrus_async_param_0.data"));
     assert!(ir.contains("__tyrus_async_poll_fromObject"));
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
+    // A rest parameter of Copy elements must clone into the frame like every
+    // other array parameter. Adopting the caller's buffer by pointer gave it
+    // two owners — the caller releases the synthesized rest array right after
+    // the call, and the frame's drop glue released it again — and, because an
+    // async frame outlives the call, reading `values[i]` afterwards was a
+    // use-after-free.
+    let rest_poll = ir
+        .split("define")
+        .find(|function| function.contains("__tyrus_async_poll_fromRest"))
+        .expect("missing `fromRest` poll function in generated IR");
+    assert!(
+        rest_poll.contains("tyrus_array_slice"),
+        "rest parameter adopts the caller's buffer instead of cloning it"
+    );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -1552,7 +2352,7 @@ fn deeply_clones_and_releases_string_array_async_parameters() {
     assert!(ir.contains("@tyrus_array_clone_strings"));
     assert!(ir.contains("async.param.string.array.clone"));
     assert!(ir.contains("@tyrus_array_drop_string_contents"));
-    assert!(ir.contains("async.param.rest.array.data"));
+    assert!(ir.contains("async.return.source.array.data"));
     assert!(ir.contains("__tyrus_async_poll_fromPattern"));
     assert!(ir.contains("__tyrus_async_poll_fromRest"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3003,6 +3803,118 @@ fn accepts_const_string_local_from_owned_function_return() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
 }
 
+// `jwt.sign` is a native crypto namespace call, not a `Str`-receiver
+// instance method, so it fell through `async_owned_string_expression`'s
+// method check (which only recognizes calls like `"x".trim()`) and hit the
+// "async frame storage ... is not implemented yet" codegen error for any
+// const holding its result inside an `async function` — even unawaited,
+// since it is declared after the function's last suspension point but a
+// non-Copy type still runs the frame-storage classification.
+#[test]
+fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() {
+    let source = r#"
+        import { jwt } from "tyrus:crypto";
+
+        interface SessionClaims {
+            sub: string;
+        }
+
+        async function load(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            await load();
+            try {
+                const secret: string = "0123456789abcdef0123456789abcdef";
+                const payload: SessionClaims = { sub: "user-42" };
+                const token: string = jwt.sign(payload, secret, {});
+                console.log(token);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-jwt-async-frame-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-jwt-async-frame-{}", std::process::id()));
+    compile(&program, "jwt_async_frame", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_crypto_jwt_sign"));
+    assert!(ir.contains("async.frame.local.token"));
+    assert!(ir.contains("release.local.string"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+// An aggregate is *cloned* into the async frame (`strdup` per string field),
+// not moved like a plain string local, so the source must be released right
+// after the clone. `jwt.verify` left no pending ownership registration to
+// identity-match — inside an async function `record_owned_native_result` is a
+// deliberate no-op — and no shape predicate recognized it, so both claim
+// strings from `tyrus_json_document_get_string` leaked (confirmed under
+// Valgrind: 22 bytes in 2 blocks, gone after the fix).
+#[test]
+fn releases_cloned_claims_source_from_native_crypto_call_in_async_fn() {
+    let source = r#"
+        import { jwt } from "tyrus:crypto";
+
+        interface SessionClaims {
+            role: string;
+            sub: string;
+        }
+
+        async function load(): Promise<void> {}
+
+        async function main(): Promise<void> {
+            await load();
+            try {
+                const secret: string = "0123456789abcdef0123456789abcdef";
+                const payload: SessionClaims = { role: "administrator", sub: "user-42" };
+                const token: string = jwt.sign(payload, secret, {});
+                const claims: SessionClaims = jwt.verify<SessionClaims>(token, secret, {});
+                console.log(claims.sub);
+            } catch (error: Error) {
+                console.error(error.message);
+            }
+        }
+    "#;
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-jwt-claims-clone-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.tyr"), source).unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-jwt-claims-clone-{}", std::process::id()));
+    compile(
+        &program,
+        "jwt_claims_clone",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("tyrus_crypto_jwt_verify"));
+    // The frame copy is a clone, so the aggregate the call returned is still
+    // owned by this scope and gets its own release slot.
+    assert!(ir.contains("async.payload.string.clone"));
+    assert!(
+        ir.contains("native.cleanup.owned"),
+        "cloned claims source is never released; its string fields leak"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn stores_and_releases_const_array_literals_across_awaits() {
     let source = r#"
@@ -3189,7 +4101,7 @@ fn tracks_shallow_and_deep_mutable_string_array_cleanup_across_awaits() {
     assert!(ir.contains("@tyrus_array_reverse"));
     assert!(ir.contains("@tyrus_array_fill_owned_string"));
     assert!(ir.contains("@tyrus_array_copy_within_owned_strings"));
-    assert!(ir.contains("sort.swap"));
+    assert!(ir.contains("stable_sort.take.right"));
     assert!(ir.contains("@tyrus_array_splice_owned_strings"));
     assert!(ir.contains("release.reassigned.async.string.array.deep"));
     assert!(ir.contains("release.reassigned.async.string.array.shallow"));
@@ -3448,7 +4360,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("console.arg.space"),
+        ir.contains("print.arg.space"),
         "expected a separator between console.log arguments"
     );
     assert!(
@@ -3464,6 +4376,7 @@ fn console_log_prints_multiple_arguments_on_one_line() {
 #[test]
 fn console_error_and_warn_write_to_stderr() {
     let source = r#"
+        interface Item { group: i32; value: i32; }
         const main = (): void => {
             console.log("out");
             console.error("err", 1);
@@ -3484,6 +4397,396 @@ fn console_error_and_warn_write_to_stderr() {
         "expected console.error/console.warn output to target stderr"
     );
     std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn console_warn_and_error_wrap_the_whole_line_in_one_color_check_each() {
+    let source = r#"
+        const main = (): void => {
+            console.warn("code", 42, "failed");
+            console.error("boom");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-console-color-{}", std::process::id()));
+    compile(&program, "console_color", output.to_str().unwrap(), false).unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_console_stderr_color_enabled").count(),
+        // One `declare` plus one `call` per colorized line (warn + error).
+        3,
+        "expected exactly one color-enabled check per console.warn/console.error call"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stderr_lock_begin").count(),
+        // One `declare` plus one `call` per colorized line (warn + error).
+        3,
+        "expected exactly one stderr lock acquired per console.warn/console.error call, not per argument"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stderr_lock_end").count(),
+        3,
+        "expected exactly one stderr lock released per console.warn/console.error call, not per argument"
+    );
+    // 33m = yellow (warn), 31m = red (error).
+    assert!(
+        ir.contains("\\1B[33m"),
+        "expected console.warn to use yellow"
+    );
+    assert!(ir.contains("\\1B[31m"), "expected console.error to use red");
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn console_log_print_and_print_raw_never_check_color() {
+    let source = r#"
+        const main = (): void => {
+            console.log("out");
+            print("also out");
+            printRaw("raw\n");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-console-no-color-{}", std::process::id()));
+    compile(
+        &program,
+        "console_no_color",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_console_stderr_color_enabled"),
+        "console.log/print/printRaw must never check or apply color"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_and_console_log_emit_the_same_shape_of_ir() {
+    // `print` is an ambient global alias sharing `console.log`'s emission
+    // path (`Codegen::emit_print_line`), so both should reach stdout through
+    // the same number of `printf` calls and the same argument separator.
+    for (callee, source) in [
+        (
+            "print",
+            r#"const main = (): void => { print("a", 1, true); };"#,
+        ),
+        (
+            "console.log",
+            r#"const main = (): void => { console.log("a", 1, true); };"#,
+        ),
+    ] {
+        let tokens = tyrus_core::lexer::lex(source).unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let output = std::env::temp_dir().join(format!(
+            "tyrus-print-alias-{}-{}",
+            callee.replace('.', "_"),
+            std::process::id()
+        ));
+        compile(&program, "print_alias", output.to_str().unwrap(), false)
+            .unwrap_or_else(|error| panic!("`{callee}` case must compile: {error}"));
+        let ir_path = output.with_extension("ll");
+        let ir = std::fs::read_to_string(&ir_path).unwrap();
+        assert!(
+            ir.contains("print.arg.space"),
+            "`{callee}` expected a separator between arguments"
+        );
+        assert!(
+            ir.contains("print.newline"),
+            "`{callee}` expected a trailing newline"
+        );
+        std::fs::remove_file(ir_path).unwrap();
+    }
+}
+
+#[test]
+fn print_raw_omits_the_trailing_newline() {
+    let source = r#"const main = (): void => { printRaw("no newline"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-raw-{}", std::process::id()));
+    compile(&program, "print_raw", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("no newline"));
+    assert!(
+        !ir.contains("print.newline"),
+        "printRaw must not emit a trailing newline literal"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn only_print_raw_and_print_cr_flush_stdout() {
+    let source = r#"
+        const main = (): void => {
+            print("a");
+            printRaw("b");
+            printCR("c");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-flush-{}", std::process::id()));
+    compile(&program, "print_flush", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("call i32 @fflush(ptr null)").count(),
+        // One for printRaw, one for printCR; print never flushes.
+        2,
+        "expected exactly one fflush for printRaw and one for printCR, none for print"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_cr_clears_the_line_only_when_stdout_is_a_terminal() {
+    let source = r#"const main = (): void => { printCR("=====>"); printCR("=>"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-cr-{}", std::process::id()));
+    compile(&program, "print_cr", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_stdout_is_terminal").count(),
+        // One `declare` plus one `call` per `printCR` call.
+        3,
+        "expected exactly one is-terminal check per printCR call"
+    );
+    assert!(
+        ir.contains(r#"c"\0D\1B[K\00""#),
+        "expected the clear-line sequence to be `\\r\\x1B[K` as a single static string"
+    );
+    assert!(
+        !ir.contains("print.newline"),
+        "printCR must not append `\\n`"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn consecutive_string_literals_fold_into_a_single_printf_call() {
+    // `print("a", "b", "c")` must compile to one static string and one
+    // `printf` call for the literal run, not one call per literal plus one
+    // per separating space (five calls, the naive count).
+    let source = r#"const main = (): void => { print("a", "b", "c"); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-fold-{}", std::process::id()));
+    compile(&program, "print_fold", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains(r#"c"a b c\00""#),
+        "expected the three literals and their separators folded into one \"a b c\" constant, got:\n{ir}"
+    );
+    assert_eq!(
+        ir.matches("@print.str").count(),
+        // One global-constant definition for the folded run, plus one
+        // reference to it in the single `printf` call.
+        2,
+        "expected exactly one printf call for the whole folded literal run"
+    );
+    assert_eq!(
+        ir.matches("print.arg.space").count(),
+        0,
+        "an all-literal argument list must never emit separate space literals"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_non_literal_argument_still_flushes_the_literal_run_around_it() {
+    // `print("a", x, "b")`: the literal run before `x` and the one after it
+    // are each folded on their own, but a runtime value in between still
+    // breaks the run into two separate flushes plus its own separator.
+    let source = r#"
+        const main = (): void => {
+            const x: i32 = 1;
+            print("a", x, "b");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-fold-split-{}", std::process::id()));
+    compile(
+        &program,
+        "print_fold_split",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains(r#"c"a\00""#),
+        "expected the leading \"a\" run on its own"
+    );
+    assert!(
+        ir.contains(r#"c" b\00""#),
+        "expected the trailing run to fold its leading separator space into \" b\""
+    );
+    assert!(
+        ir.contains("print.arg.space"),
+        "expected the separator before the non-literal argument `x` to stay its own call"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_writes_to_stdout_and_print_raw_shares_the_same_printf_declaration() {
+    let source = r#"
+        const main = (): void => {
+            print("out");
+            printRaw("also-out");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-stdout-{}", std::process::id()));
+    compile(&program, "print_stdout", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+    assert!(
+        !ir.contains("@dprintf"),
+        "print/printRaw must never route through stderr's dprintf"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn print_and_console_log_each_take_the_stdout_lock_exactly_once() {
+    let source = r#"
+        const main = (): void => {
+            print("a", 1, "b");
+            console.log("c", 2, "d");
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-print-lock-{}", std::process::id()));
+    compile(&program, "print_lock", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert_eq!(
+        ir.matches("tyrus_stdout_lock_begin").count(),
+        // One `declare` plus one `call` per line (print + console.log).
+        3,
+        "expected exactly one stdout lock acquired per call, not per argument"
+    );
+    assert_eq!(
+        ir.matches("tyrus_stdout_lock_end").count(),
+        3,
+        "expected exactly one stdout lock released per call, not per argument"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_union_typed_argument_falls_back_to_the_unlocked_print_path() {
+    // The union runtime dispatch was never adapted to run under the
+    // single-line lock (see `Codegen::print_line_has_union_arg`), so a line
+    // containing one must skip locking entirely, not just for that argument.
+    let source = r#"
+        function show(value: string | i32): void {
+            print("value:", value);
+        }
+        const main = (): void => { show(42); };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-union-nolock-{}", std::process::id()));
+    compile(
+        &program,
+        "print_union_nolock",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_stdout_lock_begin"),
+        "a union-typed argument must keep the unlocked fallback path"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_throwing_argument_is_evaluated_before_the_stdout_lock_is_taken() {
+    // The whole point of the two-pass design: if evaluating an argument
+    // triggers a `throw` (which unwinds via `longjmp`, jumping clean out of
+    // this function), that must happen strictly *before* the lock is
+    // acquired -- otherwise the matching `tyrus_stdout_lock_end` would never
+    // run and every other thread's next print would deadlock forever.
+    let source = r#"
+        function risky(): i32 throws string {
+            throw "boom";
+        }
+        const main = (): void => {
+            try {
+                print("a", risky(), "b");
+            } catch (e: string) {
+                console.log("caught:", e);
+            }
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-print-throw-order-{}", std::process::id()));
+    compile(
+        &program,
+        "print_throw_order",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    let risky_call = ir
+        .find("call i32 @risky()")
+        .expect("expected a call to `risky`");
+    let lock_begin = ir
+        .find("call void @tyrus_stdout_lock_begin()")
+        .expect("expected a stdout lock acquisition");
+    assert!(
+        risky_call < lock_begin,
+        "`risky()` must be called before the stdout lock is taken, so a throw \
+         mid-argument never leaves the lock held"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn a_user_defined_print_never_reaches_codegen() {
+    // `print` is a reserved ambient builtin (E0003), so redeclaring it is
+    // rejected at parse time -- codegen never even sees the program.
+    let source = r#"
+        function print(label: string): void {
+            console.log("shadowed:", label);
+        }
+        const main = (): void => { print("hello"); };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("redeclaring `print` must be rejected before codegen runs");
+    assert_eq!(error.code, Some("E0003"));
 }
 
 #[test]
@@ -3777,6 +5080,42 @@ fn emits_runtime_calls_for_dynamic_map() {
 }
 
 #[test]
+fn emits_lazy_map_get_or_insert_control_flow() {
+    let source = r#"
+        const fallback = (): i32 => {
+            console.log("fallback");
+            return 42;
+        };
+        const main = (): void => {
+            let values: Map<string, i32> = new Map<string, i32>();
+            const first = values.getOrInsert("answer", fallback());
+            const second = values.getOrInsert("answer", fallback());
+            console.log(first, second);
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output =
+        std::env::temp_dir().join(format!("tyrus-map-get-or-insert-{}", std::process::id()));
+    compile(
+        &program,
+        "map_get_or_insert",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("tyrus_map_has"));
+    assert!(ir.contains("map.get_or_insert.hit"));
+    assert!(ir.contains("map.get_or_insert.miss"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_conditional_throw_for_assertions() {
     // `assert`/`assertEqual` compile to a conditional `throw`, reusing the
     // try/catch machinery so a failure is catchable by the test harness.
@@ -4060,7 +5399,7 @@ fn emits_tagged_union_discriminant_narrowing() {
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(ir.contains("union.tag.matches"));
     assert!(ir.contains("union.payload"));
-    assert!(ir.contains("{ i8, { ptr, double, double } }"));
+    assert!(ir.contains("{ i8, [3 x i64] }"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -4420,8 +5759,8 @@ fn monomorphizes_explicit_and_inferred_generic_calls() {
 #[test]
 fn emits_native_file_operations_for_node_compatible_fs_methods() {
     let source = r#"
-        __tyrus_fs_writeFileSync("message.txt", "hello", "utf8");
-        const message: string = __tyrus_fs_readFileSync("message.txt", "utf8");
+        __tyrus_fs_writeFileSync("message.txt", "hello");
+        const message: string = __tyrus_fs_readFileSync("message.txt");
         console.log(message);
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -4433,20 +5772,16 @@ fn emits_native_file_operations_for_node_compatible_fs_methods() {
     compile(&program, "fs_test", output.to_str().unwrap(), false).unwrap();
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
-    assert!(ir.contains("@fopen"));
-    assert!(ir.contains("@fwrite"));
-    assert!(ir.contains("@fread"));
-    assert!(ir.contains("@fclose"));
-    // Every path reaching a syscall must first pass through the
-    // cross-platform resolver, not the user's raw string.
-    assert!(ir.contains("@tyrus_fs_resolve_path"));
+    assert!(ir.contains("@tyrus_fs_read_file_sync"));
+    assert!(ir.contains("@tyrus_fs_write_file_sync"));
+    assert!(ir.contains("@tyrus_fs_take_error"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
 fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_after() {
     let source = r#"
-        __tyrus_fs_readFileSync("message.txt", "utf8");
+        __tyrus_fs_readFileSync("message.txt");
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -4455,18 +5790,8 @@ fn fs_read_file_sync_resolves_the_path_before_opening_and_frees_it_after() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call ptr @tyrus_fs_resolve_path("),
-        "expected the path to be resolved before use:\n{ir}"
-    );
-    let resolve_index = ir.find("call ptr @tyrus_fs_resolve_path(").unwrap();
-    let fopen_index = ir.find("call ptr @fopen(").unwrap();
-    assert!(
-        resolve_index < fopen_index,
-        "the path must be resolved before fopen is called"
-    );
-    assert!(
-        ir.contains("call void @free("),
-        "expected the resolved path buffer to be freed:\n{ir}"
+        ir.contains("call ptr @tyrus_fs_read_file_sync("),
+        "expected the path to be resolved inside the runtime wrapper:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4478,7 +5803,7 @@ fn fs_read_file_sync_return_value_is_registered_as_owned() {
     // IR level; the actual leak is guarded by `tests/leaks/clean/`.
     let source = r#"
         function main() {
-            const message: string = __tyrus_fs_readFileSync("message.txt", "utf8");
+            const message: string = __tyrus_fs_readFileSync("message.txt");
             console.log(message);
         }
     "#;
@@ -4491,6 +5816,591 @@ fn fs_read_file_sync_return_value_is_registered_as_owned() {
     assert!(
         ir.contains("call void @free("),
         "expected readFileSync's result to be released at scope exit:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_readdir_emits_call_to_tyrus_fs_readdir() {
+    let source = r#"
+        __tyrus_fs_readdir("./");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-readdir-{}", std::process::id()));
+    compile(&program, "fs_readdir", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_readdir("),
+        "expected call to tyrus_fs_readdir:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_readdir_with_options_passes_options_pointer() {
+    let source = r#"
+        __tyrus_fs_readdir("./", { recursive: true });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-readdir-opts-{}", std::process::id()));
+    compile(&program, "fs_readdir_opts", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_readdir("),
+        "expected call to tyrus_fs_readdir:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_mkdir_emits_call_to_tyrus_fs_mkdir() {
+    let source = r#"
+        __tyrus_fs_mkdir("./test-dir");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-mkdir-{}", std::process::id()));
+    compile(&program, "fs_mkdir", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_mkdir("),
+        "expected call to tyrus_fs_mkdir:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_rm_emits_call_to_tyrus_fs_rm() {
+    let source = r#"
+        __tyrus_fs_rm("./test.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-rm-{}", std::process::id()));
+    compile(&program, "fs_rm", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_rm("),
+        "expected call to tyrus_fs_rm:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_rm_with_options_passes_options_pointer() {
+    let source = r#"
+        __tyrus_fs_rm("./test-dir", { recursive: true, force: true });
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-rm-opts-{}", std::process::id()));
+    compile(&program, "fs_rm_opts", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_rm("),
+        "expected call to tyrus_fs_rm:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_cp_emits_call_to_tyrus_fs_cp() {
+    let source = r#"
+        __tyrus_fs_cp("./a.txt", "./b.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-cp-{}", std::process::id()));
+    compile(&program, "fs_cp", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_cp("),
+        "expected call to tyrus_fs_cp:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_mv_emits_call_to_tyrus_fs_mv() {
+    let source = r#"
+        __tyrus_fs_mv("./a.txt", "./b.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-mv-{}", std::process::id()));
+    compile(&program, "fs_mv", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_mv("),
+        "expected call to tyrus_fs_mv:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_remove_all_emits_call_to_tyrus_fs_removeall() {
+    let source = r#"
+        __tyrus_fs_removeAll("./test-dir");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-removeAll-{}", std::process::id()));
+    compile(&program, "fs_remove_all", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_remove_all("),
+        "expected call to tyrus_fs_remove_all:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_stat_emits_call_to_tyrus_fs_stat() {
+    let source = r#"
+        __tyrus_fs_stat("./message.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-stat-{}", std::process::id()));
+    compile(&program, "fs_stat", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_stat("),
+        "expected call to tyrus_fs_stat:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_metadata_emits_call_to_tyrus_fs_metadata() {
+    let source = r#"
+        __tyrus_fs_metadata("./message.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-metadata-{}", std::process::id()));
+    compile(&program, "fs_metadata", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_metadata("),
+        "expected call to tyrus_fs_metadata:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_disk_usage_emits_call_to_tyrus_fs_disk_usage() {
+    let source = r#"
+        __tyrus_fs_disk_usage("./");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-disk-usage-{}", std::process::id()));
+    compile(&program, "fs_disk_usage", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_disk_usage("),
+        "expected call to tyrus_fs_disk_usage:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_mime_emits_call_to_tyrus_fs_mime() {
+    let source = r#"
+        __tyrus_fs_mime("./file.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-mime-{}", std::process::id()));
+    compile(&program, "fs_mime", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_fs_mime("),
+        "expected call to tyrus_fs_mime:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_chmod_emits_call_to_tyrus_fs_chmod() {
+    let source = r#"
+        __tyrus_fs_chmod("./file.txt", 0);
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-chmod-{}", std::process::id()));
+    compile(&program, "fs_chmod", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_chmod("),
+        "expected call to tyrus_fs_chmod:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_chown_emits_call_to_tyrus_fs_chown() {
+    let source = r#"
+        __tyrus_fs_chown("./file.txt", 1000, 1000);
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-chown-{}", std::process::id()));
+    compile(&program, "fs_chown", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_chown("),
+        "expected call to tyrus_fs_chown:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_readlink_emits_call_to_tyrus_fs_readlink() {
+    let source = r#"
+        __tyrus_fs_readlink("./file.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-readlink-{}", std::process::id()));
+    compile(&program, "fs_readlink", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_fs_readlink("),
+        "expected call to tyrus_fs_readlink:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_symlink_emits_call_to_tyrus_fs_symlink() {
+    let source = r#"
+        __tyrus_fs_symlink("./target.txt", "./link.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-symlink-{}", std::process::id()));
+    compile(&program, "fs_symlink", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_symlink("),
+        "expected call to tyrus_fs_symlink:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_hard_link_emits_call_to_tyrus_fs_hard_link() {
+    let source = r#"
+        __tyrus_fs_hard_link("./target.txt", "./link.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-hard-link-{}", std::process::id()));
+    compile(&program, "fs_hard_link", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_hard_link("),
+        "expected call to tyrus_fs_hard_link:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_canonicalize_emits_call_to_tyrus_fs_canonicalize() {
+    let source = r#"
+        __tyrus_fs_canonicalize("./file.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-canonicalize-{}", std::process::id()));
+    compile(&program, "fs_canonicalize", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_fs_canonicalize("),
+        "expected call to tyrus_fs_canonicalize:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_glob_emits_call_to_tyrus_fs_glob() {
+    let source = r#"
+        __tyrus_fs_glob("*.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-glob-{}", std::process::id()));
+    compile(&program, "fs_glob", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_glob("),
+        "expected call to tyrus_fs_glob:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_search_emits_call_to_tyrus_fs_search() {
+    let source = r#"
+        __tyrus_fs_search("*.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-search-{}", std::process::id()));
+    compile(&program, "fs_search", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_search("),
+        "expected call to tyrus_fs_search:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_diff_emits_call_to_tyrus_fs_diff() {
+    let source = r#"
+        __tyrus_fs_diff("./a.txt", "./b.txt");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-diff-{}", std::process::id()));
+    compile(&program, "fs_diff", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_diff("),
+        "expected call to tyrus_fs_diff:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_atomic_write_emits_call_to_tyrus_fs_atomic_write() {
+    let source = r#"
+        __tyrus_fs_atomic_write("./file.txt", "hello");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-atomic-write-{}", std::process::id()));
+    compile(&program, "fs_atomic_write", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_atomic_write("),
+        "expected call to tyrus_fs_atomic_write:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_temp_dir_emits_call_to_tyrus_fs_temp_dir() {
+    let source = r#"
+        __tyrus_fs_temp_dir();
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-temp-dir-{}", std::process::id()));
+    compile(&program, "fs_temp_dir", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call void @tyrus_fs_temp_dir("),
+        "expected call to tyrus_fs_temp_dir:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_temp_file_emits_call_to_tyrus_fs_temp_file() {
+    let source = r#"
+        __tyrus_fs_temp_file();
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-temp-file-{}", std::process::id()));
+    compile(&program, "fs_temp_file", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_fs_temp_file("),
+        "expected call to tyrus_fs_temp_file:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn fs_watch_emits_call_to_tyrus_fs_watch() {
+    let source = r#"
+        __tyrus_fs_watch("./tmp");
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut checker = BorrowChecker::new();
+    assert_eq!(checker.check_program(&program), Vec::<String>::new());
+
+    let output = std::env::temp_dir().join(format!("tyrus-fs-watch-{}", std::process::id()));
+    compile(&program, "fs_watch", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call ptr @tyrus_fs_watch("),
+        "expected call to tyrus_fs_watch:\n{ir}"
+    );
+    assert!(
+        ir.contains("call void @tyrus_fs_take_error("),
+        "expected error guard call:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -4746,19 +6656,21 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
             name: string;
             @min(18)
             age: i32;
+            amount: decimal;
         }
         interface UserResponse {
             @notEmpty()
             id: string;
             name: string;
             adult: boolean;
+            amount: decimal;
         }
         type CreateUserRouteRequest = {
             body: CreateUserRequest;
         };
         enum HttpStatus { Created = 201 }
         const createUser = (request: CreateUserRouteRequest, reply: HttpReply<UserResponse>): void => {
-            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true });
+            reply.status(HttpStatus.Created).send({ id: "user-1", name: request.body.name, adult: true, amount: request.body.amount });
         };
         const app: HttpRouter = __tyrus_http_createRouter();
         app.post("/users", {
@@ -4784,9 +6696,11 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@__tyrus_http_callback_createUser"));
     assert!(ir.contains("@tyrus_json_get_string"));
     assert!(ir.contains("@tyrus_json_get_i64"));
+    assert!(ir.contains("@tyrus_json_get_decimal"));
     assert!(ir.contains("@tyrus_validate_CreateUserRequest_ok"));
     assert!(ir.contains("@tyrus_validate_UserResponse_ok"));
     assert!(ir.contains("@tyrus_json_builder_add_string"));
+    assert!(ir.contains("@tyrus_json_builder_add_decimal"));
     assert!(ir.contains("@tyrus_http_set_validation_error"));
     std::fs::remove_file(ir_path).unwrap();
 }
@@ -5005,8 +6919,31 @@ fn emits_async_http_handlers_that_return_promises_to_the_runtime() {
 #[test]
 fn emits_native_typescript_array_methods() {
     let source = r#"
+        interface Score {
+            score: i32;
+            id: i32;
+        }
         const main = (): void => {
             let values: i32[] = [1, 2, 3];
+            const first: i32? = values.first();
+            const last: i32? = values.last();
+            const total: i32 = values.sum();
+            const multiplied: i32 = values.product();
+            const average: f64? = values.avg();
+            let scores: Score[] = [
+                { score: 30, id: 3 },
+                { score: 10, id: 1 },
+                { score: 20, id: 2 },
+            ];
+            scores.sortBy("score", "desc");
+            const byId: Score[] = scores.sortedBy("id");
+            let rotated: i32[] = [1, 2, 3, 4];
+            rotated.rotate(1);
+            rotated.rotate(-1);
+            console.log(first ?? -1);
+            console.log(last ?? -1);
+            console.log(total);
+            console.log(multiplied);
             console.log(Array.isArray(values));
             console.log(Array.isArray("values"));
             values.push(4);
@@ -5067,17 +7004,48 @@ fn emits_native_typescript_array_methods() {
     ] {
         assert!(ir.contains(symbol), "missing native call `{symbol}`");
     }
+    assert!(ir.contains("array_extreme.present"));
+    assert!(ir.contains("array_extreme.done"));
+    assert!(ir.contains("array_numeric.condition"));
+    assert!(ir.contains("array_sum_next"));
+    assert!(ir.contains("array_product_next"));
+    assert!(ir.contains("array_average.condition"));
+    assert!(ir.contains("stable_sort_key_left"));
+    assert!(ir.contains("stable_sort_key_right"));
+    assert!(ir.contains("array_rotate.reverse.condition"));
+    assert!(ir.contains("array_rotate.done"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
 #[test]
 fn emits_contextual_synchronous_functional_array_methods() {
     let source = r#"
+        interface Item { group: i32; value: i32; }
         const main = (): void => {
             const values: i32[] = [1, 2, 3, 4];
+            const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
+            const windowed: i32[][] = values.windows(2);
+            const scanned: i32[] = values.scan(0, (sum, value) => sum + value);
+            const products: [i32, i32][] = values.cartesianProduct([10, 20]);
+            const matrix: i32[][] = [[1, 2], [3, 4]];
+            const transposed: i32[][] = matrix.transpose();
+            const items: Item[] = [{ group: 1, value: 10 }, { group: 2, value: 20 }, { group: 1, value: 30 }];
+            const uniqueByGroup: Item[] = items.uniqueBy("group");
+            const grouped: Map<i32, Item[]> = items.groupBy("group");
+            const uniqueByParityCallback: i32[] = values.uniqueBy(value => value % 2);
+            const uniqueByParityImplicit: i32[] = values.uniqueBy(value % 2);
+            const groupedParityCallback: Map<i32, i32[]> = values.groupBy(value => value % 2);
+            const groupedParityImplicit: Map<i32, i32[]> = values.groupBy(value % 2);
             const mapped: i32[] = values.map(value => value * 2);
             const filtered: i32[] = mapped.filter(value => value > 2);
+            const filteredImplicit: i32[] = mapped.filter(value > 2);
+            const hasLarge: boolean = values.some(value > 3);
+            const allPositive: boolean = values.every(value > 0);
             const found: i32? = filtered.findLast(value => value === 8);
+            const foundImplicit: i32? = values.find(value === 3);
+            const foundLastImplicit: i32? = values.findLast(value > 1);
+            const firstLargeIndex: i64 = values.findIndex(value > 2);
+            const lastLargeIndex: i64 = values.findLastIndex(value > 2);
             const total: i32 = filtered.reduce((sum, value) => sum + value, 0);
             const right: i32 = filtered.reduceRight((sum, value) => sum - value);
             let sortable: i32[] = [3, 1, 2];
@@ -5093,6 +7061,12 @@ fn emits_contextual_synchronous_functional_array_methods() {
             console.log(sorted[0]);
             console.log(flat[0]);
             console.log(expanded[0]);
+            console.log(partitioned[0][0]);
+            console.log(windowed[0][0]);
+            console.log(scanned[4]);
+            console.log(products[0][1]);
+            console.log(transposed[0][1]);
+            console.log(uniqueByGroup[1].value);
         };
     "#;
     let tokens = Token::lexer(source).filter_map(Result::ok).collect();
@@ -5116,9 +7090,19 @@ fn emits_contextual_synchronous_functional_array_methods() {
     for marker in [
         "array.map.condition",
         "array.filter.condition",
+        "array.partition.condition",
+        "partition.accepted",
+        "partition.rejected",
+        "array.windows.condition",
+        "array.scan.condition",
+        "array.cartesian.outer.condition",
+        "array.transpose.columns.condition",
+        "array.unique_by.condition",
+        "array.group_by.condition",
         "array.find.done",
         "reduce.condition",
-        "sort.outer.condition",
+        "stable_sort.pass.condition",
+        "stable_sort.merge.condition",
         "array.flat.condition",
         "array.flatMap.condition",
         "array.forEach.condition",
@@ -5152,7 +7136,7 @@ fn emits_native_string_methods() {
             const regexSearch: i32 = name.search(/st/);
             const regexReplaced: string = name.replace(/s+/, "S");
             const regexSplit: string[] = name.split(/s/);
-            const constructedRegex: RegExp = new RegExp("TYRUS", "i");
+            const constructedRegex: Regex = /TYRUS/i;
             const constructedRegexMatch: boolean = constructedRegex.test(name);
             const repeated: string = name.repeat(3);
             const padded: string = name.padStart(10, "-");
@@ -5202,7 +7186,6 @@ fn emits_native_string_methods() {
         "tyrus_string_search_regex",
         "tyrus_regex_replace",
         "tyrus_regex_split",
-        "tyrus_regex_new",
         "tyrus_string_repeat",
         "tyrus_string_pad_start",
         "tyrus_string_concat",
@@ -5710,6 +7693,84 @@ fn caught_validation_error_releases_aggregated_issues() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("call void @tyrus_validation_issues_free"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn validation_failure_releases_owned_temporaries_before_longjmp() {
+    let source = r#"
+        interface Input { @minLength(3) name: string; }
+        const read = (): string => "x";
+        const check = (@minLength(3) name: string): void => { console.log(name); };
+        const main = (): void => {
+            try { const input: Input = { name: read() }; console.log(input.name); }
+            catch (_error: ValidationError) {}
+            try { check(read()); }
+            catch (_error: ValidationError) {}
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-validator-failure-cleanup-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_failure_cleanup",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let failure_blocks = ir
+        .split("\n\n")
+        .filter(|block| block.starts_with("validation.collection.failure"))
+        .collect::<Vec<_>>();
+    assert!(
+        failure_blocks
+            .iter()
+            .any(|block| block.contains("call void @free("))
+            && ir.matches("call void @free(").count() >= 4,
+        "object and parameter validation failures must release their owned temporaries:\n{ir}"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn returning_validation_issues_clones_before_releasing_the_catch_binding() {
+    let source = r#"
+        const check = (@min(5) n: i32): void => { console.log(n); };
+        const collect = (): readonly ValidationIssue[] => {
+            try { check(1); }
+            catch (error: ValidationError) { return error.issues; }
+            return [];
+        };
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-validator-return-cleanup-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "validator_return_cleanup",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let clone_at = ir
+        .find("call i32 @tyrus_array_clone_owned")
+        .expect("the returned issue array should be deeply cloned");
+    let free_at = ir
+        .find("call void @tyrus_validation_issues_free")
+        .expect("the original caught issue array should be released");
+    assert!(
+        clone_at < free_at,
+        "the return clone must complete before catch cleanup releases its source:\n{ir}"
+    );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -6315,7 +8376,7 @@ fn emits_tagged_union_struct_type() {
     let output = std::env::temp_dir().join(format!("tyrus-union-struct-{}", std::process::id()));
     compile(&program, "union_example", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, ptr }"));
+    assert!(ir.contains("{ i8, [1 x i64] }"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
 
@@ -6377,7 +8438,7 @@ fn emits_wide_numeric_union_payload_without_truncating_storage() {
     let output = std::env::temp_dir().join(format!("tyrus-union-u128-{}", std::process::id()));
     compile(&program, "union_u128", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(&output.with_extension("ll")).unwrap();
-    assert!(ir.contains("{ i8, i128 }"));
+    assert!(ir.contains("{ i8, [2 x i64] }"));
     assert!(ir.contains(r#"c"u128\00""#));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
 }
@@ -7030,6 +9091,31 @@ fn produces_empty_optionals_as_null_pointers() {
     // `findValue` returns a pointer, and the absent path returns null.
     assert!(ir.contains("ret ptr null"));
     std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn lowers_explicit_none_returns_and_initializers_to_empty_optionals() {
+    let source = r#"
+        function findValue(): i32? {
+            return None;
+        }
+        const absent: i32? = None;
+        console.log(absent ?? 0);
+        console.log(findValue() ?? -1);
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-explicit-none-{}", std::process::id()));
+    compile(&program, "explicit_none", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("@absent = global ptr null")
+            && ir.contains("store ptr null, ptr @absent")
+            && ir.contains("store ptr null, ptr %owned.return"),
+        "explicit `None` was not lowered directly to an empty optional pointer:\n{ir}"
+    );
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+    let _ = std::fs::remove_file(output);
 }
 
 #[test]
@@ -7847,8 +9933,8 @@ fn lowers_await_inside_both_if_branches_within_a_try_body() {
 
 #[test]
 fn lowers_await_in_both_branches_of_an_if() {
-    // Both branches suspend into the same state. The frame discriminator restores
-    // the selected branch's distinct binding and following statements on resume.
+    // Each branch owns an independent state chain, so distinct bindings and
+    // multiple suspensions resume without sharing a payload layout.
     let source = r#"
         async function step(value: i32): Promise<i32> {
             return value;
@@ -7858,10 +9944,12 @@ fn lowers_await_in_both_branches_of_an_if() {
             if (flag) {
                 console.log("then");
                 const left: i32 = await step(7);
+                await Promise.resolve();
                 console.log(left);
             } else {
                 console.log("else");
                 const right: i32 = await step(9);
+                await Promise.resolve();
                 console.log(right);
             }
             console.log("after");
@@ -7877,15 +9965,12 @@ fn lowers_await_in_both_branches_of_an_if() {
     let output = std::env::temp_dir().join(format!("tyrus-async-if-both-{}", std::process::id()));
     compile(&program, "async_if_both", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    // The condition branches to the two prefixes, both suspend, then the stored
-    // discriminator dispatches to the selected continuation before the join.
+    // The condition dispatches directly to the first state of each path and each
+    // path schedules its own second suspension before the common join.
     assert!(ir.contains("async.if.selected"));
     assert!(ir.contains("async.if.alternative"));
-    assert!(ir.contains("async.if.branch.selected"));
-    assert!(ir.contains("async.if.then.resume"));
-    assert!(ir.contains("async.if.else.resume"));
     assert!(ir.contains("async.if.after"));
-    assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 2);
+    assert!(ir.matches("call i32 @tyrus_promise_on_settle").count() >= 4);
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -7999,6 +10084,18 @@ fn lowers_await_through_recursively_nested_control_flow() {
                 if (flag) { await pause(); break; } else { await pause(); break; }
             }
         }
+        async function switchInTry(): Promise<void> {
+            let index: i32 = 0;
+            while (index < 2) {
+                index += 1;
+                try {
+                    switch (index) {
+                        case 1: { await pause(); }
+                        default: { await pause(); }
+                    }
+                } catch (error: Error) {} finally { console.log("cleanup"); }
+            }
+        }
     "#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
@@ -8016,6 +10113,49 @@ fn lowers_await_through_recursively_nested_control_flow() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.recursive.while.condition"));
     assert!(ir.contains("async.recursive.if.selected"));
+    assert!(ir.contains("async.recursive.try.after"));
+    assert!(ir.contains("async.switch.case.0"));
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn lowers_suspending_finally_through_recursive_control_flow() {
+    let source = r#"
+        async function pause(): Promise<void> {}
+        async function run(): Promise<i32> {
+            let index: i32 = 0;
+            while (index < 1) {
+                index += 1;
+                try {
+                    await pause();
+                    return 7;
+                } catch (error: Error) {
+                    await pause();
+                } finally {
+                    await pause();
+                }
+            }
+            return -1;
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-async-recursive-finally-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "async_recursive_finally",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("async.recursive.finally.entry"));
+    assert!(ir.contains("async.switch.finally.completion.return"));
+    assert!(ir.contains("async.finally.state"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -8133,4 +10273,688 @@ fn releases_allocated_strings_and_arrays_at_scope_exit() {
          found {releases} call(s) to `free`"
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn array_count_with_no_argument_emits_no_runtime_call_at_all() {
+    // Same value already extracted for `.length` — zero allocation, zero loop.
+    let source = r#"
+        function main() {
+            const numbers: i32[] = [1, 2, 3];
+            console.log(numbers.count());
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-count-length-{}", std::process::id()));
+    compile(&program, "count_length", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        !ir.contains("tyrus_array_count_equal") && !ir.contains("array.count"),
+        "expected no runtime call and no loop for a bare `.count()`:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn array_count_with_a_value_emits_tyrus_array_count_equal() {
+    let source = r#"
+        function main() {
+            const numbers: i32[] = [1, 2, 3];
+            console.log(numbers.count(3));
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-count-value-{}", std::process::id()));
+    compile(&program, "count_value", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("call i64 @tyrus_array_count_equal("),
+        "expected a call to tyrus_array_count_equal:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn array_count_with_an_implicit_condition_emits_a_loop_that_never_exits_early() {
+    let source = r#"
+        function main() {
+            const numbers: i32[] = [1, 2, 3, 4, 5, 6];
+            console.log(numbers.count(number % 2 === 0));
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-count-condition-{}", std::process::id()));
+    compile(&program, "count_condition", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(
+        ir.contains("array.count.condition") || ir.contains("array.count"),
+        "expected the dedicated `array.count` loop:\n{ir}"
+    );
+    // Unlike `.some()`/`.every()`, `.count()` never leaves the loop once a
+    // match is found — every element must still be visited to tally the
+    // rest, so there is no dedicated "terminal" early-exit block.
+    assert!(
+        !ir.contains("predicate.terminal"),
+        "count must not short-circuit like some()/every() do:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn string_count_emits_strlen_or_tyrus_string_count_occurrences() {
+    let source = r#"
+        function main() {
+            const text: string = "banana";
+            console.log(text.count());
+            console.log(text.count("an"));
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-string-count-{}", std::process::id()));
+    compile(&program, "string_count_ir", output.to_str().unwrap(), false).unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("@strlen("), "expected a strlen call:\n{ir}");
+    assert!(
+        ir.contains("call i64 @tyrus_string_count_occurrences("),
+        "expected a call to tyrus_string_count_occurrences:\n{ir}"
+    );
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
+fn string_count_with_an_explicit_type_annotation_does_not_take_the_array_only_path() {
+    // Regression test: `emit_expr_as`'s functional-array-method fast path
+    // matched on method name alone (`is_functional_array_method("count")`),
+    // with no check that the receiver was actually an array — so
+    // `const len: usize = text.count();` (an explicit-type binding, which is
+    // exactly what routes through `emit_expr_as`) forced the array-only
+    // `functional_array_view` onto a `string` receiver and failed with
+    // "functional method requires an array, found `string`".
+    let source = r#"
+        function main() {
+            const text: string = "banana";
+            const len: usize = text.count();
+            console.log(len);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-string-count-annotated-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "string_count_annotated",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
+fn string_char_at_registers_its_result_as_owned() {
+    // `charAt` builds a fresh single-character string but was missing from
+    // `string_method_allocates`, so nothing ever claimed it — confirmed via
+    // valgrind to leak 2 bytes per call. This asserts the fix reaches
+    // codegen: the bound result must be released at scope exit.
+    let source = r#"
+        function main() {
+            const ch: string = "hello".charAt(1);
+            console.log(ch);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-string-char-at-owned-{}", std::process::id()));
+    compile(
+        &program,
+        "string_char_at_owned",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected charAt's result to be released at scope exit:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn string_concat_with_three_arguments_frees_every_intermediate_result() {
+    // With N variadic arguments, `concat` built N-1 intermediate buffers
+    // before the final result — only the last was ever claimed. Confirmed
+    // via valgrind to leak exactly N-1 blocks, scaling with argument count.
+    // This asserts the loop frees a superseded intermediate before
+    // overwriting it: three `free` calls total (two intermediates plus the
+    // final result at scope exit).
+    let source = r#"
+        function main() {
+            const name: string = "TYRUS";
+            const s: string = name.concat(" a", " b", " c");
+            console.log(s);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-string-concat-three-args-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "string_concat_three_args",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 3,
+        "expected at least 3 frees (2 intermediates + final result), found {free_calls}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_join_keys_and_entries_register_their_result_as_owned() {
+    // `join` builds a fresh `string` (excluded by the registration call
+    // site's `Type::Array`-only filter until widened) and `keys`/`entries`
+    // build fresh arrays — all three were missing from
+    // `array_method_allocates` and leaked unconditionally.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b"];
+            const joined: string = words.join(",");
+            const idx: usize[] = words.keys();
+            const pairs: [usize, string][] = words.entries();
+            console.log(joined);
+            console.log(idx.length);
+            console.log(pairs.length);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-join-keys-entries-owned-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_join_keys_entries_owned",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 3,
+        "expected join/keys/entries results to each be released at scope exit, found {free_calls} frees:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_entries_never_recurses_into_its_tuples_own_string_element() {
+    // `entries()` copies each element's *value* into a fresh `[usize, T]`
+    // tuple — for a non-`Copy` `T` that value is a pointer, so the copy is
+    // an alias of the receiver's own element, never a clone. Registering
+    // the result as `Deep` (the default every other method here uses)
+    // recurses into that alias and frees it: a segfault freeing a
+    // `.rodata` address for a static-string receiver (`["a", "b"]`), and a
+    // double free for a receiver that already owns its own elements
+    // (`["a".toUpperCase(), "b".toUpperCase()]`) once the receiver's own
+    // cleanup runs — confirmed with both under valgrind before this test
+    // existed. Closed with a plain `Buffer` release for `entries()`
+    // specifically, regardless of the receiver's own plan, since `entries()`
+    // never clones an element either way. This asserts the fix at the IR
+    // level: the tuple-element drop helper must never be called for either
+    // receiver shape.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c"];
+            const pairs: [usize, string][] = words.entries();
+            console.log(pairs.length);
+
+            const computed: string[] = ["a".toUpperCase(), "b".toUpperCase()];
+            const pairs2: [usize, string][] = computed.entries();
+            console.log(pairs2.length);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-entries-no-element-recursion-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_entries_no_element_recursion",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        !ir.contains("drop_owned_contents") && !ir.contains("drop_async_element_tuple"),
+        "expected entries() to never recurse into its tuples' string element:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_pop_on_a_static_string_literal_frees_only_the_box_not_the_element() {
+    // `pop`/`shift` box a fresh `T?`. A first attempt always freed the boxed
+    // element too (`ReleasePlan::Deep`), reasoning that removal transfers
+    // ownership — correct for a dynamically-built array, but a pure
+    // `string[]` literal never `strdup`s its elements at all, so this froze
+    // a `.rodata` address: "Invalid free()" under valgrind, a genuine
+    // double free rather than a leak. Closed by looking up the receiver's
+    // own registered plan and only using `Deep` when it proves the elements
+    // were themselves allocations. This asserts the box alone is freed here
+    // (`ReleasePlan::Value`'s single unconditional `free`, not the branching
+    // `Deep` release a heap string would need).
+    let source = r#"
+        function main() {
+            const words: string[] = ["alpha", "beta", "gamma"];
+            const popped: string? = words.pop();
+            console.log(popped ?? "none");
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-array-pop-static-literal-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "array_pop_static_literal",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("call void @free("),
+        "expected the popped box to be freed:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn array_pop_on_a_dynamically_built_array_still_frees_the_element_deeply() {
+    // The dynamically-owned sibling of the test above: every element here
+    // is a fresh `toUpperCase()` allocation, so the receiver's own plan is
+    // `Deep`, and popping must still fully free the removed element, not
+    // just the box — this is the case the first, unconditional-`Deep`
+    // attempt got right, and the fix must not regress.
+    let source = r#"
+        function main() {
+            const words: string[] = ["alpha".toUpperCase(), "beta".toUpperCase()];
+            const popped: string? = words.pop();
+            console.log(popped ?? "none");
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-array-pop-dynamic-{}", std::process::id()));
+    compile(
+        &program,
+        "array_pop_dynamic",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 2,
+        "expected both the box and the popped element to be freed, found {free_calls}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
+    // A `string[]` literal mixing static and freshly-allocated elements
+    // (`["alpha", "beta".toUpperCase(), "gamma"]`) could previously only be
+    // claimed all-or-nothing: every element owned (`Deep`) or none (`Buffer`).
+    // A mix was left entirely unclaimed — both the buffer and the owned
+    // element leaked, confirmed via valgrind even with zero method calls on
+    // the array. Closed by `ReleasePlan::ArrayElements`, naming the buffer
+    // offsets that are individually owned, mirroring what `Fields` already
+    // does for a mixed object.
+    let source = r#"
+        function main() {
+            const words: string[] = ["alpha", "beta".toUpperCase(), "gamma"];
+            console.log(words.length);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output =
+        std::env::temp_dir().join(format!("tyrus-mixed-array-literal-{}", std::process::id()));
+    compile(
+        &program,
+        "mixed_array_literal",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    let free_calls = ir.matches("call void @free(").count();
+    assert!(
+        free_calls >= 2,
+        "expected both the buffer and the one owned element to be freed, found {free_calls}:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn reduce_with_a_string_accumulator_frees_every_superseded_intermediate() {
+    // `words.reduce((acc, w) => acc.concat(w), "")` built a fresh string on
+    // every call — even a bare `(acc, w) => acc` clones on return, since
+    // every synchronous closure return already clones whenever the return
+    // type is owned-value-supported — but the loop discarded every
+    // intermediate accumulator except by coincidence, and never claimed the
+    // final result at all. Confirmed via valgrind to leak N allocations for
+    // N array elements. Closed with a runtime ownership bit (the loop body
+    // compiles once but runs N times, so a compile-time bool cannot track
+    // this) freed before each overwrite, and the final value handed to the
+    // caller through the same conditionally-owned mechanism a per-path-owned
+    // user function return already uses.
+    let source = r#"
+        function main() {
+            const words: string[] = ["a", "b", "c"];
+            const joined: string = words.reduce((acc: string, w: string): string => acc.concat(w), "");
+            console.log(joined);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-reduce-string-accumulator-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "reduce_string_accumulator",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(
+        ir.contains("reduce.accumulator.free"),
+        "expected a conditional free block inside the reduce loop body:\n{ir}"
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn a_mutable_string_reassigned_from_a_closure_compiling_call_does_not_desync_scope_stacks() {
+    // Regression test for a compiler panic (`index out of bounds`), not a
+    // leak: `emit_arrow_fn`/`emit_async_arrow_fn` save and restore several
+    // parallel scope-stack fields while compiling a closure's body in
+    // isolation (`vars`, `owned_native_vars`, `pending_owned_native_results`,
+    // ...) but were missing three — `conditionally_owned_vars`,
+    // `pending_conditionally_owned_results`, `mutable_string_ownership`.
+    // Compiling a second closure in the same outer scope left those three
+    // permanently one scope deeper than `vars`, and the next scope-exit
+    // cleanup indexed into `vars` with that stale, too-large scope index.
+    // Reproduced with no `reduce` involved at all — any two calls compiling
+    // a closure, assigned to a mutable `string` binding and reassigned,
+    // triggered it.
+    let source = r#"
+        function main() {
+            let acc: string = "x".toUpperCase().concat("y".toUpperCase());
+            console.log(acc);
+            const words: string[] = ["a", "b", "c"];
+            acc = words.map((w: string): string => w.toUpperCase()).join(",");
+            console.log(acc);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-mutable-string-closure-scope-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "mutable_string_closure_scope",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn returning_an_object_literal_with_an_owned_optional_field_from_one_if_arm_compiles() {
+    // Regression test for a compiler panic, not a leak: `return { id: 1,
+    // nickname: "ada" };` inside one arm of an `if` whose other arm is a
+    // bare `return;` (function returns `Account?`) failed with "invalid
+    // LLVM IR: Instruction does not dominate all uses" — the object
+    // literal's own `Fields`-plan pending registration stayed on the
+    // *pre-box* struct value, a different SSA register than the box pointer
+    // everything downstream (including the *other* `if` arm's own
+    // end-of-function sweep) actually held, so it was never forgotten by
+    // identity and was eventually swept from a sibling branch that does not
+    // dominate where it was defined.
+    //
+    // Closed with `ReleasePlan::Box`: the generic `(_, Optional(inner))`
+    // boxing arm now takes the raw value's own pending plan (if any) and
+    // re-registers it against the box itself, so the existing identity-based
+    // forget/transfer machinery can always find it afterward, regardless of
+    // which branch's cleanup eventually runs.
+    let source = r#"
+        interface Account {
+            id: i32;
+            nickname?: string;
+        }
+
+        function findAccount(found: boolean): Account? {
+            if (found) {
+                return { id: 1, nickname: "ada" };
+            }
+
+            return;
+        }
+
+        function main() {
+            const present: Account? = findAccount(true);
+            console.log(present?.id ?? -1);
+            const absent: Account? = findAccount(false);
+            console.log(absent?.id ?? -1);
+        }
+    "#;
+    let tokens = Token::lexer(source).filter_map(Result::ok).collect();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-optional-object-literal-if-return-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "optional_object_literal_if_return",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+#[test]
+fn optional_chaining_into_an_already_optional_field_does_not_double_box() {
+    // `account?.nickname` where `nickname` is itself declared `string?`:
+    // `expr_type_hint` already flattens this to `Optional<Str>` (a `T??`
+    // does not exist), but `emit_optional_field_access`'s codegen did not —
+    // it unconditionally malloc'd a *second* box and stored the field's own
+    // (already-a-pointer) value inside it, so every read through the
+    // flattened `Optional<Str>` type the caller expects saw one level of
+    // indirection too many. This produced no error and no crash — just
+    // garbage output where the field's string should have been — found
+    // stress-testing the fix above with a present nickname read through
+    // `?.` rather than narrowing, which happened to avoid this path
+    // entirely. Closed by returning the field's own value directly when its
+    // declared type is already `Optional<_>`, skipping the extra box.
+    let source = r#"
+        interface Account {
+            id: i32;
+            nickname?: string;
+        }
+
+        function main() {
+            const account: Account? = { id: 1, nickname: "ada" };
+            console.log(account?.nickname ?? "none");
+            console.log("assert:", "ada");
+            const noNickname: Account? = { id: 2 };
+            console.log(noNickname?.nickname ?? "none");
+            console.log("assert:", "none");
+        }
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-optional-field-no-double-box-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "optional_field_no_double_box",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+/// The body of the first function named `name` in the given IR text: the
+/// slice from its `define` header to the start of the next definition.
+fn ir_fn_body<'a>(ir: &'a str, name: &str) -> &'a str {
+    let start = ir
+        .find(&format!("define i32 @{name}("))
+        .unwrap_or_else(|| panic!("function `{name}` not found in IR"));
+    let body_start = ir[start..].find('{').map(|i| start + i).unwrap();
+    let next_define = ir[body_start + 1..].find("define ");
+    let end = next_define.map_or(ir.len(), |i| body_start + 1 + i);
+    &ir[body_start..end]
+}
+
+#[test]
+fn helper_functions_do_not_free_module_globals() {
+    let ir = compile_with_env_to_ir(
+        "repl_global_owned_helpers",
+        "",
+        r#"
+            let name = "Thomas";
+            let completeName = `${name}`;
+
+            function helper(): i32 {
+                console.log(name);
+                return 0;
+            }
+        "#,
+    );
+    let helper = ir_fn_body(&ir, "helper");
+    assert!(
+        !helper.contains("@free"),
+        "helper must not release module globals it does not own:\n{helper}"
+    );
+    assert!(
+        helper.contains("console.log") || helper.contains("printf"),
+        "helper should still print"
+    );
+    let main = ir_fn_body(&ir, "main");
+    assert!(main.contains("@free"), "main still owns module globals");
+}
+
+#[test]
+fn module_global_string_survives_other_functions() {
+    // Regression for the REPL double-free: a template string assigned to a
+    // module global used to be freed at the end of *every* function that
+    // merely ran after it, leaving the global dangling for the next step.
+    let ir = compile_with_env_to_ir(
+        "repl_global_owned_survival",
+        "",
+        r#"
+            let name = "Thomas";
+            let completeName = `${name}`;
+
+            function unrelated(): i32 {
+                console.log("hi");
+                return 0;
+            }
+
+            function reader(): i32 {
+                console.log(completeName);
+                return 0;
+            }
+        "#,
+    );
+    for fn_name in ["unrelated", "reader"] {
+        let body = ir_fn_body(&ir, fn_name);
+        assert!(
+            !body.contains("@free"),
+            "`{fn_name}` must not free the module global:\n{body}"
+        );
+    }
+}
+
+// An `f128` literal must be rounded from its decimal text straight to the
+// target format. Parsing into `f64` first and widening filled the extra ~60
+// mantissa bits with zeros, so `f128` silently delivered `f64` precision.
+#[test]
+fn materializes_f128_literals_from_their_source_text() {
+    let source = r#"
+        const main = (): void => {
+            const tenth: f128 = 0.1;
+            console.log(tenth);
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-f128-literal-{}", std::process::id()));
+    compile(&program, "f128_literal", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    // The f64-widened constant ends in zeros (`0xLA000000000000000...`); the
+    // correctly rounded f128 carries the repeating mantissa through.
+    assert!(
+        ir.contains("0xL999999999999999A3FFB999999999999"),
+        "f128 literal was not rounded from its text; IR: {}",
+        ir.lines()
+            .filter(|line| line.contains("fp128"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
 }

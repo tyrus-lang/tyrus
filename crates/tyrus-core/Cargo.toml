@@ -7,6 +7,8 @@ repository.workspace = true
 description = "Parser and semantic analysis for the Tyrus programming language."
 
 [dependencies]
+tyrus-temporal-data = { path = "../tyrus-temporal-data" }
+tyrus-decimal = { path = "../tyrus-decimal" }
 anstyle.workspace = true
 bytesize.workspace = true
 logos.workspace = true
@@ -15,6 +17,5 @@ tyrus-validators = { path = "../tyrus-validators" }
 serde.workspace = true
 serde_json.workspace = true
 
-[[test]]
-name = "unit"
-path = "tests/unit.rs"
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

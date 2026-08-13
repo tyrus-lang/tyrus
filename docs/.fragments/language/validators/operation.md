@@ -1,616 +1,1035 @@
 ### Numeric validators
 
+#### `@min`
+
 ```tyrus
-interface NumericFilters {
+interface Example {
     @min(1)
     pageSize: i32;
-
-    @max(100)
-    limit: i32;
-
-    @range(1, 50)
-    offset: i32;
-
-    @positive()
-    amount: f64;
-
-    @negative()
-    debt: f64;
-
-    @nonNegative()
-    balance: f64;
-
-    @nonPositive()
-    withdrawal: f64;
-
-    @multipleOf(5)
-    quantity: i32;
-
-    @powerOfTwo()
-    bufferSize: i32;
-
-    @integer()
-    count: f64;
-
-    @safeInteger()
-    largeId: f64;
-
-    @port()
-    serverPort: i32;
-
-    @statusCode()
-    responseCode: i32;
 }
 
-const filter: NumericFilters = {
-    pageSize: 0, // [!code error]
-    limit: 200, // [!code error]
-    offset: 60, // [!code error]
-    amount: -5.0, // [!code error]
-    debt: 10.0, // [!code error]
-    balance: -1.0, // [!code error]
-    withdrawal: 5.0, // [!code error]
-    quantity: 7, // [!code error]
-    bufferSize: 3, // [!code error]
-    count: 3.14, // [!code error]
-    largeId: 9007199254740993, // [!code error]
-    serverPort: 80, // [!code error]
-    responseCode: 99, // [!code error]
-};
+const valid: Example = { pageSize: 5 };
+const invalid: Example = { pageSize: 0 }; // [!code error]
 ```
 
 ```text
 error: value must be greater than or equal to 1
-  --> src/main.tyr:30:5
+  --> src/main.tyr:11:28
    |
-30 |     pageSize: 0,
-   |     ^^^^^^^^ @min(1)
+11 | const invalid: Example = { pageSize: 0 }; // [!code error]
+   |                            ^^^^^^^^ @min(1)
    |
    = note: validator-decorations-violation
+```
 
+#### `@max`
+
+```tyrus
+interface Example {
+    @max(100)
+    limit: i32;
+}
+
+const valid: Example = { limit: 50 };
+const invalid: Example = { limit: 200 }; // [!code error]
+```
+
+```text
 error: value must be less than or equal to 100
-  --> src/main.tyr:31:5
+  --> src/main.tyr:11:28
    |
-31 |     limit: 200,
-   |     ^^^^^ @max(100)
+11 | const invalid: Example = { limit: 200 }; // [!code error]
+   |                            ^^^^^ @max(100)
    |
    = note: validator-decorations-violation
+```
 
+#### `@range`
+
+```tyrus
+interface Example {
+    @range(1, 50)
+    offset: i32;
+}
+
+const valid: Example = { offset: 25 };
+const invalid: Example = { offset: 60 }; // [!code error]
+```
+
+```text
 error: value must be between 1 and 50
-  --> src/main.tyr:32:5
+  --> src/main.tyr:11:28
    |
-32 |     offset: 60,
-   |     ^^^^^^ @range(1, 50)
+11 | const invalid: Example = { offset: 60 }; // [!code error]
+   |                            ^^^^^^ @range(1, 50)
    |
    = note: validator-decorations-violation
+```
 
+#### `@positive`
+
+```tyrus
+interface Example {
+    @positive()
+    amount: f64;
+}
+
+const valid: Example = { amount: 5.0 };
+const invalid: Example = { amount: -5.0 }; // [!code error]
+```
+
+```text
 error: value must be positive
-  --> src/main.tyr:33:5
+  --> src/main.tyr:11:28
    |
-33 |     amount: -5.0,
-   |     ^^^^^^ @positive()
+11 | const invalid: Example = { amount: -5.0 }; // [!code error]
+   |                            ^^^^^^ @positive()
    |
    = note: validator-decorations-violation
+```
 
+#### `@negative`
+
+```tyrus
+interface Example {
+    @negative()
+    debt: f64;
+}
+
+const valid: Example = { debt: -10.0 };
+const invalid: Example = { debt: 10.0 }; // [!code error]
+```
+
+```text
 error: value must be negative
-  --> src/main.tyr:34:5
+  --> src/main.tyr:11:28
    |
-34 |     debt: 10.0,
-   |     ^^^^ @negative()
+11 | const invalid: Example = { debt: 10.0 }; // [!code error]
+   |                            ^^^^ @negative()
    |
    = note: validator-decorations-violation
+```
 
+#### `@nonNegative`
+
+```tyrus
+interface Example {
+    @nonNegative()
+    balance: f64;
+}
+
+const valid: Example = { balance: 0.0 };
+const invalid: Example = { balance: -1.0 }; // [!code error]
+```
+
+```text
 error: value must be non-negative
-  --> src/main.tyr:35:5
+  --> src/main.tyr:11:28
    |
-35 |     balance: -1.0,
-   |     ^^^^^^^ @nonNegative()
+11 | const invalid: Example = { balance: -1.0 }; // [!code error]
+   |                            ^^^^^^^ @nonNegative()
    |
    = note: validator-decorations-violation
+```
 
+#### `@nonPositive`
+
+```tyrus
+interface Example {
+    @nonPositive()
+    withdrawal: f64;
+}
+
+const valid: Example = { withdrawal: 0.0 };
+const invalid: Example = { withdrawal: 5.0 }; // [!code error]
+```
+
+```text
 error: value must be non-positive
-  --> src/main.tyr:36:5
+  --> src/main.tyr:11:28
    |
-36 |     withdrawal: 5.0,
-   |     ^^^^^^^^^^ @nonPositive()
+11 | const invalid: Example = { withdrawal: 5.0 }; // [!code error]
+   |                            ^^^^^^^^^^ @nonPositive()
    |
    = note: validator-decorations-violation
+```
 
+#### `@multipleOf`
+
+```tyrus
+interface Example {
+    @multipleOf(5)
+    quantity: i32;
+}
+
+const valid: Example = { quantity: 10 };
+const invalid: Example = { quantity: 7 }; // [!code error]
+```
+
+```text
 error: value must be a multiple of 5
-  --> src/main.tyr:37:5
+  --> src/main.tyr:11:28
    |
-37 |     quantity: 7,
-   |     ^^^^^^^^ @multipleOf(5)
+11 | const invalid: Example = { quantity: 7 }; // [!code error]
+   |                            ^^^^^^^^ @multipleOf(5)
    |
    = note: validator-decorations-violation
+```
 
+#### `@powerOfTwo`
+
+```tyrus
+interface Example {
+    @powerOfTwo()
+    bufferSize: i32;
+}
+
+const valid: Example = { bufferSize: 8 };
+const invalid: Example = { bufferSize: 3 }; // [!code error]
+```
+
+```text
 error: value must be a power of two
-  --> src/main.tyr:38:5
+  --> src/main.tyr:11:28
    |
-38 |     bufferSize: 3,
-   |     ^^^^^^^^^^ @powerOfTwo()
+11 | const invalid: Example = { bufferSize: 3 }; // [!code error]
+   |                            ^^^^^^^^^^ @powerOfTwo()
    |
    = note: validator-decorations-violation
+```
 
+#### `@integer`
+
+```tyrus
+interface Example {
+    @integer()
+    count: f64;
+}
+
+const valid: Example = { count: 42.0 };
+const invalid: Example = { count: 3.14 }; // [!code error]
+```
+
+```text
 error: value must be an integer
-  --> src/main.tyr:39:5
+  --> src/main.tyr:11:28
    |
-39 |     count: 3.14,
-   |     ^^^^^ @integer()
+11 | const invalid: Example = { count: 3.14 }; // [!code error]
+   |                            ^^^^^ @integer()
    |
    = note: validator-decorations-violation
+```
 
+#### `@safeInteger`
+
+```tyrus
+interface Example {
+    @safeInteger()
+    largeId: f64;
+}
+
+const valid: Example = { largeId: 9007199254740992 };
+const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
+```
+
+```text
 error: value must be a safe integer
-  --> src/main.tyr:40:5
+  --> src/main.tyr:11:28
    |
-40 |     largeId: 9007199254740993,
-   |     ^^^^^^^ @safeInteger()
+11 | const invalid: Example = { largeId: 9007199254740993 }; // [!code error]
+   |                            ^^^^^^^ @safeInteger()
    |
    = note: validator-decorations-violation
+```
 
+#### `@port`
+
+```tyrus
+interface Example {
+    @port()
+    serverPort: i32;
+}
+
+const valid: Example = { serverPort: 8080 };
+const invalid: Example = { serverPort: 80 }; // [!code error]
+```
+
+```text
 error: value must be a registered port between 1024 and 49151
-  --> src/main.tyr:41:5
+  --> src/main.tyr:11:28
    |
-41 |     serverPort: 80,
-   |     ^^^^^^^^^^ @port()
+11 | const invalid: Example = { serverPort: 80 }; // [!code error]
+   |                            ^^^^^^^^^^ @port()
    |
    = note: validator-decorations-violation
+```
 
+#### `@statusCode`
+
+```tyrus
+interface Example {
+    @statusCode()
+    responseCode: i32;
+}
+
+const valid: Example = { responseCode: 200 };
+const invalid: Example = { responseCode: 99 }; // [!code error]
+```
+
+```text
 error: value must be a valid HTTP status code between 100 and 599
-  --> src/main.tyr:42:5
+  --> src/main.tyr:11:28
    |
-42 |     responseCode: 99,
-   |     ^^^^^^^^^^^^ @statusCode()
+11 | const invalid: Example = { responseCode: 99 }; // [!code error]
+   |                            ^^^^^^^^^^^^ @statusCode()
    |
    = note: validator-decorations-violation
 ```
 
 ### String validators
 
+#### `@minLength`
+
 ```tyrus
-interface StringFilters {
+interface Example {
     @minLength(3)
     username: string;
-
-    @maxLength(50)
-    displayName: string;
-
-    @length(8)
-    code: string;
-
-    @notEmpty()
-    firstName: string;
-
-    @notBlank()
-    bio: string;
-
-    @isTrimmed()
-    title: string;
-
-    @isLowercase()
-    slug: string;
-
-    @isUppercase()
-    countryCode: string;
-
-    @startsWith("user_")
-    userId: string;
-
-    @endsWith(".md")
-    fileName: string;
-
-    @includes("@")
-    handle: string;
-
-    @regex(/^[a-z]+$/)
-    alphaName: string;
 }
 
-const input: StringFilters = {
-    username: "ab", // [!code error]
-    displayName: "A".repeat(51), // [!code error]
-    code: "1234567", // [!code error]
-    firstName: "", // [!code error]
-    bio: "   ", // [!code error]
-    title: " spaces ", // [!code error]
-    slug: "Invalid-Slug", // [!code error]
-    countryCode: "br", // [!code error]
-    userId: "abc_123", // [!code error]
-    fileName: "readme.txt", // [!code error]
-    handle: "no-at-sign", // [!code error]
-    alphaName: "user123", // [!code error]
-};
+const valid: Example = { username: "abc" };
+const invalid: Example = { username: "ab" }; // [!code error]
 ```
 
 ```text
 error: value must contain at least 3 characters
-  --> src/main.tyr:48:5
+  --> src/main.tyr:11:28
    |
-48 |     username: "ab",
-   |     ^^^^^^^^ @minLength(3)
+11 | const invalid: Example = { username: "ab" }; // [!code error]
+   |                            ^^^^^^^^ @minLength(3)
    |
    = note: validator-decorations-violation
+```
 
+#### `@maxLength`
+
+```tyrus
+interface Example {
+    @maxLength(50)
+    displayName: string;
+}
+
+const valid: Example = { displayName: "A".repeat(10) };
+const invalid: Example = { displayName: "A".repeat(51) }; // [!code error]
+```
+
+```text
 error: value must contain at most 50 characters
-  --> src/main.tyr:49:5
+  --> src/main.tyr:11:28
    |
-49 |     displayName: "A".repeat(51),
-   |     ^^^^^^^^^^^ @maxLength(50)
+11 | const invalid: Example = { displayName: "A".repeat(51) }; // [!code error]
+   |                            ^^^^^^^^^^^ @maxLength(50)
    |
    = note: validator-decorations-violation
+```
 
+#### `@length`
+
+```tyrus
+interface Example {
+    @length(8)
+    code: string;
+}
+
+const valid: Example = { code: "12345678" };
+const invalid: Example = { code: "1234567" }; // [!code error]
+```
+
+```text
 error: value must have exactly 8 characters
-  --> src/main.tyr:50:5
+  --> src/main.tyr:11:28
    |
-50 |     code: "1234567",
-   |     ^^^^ @length(8)
+11 | const invalid: Example = { code: "1234567" }; // [!code error]
+   |                            ^^^^ @length(8)
    |
    = note: validator-decorations-violation
+```
 
+#### `@notEmpty`
+
+```tyrus
+interface Example {
+    @notEmpty()
+    firstName: string;
+}
+
+const valid: Example = { firstName: "John" };
+const invalid: Example = { firstName: "" }; // [!code error]
+```
+
+```text
 error: value must not be empty
-  --> src/main.tyr:51:5
+  --> src/main.tyr:11:28
    |
-51 |     firstName: "",
-   |     ^^^^^^^^^ @notEmpty()
+11 | const invalid: Example = { firstName: "" }; // [!code error]
+   |                            ^^^^^^^^^ @notEmpty()
    |
    = note: validator-decorations-violation
+```
 
+#### `@notBlank`
+
+```tyrus
+interface Example {
+    @notBlank()
+    bio: string;
+}
+
+const valid: Example = { bio: "Hello" };
+const invalid: Example = { bio: "   " }; // [!code error]
+```
+
+```text
 error: value must not be blank
-  --> src/main.tyr:52:5
+  --> src/main.tyr:11:28
    |
-52 |     bio: "   ",
-   |     ^^^ @notBlank()
+11 | const invalid: Example = { bio: "   " }; // [!code error]
+   |                            ^^^ @notBlank()
    |
    = note: validator-decorations-violation
+```
 
+#### `@isTrimmed`
+
+```tyrus
+interface Example {
+    @isTrimmed()
+    title: string;
+}
+
+const valid: Example = { title: "no spaces" };
+const invalid: Example = { title: " spaces " }; // [!code error]
+```
+
+```text
 error: value must already be trimmed
-  --> src/main.tyr:53:5
+  --> src/main.tyr:11:28
    |
-53 |     title: " spaces ",
-   |     ^^^^^ @isTrimmed()
+11 | const invalid: Example = { title: " spaces " }; // [!code error]
+   |                            ^^^^^ @isTrimmed()
    |
    = note: validator-decorations-violation
+```
 
+#### `@isLowercase`
+
+```tyrus
+interface Example {
+    @isLowercase()
+    slug: string;
+}
+
+const valid: Example = { slug: "valid-slug" };
+const invalid: Example = { slug: "Invalid-Slug" }; // [!code error]
+```
+
+```text
 error: value must already be lowercase
-  --> src/main.tyr:54:5
+  --> src/main.tyr:11:28
    |
-54 |     slug: "Invalid-Slug",
-   |     ^^^^ @isLowercase()
+11 | const invalid: Example = { slug: "Invalid-Slug" }; // [!code error]
+   |                            ^^^^ @isLowercase()
    |
    = note: validator-decorations-violation
+```
 
+#### `@isUppercase`
+
+```tyrus
+interface Example {
+    @isUppercase()
+    countryCode: string;
+}
+
+const valid: Example = { countryCode: "BR" };
+const invalid: Example = { countryCode: "br" }; // [!code error]
+```
+
+```text
 error: value must already be uppercase
-  --> src/main.tyr:55:5
+  --> src/main.tyr:11:28
    |
-55 |     countryCode: "br",
-   |     ^^^^^^^^^^^ @isUppercase()
+11 | const invalid: Example = { countryCode: "br" }; // [!code error]
+   |                            ^^^^^^^^^^^ @isUppercase()
    |
    = note: validator-decorations-violation
+```
 
+#### `@startsWith`
+
+```tyrus
+interface Example {
+    @startsWith("user_")
+    userId: string;
+}
+
+const valid: Example = { userId: "user_abc" };
+const invalid: Example = { userId: "abc_123" }; // [!code error]
+```
+
+```text
 error: value must start with "user_"
-  --> src/main.tyr:56:5
+  --> src/main.tyr:11:28
    |
-56 |     userId: "abc_123",
-   |     ^^^^^^ @startsWith("user_")
+11 | const invalid: Example = { userId: "abc_123" }; // [!code error]
+   |                            ^^^^^^ @startsWith("user_")
    |
    = note: validator-decorations-violation
+```
 
+#### `@endsWith`
+
+```tyrus
+interface Example {
+    @endsWith(".md")
+    fileName: string;
+}
+
+const valid: Example = { fileName: "readme.md" };
+const invalid: Example = { fileName: "readme.txt" }; // [!code error]
+```
+
+```text
 error: value must end with ".md"
-  --> src/main.tyr:57:5
+  --> src/main.tyr:11:28
    |
-57 |     fileName: "readme.txt",
-   |     ^^^^^^^^ @endsWith(".md")
+11 | const invalid: Example = { fileName: "readme.txt" }; // [!code error]
+   |                            ^^^^^^^^ @endsWith(".md")
    |
    = note: validator-decorations-violation
+```
 
+#### `@includes`
+
+```tyrus
+interface Example {
+    @includes("@")
+    handle: string;
+}
+
+const valid: Example = { handle: "user@domain" };
+const invalid: Example = { handle: "no-at-sign" }; // [!code error]
+```
+
+```text
 error: value must include "@"
-  --> src/main.tyr:58:5
+  --> src/main.tyr:11:28
    |
-58 |     handle: "no-at-sign",
-   |     ^^^^^^ @includes("@")
+11 | const invalid: Example = { handle: "no-at-sign" }; // [!code error]
+   |                            ^^^^^^ @includes("@")
    |
    = note: validator-decorations-violation
+```
 
+#### `@regex`
+
+```tyrus
+interface Example {
+    @regex(/^[a-z]+$/)
+    alphaName: string;
+}
+
+const valid: Example = { alphaName: "hello" };
+const invalid: Example = { alphaName: "user123" }; // [!code error]
+```
+
+```text
 error: value must match /^[a-z]+$/
-  --> src/main.tyr:59:5
+  --> src/main.tyr:11:28
    |
-59 |     alphaName: "user123",
-   |     ^^^^^^^^^ @regex(/^[a-z]+$/)
+11 | const invalid: Example = { alphaName: "user123" }; // [!code error]
+   |                            ^^^^^^^^^ @regex(/^[a-z]+$/)
    |
    = note: validator-decorations-violation
 ```
 
 ### Format validators
 
+#### `@email`
+
 ```tyrus
-interface FormatValidation {
+interface Example {
     @email()
     contactEmail: string;
-
-    @url()
-    website: string;
-
-    @uuid()
-    sessionId: string;
-
-    @ip()
-    clientIp: string;
-
-    @ipv4()
-    localhost: string;
-
-    @ipv6()
-    ipv6Host: string;
-
-    @e164()
-    phoneNumber: string;
-
-    @cep()
-    postalCode: string;
-
-    @cpf()
-    taxId: string;
-
-    @cnpj()
-    companyTaxId: string;
 }
 
-const data: FormatValidation = {
-    contactEmail: "not-an-email", // [!code error]
-    website: "not-a-url", // [!code error]
-    sessionId: "not-a-uuid", // [!code error]
-    clientIp: "999.999.999.999", // [!code error]
-    localhost: "999.999.999.999", // [!code error]
-    ipv6Host: "not-ipv6", // [!code error]
-    phoneNumber: "1234567890", // [!code error]
-    postalCode: "12345", // [!code error]
-    taxId: "12345678901", // [!code error]
-    companyTaxId: "12345678901234", // [!code error]
-};
+const valid: Example = { contactEmail: "user@example.com" };
+const invalid: Example = { contactEmail: "not-an-email" }; // [!code error]
 ```
 
 ```text
 error: value must be a valid e-mail address
-  --> src/main.tyr:42:5
+  --> src/main.tyr:11:28
    |
-42 |     contactEmail: "not-an-email",
-   |     ^^^^^^^^^^^^ @email()
+11 | const invalid: Example = { contactEmail: "not-an-email" }; // [!code error]
+   |                            ^^^^^^^^^^^^ @email()
    |
    = note: validator-decorations-violation
+```
 
+#### `@url`
+
+```tyrus
+interface Example {
+    @url()
+    website: string;
+}
+
+const valid: Example = { website: "https://example.com" };
+const invalid: Example = { website: "not-a-url" }; // [!code error]
+```
+
+```text
 error: value must be a valid URL
-  --> src/main.tyr:43:5
+  --> src/main.tyr:11:28
    |
-43 |     website: "not-a-url",
-   |     ^^^^^^^ @url()
+11 | const invalid: Example = { website: "not-a-url" }; // [!code error]
+   |                            ^^^^^^^ @url()
    |
    = note: validator-decorations-violation
+```
 
+#### `@uuid`
+
+```tyrus
+interface Example {
+    @uuid()
+    sessionId: string;
+}
+
+const valid: Example = { sessionId: "550e8400-e29b-41d4-a716-446655440000" };
+const invalid: Example = { sessionId: "not-a-uuid" }; // [!code error]
+```
+
+```text
 error: value must be a valid UUID
-  --> src/main.tyr:44:5
+  --> src/main.tyr:11:28
    |
-44 |     sessionId: "not-a-uuid",
-   |     ^^^^^^^^^ @uuid()
+11 | const invalid: Example = { sessionId: "not-a-uuid" }; // [!code error]
+   |                            ^^^^^^^^^ @uuid()
    |
    = note: validator-decorations-violation
+```
 
+#### `@ip`
+
+```tyrus
+interface Example {
+    @ip()
+    clientIp: string;
+}
+
+const valid: Example = { clientIp: "192.168.1.1" };
+const invalid: Example = { clientIp: "999.999.999.999" }; // [!code error]
+```
+
+```text
 error: value must be a valid IP address
-  --> src/main.tyr:45:5
+  --> src/main.tyr:11:28
    |
-45 |     clientIp: "999.999.999.999",
-   |     ^^^^^^^^ @ip()
+11 | const invalid: Example = { clientIp: "999.999.999.999" }; // [!code error]
+   |                            ^^^^^^^^ @ip()
    |
    = note: validator-decorations-violation
+```
 
+#### `@ipv4`
+
+```tyrus
+interface Example {
+    @ipv4()
+    localhost: string;
+}
+
+const valid: Example = { localhost: "127.0.0.1" };
+const invalid: Example = { localhost: "999.999.999.999" }; // [!code error]
+```
+
+```text
 error: value must be a valid IPv4 address
-  --> src/main.tyr:46:5
+  --> src/main.tyr:11:28
    |
-46 |     localhost: "999.999.999.999",
-   |     ^^^^^^^^^ @ipv4()
+11 | const invalid: Example = { localhost: "999.999.999.999" }; // [!code error]
+   |                            ^^^^^^^^^ @ipv4()
    |
    = note: validator-decorations-violation
+```
 
+#### `@ipv6`
+
+```tyrus
+interface Example {
+    @ipv6()
+    ipv6Host: string;
+}
+
+const valid: Example = { ipv6Host: "::1" };
+const invalid: Example = { ipv6Host: "not-ipv6" }; // [!code error]
+```
+
+```text
 error: value must be a valid IPv6 address
-  --> src/main.tyr:47:5
+  --> src/main.tyr:11:28
    |
-47 |     ipv6Host: "not-ipv6",
-   |     ^^^^^^^^^ @ipv6()
+11 | const invalid: Example = { ipv6Host: "not-ipv6" }; // [!code error]
+   |                            ^^^^^^^^^ @ipv6()
    |
    = note: validator-decorations-violation
+```
 
+#### `@e164`
+
+```tyrus
+interface Example {
+    @e164()
+    phoneNumber: string;
+}
+
+const valid: Example = { phoneNumber: "+5511999999999" };
+const invalid: Example = { phoneNumber: "1234567890" }; // [!code error]
+```
+
+```text
 error: value must be a valid E.164 phone number
-  --> src/main.tyr:48:5
+  --> src/main.tyr:11:28
    |
-48 |     phoneNumber: "1234567890",
-   |     ^^^^^^^^^^^ @e164()
+11 | const invalid: Example = { phoneNumber: "1234567890" }; // [!code error]
+   |                            ^^^^^^^^^^^ @e164()
    |
    = note: validator-decorations-violation
+```
 
+#### `@cep`
+
+```tyrus
+interface Example {
+    @cep()
+    postalCode: string;
+}
+
+const valid: Example = { postalCode: "01310-100" };
+const invalid: Example = { postalCode: "12345" }; // [!code error]
+```
+
+```text
 error: value must be a valid Brazilian postal code
-  --> src/main.tyr:49:5
+  --> src/main.tyr:11:28
    |
-49 |     postalCode: "12345",
-   |     ^^^^^^^^^^^ @cep()
+11 | const invalid: Example = { postalCode: "12345" }; // [!code error]
+   |                            ^^^^^^^^^^^ @cep()
    |
    = note: validator-decorations-violation
+```
 
+#### `@cpf`
+
+```tyrus
+interface Example {
+    @cpf()
+    taxId: string;
+}
+
+const valid: Example = { taxId: "529.982.247-25" };
+const invalid: Example = { taxId: "12345678901" }; // [!code error]
+```
+
+```text
 error: value must be a valid Brazilian CPF
-  --> src/main.tyr:50:5
+  --> src/main.tyr:11:28
    |
-50 |     taxId: "12345678901",
-   |     ^^^^^^ @cpf()
+11 | const invalid: Example = { taxId: "12345678901" }; // [!code error]
+   |                            ^^^^^^ @cpf()
    |
    = note: validator-decorations-violation
+```
 
+#### `@cnpj`
+
+```tyrus
+interface Example {
+    @cnpj()
+    companyTaxId: string;
+}
+
+const valid: Example = { companyTaxId: "11.444.777/0001-61" };
+const invalid: Example = { companyTaxId: "12345678901234" }; // [!code error]
+```
+
+```text
 error: value must be a valid Brazilian CNPJ
-  --> src/main.tyr:51:5
+  --> src/main.tyr:11:28
    |
-51 |     companyTaxId: "12345678901234",
-   |     ^^^^^^^^^^^^ @cnpj()
+11 | const invalid: Example = { companyTaxId: "12345678901234" }; // [!code error]
+   |                            ^^^^^^^^^^^^ @cnpj()
    |
    = note: validator-decorations-violation
 ```
 
 ### Array validators
 
+#### `@minItems`
+
 ```tyrus
-interface ArrayValidation {
+interface Example {
     @minItems(1)
     tags: string[];
-
-    @maxItems(10)
-    selectedIds: i32[];
-
-    @lengthItems(3)
-    coordinates: f64[];
-
-    @notEmptyItems()
-    members: string[];
-
-    @unique()
-    permissions: string[];
 }
 
-const list: ArrayValidation = {
-    tags: [], // [!code error]
-    selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], // [!code error]
-    coordinates: [1.0, 2.0], // [!code error]
-    members: [], // [!code error]
-    permissions: ["read", "write", "read"], // [!code error]
-};
+const valid: Example = { tags: ["hello"] };
+const invalid: Example = { tags: [] }; // [!code error]
 ```
 
 ```text
 error: array must contain at least 1 items
-  --> src/main.tyr:34:5
+  --> src/main.tyr:11:28
    |
-34 |     tags: [],
-   |     ^^^^ @minItems(1)
+11 | const invalid: Example = { tags: [] }; // [!code error]
+   |                            ^^^^ @minItems(1)
    |
    = note: validator-decorations-violation
+```
 
+#### `@maxItems`
+
+```tyrus
+interface Example {
+    @maxItems(10)
+    selectedIds: i32[];
+}
+
+const valid: Example = { selectedIds: [1, 2, 3] };
+const invalid: Example = { selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }; // [!code error]
+```
+
+```text
 error: array must contain at most 10 items
-  --> src/main.tyr:35:5
+  --> src/main.tyr:11:28
    |
-35 |     selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-   |     ^^^^^^^^^^^ @maxItems(10)
+11 | const invalid: Example = { selectedIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }; // [!code error]
+   |                            ^^^^^^^^^^^ @maxItems(10)
    |
    = note: validator-decorations-violation
+```
 
+#### `@lengthItems`
+
+```tyrus
+interface Example {
+    @lengthItems(3)
+    coordinates: f64[];
+}
+
+const valid: Example = { coordinates: [1.0, 2.0, 3.0] };
+const invalid: Example = { coordinates: [1.0, 2.0] }; // [!code error]
+```
+
+```text
 error: array must contain exactly 3 items
-  --> src/main.tyr:36:5
+  --> src/main.tyr:11:28
    |
-36 |     coordinates: [1.0, 2.0],
-   |     ^^^^^^^^^^^ @lengthItems(3)
+11 | const invalid: Example = { coordinates: [1.0, 2.0] }; // [!code error]
+   |                            ^^^^^^^^^^^ @lengthItems(3)
    |
    = note: validator-decorations-violation
+```
 
+#### `@notEmptyItems`
+
+```tyrus
+interface Example {
+    @notEmptyItems()
+    members: string[];
+}
+
+const valid: Example = { members: ["user1"] };
+const invalid: Example = { members: [] }; // [!code error]
+```
+
+```text
 error: array must not be empty
-  --> src/main.tyr:37:5
+  --> src/main.tyr:11:28
    |
-37 |     members: [],
-   |     ^^^^^^^ @notEmptyItems()
+11 | const invalid: Example = { members: [] }; // [!code error]
+   |                            ^^^^^^^ @notEmptyItems()
    |
    = note: validator-decorations-violation
+```
 
+#### `@unique`
+
+```tyrus
+interface Example {
+    @unique()
+    permissions: string[];
+}
+
+const valid: Example = { permissions: ["read", "write"] };
+const invalid: Example = { permissions: ["read", "write", "read"] }; // [!code error]
+```
+
+```text
 error: array items must be unique
-  --> src/main.tyr:38:5
+  --> src/main.tyr:11:28
    |
-38 |     permissions: ["read", "write", "read"],
-   |     ^^^^^^^^^^^ @unique()
+11 | const invalid: Example = { permissions: ["read", "write", "read"] }; // [!code error]
+   |                            ^^^^^^^^^^^ @unique()
    |
    = note: validator-decorations-violation
 ```
 
 ### Equality and membership validators
 
+#### `@equal`
+
 ```tyrus
-interface EqualityValidation {
+interface Example {
     @equal("active")
     status: string;
-
-    @notEqual("deleted")
-    accountType: string;
-
-    @in(["red", "green", "blue"])
-    color: string;
-
-    @notIn(["admin", "superadmin"])
-    role: string;
 }
 
-const form: EqualityValidation = {
-    status: "inactive", // [!code error]
-    accountType: "deleted", // [!code error]
-    color: "yellow", // [!code error]
-    role: "admin", // [!code error]
-};
+const valid: Example = { status: "active" };
+const invalid: Example = { status: "inactive" }; // [!code error]
 ```
 
 ```text
 error: value must be equal to "active"
-  --> src/main.tyr:24:5
+  --> src/main.tyr:11:28
    |
-24 |     status: "inactive",
-   |     ^^^^^^ @equal("active")
+11 | const invalid: Example = { status: "inactive" }; // [!code error]
+   |                            ^^^^^^ @equal("active")
    |
    = note: validator-decorations-violation
+```
 
+#### `@notEqual`
+
+```tyrus
+interface Example {
+    @notEqual("deleted")
+    accountType: string;
+}
+
+const valid: Example = { accountType: "active" };
+const invalid: Example = { accountType: "deleted" }; // [!code error]
+```
+
+```text
 error: value must be different from "deleted"
-  --> src/main.tyr:25:5
+  --> src/main.tyr:11:28
    |
-25 |     accountType: "deleted",
-   |     ^^^^^^^^^^^ @notEqual("deleted")
+11 | const invalid: Example = { accountType: "deleted" }; // [!code error]
+   |                            ^^^^^^^^^^^ @notEqual("deleted")
    |
    = note: validator-decorations-violation
+```
 
+#### `@in`
+
+```tyrus
+interface Example {
+    @in(["red", "green", "blue"])
+    color: string;
+}
+
+const valid: Example = { color: "blue" };
+const invalid: Example = { color: "yellow" }; // [!code error]
+```
+
+```text
 error: value must be one of ["red", "green", "blue"]
-  --> src/main.tyr:26:5
+  --> src/main.tyr:11:28
    |
-26 |     color: "yellow",
-   |     ^^^^^ @in(["red", "green", "blue"])
+11 | const invalid: Example = { color: "yellow" }; // [!code error]
+   |                            ^^^^^ @in(["red", "green", "blue"])
    |
    = note: validator-decorations-violation
+```
 
+#### `@notIn`
+
+```tyrus
+interface Example {
+    @notIn(["admin", "superadmin"])
+    role: string;
+}
+
+const valid: Example = { role: "user" };
+const invalid: Example = { role: "admin" }; // [!code error]
+```
+
+```text
 error: value must not be one of ["admin", "superadmin"]
-  --> src/main.tyr:27:5
+  --> src/main.tyr:11:28
    |
-27 |     role: "admin",
-   |     ^^^^ @notIn(["admin", "superadmin"])
+11 | const invalid: Example = { role: "admin" }; // [!code error]
+   |                            ^^^^ @notIn(["admin", "superadmin"])
    |
    = note: validator-decorations-violation
 ```
 
 ### Nullability and presence validators
 
+#### `@notNull`
+
 ```tyrus
-interface NullabilityValidation {
+interface Example {
     @notNull()
     requiredField: string?;
-
-    @required()
-    mandatoryParam: string;
 }
 
-const entry: NullabilityValidation = {
-    requiredField: null, // [!code error]
-};
+const valid: Example = { requiredField: "hello" };
+const invalid: Example = { requiredField: null }; // [!code error]
 ```
 
 ```text
 error: value must not be null
-  --> src/main.tyr:10:5
+  --> src/main.tyr:11:28
    |
-10 |     requiredField: null,
-   |     ^^^^^^^^^^^^ @notNull()
+11 | const invalid: Example = { requiredField: null }; // [!code error]
+   |                            ^^^^^^^^^^^^ @notNull()
    |
    = note: validator-decorations-violation
+```
 
+#### `@required`
+
+```tyrus
+interface Example {
+    @required()
+    mandatoryParam: string;
+}
+
+const valid: Example = { mandatoryParam: "present" };
+const invalid: Example = { /* missing mandatoryParam */ }; // [!code error]
+```
+
+```text
 error: value is required
-  --> src/main.tyr:10:5
+  --> src/main.tyr:11:12
    |
-10 |     mandatoryParam: null,
-   |     ^^^^^^^^^^^^^^ @required()
+11 | const invalid: Example = { /* missing mandatoryParam */ }; // [!code error]
+   |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^ @required()
    |
    = note: validator-decorations-violation
+```
+
+#### `@optional`
+
+```tyrus
+interface Example {
+    @optional()
+    nickName: string?;
+}
+
+const validWithValue: Example = { nickName: "Johnny" };
+const validAbsent: Example = {};
 ```

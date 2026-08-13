@@ -17,80 +17,364 @@ Both `T[]` and `Array<T>` are accepted. Indexed reads and writes perform runtime
 A `const` array is deeply immutable. Calling `push`, `sort`, `reverse`, or other mutating methods on a `const` array is a compile error.
 :::
 
+::: danger error
 <!-- @include: ../.fragments/language/collections/const-mutate-error.md -->
+:::
+::: danger error
 <!-- @include: ../.fragments/language/collections/error-code-frame.md -->
+:::
 
 ## Functional Methods
 
-### map
+| Category | Methods |
+| --- | --- |
+| Iteration & Transformation | [`map()`](#map), [`filter()`](#filter), [`partition()`](#partition), [`reduce()`](#reduce), [`reduceRight()`](#reduceright), [`forEach()`](#foreach) |
+| Windowing & Matrices | [`windows()`](#windows), [`scan()`](#scan), [`cartesianProduct()`](#cartesianproduct), [`transpose()`](#transpose) |
+| Deduplication & Grouping | [`unique()`](#unique), [`uniqueBy()`](#uniqueby), [`groupBy()`](#groupby) |
+| Search & Test | [`find()`](#find), [`findLast()`](#findlast), [`findIndex()`](#findindex), [`findLastIndex()`](#findlastindex), [`some()`](#some), [`every()`](#every), [`includes()`](#includes), [`indexOf()`](#indexof), [`lastIndexOf()`](#lastindexof) |
+| Flatten & Reorder | [`flat()`](#flat), [`flatMap()`](#flatmap), [`sort()`](#sort), [`toSorted()`](#tosorted), [`sortby()`](#sortby), [`sortedby()`](#sortedby), [`reverse()`](#reverse), [`rotate()`](#rotate), [`toReversed()`](#toreversed) |
+| Slicing | [`slice()`](#slice), [`splitAt()`](#splitat) |
+| Aggregation | [`sum()`](#sum), [`product()`](#product), [`avg()`](#avg), [`count()`](#count), [`concat()`](#concat), [`join()`](#join) |
+| Mutation | [`splice()`](#splice), [`fill()`](#fill), [`copyWithin()`](#copywithin) |
+| Access & Iteration | [`first()`](#first), [`last()`](#last), [`at()`](#at), [`keys()`](#keys), [`values()`](#values), [`entries()`](#entries) |
+| Immutable Copy | [`with()`](#with) |
+
+### Iteration & Transformation
+
+Predicate-based methods (`filter`, `partition`, `some`, `every`, `find`, `findLast`, `findIndex`, `findLastIndex`, `uniqueBy`, and `groupBy`) accept either an explicit arrow callback or an implicit expression such as `value > 2`; the element type is inferred from the receiver array.
+
+#### `map()`
+
+Creates a new array by applying a transformation callback to every element.
+
+<SignatureBlock>map&lt;U&gt;(callback: (element: T, index?: i64) =&gt; U): U[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-map.md -->
 
-### filter
+#### `filter()`
+
+Selects elements that satisfy a predicate.
+
+<SignatureBlock>filter(predicate: (element: T) =&gt; boolean): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-filter.md -->
 
-### reduce
+#### `partition()`
+
+Splits the elements into two stable arrays according to a predicate. The first array contains matching elements; the second contains the remaining elements. The receiver is not mutated.
+
+<SignatureBlock>partition(predicate: (element: T) =&gt; boolean): [T[], T[]]</SignatureBlock>
+
+```tyrus
+const values: i32[] = [1, 2, 3, 4];
+const partitioned: [i32[], i32[]] = values.partition(value % 2 === 0);
+console.log(partitioned[0]); // [2, 4]
+console.log(partitioned[1]); // [1, 3]
+console.log(values); // [1, 2, 3, 4]
+```
+
+For more complex predicates, use an explicit arrow function. It can receive the element, its index, and the original array:
+
+```tyrus
+const readings: i32[] = [1, 2, 3, 4, 5, 6, 7, 8];
+const selected: [i32[], i32[]] = readings.partition((reading, index) => {
+    return reading > 1 && index < 3;
+});
+console.log(selected[0]); // [2, 3]
+console.log(selected[1]); // [1, 4, 5, 6, 7, 8]
+console.log(readings); // [1, 2, 3, 4, 5, 6, 7, 8]
+```
+
+`partition()` evaluates the predicate once per element and preserves the original order inside both output arrays. As with `count()`, a plain expression with exactly one free identifier is treated as an implicit per-element predicate; an explicit arrow function remains available for more complex cases. For memory safety, `T` must be `Copy` or `string`; arbitrary owned structures are rejected until a general deep-clone operation is available.
+
+#### `reduce()`
+
+Accumulates elements into a single value, from left to right.
+
+<SignatureBlock>reduce&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-reduce.md -->
 
-### reduceRight
+#### `reduceRight()`
+
+Accumulates elements into a single value, from right to left.
+
+<SignatureBlock>reduceRight&lt;U&gt;(callback: (accumulator: U, element: T) =&gt; U, initial: U): U</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-reduceRight.md -->
 
-### find
+#### `forEach()`
 
-<!-- @include: ../.fragments/language/collections/functional-find.md -->
+Executes a callback for each element. The return value is discarded.
 
-### findLast
-
-<!-- @include: ../.fragments/language/collections/functional-findLast.md -->
-
-### findIndex
-
-<!-- @include: ../.fragments/language/collections/functional-findIndex.md -->
-
-### findLastIndex
-
-<!-- @include: ../.fragments/language/collections/functional-findLastIndex.md -->
-
-### some
-
-<!-- @include: ../.fragments/language/collections/functional-some.md -->
-
-### every
-
-<!-- @include: ../.fragments/language/collections/functional-every.md -->
-
-### forEach
+<SignatureBlock>forEach(callback: (element: T) =&gt; void): void</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-forEach.md -->
 
-### flat
+### Search & Test
+
+#### `find()`
+
+Returns the first element matching a predicate, or absence if none match.
+
+<SignatureBlock>find(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-find.md -->
+
+#### `findLast()`
+
+Returns the last element matching a predicate, or absence if none match.
+
+<SignatureBlock>findLast(predicate: (element: T) =&gt; boolean): T?</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-findLast.md -->
+
+#### `findIndex()`
+
+Returns the index of the first matching element, or `-1`.
+
+<SignatureBlock>findIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-findIndex.md -->
+
+#### `findLastIndex()`
+
+Returns the index of the last matching element, or `-1`.
+
+<SignatureBlock>findLastIndex(predicate: (element: T) =&gt; boolean): i64</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-findLastIndex.md -->
+
+#### `some()`
+
+Checks if at least one element satisfies a condition.
+
+<SignatureBlock>some(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-some.md -->
+
+#### `every()`
+
+Checks if all elements satisfy a condition.
+
+<SignatureBlock>every(predicate: (element: T) =&gt; boolean): boolean</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-every.md -->
+
+#### `includes()`
+
+Checks if a specific value exists in the array.
+
+<SignatureBlock>includes(value: T): boolean</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-includes.md -->
+
+#### `indexOf()`
+
+Returns the first index of a value, or `-1` if not found.
+
+<SignatureBlock>indexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-indexOf.md -->
+
+#### `lastIndexOf()`
+
+Returns the last index of a value, or `-1` if not found.
+
+<SignatureBlock>lastIndexOf(value: T, fromIndex?: i64): i64</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-lastIndexOf.md -->
+
+### Windowing, Scanning, and Matrix Operations
+
+#### `windows()`
+
+`windows(size)` returns overlapping copies of `size` consecutive elements. The receiver is unchanged; `windows(0)` is rejected and a size greater than the array length returns an empty array.
+
+```tyrus
+const readings: i32[] = [2, 4, 6, 8];
+const windows: i32[][] = readings.windows(3); // [[2, 4, 6], [4, 6, 8]]
+console.log(windows);
+```
+
+#### `scan()`
+
+`scan(initial, callback)` returns the initial accumulator followed by each accumulated value. The callback receives the accumulator and the current element, and the receiver is unchanged.
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const totals: i32[] = values.scan(0, (total, value) => total + value); // [0, 2, 5, 9]
+console.log(totals);
+```
+
+#### `cartesianProduct()`
+
+`cartesianProduct(other)` returns pairs in lexicographic receiver/argument order. Either empty input produces an empty result, and the receiver is unchanged.
+
+```tyrus
+const left: i32[] = [1, 2];
+const right: i32[] = [10, 20];
+const pairs: [i32, i32][] = left.cartesianProduct(right); // [[1, 10], [1, 20], [2, 10], [2, 20]]
+console.log(pairs);
+```
+
+#### `transpose()`
+
+`transpose()` converts a rectangular matrix into columns. Empty matrices and matrices with zero-width rows return empty arrays; irregular rows fail before a partial result is produced.
+
+```tyrus
+const matrix: i32[][] = [[1, 2], [3, 4], [5, 6]];
+const columns: i32[][] = matrix.transpose(); // [[1, 3, 5], [2, 4, 6]]
+console.log(columns);
+```
+
+#### `unique()`
+
+`unique()` returns the first occurrence of every distinct value in input order. It does not mutate the receiver and uses the native equality policy for strings and numbers.
+
+```tyrus
+const values: i32[] = [3, 1, 3, 2, 1];
+const distinct: i32[] = values.unique(); // [3, 1, 2]
+console.log(distinct);
+```
+
+#### `uniqueBy()`
+
+`uniqueBy(selector)` keeps the first element for each distinct hashable key. The selector can be a field name for object elements, an explicit callback, or an implicit expression where the element is inferred automatically.
+
+```tyrus
+const values: i32[] = [1, 2, 3, 4, 5];
+const oddAndEven: i32[] = values.uniqueBy(value => value % 2); // [1, 2]
+const oddAndEvenImplicit: i32[] = values.uniqueBy(value % 2); // [1, 2]
+console.log(oddAndEven);
+```
+
+#### `groupBy()`
+
+`groupBy(selector)` creates a map from each hashable key to an array of elements in their original order. The selector can be a field name for object elements, an explicit callback, or an implicit expression where the element is inferred automatically. The first implementation requires Copy elements so each group owns its values safely.
+
+```tyrus
+const values: i32[] = [1, 2, 3, 4];
+const groups: Map<i32, i32[]> = values.groupBy(value => value % 2); // { 1: [1, 3], 0: [2, 4] }
+const groupsImplicit: Map<i32, i32[]> = values.groupBy(value % 2); // { 1: [1, 3], 0: [2, 4] }
+console.log(groups.keys());
+```
+
+### Flatten & Reorder
+
+#### `flat()`
+
+Flattens nested arrays by one level.
+
+<SignatureBlock>flat(): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-flat.md -->
 
-### flatMap
+#### `flatMap()`
+
+Maps each element to an array, then flattens the result by one level.
+
+<SignatureBlock>flatMap&lt;U&gt;(callback: (element: T) =&gt; U[]): U[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-flatMap.md -->
 
-### sort
+#### `sort()`
+
+Sorts the array in place using a comparison function.
+
+<SignatureBlock>sort(compare?: (left: T, right: T) =&gt; i32): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-sort.md -->
 
-### toSorted
+#### `toSorted()`
+
+Returns a new sorted copy without mutating the original.
+
+<SignatureBlock>toSorted(compare?: (left: T, right: T) =&gt; i32): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-toSorted.md -->
 
-### toReversed
+#### `sortBy()`
 
-<!-- @include: ../.fragments/language/collections/functional-toReversed.md -->
+Sorts an array in place by a statically resolved field. The key must be a string literal naming a numeric, boolean, character, or string field. The optional second argument controls the order: it defaults to ascending and accepts `"desc"` for descending order.
 
-### reverse
+<SignatureBlock>sortBy(key: keyof T, order?: "asc" | "desc"): this</SignatureBlock>
+
+```tyrus
+interface Score {
+    name: string;
+    points: i32;
+}
+
+let scores: Score[] = [
+    { name: "Ada", points: 30 },
+    { name: "Grace", points: 10 },
+    { name: "Linus", points: 20 },
+];
+scores.sortBy("points"); // [{ name: "Grace", points: 10 }, { name: "Linus", points: 20 }, { name: "Ada", points: 30 }]
+scores.sortBy("points", "desc"); // [{ name: "Ada", points: 30 }, { name: "Linus", points: 20 }, { name: "Grace", points: 10 }]
+```
+
+The field is resolved at compile time, so the generated stable merge-sort loop reads the field directly without runtime reflection. `sortBy()` requires a mutable `let` receiver and runs in `O(n log n)` time with `O(n)` auxiliary space.
+
+#### `sortedBy()`
+
+Returns a sorted copy by a statically resolved field and leaves the receiver unchanged. Its optional second argument defaults to ascending and accepts `"desc"` for descending order. The first version requires the element fields to be `Copy`, preventing an unsafe shallow copy of owned values. It uses stable `O(n log n)` merge sort with `O(n)` auxiliary space.
+
+<SignatureBlock>sortedBy(key: keyof T, order?: "asc" | "desc"): T[]</SignatureBlock>
+
+```tyrus
+interface Coordinate {
+    x: i32;
+    y: i32;
+}
+
+const points: Coordinate[] = [
+    { x: 3, y: 9 },
+    { x: 1, y: 4 },
+    { x: 2, y: 7 },
+];
+const byX: Coordinate[] = points.sortedBy("x"); // [{ x: 1, y: 4 }, { x: 2, y: 7 }, { x: 3, y: 9 }]
+const byYDesc: Coordinate[] = points.sortedBy("y", "desc"); // [{ x: 3, y: 9 }, { x: 2, y: 7 }, { x: 1, y: 4 }]
+```
+
+#### `reverse()`
+
+Reverses the array in place.
+
+<SignatureBlock>reverse(): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-reverse.md -->
 
-### slice
+#### `rotate()`
+
+Rotates the array in place. Positive amounts rotate to the left; negative amounts rotate to the right. The amount is normalized by the array length, and empty or single-element arrays are unchanged.
+
+<SignatureBlock>rotate(amount: i64): this</SignatureBlock>
+
+```tyrus
+let values: i32[] = [1, 2, 3, 4, 5];
+values.rotate(2); // [3, 4, 5, 1, 2]
+values.rotate(-1); // [2, 3, 4, 5, 1]
+```
+
+`rotate()` requires a mutable `let` receiver and runs in `O(n)` time with `O(1)` auxiliary space, without allocating a second array.
+
+#### `toReversed()`
+
+Returns a new reversed copy without mutating the original.
+
+<SignatureBlock>toReversed(): T[]</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-toReversed.md -->
+
+### Slicing
+
+#### `slice()`
+
+Extracts a copy of a contiguous subarray.
+
+<SignatureBlock>slice(start?: i64, end?: i64): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-slice.md -->
 
@@ -98,63 +382,208 @@ Indexing with a `Range` is sugar for `.slice()`: `arr[a..b]` is `arr.slice(a, b)
 
 <!-- @include: ../.fragments/language/collections/range-slicing.md -->
 
-### splitAt
+#### `splitAt()`
+
+Splits the array into two arrays at a given index.
+
+<SignatureBlock>splitAt(index: i64): [T[], T[]]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-splitAt.md -->
 
 `splitAt` always returns two ordinary, dynamically-sized arrays (`[T[], T[]]`), never a fixed-size `[T; N]` pair — tyrus has no such type. `index` may equal the array's length, yielding an empty second half, but a larger index is a compile error when the array's length is statically known, and a runtime abort otherwise.
 
-### concat
+### Aggregation
+
+#### `count()`
+
+Returns the length, or counts occurrences of a value or predicate match.
+
+<SignatureBlock>count(value?: T | (element: T) =&gt; boolean): i64</SignatureBlock>
+
+<!-- @include: ../.fragments/language/collections/functional-count.md -->
+
+`count()` returns the length; `count(value)` counts elements equal to `value`; `count(condition)` — a plain expression referencing exactly one identifier not already declared in the current scope — is promoted to an implicit per-element condition, sugar for `count((implicitParam): boolean => condition)` with no arrow function to write. An identifier that already resolves in scope is not free, so the expression is checked as an ordinary `count(value)` call instead — comparing its (constant) `boolean` result against the element type is a compile error naming the identifier that shadowed the implicit parameter. An expression referencing more than one undeclared identifier is also a compile error, since the sugar only ever introduces one implicit parameter.
+
+#### `sum()`
+
+Returns the sum of all numeric elements using the array's element type. An empty numeric array returns that type's zero value.
+
+<SignatureBlock>sum(): T</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const total = values.sum(); // inferred as i32
+console.log(total); // 9
+
+const empty: i32[] = [];
+console.log(empty.sum()); // 0
+```
+
+`sum()` is rejected for non-numeric element types and is compiled as a direct native loop without a callback or per-element runtime dispatch.
+
+#### `product()`
+
+Returns the product of all numeric elements using the array's element type. An empty numeric array returns that type's one value.
+
+<SignatureBlock>product(): T</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const product = values.product(); // inferred as i32
+console.log(product); // 24
+
+const empty: i32[] = [];
+console.log(empty.product()); // 1
+```
+
+`product()` follows the same numeric-type and native-loop rules as `sum()`.
+
+#### `avg()`
+
+Returns the arithmetic average of numeric elements. Integer, `f32`, and `f64` arrays return `f64?`; `f128` arrays return `f128?`. An empty array produces absence.
+
+<SignatureBlock>avg(): f64? | f128?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [2, 3, 4];
+const average = values.avg(); // inferred as f64?
+console.log(average ?? 0.0); // 3.0
+
+const empty: i32[] = [];
+console.log(empty.avg() ?? 0.0); // 0.0
+```
+
+The optional result must be handled with `??`, narrowing, or another valid optional operation before direct numeric use.
+
+#### `concat()`
+
+Merges two arrays into a new one.
+
+<SignatureBlock>concat(...items: (T | T[])[]): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-concat.md -->
 
-### join
+#### `join()`
+
+Joins all elements into a single string using a separator.
+
+<SignatureBlock>join(separator: string): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-join.md -->
 
-### includes
+### Mutation
 
-<!-- @include: ../.fragments/language/collections/functional-includes.md -->
+#### `splice()`
 
-### indexOf
+Removes, replaces, or inserts elements in place.
 
-<!-- @include: ../.fragments/language/collections/functional-indexOf.md -->
-
-### lastIndexOf
-
-<!-- @include: ../.fragments/language/collections/functional-lastIndexOf.md -->
-
-### splice
+<SignatureBlock>splice(start: i64, deleteCount?: i64, ...items: T[]): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-splice.md -->
 
 `splice(start, deleteCount?, ...items)` mutates the receiver and returns a new array containing the removed elements. Negative starts count from the end, deletion is clamped to the available range, and inserted values must match the array element type.
 
-### fill
+#### `fill()`
+
+Replaces all elements with a fixed value.
+
+<SignatureBlock>fill(value: T): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-fill.md -->
 
-### copyWithin
+#### `copyWithin()`
+
+Copies a contiguous section of the array to another position in the same array.
+
+<SignatureBlock>copyWithin(target: i64, start: i64, end?: i64): this</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-copyWithin.md -->
 
-### at
+### Access & Iteration
+
+#### `first()`
+
+Returns the first element as `T?`. An empty array produces absence. The type annotation is optional: when `values` is `i32[]`, tyrus infers `i32?` automatically. `Optional<i32>` is the equivalent explicit spelling.
+
+<SignatureBlock>first(): T?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [10, 20, 30];
+const firstValue = values.first(); // inferred as i32?
+const explicitFirst: Optional<i32> = values.first();
+
+if (firstValue) {
+    console.log(firstValue + 1); // 11
+}
+
+const firstOrDefault: i32 = firstValue ?? 0;
+console.log(firstOrDefault);
+
+const empty: i32[] = [];
+console.log(empty.first() ?? -1); // -1
+```
+
+`T?` is intentional: `first()` returns one value, not a collection, and remains `O(1)` without allocating an empty result array. Direct use as `i32` is rejected until an `if`, `??`, ternary, optional chaining, or another valid narrowing operation handles absence.
+
+#### `last()`
+
+Returns the last element as `T?`. An empty array produces absence, and tyrus infers the optional element type automatically when the annotation is omitted.
+
+<SignatureBlock>last(): T?</SignatureBlock>
+
+```tyrus
+const values: i32[] = [10, 20, 30];
+const lastValue = values.last(); // inferred as i32?
+const explicitLast: Optional<i32> = values.last();
+
+const lastOrDefault: i32 = lastValue ? lastValue : 0;
+console.log(lastOrDefault);
+
+const empty: i32[] = [];
+console.log(empty.last() ?? -1); // -1
+```
+
+`last()` follows the same absence and narrowing rules as `first()`, while reading the final element in `O(1)` without allocating a result array.
+
+#### `at()`
+
+Returns the element at an index, supporting negative indexing from the end.
+
+<SignatureBlock>at(index: i64): T</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-at.md -->
 
-### keys
+#### `keys()`
+
+Returns an iterator over the array indices.
+
+<SignatureBlock>keys(): Iterable&lt;i64&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-keys.md -->
 
-### values
+#### `values()`
+
+Returns an iterator over the array values.
+
+<SignatureBlock>values(): Iterable&lt;T&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-values.md -->
 
-### entries
+#### `entries()`
+
+Returns an iterator over index-value pairs.
+
+<SignatureBlock>entries(): Iterable&lt;[i64, T]&gt;</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-entries.md -->
 
-### with
+### Immutable Copy
+
+#### `with()`
+
+Returns a new array with a single element replaced at a given index.
+
+<SignatureBlock>with(index: i64, value: T): T[]</SignatureBlock>
 
 <!-- @include: ../.fragments/language/collections/functional-with.md -->
 
@@ -185,3 +614,5 @@ A wildcard `_` in a destructuring position discards that element: it is still ex
 ### Map
 
 <!-- @include: ../.fragments/language/collections/map.md -->
+
+`getOrInsert(key, value)` returns a mutable reference to the value for `key`. The fallback expression is lazy and runs only when the key is absent.

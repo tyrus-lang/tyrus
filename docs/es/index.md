@@ -3,7 +3,7 @@ title: Documentación en Español
 description: Documentación del lenguaje Tyrus en español.
 layout: home
 hero:
-  text: '<span class="hero-line">Sintaxis TypeScript.</span><span class="hero-line">Semántica Rust.</span>'
+  text: '<span class="hero-line">Sintaxis TypeScript</span><span class="hero-line">Semántica Rust</span><span class="hero-subtitle">Un lenguaje de programación hecho para devs</span>'
   image:
     src: /tyrus-logo.png
     alt: Logotipo de Tyrus
@@ -140,7 +140,9 @@ features:
 </div>
 <div>
 
+::: danger error
 <!-- @include: ../.fragments/home/type-error.md -->
+:::
 
 </div>
 </section>

@@ -38,7 +38,11 @@ impl Printer {
         self.source
             .get(span.start..)
             .map(str::trim_start)
-            .is_some_and(|rest| rest.starts_with("function") || rest.starts_with("async"))
+            .is_some_and(|rest| {
+                rest.starts_with("function")
+                    || rest.starts_with("async")
+                    || rest.starts_with("comptime function")
+            })
     }
 
     pub fn into_string(self) -> String {
@@ -78,6 +82,24 @@ impl Printer {
         if self.config.brace_spacing {
             self.push(" ");
         }
+    }
+
+    fn typed_numeric_source(&self, expr: &Expr) -> Option<String> {
+        let source = self.source.get(expr.span.start..expr.span.end)?.trim();
+        if source.contains(" as ") {
+            return None;
+        }
+        [
+            "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize",
+            "f32", "f64", "f128", "d", "D",
+        ]
+        .iter()
+        .any(|suffix| {
+            source
+                .strip_suffix(suffix)
+                .is_some_and(|value| value.as_bytes().last().is_some_and(u8::is_ascii_digit))
+        })
+        .then_some(source.to_string())
     }
 
     /// Emit the opening brace of a code block (function body or control-flow
@@ -432,6 +454,63 @@ impl Printer {
                     self.print_interface(name, type_params, extends, fields);
                 }
             }
+            Item::BehaviorInterfaceDecl {
+                name,
+                type_params,
+                targets,
+                extends,
+                methods,
+                bindings,
+                ..
+            } => {
+                self.push("interface ");
+                self.push(name);
+                self.print_type_params(type_params);
+                self.push(" at ");
+                for (index, target) in targets.iter().enumerate() {
+                    if index > 0 {
+                        self.push(", ");
+                    }
+                    self.print_type(target);
+                }
+                for (index, supertype) in extends.iter().enumerate() {
+                    if index == 0 {
+                        self.push(" extends ");
+                    } else {
+                        self.push(", ");
+                    }
+                    self.print_type(supertype);
+                }
+                self.push_space();
+                self.push("{");
+                for method in methods {
+                    self.newline_indent();
+                    self.push(&method.name);
+                    self.push("(");
+                    self.print_params(&method.params);
+                    self.push(")");
+                    self.print_type_annotation(&method.ret_type);
+                    self.print_throws_clause(&method.throws);
+                    self.push(" ");
+                    self.open_block();
+                    if !method.body.is_empty() {
+                        self.print_body(&method.body);
+                        self.newline();
+                    }
+                    self.push("}");
+                }
+                for binding in bindings {
+                    self.newline_indent();
+                    self.push(binding);
+                    self.push(";");
+                }
+                if !methods.is_empty() {
+                    self.newline_dedent();
+                } else {
+                    self.push_space();
+                }
+                self.push("}");
+            }
             Item::EnumDecl {
                 name,
                 repr,
@@ -443,6 +522,7 @@ impl Printer {
             Item::FnDecl {
                 name,
                 is_async,
+                is_comptime,
                 type_params,
                 params,
                 ret_type,
@@ -458,6 +538,9 @@ impl Printer {
                 let as_arrow = self.config.prefer_arrow_function
                     || !self.fn_decl_written_as_function_keyword(*span);
                 if as_arrow {
+                    if *is_comptime {
+                        self.push("comptime ");
+                    }
                     self.push("const ");
                     self.push(name);
                     self.push(" = ");
@@ -481,6 +564,9 @@ impl Printer {
                 } else {
                     if *is_async {
                         self.push("async ");
+                    }
+                    if *is_comptime {
+                        self.push("comptime ");
                     }
                     self.push("function ");
                     self.push(name);
@@ -641,9 +727,10 @@ impl Printer {
             Type::F32 => self.push("f32"),
             Type::F64 => self.push("f64"),
             Type::F128 => self.push("f128"),
+            Type::Decimal => self.push("decimal"),
             Type::Bool => self.push("boolean"),
             Type::Char => self.push("char"),
-            Type::Regex => self.push("RegExp"),
+            Type::Regex => self.push("Regex"),
             Type::Str => self.push("string"),
             Type::Void => self.push("void"),
             Type::Named(name) | Type::Generic(name) => self.push(name),
@@ -1588,9 +1675,14 @@ impl Printer {
                 let s = format(n);
                 self.push(&s);
             }
+            ExprKind::DecimalLit(n) => {
+                self.push(n.text());
+                self.push("d");
+            }
             ExprKind::BoolLit(true) => self.push("true"),
             ExprKind::BoolLit(false) => self.push("false"),
             ExprKind::Null => self.push("null"),
+            ExprKind::None => self.push("None"),
             ExprKind::Topic => self.push("%"),
             ExprKind::ObjectLit(fields) => {
                 self.print_object_lit(fields);
@@ -1804,13 +1896,36 @@ impl Printer {
                 self.print_expr(inner);
             }
             ExprKind::TypeAssert { value, ty } => {
+                if let Some(source) = self.typed_numeric_source(expr) {
+                    self.push(&source);
+                    return;
+                }
+                // `as` parses at postfix precedence (`parser.rs`'s postfix
+                // loop, alongside `.`/`[]`/`()`/`!`) — tighter than every
+                // binary operator. `value` printed bare would silently
+                // rebind `as` to only its rightmost operand on the next
+                // parse (`a * b as T` reads back as `a * (b as T)`, not
+                // `(a * b) as T`), corrupting the program while looking
+                // like a no-op reformat.
+                let needs_parens = expr_precedence(value).is_some();
+                if needs_parens {
+                    self.push("(");
+                }
                 self.print_expr(value);
+                if needs_parens {
+                    self.push(")");
+                }
                 self.push(" as ");
                 self.print_type(ty);
             }
             ExprKind::ConstAssert(inner) => {
                 self.print_expr(inner);
                 self.push(" as const");
+            }
+            ExprKind::Comptime(inner) => {
+                self.push("comptime(");
+                self.print_expr(inner);
+                self.push(")");
             }
             ExprKind::In { key, object } => {
                 self.print_expr(key);
@@ -2513,9 +2628,11 @@ fn expr_inline_len(expr: &Expr) -> usize {
         }
         ExprKind::UIntLit(n) => n.to_string().len(),
         ExprKind::FloatLit(n) => format(n).len(),
+        ExprKind::DecimalLit(n) => n.text().len() + 1,
         ExprKind::BoolLit(true) => 4,
         ExprKind::BoolLit(false) => 5,
         ExprKind::Null => 4,
+        ExprKind::None => 4,
         ExprKind::Topic => 1,
         ExprKind::ObjectLit(fields) => {
             if fields.is_empty() {
@@ -2636,6 +2753,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::Spread(inner) => 3 + expr_inline_len(inner),
         ExprKind::TypeAssert { value, ty } => 4 + expr_inline_len(value) + type_inline_len(ty),
         ExprKind::ConstAssert(inner) => expr_inline_len(inner) + 9,
+        ExprKind::Comptime(inner) => expr_inline_len(inner) + 10,
         ExprKind::In { key, object } => expr_inline_len(key) + 4 + expr_inline_len(object),
         ExprKind::Range {
             start,
@@ -2671,6 +2789,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::F32 => 3,
         Type::F64 => 3,
         Type::F128 => 4,
+        Type::Decimal => 7,
         Type::Bool => 7,
         Type::Char => 4,
         Type::Regex => 6,
@@ -2768,13 +2887,11 @@ fn type_inline_len(ty: &Type) -> usize {
     }
 }
 
-fn format(n: &f64) -> String {
-    let s = format!("{n}");
-    if !s.contains('.') {
-        format!("{s}.0")
-    } else {
-        s
-    }
+/// A float literal is reprinted from the author's own text rather than from its
+/// `f64` value: reformatting must never change what a literal means, and an
+/// `f128` literal carries more precision than the `f64` could hold.
+fn format(n: &tyrus_core::ast::FloatLiteral) -> String {
+    tyrus_core::ast::float_literal_source(n)
 }
 
 fn encode_string(s: &str, quote: char) -> String {
@@ -2949,6 +3066,15 @@ mod tests {
         assert_eq!(
             result,
             "async function load(): Promise<i32> {\n    return 1;\n}\n"
+        );
+    }
+
+    #[test]
+    fn formats_comptime_declarations_and_expressions() {
+        let result = fmt("comptime function double(value:i32):i32{return value*2;} comptime const mask=():i32=>3; const result=comptime(double(mask()));");
+        assert_eq!(
+            result,
+            "comptime function double(value: i32): i32 {\n    return value * 2;\n}\n\ncomptime const mask = (): i32 => {\n    return 3;\n};\n\nconst result = comptime(double(mask()));\n"
         );
     }
 
@@ -3297,6 +3423,31 @@ const value: used = Local();
     }
 
     #[test]
+    fn a_type_only_used_in_a_catch_clause_annotation_is_not_removed() {
+        // `catch (error: OsError)` is the only place `OsError` appears —
+        // dropping it here breaks the build, since `catch` type annotations
+        // are exactly where this matters most (a thrown interface almost
+        // never appears anywhere else in the function).
+        let mut config = Config::default();
+        config.remove_unused_imports = true;
+        let source = r#"import { OsError, openUrl } from "tyrus:os";
+
+const main = (): void => {
+    try {
+        openUrl("https://example.com");
+    } catch (error: OsError) {
+        console.log(error.code);
+    }
+};
+"#;
+        let result = crate::format_source(source, &config);
+        assert!(
+            result.contains("OsError"),
+            "OsError is used in the catch clause and must not be removed, got: {result:?}"
+        );
+    }
+
+    #[test]
     fn removes_unused_imports_without_leading_blank_line() {
         let mut config = Config::default();
         config.remove_unused_imports = true;
@@ -3363,6 +3514,26 @@ const printUser = (user: User): void => {
         assert_eq!(
             result,
             "import { x } from \"mod\";\n\nconst a: i32 = 1;\nconst b: i32 = 2;"
+        );
+    }
+
+    #[test]
+    fn type_assert_parenthesizes_a_lower_precedence_binop_operand() {
+        // `as` parses at postfix precedence — tighter than every binary
+        // operator. Printing `value` bare here would let `as u64` silently
+        // rebind to just the trailing `60` on the next parse instead of the
+        // whole product, changing the program while looking like a no-op
+        // reformat.
+        let source =
+            "const main = (): void => {\n    const seconds: u64 = (10 * 365 * 24 * 60 * 60) as u64;\n    console.log(seconds);\n};\n";
+        let result = crate::format_source(source, &Config::default());
+        assert!(
+            result.contains(") as u64"),
+            "expected the whole product still wrapped before `as u64`, got: {result:?}"
+        );
+        assert!(
+            !result.contains("* 60 as u64"),
+            "the cast must not bind to only the trailing operand, got: {result:?}"
         );
     }
 

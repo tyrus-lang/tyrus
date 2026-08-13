@@ -230,13 +230,13 @@ impl BorrowChecker {
                     ..
                 },
                 Expr {
-                    kind: ExprKind::Null,
+                    kind: ExprKind::Null | ExprKind::None,
                     ..
                 },
             )
             | (
                 Expr {
-                    kind: ExprKind::Null,
+                    kind: ExprKind::Null | ExprKind::None,
                     ..
                 },
                 Expr {
@@ -407,6 +407,7 @@ impl BorrowChecker {
             | ExprKind::Spread(inner)
             | ExprKind::TypeAssert { value: inner, .. }
             | ExprKind::ConstAssert(inner)
+            | ExprKind::Comptime(inner)
             | ExprKind::PrefixIncr(inner)
             | ExprKind::PrefixDecr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -494,10 +495,12 @@ impl BorrowChecker {
             ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::StrLit(_)
             | ExprKind::RegexLit { .. }
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -657,6 +660,7 @@ impl BorrowChecker {
     fn check_item(&mut self, item: &Item) {
         match item {
             Item::InterfaceDecl { .. } => {}
+            Item::BehaviorInterfaceDecl { .. } => {}
             Item::TypeAlias { .. } => {}
             Item::EnumDecl { .. } => {}
             Item::FnDecl {
@@ -1141,7 +1145,7 @@ impl BorrowChecker {
                             // `MIN`/`MAX`: this only says the name is a type, not
                             // a variable. The type checker is what rejects the
                             // access, and it must be the only voice doing it.
-                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128"
+                            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64" | "u128" | "usize" | "f32" | "f64" | "f128" | "decimal"
                         ) && matches!(field.as_str(), "MIN" | "MAX")
                 ) {
                     return;
@@ -1360,11 +1364,54 @@ impl BorrowChecker {
                             | "withResolvers"
                     ) && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "Promise")
                         && self.lookup("Promise").is_none())
-                    || (method == "exit"
-                        && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
+                    || (matches!(
+                        method.as_str(),
+                        "exit" | "cwd" | "uptime" | "memoryUsage" | "cpuUsage"
+                    ) && matches!(object.as_ref().kind(), ExprKind::Ident(name) if name == "process")
                         && self.lookup("process").is_none());
                 if !builtin_namespace {
                     self.check_expr_read(object);
+                }
+                // Predicate-based array methods accept an implicit condition
+                // (`numbers.count(number > 3)`) that is synthesized as a
+                // callback by the type checker and code generator.
+                // never desugars into a real `ArrowFn` node in this AST — the
+                // type checker only synthesizes one transiently for its own
+                // check — so a free identifier here would otherwise report
+                // as an ordinary undeclared variable. Declare every name the
+                // type checker would treat as free (same detection, same
+                // helper) as a synthetic local before reading the argument,
+                // so a genuinely undeclared *second* name still errors, but
+                // the sole free variable — or all of them, when there is more
+                // than one and the type checker's own `E1356` already owns
+                // that diagnostic — does not also get flagged here.
+                if matches!(
+                    method.as_str(),
+                    "count"
+                        | "filter"
+                        | "partition"
+                        | "uniqueBy"
+                        | "groupBy"
+                        | "some"
+                        | "every"
+                        | "find"
+                        | "findLast"
+                        | "findIndex"
+                        | "findLastIndex"
+                ) {
+                    if let Some(arg) = args.first() {
+                        let free: Vec<String> = expr_referenced_identifiers(arg)
+                            .into_iter()
+                            .filter(|name| self.lookup(name).is_none())
+                            .collect();
+                        self.push_scope();
+                        for name in &free {
+                            self.declare(name, false, Type::Infer);
+                        }
+                        self.check_expr_read(arg);
+                        self.pop_scope();
+                    }
+                    return;
                 }
                 if self.is_http_router_route_call(object, method) {
                     if let Some(path) = args.first() {
@@ -1547,7 +1594,7 @@ impl BorrowChecker {
             ExprKind::TypeAssert { value, .. } => {
                 self.check_expr_read(value);
             }
-            ExprKind::ConstAssert(inner) => {
+            ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {
                 self.check_expr_read(inner);
             }
             ExprKind::Await(inner) => {
@@ -1571,8 +1618,10 @@ impl BorrowChecker {
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }
@@ -1649,6 +1698,9 @@ fn is_sync_array_method(method: &str) -> bool {
         method,
         "map"
             | "filter"
+            | "partition"
+            | "uniqueBy"
+            | "groupBy"
             | "some"
             | "every"
             | "find"
@@ -1773,9 +1825,9 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::Await(v)
             | ExprKind::Unwrap(v)
             | ExprKind::Spread(v) => expr_refs(v, names),
-            ExprKind::TypeAssert { value, .. } | ExprKind::ConstAssert(value) => {
-                expr_refs(value, names)
-            }
+            ExprKind::TypeAssert { value, .. }
+            | ExprKind::ConstAssert(value)
+            | ExprKind::Comptime(value) => expr_refs(value, names),
             ExprKind::PrefixIncr(v)
             | ExprKind::PrefixDecr(v)
             | ExprKind::PostfixIncr(v)
@@ -1840,8 +1892,10 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
+            | ExprKind::DecimalLit(_)
             | ExprKind::BoolLit(_)
             | ExprKind::Null
+            | ExprKind::None
             | ExprKind::Topic => {}
         }
     }

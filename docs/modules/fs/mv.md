@@ -1,0 +1,14 @@
+---
+title: mv
+description: Moves (renames) a file or directory.
+---
+
+# mv
+
+Moves (renames) a file or directory from `src` to `dest`. This is a rename operation on the same filesystem; for cross-device moves, the file is copied and then deleted.
+
+<SignatureBlock>mv(src: string, dest: string): void throws FsError</SignatureBlock>
+
+## Example
+
+<!-- @include: ../../.fragments/modules/fs/mv/basic-usage.md -->

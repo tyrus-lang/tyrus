@@ -24,7 +24,9 @@ const hash: u8[] = digest.sha256(data);
 | `digest.md5` | `(string \| u8[]) => u8[]` |
 | `digest.create` | `(string) => DigestStream` |
 
+::: danger ATTENTION
 `digest.md5` exists only for compatibility checksums; MD5 is collision-broken and must not protect passwords, signatures, certificates, or security-sensitive integrity.
+:::
 
 ## DigestStream
 

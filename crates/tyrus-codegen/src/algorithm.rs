@@ -3,6 +3,102 @@
 use super::*;
 
 impl<'ctx> Codegen<'ctx> {
+    pub(super) fn emit_algorithm_static_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Option<Result<BasicValueEnum<'ctx>, String>> {
+        let ExprKind::Ident(type_name) = object.kind() else {
+            return None;
+        };
+        let type_name = match type_name.as_str() {
+            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => "BitSet",
+            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => "LinkedList",
+            "DoubleLinkedList" | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                "DoubleLinkedList"
+            }
+            _ => return None,
+        };
+        if method != "fromArray" {
+            return Some(Err(format!(
+                "error: unknown static method `{type_name}.{method}`"
+            )));
+        }
+        let Some(source) = args.first() else {
+            return Some(Err(format!(
+                "error: `{type_name}.fromArray` expects 1 argument"
+            )));
+        };
+        Some((|| {
+            let array_ty = self
+                .expr_type_hint(source)
+                .ok_or_else(|| format!("error: cannot infer `{type_name}.fromArray` argument"))?;
+            let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                return Err(format!(
+                    "error: `{type_name}.fromArray` requires an array argument"
+                ));
+            };
+            let element = element.as_ref().clone();
+            let array = self.emit_expr_as(source, &array_ty)?.into_struct_value();
+            let data = self
+                .builder
+                .build_extract_value(array, 0, "algorithm.from_array.data")
+                .map_err(|error| error.to_string())?
+                .into_pointer_value();
+            let length = self
+                .builder
+                .build_extract_value(array, 1, "algorithm.from_array.length")
+                .map_err(|error| error.to_string())?
+                .into_int_value();
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let (function, arguments, parameter_types, result_ty): (
+                &str,
+                Vec<BasicMetadataValueEnum<'ctx>>,
+                Vec<BasicTypeEnum<'ctx>>,
+                Type,
+            ) = match type_name {
+                "BitSet" => (
+                    "tyrus_bit_set_from_array",
+                    vec![data.into(), length.into()],
+                    vec![pointer.into(), self.usize_type().into()],
+                    Type::BitSet,
+                ),
+                "LinkedList" => (
+                    "tyrus_linked_list_from_array",
+                    vec![self.type_size(&element)?.into(), data.into(), length.into()],
+                    vec![
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ],
+                    Type::LinkedList(Box::new(element)),
+                ),
+                "DoubleLinkedList" => (
+                    "tyrus_double_linked_list_from_array",
+                    vec![self.type_size(&element)?.into(), data.into(), length.into()],
+                    vec![
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                    ],
+                    Type::DoubleLinkedList(Box::new(element)),
+                ),
+                _ => unreachable!(),
+            };
+            let function = self.declare_libc_fn(function, &parameter_types, Some(pointer.into()));
+            let result = self
+                .builder
+                .build_call(function, &arguments, "algorithm.from_array")
+                .map_err(|error| error.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .ok_or_else(|| format!("error: `{type_name}.fromArray` returned no value"))?;
+            self.record_owned_native_result(result, result_ty);
+            Ok(result)
+        })())
+    }
+
     pub(super) fn emit_algorithm_method_call(
         &mut self,
         object: &Expr,

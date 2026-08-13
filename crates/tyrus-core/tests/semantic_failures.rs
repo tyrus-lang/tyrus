@@ -79,6 +79,12 @@ fn rejects_cli_prompt_wrong_return_binding() {
 }
 
 #[test]
+fn rejects_mixed_typed_numeric_array_elements() {
+    let codes = error_codes("const values = [0u8, 1u16]; console.log(values);");
+    assert!(codes.contains(&"E0310"), "got {codes:?}");
+}
+
+#[test]
 fn rejects_cli_prompt_wrong_option_field_type() {
     // `pageSize` must be an integer, not a string.
     let codes = cli_error_codes(
@@ -603,7 +609,8 @@ fn flags_process_env_without_configured_env_file() {
 
 #[test]
 fn flags_invalid_process_use() {
-    let codes = error_codes("const id = process.pid;\nconsole.log(id);");
+    // `bogus` is not a real `process` member (unlike `pid`/`ppid`/`argv`/`env`).
+    let codes = error_codes("const id = process.bogus;\nconsole.log(id);");
     assert_eq!(codes, ["env-invalid-process-use"]);
 
     let codes = error_codes("console.log(process);");
@@ -799,6 +806,14 @@ fn rejects_wrong_map_value_type() {
 }
 
 #[test]
+fn rejects_wrong_map_get_or_insert_value_type() {
+    let codes = error_codes(
+        "const run = (): void => { let m: Map<string, i32> = new Map<string, i32>(); const v = m.getOrInsert(\"key\", \"oops\"); console.log(v); };",
+    );
+    assert!(codes.contains(&"E0308"), "got {codes:?}");
+}
+
+#[test]
 fn rejects_unindexed_map_read_as_non_optional() {
     // Reading `m["k"]` yields `T?`, so binding it to a non-optional `i32` fails.
     let codes = error_codes(
@@ -881,6 +896,33 @@ fn rejects_bare_return_in_a_non_optional_function() {
     // returning a concrete type must return a value.
     let codes = error_codes("const f = (): i32 => { return; };");
     assert!(codes.contains(&"E0069"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn rejects_non_exhaustive_optional_match_without_a_present_arm() {
+    let codes = error_codes(
+        r#"
+            const describe = (value: string?): void => {
+                match (value) {
+                    None => { console.log("missing"); }
+                }
+            };
+        "#,
+    );
+    assert!(codes.contains(&"E0004"), "unexpected codes: {codes:?}");
+}
+
+#[test]
+fn rejects_comparing_optional_presence_with_none() {
+    let codes = error_codes(
+        r#"
+            const check = (value: string?): boolean => value === None;
+        "#,
+    );
+    assert!(
+        codes.contains(&"optional-presence-comparison"),
+        "unexpected codes: {codes:?}"
+    );
 }
 
 #[test]
@@ -1003,6 +1045,18 @@ fn type_assertion_rejects_unrelated_types() {
     );
     assert_eq!(error_codes(r#"const wrong = true as i32;"#), vec!["E0605"]);
     assert_eq!(error_codes(r#"const wrong = 1 as boolean;"#), vec!["E0605"]);
+}
+
+#[test]
+fn type_assertion_rejects_decimal_and_binary_float_conversions() {
+    assert_eq!(
+        error_codes(r#"const value: decimal = 1d; const wrong = value as f64;"#),
+        vec!["E0605"]
+    );
+    assert_eq!(
+        error_codes(r#"const value: f64 = 1.5; const wrong = value as decimal;"#),
+        vec!["E0605"]
+    );
 }
 
 /// An interface is nominal, so a plain assignment between two interfaces with
@@ -1451,6 +1505,87 @@ fn split_at_accepts_an_index_equal_to_the_known_length() {
 }
 
 #[test]
+fn count_implicit_condition_with_two_free_variables_is_rejected() {
+    let source = r#"const main = (): void => { const numbers: i32[] = [1, 2, 3]; const bad = numbers.count(a > b); console.log(bad); };"#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E1356"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+    assert!(
+        diagnostics[0].message.contains('a') && diagnostics[0].message.contains('b'),
+        "expected both free names cited: {}",
+        diagnostics[0].message
+    );
+    let span = diagnostics[0]
+        .span
+        .expect("count's multi-free-variable error must have a real span");
+    assert_eq!(&source[span.to_range()], "a > b");
+}
+
+#[test]
+fn count_implicit_condition_shadowed_by_an_outer_binding_is_a_type_mismatch_with_help() {
+    let source = r#"const main = (): void => { const numbers: i32[] = [1, 2, 3]; const number: i32 = 10; const bad = numbers.count(number % 2 === 0); console.log(bad); };"#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+    assert!(
+        diagnostics[0]
+            .help
+            .iter()
+            .any(|line| line.contains("`number`")),
+        "expected a help line naming the shadowed identifier: {:#?}",
+        diagnostics[0].help
+    );
+}
+
+#[test]
+fn count_value_form_rejects_a_mismatched_element_type() {
+    let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+}
+
+#[test]
+fn string_count_rejects_a_non_string_argument() {
+    let source = r#"const main = (): void => { const text: string = "banana"; const bad = text.count(42); console.log(bad); };"#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let diagnostics = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .filter(|diagnostic| {
+            diagnostic.severity == CheckSeverity::Error && diagnostic.code == "E0308"
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(diagnostics.len(), 1, "got: {diagnostics:#?}");
+}
+
+#[test]
 fn chained_comparison_reports_every_mismatched_pair_independently() {
     // `n < s` (i32 vs string) and `s < true` (string vs boolean) are two
     // independently broken pairs once the chain is decomposed -- each gets
@@ -1469,98 +1604,36 @@ fn chained_comparison_reports_every_mismatched_pair_independently() {
     assert_eq!(count, 2, "expected one E0369 per mismatched pair");
 }
 
-/// Type-checks a body against the `tyrus:algorithm` surface, wiring up the
-/// native module targets the way the module loader does.
-fn algorithm_error_codes(body: &str) -> Vec<&'static str> {
-    let source = format!(
-        "import {{ Trie }} from \"tyrus:algorithm\";\nconst main = (): void => {{ {body} }};"
-    );
-    let tokens = tyrus_core::lexer::lex(&source).unwrap();
-    let program = Parser::new(tokens).parse_program().unwrap();
-    let import_types = std::collections::HashMap::from([(
-        "Trie".to_string(),
-        tyrus_core::ast::Type::Function {
-            params: vec![],
-            ret: Box::new(tyrus_core::ast::Type::Named("Trie".to_string())),
-        },
-    )]);
-    TypeChecker::new()
-        .check_program_with_imports(&program, &import_types)
-        .into_iter()
-        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
-        .map(|diagnostic| diagnostic.code)
-        .collect()
-}
-
 #[test]
-fn rejects_trie_constructor_and_method_errors() {
-    let trie: Vec<(&str, &str)> = vec![
-        ("const t = Trie(5);", "E0061"),
-        ("const t = Trie(); t.insert();", "E0061"),
-        ("const t = Trie(); t.insert(\"a\", \"b\");", "E0061"),
-        ("const t = Trie(); t.search(5);", "E0308"),
-        ("const t = Trie(); t.startsWith(5);", "E0308"),
-        ("const t = Trie(); t.notAMethod();", "E0599"),
-    ];
-    for (body, expected) in trie {
-        let codes = algorithm_error_codes(body);
-        assert!(
-            codes.contains(&expected),
-            "expected {expected} for `{body}`, got {codes:?}"
-        );
-    }
-}
-
-/// Type-checks a body against the `tyrus:algorithm` `Graph` surface, wiring up
-/// the native module target the way the module loader does.
-fn graph_error_codes(body: &str) -> Vec<&'static str> {
-    let source = format!(
-        "import {{ Graph }} from \"tyrus:algorithm\";\nconst main = (): void => {{ {body} }};"
-    );
-    let tokens = tyrus_core::lexer::lex(&source).unwrap();
-    let program = Parser::new(tokens).parse_program().unwrap();
-    let import_types = std::collections::HashMap::from([(
-        "Graph".to_string(),
-        tyrus_core::ast::Type::Function {
-            params: vec![],
-            ret: Box::new(tyrus_core::ast::Type::Named("Graph".to_string())),
-        },
-    )]);
-    TypeChecker::new()
-        .check_program_with_imports(&program, &import_types)
+fn overlapping_behavior_interfaces_require_unambiguous_method_names() {
+    let source = r#"
+        interface User { age: u32; }
+        interface FirstUserMethods at User {
+            label(user: User): string { return user.age.toString(); }
+        }
+        interface SecondUserMethods at User {
+            label(user: User): string { return "user"; }
+        }
+        const main = (): void => {
+            const user: User = { age: 21 };
+            console.log(user.label());
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostic = TypeChecker::new()
+        .check_program(&program)
         .into_iter()
-        .filter(|diagnostic| diagnostic.severity == CheckSeverity::Error)
-        .map(|diagnostic| diagnostic.code)
-        .collect()
-}
-
-#[test]
-fn rejects_graph_constructor_edges_and_map_method_errors() {
-    let cases: Vec<(&str, &str)> = vec![
-        ("const g = Graph<string, i32>(4);", "E0061"),
-        ("const g = Graph<boolean[], i32>();", "E0277"),
-        ("const g = Graph<string, string>();", "E0277"),
-        (
-            "const g = Graph<string, i32>(); const e = g.edges(3);",
-            "E0061",
-        ),
-        ("const g = Graph<string, i32>(); g.mapEdges();", "E0061"),
-        ("const g = Graph<string, i32>(); g.mapNodes();", "E0061"),
-        (
-            "const g = Graph<string, i32>(); g.mapEdges((w: string): string => w);",
-            "E0277",
-        ),
-        (
-            "const g = Graph<string, i32>(); g.mapNodes((n: string): i32[] => [1]);",
-            "E0277",
-        ),
-        ("const g = Graph<string, i32>(); g.frobnicate(1);", "E0599"),
-    ];
-    for (body, expected) in cases {
-        let codes = graph_error_codes(body);
-        assert!(
-            codes.contains(&expected),
-            "expected {expected} for `{body}`, got {codes:?}"
-        );
-    }
+        .find(|diagnostic| diagnostic.code == "E0034")
+        .expect("overlapping behavior methods must be rejected");
+    assert!(diagnostic.message.contains("`FirstUserMethods`"));
+    assert!(diagnostic.message.contains("`SecondUserMethods`"));
+    assert!(diagnostic.help.iter().any(|help| help.contains("`label`")));
+    assert_eq!(
+        &source[diagnostic.span.unwrap().to_range()],
+        "label",
+        "the primary range must point at the ambiguous method"
+    );
 }
