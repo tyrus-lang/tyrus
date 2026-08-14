@@ -6,6 +6,19 @@ use std::ptr;
 
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
+    fn free(pointer: *mut c_void);
+}
+
+/// ABI layout for the immutable `BubbleSortInfo` result exposed by
+/// `tyrus:algorithm`. Keep this field order aligned with
+/// `builtin_interfaces::bubble_sort_info_fields`.
+#[repr(C)]
+pub struct TyrusBubbleSortInfo {
+    pub original_values: TyrusArray,
+    pub sorted_values: TyrusArray,
+    pub comparisons: usize,
+    pub swaps: usize,
+    pub passes: usize,
 }
 
 unsafe fn read_i32(source: *const TyrusArray) -> Option<Vec<i32>> {
@@ -242,6 +255,29 @@ fn bubble_sort(values: &mut [i32]) {
     }
 }
 
+fn bubble_sort_info(values: &[i32]) -> (Vec<i32>, usize, usize, usize) {
+    let mut sorted = values.to_vec();
+    let mut comparisons = 0;
+    let mut swaps = 0;
+    let mut passes = 0;
+    for end in (1..sorted.len()).rev() {
+        let mut swapped = false;
+        for index in 0..end {
+            comparisons += 1;
+            if sorted[index] > sorted[index + 1] {
+                sorted.swap(index, index + 1);
+                swaps += 1;
+                swapped = true;
+            }
+        }
+        passes += 1;
+        if !swapped {
+            break;
+        }
+    }
+    (sorted, comparisons, swaps, passes)
+}
+
 fn shaker_sort(values: &mut [i32]) {
     if values.len() < 2 {
         return;
@@ -362,6 +398,47 @@ pub unsafe extern "C" fn tyrus_algorithm_bubble_sort(
 ) -> i32 {
     sort_with(source, output, bubble_sort)
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_bubble_sort_info(
+    source: *const TyrusArray,
+    output: *mut TyrusBubbleSortInfo,
+) -> i32 {
+    let Some(values) = read_i32(source) else {
+        return -1;
+    };
+    let (sorted, comparisons, swaps, passes) = bubble_sort_info(&values);
+    let mut original_values = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if write_i32(&mut original_values, values) != 0 {
+        return -1;
+    }
+    let mut sorted_values = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    if write_i32(&mut sorted_values, sorted) != 0 {
+        free(original_values.data.cast());
+        return -1;
+    }
+    let Some(output) = output.as_mut() else {
+        free(original_values.data.cast());
+        free(sorted_values.data.cast());
+        return -1;
+    };
+    *output = TyrusBubbleSortInfo {
+        original_values,
+        sorted_values,
+        comparisons,
+        swaps,
+        passes,
+    };
+    0
+}
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_shaker_sort(
     source: *const TyrusArray,
@@ -407,5 +484,23 @@ mod tests {
         }
         assert_eq!(bucket_sort(&input), expected);
         assert_eq!(counting_sort(&[4, 1, 3, 0, 2, 2], 4), [0, 1, 2, 2, 3, 4]);
+    }
+
+    #[test]
+    fn bubble_sort_info_counts_semantic_operations() {
+        let input = [4, 1, 3, 2];
+        let (sorted, comparisons, swaps, passes) = bubble_sort_info(&input);
+        assert_eq!(input, [4, 1, 3, 2]);
+        assert_eq!(sorted, [1, 2, 3, 4]);
+        assert_eq!(comparisons, 6);
+        assert_eq!(swaps, 4);
+        assert_eq!(passes, 3);
+    }
+
+    #[test]
+    fn bubble_sort_info_stops_after_a_sorted_pass() {
+        assert_eq!(bubble_sort_info(&[]), (Vec::new(), 0, 0, 0));
+        assert_eq!(bubble_sort_info(&[1]), (vec![1], 0, 0, 0));
+        assert_eq!(bubble_sort_info(&[1, 2, 3]), (vec![1, 2, 3], 2, 0, 1));
     }
 }

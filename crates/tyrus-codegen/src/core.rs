@@ -2871,6 +2871,32 @@ impl<'ctx> Codegen<'ctx> {
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
         tyrus_core::type_resolve::normalize_program(&mut program);
+        // Native modules can export behavior interfaces just like source
+        // modules. Materialize an imported behavior in this program so its
+        // body reaches the same extension-method registration and emission
+        // path as a locally declared `interface Methods at T`.
+        let native_behavior_items = program
+            .imports
+            .iter()
+            .flat_map(|import| {
+                import.specifiers.iter().filter_map(move |specifier| {
+                    let behavior = tyrus_core::module_loader::native_export_behavior(
+                        &import.source,
+                        &specifier.imported,
+                    )?;
+                    Some(Item::BehaviorInterfaceDecl {
+                        name: specifier.local.clone(),
+                        type_params: Vec::new(),
+                        targets: behavior.targets,
+                        extends: behavior.extends,
+                        methods: behavior.methods,
+                        bindings: behavior.bindings,
+                        span: tyrus_core::span::Span::DUMMY,
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        program.items.extend(native_behavior_items);
         tyrus_core::validators::resolve_membership_decorator_constants(
             &mut program,
             &std::collections::HashMap::new(),

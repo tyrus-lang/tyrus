@@ -245,6 +245,7 @@ pub const INSERTION_SORT_TARGET: &str = "__tyrus_algorithm_insertion_sort";
 pub const SHELL_SORT_TARGET: &str = "__tyrus_algorithm_shell_sort";
 pub const SELECTION_SORT_TARGET: &str = "__tyrus_algorithm_selection_sort";
 pub const BUBBLE_SORT_TARGET: &str = "__tyrus_algorithm_bubble_sort";
+pub const BUBBLE_SORT_INFO_TARGET: &str = "__tyrus_algorithm_bubble_sort_info";
 pub const SHAKER_SORT_TARGET: &str = "__tyrus_algorithm_shaker_sort";
 pub const BUBBLE_SORT_NEW_TARGET: &str = "__tyrus_algorithm_bubble_sort_new";
 pub const BUBBLE_SORT_STEP_TARGET: &str = "__tyrus_algorithm_bubble_sort_step";
@@ -1765,6 +1766,68 @@ fn i32_array() -> Type {
     Type::Array(Box::new(Type::I32))
 }
 
+fn info_method(name: &str, field: &str, ret_type: Type) -> BehaviorMethod {
+    BehaviorMethod {
+        name: name.to_string(),
+        type_params: Vec::new(),
+        params: vec![Param {
+            decorators: Vec::new(),
+            pattern: ParamPattern::Name("info".to_string()),
+            ty: Type::Infer,
+            mutable: false,
+            optional: false,
+            default_value: None,
+            rest: false,
+            span: Span::DUMMY,
+        }],
+        ret_type,
+        throws: Vec::new(),
+        body: vec![Stmt::synthetic(StmtKind::Return(Some(Expr::synthetic(
+            ExprKind::FieldAccess {
+                object: Box::new(Expr::synthetic(ExprKind::Ident("info".to_string()))),
+                field: field.to_string(),
+            },
+        ))))],
+        span: Span::DUMMY,
+    }
+}
+
+fn sort_info_behavior() -> BehaviorInterfaceInfo {
+    BehaviorInterfaceInfo {
+        targets: vec![
+            Type::Named("SortInfo".to_string()),
+            Type::Named("BubbleSortInfo".to_string()),
+        ],
+        extends: Vec::new(),
+        methods: vec![
+            info_method(
+                "original",
+                "originalValues",
+                Type::Readonly(Box::new(i32_array())),
+            ),
+            info_method(
+                "sorted",
+                "sortedValues",
+                Type::Readonly(Box::new(i32_array())),
+            ),
+            info_method("comparisons", "comparisonCount", Type::Usize),
+            info_method("swaps", "swapCount", Type::Usize),
+        ],
+        bindings: Vec::new(),
+        binding_methods: Vec::new(),
+    }
+}
+
+fn bubble_sort_info_behavior() -> BehaviorInterfaceInfo {
+    BehaviorInterfaceInfo {
+        targets: vec![Type::Named("BubbleSortInfo".to_string())],
+        extends: Vec::new(),
+        methods: vec![info_method("passes", "passCount", Type::Usize)],
+        bindings: Vec::new(),
+        binding_methods: Vec::new(),
+    }
+}
+
 fn edge_array() -> Type {
     Type::Array(Box::new(Type::Tuple(vec![
         Type::Usize,
@@ -2295,6 +2358,63 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         );
     }
     builtins.insert(
+        "bubbleSortInfo".to_string(),
+        path_algorithm_export(
+            BUBBLE_SORT_INFO_TARGET,
+            vec![i32_array()],
+            Type::Named("BubbleSortInfo".to_string()),
+            false,
+        ),
+    );
+    builtins.insert(
+        "SortInfo".to_string(),
+        ExportInfo {
+            target: "SortInfo".to_string(),
+            ty: Type::Named("SortInfo".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::sort_info_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "BubbleSortInfo".to_string(),
+        ExportInfo {
+            target: "BubbleSortInfo".to_string(),
+            ty: Type::Named("BubbleSortInfo".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::bubble_sort_info_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "SortInfoMethods".to_string(),
+        ExportInfo {
+            target: "SortInfoMethods".to_string(),
+            ty: Type::Named("SortInfoMethods".to_string()),
+            interface_fields: None,
+            behavior_info: Some(sort_info_behavior()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "BubbleSortInfoMethods".to_string(),
+        ExportInfo {
+            target: "BubbleSortInfoMethods".to_string(),
+            ty: Type::Named("BubbleSortInfoMethods".to_string()),
+            interface_fields: None,
+            behavior_info: Some(bubble_sort_info_behavior()),
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
         "countingSort".to_string(),
         path_algorithm_export(
             COUNTING_SORT_TARGET,
@@ -2515,21 +2635,6 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 ret: Box::new(Type::Named("BitSet".to_string())),
             },
             interface_fields: Some(bit_set_interface_fields()),
-            behavior_info: None,
-            type_alias_ty: None,
-            enum_info: None,
-            throws: vec![],
-        },
-    );
-    builtins.insert(
-        "BubbleSort".to_string(),
-        ExportInfo {
-            target: BUBBLE_SORT_NEW_TARGET.to_string(),
-            ty: Type::Function {
-                params: vec![i32_array()],
-                ret: Box::new(Type::Named("BubbleSort".to_string())),
-            },
-            interface_fields: Some(bubble_sort_interface_fields()),
             behavior_info: None,
             type_alias_ty: None,
             enum_info: None,

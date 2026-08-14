@@ -2025,6 +2025,17 @@ pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
     })
 }
 
+/// Behavior exported by a native module. Unlike `native_export_info`, this
+/// preserves method bodies so the code generator can materialize an imported
+/// `interface ... at ...` exactly as if it had been declared by the consumer.
+pub fn native_export_behavior(source: &str, name: &str) -> Option<BehaviorInterfaceInfo> {
+    native_builtins(source).and_then(|builtins| {
+        builtins
+            .get(name)
+            .and_then(|info| info.behavior_info.as_ref().cloned())
+    })
+}
+
 pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
@@ -2225,7 +2236,8 @@ impl ModuleLoader<'_> {
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
-            let imported_symbols = if import.source.starts_with("tyrus:") {
+            let is_native = import.source.starts_with("tyrus:");
+            let imported_symbols = if is_native {
                 native_builtins(&import.source).ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?
@@ -2256,6 +2268,15 @@ impl ModuleLoader<'_> {
                         import_types.insert(local.clone(), ty);
                         if let Some(fields) = &target.interface_fields {
                             import_interfaces.insert(local.clone(), fields.clone());
+                            if is_native {
+                                import_interfaces
+                                    .entry(name.clone())
+                                    .or_insert_with(|| fields.clone());
+                                if local != name.as_str() {
+                                    import_type_aliases
+                                        .insert(local.clone(), Type::Named(name.clone()));
+                                }
+                            }
                         }
                         if let Some(behavior) = &target.behavior_info {
                             import_behaviors.insert(local.clone(), behavior.clone());
@@ -2294,6 +2315,17 @@ impl ModuleLoader<'_> {
                 import_types.insert(specifier.local.clone(), ty);
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
+                    if is_native {
+                        import_interfaces
+                            .entry(specifier.imported.clone())
+                            .or_insert_with(|| fields.clone());
+                        if specifier.local != specifier.imported {
+                            import_type_aliases.insert(
+                                specifier.local.clone(),
+                                Type::Named(specifier.imported.clone()),
+                            );
+                        }
+                    }
                 }
                 if let Some(behavior) = &target.behavior_info {
                     import_behaviors.insert(specifier.local.clone(), behavior.clone());
@@ -2503,6 +2535,23 @@ impl ModuleLoader<'_> {
                         value: Some(value.clone()),
                     })
                     .collect(),
+            });
+        }
+        for (local, behavior) in &import_behaviors {
+            let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
+            if self.items.iter().any(
+                |item| matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == &target),
+            ) {
+                continue;
+            }
+            self.items.push(Item::BehaviorInterfaceDecl {
+                name: target,
+                type_params: Vec::new(),
+                targets: behavior.targets.clone(),
+                extends: behavior.extends.clone(),
+                methods: behavior.methods.clone(),
+                bindings: behavior.bindings.clone(),
+                span: Span::DUMMY,
             });
         }
         let mut renamer = Renamer::new(symbols);

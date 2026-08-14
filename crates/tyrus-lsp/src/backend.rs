@@ -377,6 +377,28 @@ impl Backend {
                         ty
                     };
                     import_types.insert(import.name.clone(), ty);
+                    if let Some((_, interface_fields, type_alias)) =
+                        tyrus_core::module_loader::native_export_info(source, imported)
+                    {
+                        if let Some(fields) = interface_fields {
+                            import_interfaces.insert(import.name.clone(), fields.clone());
+                            import_interfaces
+                                .entry(imported.to_string())
+                                .or_insert(fields);
+                            if import.name != imported {
+                                import_type_aliases
+                                    .insert(import.name.clone(), Type::Named(imported.to_string()));
+                            }
+                        }
+                        if let Some(alias) = type_alias {
+                            import_type_aliases.insert(import.name.clone(), alias);
+                        }
+                    }
+                    if let Some(behavior) =
+                        tyrus_core::module_loader::native_export_behavior(source, imported)
+                    {
+                        import_behaviors.insert(import.name.clone(), behavior);
+                    }
                     if let Some(enum_info) =
                         tyrus_core::module_loader::native_export_enum(source, imported)
                     {

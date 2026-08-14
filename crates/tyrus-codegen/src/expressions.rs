@@ -6565,6 +6565,7 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::SHELL_SORT_TARGET
                     | tyrus_core::algorithm::SELECTION_SORT_TARGET
                     | tyrus_core::algorithm::BUBBLE_SORT_TARGET
+                    | tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET
                     | tyrus_core::algorithm::SHAKER_SORT_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
@@ -12486,6 +12487,7 @@ impl<'ctx> Codegen<'ctx> {
             COUNTER_FROM_ARRAY_TARGET => Type::Counter(Box::new(elem())),
             DEQUE_NEW_TARGET => Type::Deque(Box::new(elem())),
             FENWICK_TREE_NEW_TARGET => Type::FenwickTree,
+            BUBBLE_SORT_INFO_TARGET => Type::Named("BubbleSortInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,

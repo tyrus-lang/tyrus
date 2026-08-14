@@ -865,6 +865,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
             "(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)",
         ),
         ("tyrus:algorithm", "Centroid") => Some("type Centroid"),
+        ("tyrus:algorithm", "bubbleSortInfo") => Some(
+            "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics",
+        ),
+        ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
+        ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
+        ("tyrus:algorithm", "SortInfoMethods") => Some("interface SortInfoMethods at SortInfo, BubbleSortInfo"),
+        ("tyrus:algorithm", "BubbleSortInfoMethods") => Some("interface BubbleSortInfoMethods at BubbleSortInfo"),
         _ => None,
     }
 }
@@ -989,6 +996,11 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "Hld") => &[][..],
         ("tyrus:algorithm", "centroidDecomposition") => &["adj"][..],
         ("tyrus:algorithm", "Centroid") => &[][..],
+        ("tyrus:algorithm", "bubbleSortInfo") => &["values"][..],
+        (
+            "tyrus:algorithm",
+            "SortInfo" | "BubbleSortInfo" | "SortInfoMethods" | "BubbleSortInfoMethods",
+        ) => &[][..],
         _ => return None,
     };
     Some(
@@ -1119,6 +1131,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "lcaBinaryLifting") => Some("const lca: Lca = lcaBinaryLifting([[1], [0, 2], [1]], 0);".to_string()),
         ("tyrus:algorithm", "heavyLightDecomposition") => Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);".to_string()),
         ("tyrus:algorithm", "centroidDecomposition") => Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);".to_string()),
+        ("tyrus:algorithm", "bubbleSortInfo") => Some("const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]);".to_string()),
         _ => None,
     }
 }
@@ -1621,6 +1634,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "Hld"),
         ("tyrus:algorithm", "centroidDecomposition"),
         ("tyrus:algorithm", "Centroid"),
+        ("tyrus:algorithm", "bubbleSortInfo"),
+        ("tyrus:algorithm", "SortInfo"),
+        ("tyrus:algorithm", "BubbleSortInfo"),
+        ("tyrus:algorithm", "SortInfoMethods"),
+        ("tyrus:algorithm", "BubbleSortInfoMethods"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1635,6 +1653,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Centroid") => SymbolKind::TypeAlias,
+            (
+                "tyrus:algorithm",
+                "SortInfo" | "BubbleSortInfo" | "SortInfoMethods" | "BubbleSortInfoMethods",
+            ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }

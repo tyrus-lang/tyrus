@@ -11199,7 +11199,9 @@ impl TypeChecker {
             }
             return match actual {
                 ValueType::Error | ValueType::Unknown => true,
-                ValueType::Known(Type::Named(actual)) => actual == name,
+                ValueType::Known(Type::Named(actual)) => {
+                    actual == name || crate::builtin_interfaces::interface_extends(actual, name)
+                }
                 ValueType::Known(Type::Object(fields)) => self
                     .interfaces
                     .get(name)

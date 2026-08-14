@@ -5,7 +5,7 @@ description: "Native algorithm primitives: disjoint sets, priority queues, binom
 
 # Algorithm
 
-Import algorithm data structures and observable executions from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures together with functions and study-oriented execution handles. All types are generic except `FenwickTree`, `BubbleSort`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
+Import algorithm data structures, direct functions, and immutable study results from `tyrus:algorithm`. The module provides native, high-performance implementations of classic data structures together with deterministic algorithm metrics. All handle types are generic except `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter`, and `Trie`. Native handles are released automatically when their binding goes out of scope.
 
 | Algorithm | Description | Page |
 |-----------|-------------|------|
@@ -60,7 +60,7 @@ Import algorithm data structures and observable executions from `tyrus:algorithm
 | `insertionSort` | Insertion sort for small arrays | [insertionSort](./insertion-sort) |
 | `shellSort` | Gap-based insertion sort | [shellSort](./shell-sort) |
 | `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
-| `BubbleSort` / `bubbleSort` | Observable step-by-step execution or immediate bubble sort | [Bubble sort](./bubble-sort) |
+| `bubbleSort` / `bubbleSortInfo` | Immediate bubble sort or immutable study result with semantic metrics | [Bubble sort](./bubble-sort) |
 | `shakerSort` | Bidirectional bubble sort | [shakerSort](./shaker-sort) |
 | `quickselect` | Select the k-th smallest value without fully sorting the array | [quickselect](./quickselect) |
 | `binarySearch` | Binary search over an ascending integer array | [binarySearch](./binary-search) |

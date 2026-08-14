@@ -1838,6 +1838,48 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
+        if target == tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET {
+            if args.len() != 1 {
+                return Err("error: `bubbleSortInfo` expects 1 argument".into());
+            }
+            let array_ty = Type::Array(Box::new(Type::I32));
+            let input = self.emit_expr_as(&args[0], &array_ty)?;
+            let input_slot = self
+                .builder
+                .build_alloca(self.llvm_type(&array_ty), "bubble_sort_info.input")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(input_slot, input)
+                .map_err(|error| error.to_string())?;
+            let result_ty = Type::Named("BubbleSortInfo".to_string());
+            let llvm_result_ty = self.llvm_type(&result_ty);
+            let output = self
+                .builder
+                .build_alloca(llvm_result_ty, "bubble_sort_info.output")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(output, llvm_result_ty.const_zero())
+                .map_err(|error| error.to_string())?;
+            let function = self.declare_libc_fn(
+                "tyrus_algorithm_bubble_sort_info",
+                &[pointer.into(), pointer.into()],
+                Some(self.context.i32_type().into()),
+            );
+            self.builder
+                .build_call(
+                    function,
+                    &[input_slot.into(), output.into()],
+                    "bubble_sort_info.call",
+                )
+                .map_err(|error| error.to_string())?;
+            let result = self
+                .builder
+                .build_load(llvm_result_ty, output, "bubble_sort_info.result")
+                .map_err(|error| error.to_string())?;
+            self.record_owned_native_result(result, result_ty);
+            return Ok(result);
+        }
+
         if matches!(
             target,
             tyrus_core::algorithm::MERGE_SORT_TARGET

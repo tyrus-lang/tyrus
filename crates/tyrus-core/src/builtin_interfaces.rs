@@ -102,6 +102,34 @@ pub fn os_error_fields() -> Vec<Field> {
     ]
 }
 
+pub fn sort_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "originalValues",
+            Type::Readonly(Box::new(Type::Array(Box::new(Type::I32)))),
+        ),
+        readonly_field(
+            "sortedValues",
+            Type::Readonly(Box::new(Type::Array(Box::new(Type::I32)))),
+        ),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("swapCount", Type::Usize),
+    ]
+}
+
+pub fn bubble_sort_info_fields() -> Vec<Field> {
+    let mut fields = sort_info_fields();
+    fields.push(readonly_field("passCount", Type::Usize));
+    fields
+}
+
+/// Whether one import-required native interface extends another. Native
+/// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
+/// travel with the same shared metadata as their fields.
+pub fn interface_extends(interface: &str, base: &str) -> bool {
+    matches!((interface, base), ("BubbleSortInfo", "SortInfo"))
+}
+
 pub fn net_error_fields() -> Vec<Field> {
     vec![
         readonly_field("code", Type::Str),
@@ -437,6 +465,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BatteryInfo".to_string(), battery_info_fields());
     interfaces.insert("NetworkInterface".to_string(), network_interface_fields());
     interfaces.insert("OsError".to_string(), os_error_fields());
+    interfaces.insert("SortInfo".to_string(), sort_info_fields());
+    interfaces.insert("BubbleSortInfo".to_string(), bubble_sort_info_fields());
     interfaces.insert("NetError".to_string(), net_error_fields());
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());

@@ -167,22 +167,21 @@ const main = (): void => {
 }
 
 #[test]
-fn observable_bubble_sort_runs_one_comparison_per_step() {
+fn bubble_sort_info_exposes_immutable_snapshots_and_behavior_methods() {
     let project = AlgorithmProject::new(
-        r#"import { BubbleSort } from "tyrus:algorithm";
+        r#"import { BubbleSortInfo, BubbleSortInfoMethods, SortInfo, SortInfoMethods, bubbleSortInfo } from "tyrus:algorithm";
 
 const main = (): void => {
-    const execution = BubbleSort([4, 1, 3, 2]);
-    while (execution.step()) {
-        const values: i32[] = execution.values();
-        console.log(execution.pass(), execution.left(), execution.right(), execution.swapped(), values[0], values[1], values[2], values[3]);
-    }
-    console.log(execution.done(), execution.comparisons(), execution.swaps());
-    execution.reset();
-    const reset: i32[] = execution.values();
-    console.log(reset[0], reset[1], reset[2], reset[3], execution.comparisons(), execution.swaps());
-    const result: i32[] = execution.run();
-    console.log(result[0], result[1], result[2], result[3], execution.done());
+    const input: i32[] = [4, 1, 3, 2];
+    const info: BubbleSortInfo = bubbleSortInfo(input);
+    const original: readonly i32[] = info.original();
+    const sorted: readonly i32[] = info.sorted();
+    console.log(input[0], input[1], input[2], input[3]);
+    console.log(original[0], original[1], original[2], original[3]);
+    console.log(sorted[0], sorted[1], sorted[2], sorted[3]);
+    console.log(info.comparisons(), info.swaps(), info.passes());
+    const base: SortInfo = info;
+    console.log(base.comparisonCount, base.swapCount);
 };
 "#,
     );
@@ -202,19 +201,61 @@ const main = (): void => {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        concat!(
-            "0 0 1 true 1 4 3 2\n",
-            "0 1 2 true 1 3 4 2\n",
-            "0 2 3 true 1 3 2 4\n",
-            "1 0 1 false 1 3 2 4\n",
-            "1 1 2 true 1 2 3 4\n",
-            "2 0 1 false 1 2 3 4\n",
-            "true 6 4\n",
-            "4 1 3 2 0 0\n",
-            "1 2 3 4 true\n",
-        )
+        concat!("4 1 3 2\n", "4 1 3 2\n", "1 2 3 4\n", "6 4 3\n", "6 4\n",)
     );
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn bubble_sort_info_supports_aliased_and_namespace_imports() {
+    for source in [
+        r#"import { BubbleSortInfo as Result, BubbleSortInfoMethods as PassMethods, SortInfoMethods as CommonMethods, bubbleSortInfo as inspect } from "tyrus:algorithm";
+const main = (): void => {
+    const info: Result = inspect([3, 2, 1]);
+    console.log(info.comparisons(), info.swaps(), info.passes());
+};
+"#,
+        r#"import * as algorithm from "tyrus:algorithm";
+const main = (): void => {
+    const info = algorithm.bubbleSortInfo([3, 2, 1]);
+    console.log(info.comparisons(), info.swaps(), info.passes());
+};
+"#,
+    ] {
+        let project = AlgorithmProject::new(source);
+        let build = project.build();
+        assert!(
+            build.status.success(),
+            "build failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&build.stdout),
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let output = project.run();
+        assert!(
+            output.status.success(),
+            "program failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), "3 3 2\n");
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn bubble_sort_info_methods_require_explicit_behavior_imports() {
+    let project = AlgorithmProject::new(
+        r#"import { BubbleSortInfo, bubbleSortInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const info: BubbleSortInfo = bubbleSortInfo([2, 1]);
+    console.log(info.comparisons());
+};
+"#,
+    );
+    let build = project.build();
+    assert!(!build.status.success(), "build unexpectedly succeeded");
+    let stderr = String::from_utf8(build.stderr).unwrap();
+    assert!(stderr.contains("no method named `comparisons`"), "{stderr}");
 }
 
 #[test]
