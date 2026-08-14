@@ -4035,7 +4035,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    fn emit_pending_finally(
+    pub(super) fn emit_pending_finally(
         &mut self,
         fn_val: FunctionValue<'ctx>,
         for_throw: bool,
@@ -4105,7 +4105,7 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
     }
 
-    fn emit_pending_validation_cleanups(&self, exiting_loop_depth: Option<usize>) {
+    pub(super) fn emit_pending_validation_cleanups(&self, exiting_loop_depth: Option<usize>) {
         for scope in self.validation_cleanup_scopes.iter().rev() {
             if scope.transferred {
                 continue;

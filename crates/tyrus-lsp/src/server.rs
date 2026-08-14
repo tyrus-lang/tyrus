@@ -1029,7 +1029,7 @@ impl LanguageServer for Backend {
 
 /// Offers the two deterministic ways to disambiguate a plain value returned from
 /// `Result<T, E>` when its exact type matches both payloads.
-fn push_result_variant_code_actions(
+pub(super) fn push_result_variant_code_actions(
     actions: &mut Vec<CodeActionOrCommand>,
     uri: &Url,
     source: &str,

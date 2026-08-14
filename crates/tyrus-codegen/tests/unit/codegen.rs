@@ -5708,6 +5708,34 @@ fn emits_object_literal_return_as_tagged_union() {
 }
 
 #[test]
+fn emits_result_return_propagation_and_match() {
+    let source = r#"
+        function load(): Result<i32, string> { return 7; }
+        function useResult(): Result<i32, string> {
+            const value = load()?;
+            return value;
+        }
+        const main = (): void => {
+            const result = useResult();
+            match (result) {
+                value => { console.log(value); }
+                error => { console.log(error); }
+            }
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-result-codegen-{}", std::process::id()));
+    compile(&program, "result_codegen", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("result.success"));
+    assert!(ir.contains("result.tag"));
+    std::fs::remove_file(output.with_extension("ll")).unwrap();
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;

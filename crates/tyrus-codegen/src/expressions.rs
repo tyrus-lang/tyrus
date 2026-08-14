@@ -1617,6 +1617,20 @@ impl<'ctx> Codegen<'ctx> {
                     .build_conditional_branch(is_success, success_block, error_block)
                     .map_err(|error| error.to_string())?;
                 self.builder.position_at_end(error_block);
+                self.emit_pending_finally(current_fn, false, None)?;
+                if self.current_block_terminated() {
+                    self.builder.position_at_end(success_block);
+                    let slot =
+                        self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
+                    return self.load_union_payload(
+                        &variants,
+                        slot,
+                        &success,
+                        "result.success.value",
+                    );
+                }
+                self.emit_pending_validation_cleanups(None);
+                self.emit_owned_closure_cleanups(None)?;
                 self.builder
                     .build_return(Some(&result_struct))
                     .map_err(|error| error.to_string())?;

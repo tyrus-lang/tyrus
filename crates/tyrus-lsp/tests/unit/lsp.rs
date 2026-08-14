@@ -1440,6 +1440,28 @@ fn await_outside_async_quick_fix_adds_async_to_enclosing_function() {
 }
 
 #[test]
+fn ambiguous_result_return_offers_ok_and_err_quick_fixes() {
+    let source = "function choose(): Result<string, string> { return \"value\"; }\n";
+    let uri = Url::parse("file:///test.tyr").unwrap();
+    let diagnostic = Diagnostic::new_simple(
+        byte_range_to_lsp(source, 0..0),
+        "ambiguous Result return".to_string(),
+    );
+    let mut actions = Vec::new();
+    crate::server::push_result_variant_code_actions(&mut actions, &uri, source, &diagnostic);
+    assert_eq!(actions.len(), 2);
+    let titles: Vec<&str> = actions
+        .iter()
+        .filter_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action) => Some(action.title.as_str()),
+            CodeActionOrCommand::Command(_) => None,
+        })
+        .collect();
+    assert!(titles.contains(&"Return this value as `Ok(...)`"));
+    assert!(titles.contains(&"Return this value as `Err(...)`"));
+}
+
+#[test]
 fn comptime_dynamic_value_publishes_range_related_help_and_wrapper_fix() {
     let source = "let dynamic: i32 = 21;\nconst result: i32 = comptime(dynamic + 1);\n";
     let analysis = analyze(source);
