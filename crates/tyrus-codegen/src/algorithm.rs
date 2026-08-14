@@ -1349,6 +1349,187 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_binary_heap_optional(present, output, &element_ty, "search")
     }
 
+    pub(super) fn emit_string_search_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let expected = if target == tyrus_core::algorithm::Z_ALGORITHM_TARGET {
+            1
+        } else {
+            2
+        };
+        if args.len() != expected {
+            return Err("error: string algorithm expects 2 arguments".into());
+        }
+        let string_pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strlen = self.declare_libc_fn(
+            "strlen",
+            &[string_pointer.into()],
+            Some(self.usize_type().into()),
+        );
+        let text = self
+            .emit_expr_as(&args[0], &Type::Str)?
+            .into_pointer_value();
+        let text_length = self
+            .builder
+            .build_call(strlen, &[text.into()], "string_search.text_length")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("error: string length returned no value")?
+            .into_int_value();
+        let output_ty = if target == tyrus_core::algorithm::AHO_CORASICK_TARGET {
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])))
+        } else {
+            Type::Array(Box::new(Type::Usize))
+        };
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&output_ty), "string_search.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&output_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let (runtime_name, values): (&str, Vec<inkwell::values::BasicMetadataValueEnum<'ctx>>) =
+            match target {
+                tyrus_core::algorithm::KMP_SEARCH_TARGET
+                | tyrus_core::algorithm::RABIN_KARP_TARGET
+                | tyrus_core::algorithm::BOYER_MOORE_TARGET => {
+                    let pattern = self
+                        .emit_expr_as(&args[1], &Type::Str)?
+                        .into_pointer_value();
+                    let pattern_length = self
+                        .builder
+                        .build_call(strlen, &[pattern.into()], "string_search.pattern_length")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("error: pattern length returned no value")?
+                        .into_int_value();
+                    let name = match target {
+                        tyrus_core::algorithm::KMP_SEARCH_TARGET => "tyrus_algorithm_kmp_search",
+                        tyrus_core::algorithm::RABIN_KARP_TARGET => "tyrus_algorithm_rabin_karp",
+                        _ => "tyrus_algorithm_boyer_moore",
+                    };
+                    (
+                        name,
+                        vec![
+                            text.into(),
+                            text_length.into(),
+                            pattern.into(),
+                            pattern_length.into(),
+                            output.into(),
+                        ],
+                    )
+                }
+                tyrus_core::algorithm::Z_ALGORITHM_TARGET => (
+                    "tyrus_algorithm_z_algorithm",
+                    vec![text.into(), text_length.into(), output.into()],
+                ),
+                tyrus_core::algorithm::AHO_CORASICK_TARGET => {
+                    let patterns_ty = Type::Array(Box::new(Type::Str));
+                    let patterns = self.emit_expr_as(&args[1], &patterns_ty)?;
+                    let patterns_ptr = self
+                        .builder
+                        .build_alloca(self.llvm_type(&patterns_ty), "string_search.patterns")
+                        .map_err(|e| e.to_string())?;
+                    self.builder
+                        .build_store(patterns_ptr, patterns)
+                        .map_err(|e| e.to_string())?;
+                    (
+                        "tyrus_algorithm_aho_corasick",
+                        vec![
+                            text.into(),
+                            text_length.into(),
+                            patterns_ptr.into(),
+                            output.into(),
+                        ],
+                    )
+                }
+                tyrus_core::algorithm::LEVENSHTEIN_TARGET => {
+                    let other = self
+                        .emit_expr_as(&args[1], &Type::Str)?
+                        .into_pointer_value();
+                    let other_length = self
+                        .builder
+                        .build_call(strlen, &[other.into()], "string_search.other_length")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .basic()
+                        .ok_or("error: string length returned no value")?
+                        .into_int_value();
+                    let value_output = self
+                        .builder
+                        .build_alloca(self.usize_type(), "levenshtein.output")
+                        .map_err(|e| e.to_string())?;
+                    let function = self.declare_libc_fn(
+                        "tyrus_algorithm_levenshtein",
+                        &[
+                            string_pointer.into(),
+                            self.usize_type().into(),
+                            string_pointer.into(),
+                            self.usize_type().into(),
+                            string_pointer.into(),
+                        ],
+                        Some(self.context.i32_type().into()),
+                    );
+                    self.builder
+                        .build_call(
+                            function,
+                            &[
+                                text.into(),
+                                text_length.into(),
+                                other.into(),
+                                other_length.into(),
+                                value_output.into(),
+                            ],
+                            "levenshtein.call",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    return self
+                        .builder
+                        .build_load(self.usize_type(), value_output, "levenshtein.result")
+                        .map_err(|e| e.to_string())
+                        .map(Into::into);
+                }
+                _ => return Err("error: unknown string algorithm".into()),
+            };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let params = if target == tyrus_core::algorithm::Z_ALGORITHM_TARGET {
+            vec![pointer.into(), self.usize_type().into(), pointer.into()]
+        } else if target == tyrus_core::algorithm::AHO_CORASICK_TARGET {
+            vec![
+                pointer.into(),
+                self.usize_type().into(),
+                pointer.into(),
+                pointer.into(),
+            ]
+        } else {
+            vec![
+                pointer.into(),
+                self.usize_type().into(),
+                pointer.into(),
+                if target == tyrus_core::algorithm::AHO_CORASICK_TARGET {
+                    pointer.into()
+                } else {
+                    self.usize_type().into()
+                },
+                pointer.into(),
+            ]
+        };
+        let function = self.declare_libc_fn(runtime_name, &params, None);
+        self.builder
+            .build_call(function, &values, "string_search.call")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&output_ty), output, "string_search.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, output_ty);
+        Ok(result)
+    }
+
     pub(super) fn emit_algorithm_static_method(
         &mut self,
         object: &Expr,

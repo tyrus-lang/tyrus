@@ -66,6 +66,12 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `binarySearch` | Binary search over an ascending integer array | [binarySearch](./binary-search) |
 | `interpolationSearch` | Distribution-aware search over a uniformly distributed integer array | [interpolationSearch](./interpolation-search) |
 | `exponentialSearch` | Search an ascending integer array by exponentially expanding its range | [exponentialSearch](./exponential-search) |
+| `kmpSearch` | Exact substring search with prefix preprocessing | [kmpSearch](./kmp-search) |
+| `zAlgorithm` | Prefix-match preprocessing for a string | [zAlgorithm](./z-algorithm) |
+| `rabinKarp` | Substring search with a rolling hash | [rabinKarp](./rabin-karp) |
+| `boyerMoore` | Substring search with the bad-character rule | [boyerMoore](./boyer-moore) |
+| `ahoCorasick` | Multiple-pattern search returning pattern matches | [ahoCorasick](./aho-corasick) |
+| `levenshtein` | Edit distance between two strings | [levenshtein](./levenshtein) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

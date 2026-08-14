@@ -66,6 +66,12 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `binarySearch` | Busca binária em um array crescente de inteiros | [binarySearch](./binary-search) |
 | `interpolationSearch` | Busca sensível à distribuição em um array de inteiros uniformemente distribuído | [interpolationSearch](./interpolation-search) |
 | `exponentialSearch` | Busca em um array crescente expandindo o intervalo exponencialmente | [exponentialSearch](./exponential-search) |
+| `kmpSearch` | Busca exata de substring com pré-processamento de prefixos | [kmpSearch](./kmp-search) |
+| `zAlgorithm` | Pré-processamento de correspondência de prefixos de uma string | [zAlgorithm](./z-algorithm) |
+| `rabinKarp` | Busca de substring com rolling hash | [rabinKarp](./rabin-karp) |
+| `boyerMoore` | Busca de substring com a regra do mau caractere | [boyerMoore](./boyer-moore) |
+| `ahoCorasick` | Busca de múltiplos padrões retornando as correspondências | [ahoCorasick](./aho-corasick) |
+| `levenshtein` | Distância de edição entre duas strings | [levenshtein](./levenshtein) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

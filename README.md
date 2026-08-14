@@ -329,6 +329,7 @@ A static library written in Rust that provides the runtime services the generate
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
 - **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies
 - **Search and selection algorithms** — `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
+- **String algorithms** — `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
 
 The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
 

@@ -6571,6 +6571,14 @@ impl<'ctx> Codegen<'ctx> {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::KMP_SEARCH_TARGET
+                    | tyrus_core::algorithm::Z_ALGORITHM_TARGET
+                    | tyrus_core::algorithm::RABIN_KARP_TARGET
+                    | tyrus_core::algorithm::BOYER_MOORE_TARGET
+                    | tyrus_core::algorithm::AHO_CORASICK_TARGET
+                    | tyrus_core::algorithm::LEVENSHTEIN_TARGET => {
+                        return self.emit_string_search_call(callee, args);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -11537,6 +11545,19 @@ impl<'ctx> Codegen<'ctx> {
                         | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
                             Some(Type::Optional(Box::new(Type::Usize)))
                         }
+                        tyrus_core::algorithm::KMP_SEARCH_TARGET
+                        | tyrus_core::algorithm::Z_ALGORITHM_TARGET
+                        | tyrus_core::algorithm::RABIN_KARP_TARGET
+                        | tyrus_core::algorithm::BOYER_MOORE_TARGET => {
+                            Some(Type::Array(Box::new(Type::Usize)))
+                        }
+                        tyrus_core::algorithm::AHO_CORASICK_TARGET => {
+                            Some(Type::Array(Box::new(Type::Tuple(vec![
+                                Type::Usize,
+                                Type::Usize,
+                            ]))))
+                        }
+                        tyrus_core::algorithm::LEVENSHTEIN_TARGET => Some(Type::Usize),
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),

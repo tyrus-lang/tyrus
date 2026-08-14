@@ -205,6 +205,49 @@ const main = (): void => {
 }
 
 #[test]
+fn string_search_algorithms_run_end_to_end() {
+    let project = AlgorithmProject::new(
+        r#"import { ahoCorasick, boyerMoore, kmpSearch, levenshtein, rabinKarp, zAlgorithm } from "tyrus:algorithm";
+
+const main = (): void => {
+    const text: string = "ababa";
+    const kmp: usize[] = kmpSearch(text, "aba");
+    console.log(kmp[0], kmp[1]);
+    const rabin: usize[] = rabinKarp(text, "ba");
+    console.log(rabin[0], rabin[1]);
+    const boyer: usize[] = boyerMoore(text, "aba");
+    console.log(boyer[0], boyer[1]);
+    const z: usize[] = zAlgorithm("aabcaab");
+    console.log(z[1], z[4]);
+    const patterns: string[] = ["aba", "ba"];
+    const matches: [usize, usize][] = ahoCorasick(text, patterns);
+    console.log(matches[0][0], matches[0][1], matches[3][0], matches[3][1]);
+    console.log(levenshtein("kitten", "sitting"));
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "0 2\n1 3\n0 2\n1 3\n2 0 4 1\n3\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn graph_path_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import {

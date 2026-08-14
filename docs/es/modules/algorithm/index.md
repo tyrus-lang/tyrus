@@ -66,6 +66,12 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `binarySearch` | Búsqueda binaria en un array ascendente de enteros | [binarySearch](./binary-search) |
 | `interpolationSearch` | Búsqueda sensible a la distribución en un array de enteros uniformemente distribuido | [interpolationSearch](./interpolation-search) |
 | `exponentialSearch` | Búsqueda en un array ascendente expandiendo el intervalo exponencialmente | [exponentialSearch](./exponential-search) |
+| `kmpSearch` | Búsqueda exacta de subcadenas con preprocesamiento de prefijos | [kmpSearch](./kmp-search) |
+| `zAlgorithm` | Preprocesamiento de coincidencias de prefijos de una cadena | [zAlgorithm](./z-algorithm) |
+| `rabinKarp` | Búsqueda de subcadenas con rolling hash | [rabinKarp](./rabin-karp) |
+| `boyerMoore` | Búsqueda de subcadenas con la regla del mal carácter | [boyerMoore](./boyer-moore) |
+| `ahoCorasick` | Búsqueda de múltiples patrones devolviendo coincidencias | [ahoCorasick](./aho-corasick) |
+| `levenshtein` | Distancia de edición entre dos cadenas | [levenshtein](./levenshtein) |
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

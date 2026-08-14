@@ -250,6 +250,12 @@ pub const QUICKSELECT_TARGET: &str = "__tyrus_algorithm_quickselect";
 pub const BINARY_SEARCH_TARGET: &str = "__tyrus_algorithm_binary_search";
 pub const INTERPOLATION_SEARCH_TARGET: &str = "__tyrus_algorithm_interpolation_search";
 pub const EXPONENTIAL_SEARCH_TARGET: &str = "__tyrus_algorithm_exponential_search";
+pub const KMP_SEARCH_TARGET: &str = "__tyrus_algorithm_kmp_search";
+pub const Z_ALGORITHM_TARGET: &str = "__tyrus_algorithm_z_algorithm";
+pub const RABIN_KARP_TARGET: &str = "__tyrus_algorithm_rabin_karp";
+pub const BOYER_MOORE_TARGET: &str = "__tyrus_algorithm_boyer_moore";
+pub const AHO_CORASICK_TARGET: &str = "__tyrus_algorithm_aho_corasick";
+pub const LEVENSHTEIN_TARGET: &str = "__tyrus_algorithm_levenshtein";
 
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
@@ -1691,11 +1697,11 @@ fn min_cost_result() -> Type {
 fn pair_array() -> Type {
     Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])))
 }
-fn nested_usize_array() -> Type {
-    Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))
-}
 fn nested_pair_array() -> Type {
     Type::Array(Box::new(pair_array()))
+}
+fn nested_usize_array() -> Type {
+    Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))
 }
 fn optional_usize_array() -> Type {
     Type::Optional(Box::new(usize_array()))
@@ -2223,6 +2229,38 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             QUICKSELECT_TARGET,
             vec![i32_array(), Type::Usize],
             Type::Optional(Box::new(Type::I32)),
+            false,
+        ),
+    );
+    for (name, target) in [
+        ("kmpSearch", KMP_SEARCH_TARGET),
+        ("rabinKarp", RABIN_KARP_TARGET),
+        ("boyerMoore", BOYER_MOORE_TARGET),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(target, vec![Type::Str, Type::Str], usize_array(), false),
+        );
+    }
+    builtins.insert(
+        "zAlgorithm".to_string(),
+        path_algorithm_export(Z_ALGORITHM_TARGET, vec![Type::Str], usize_array(), false),
+    );
+    builtins.insert(
+        "ahoCorasick".to_string(),
+        path_algorithm_export(
+            AHO_CORASICK_TARGET,
+            vec![Type::Str, Type::Array(Box::new(Type::Str))],
+            pair_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "levenshtein".to_string(),
+        path_algorithm_export(
+            LEVENSHTEIN_TARGET,
+            vec![Type::Str, Type::Str],
+            Type::Usize,
             false,
         ),
     );

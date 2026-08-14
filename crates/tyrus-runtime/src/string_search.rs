@@ -1,0 +1,388 @@
+//! Native string-search and edit-distance algorithms for `tyrus:algorithm`.
+
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_char;
+use std::ptr;
+
+use crate::TyrusArray;
+
+unsafe fn bytes(data: *const c_char, length: usize) -> Option<&'static [u8]> {
+    if length == 0 {
+        return Some(&[]);
+    }
+    if data.is_null() {
+        return None;
+    }
+    Some(std::slice::from_raw_parts(data.cast::<u8>(), length))
+}
+
+unsafe fn write_usize_array(output: *mut TyrusArray, values: Vec<usize>) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut values = values;
+    *output = if values.is_empty() {
+        TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        }
+    } else {
+        let result = TyrusArray {
+            data: values.as_mut_ptr().cast(),
+            length: values.len(),
+            capacity: values.capacity(),
+        };
+        std::mem::forget(values);
+        result
+    };
+}
+
+unsafe fn write_pair_array(output: *mut TyrusArray, values: Vec<(usize, usize)>) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut values = values;
+    *output = if values.is_empty() {
+        TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        }
+    } else {
+        let result = TyrusArray {
+            data: values.as_mut_ptr().cast(),
+            length: values.len(),
+            capacity: values.capacity(),
+        };
+        std::mem::forget(values);
+        result
+    };
+}
+
+fn kmp_search(text: &[u8], pattern: &[u8]) -> Vec<usize> {
+    if pattern.is_empty() {
+        return (0..=text.len()).collect();
+    }
+    let mut prefix = vec![0; pattern.len()];
+    for i in 1..pattern.len() {
+        let mut j = prefix[i - 1];
+        while j > 0 && pattern[i] != pattern[j] {
+            j = prefix[j - 1];
+        }
+        if pattern[i] == pattern[j] {
+            j += 1;
+        }
+        prefix[i] = j;
+    }
+    let mut matches = Vec::new();
+    let mut matched = 0;
+    for (i, &byte) in text.iter().enumerate() {
+        while matched > 0 && byte != pattern[matched] {
+            matched = prefix[matched - 1];
+        }
+        if byte == pattern[matched] {
+            matched += 1;
+        }
+        if matched == pattern.len() {
+            matches.push(i + 1 - pattern.len());
+            matched = prefix[matched - 1];
+        }
+    }
+    matches
+}
+
+fn z_algorithm(text: &[u8]) -> Vec<usize> {
+    let mut z = vec![0; text.len()];
+    let (mut left, mut right) = (0, 0);
+    for i in 1..text.len() {
+        if i <= right {
+            z[i] = (right - i + 1).min(z[i - left]);
+        }
+        while i + z[i] < text.len() && text[z[i]] == text[i + z[i]] {
+            z[i] += 1;
+        }
+        if i + z[i] > 0 && i + z[i] - 1 > right {
+            left = i;
+            right = i + z[i] - 1;
+        }
+    }
+    z
+}
+
+fn rabin_karp(text: &[u8], pattern: &[u8]) -> Vec<usize> {
+    if pattern.is_empty() {
+        return (0..=text.len()).collect();
+    }
+    if pattern.len() > text.len() {
+        return Vec::new();
+    }
+    const BASE: u64 = 256;
+    const MODULUS: u64 = 1_000_000_007;
+    let mut high = 1;
+    for _ in 1..pattern.len() {
+        high = (high * BASE) % MODULUS;
+    }
+    let mut pattern_hash = 0;
+    let mut window_hash = 0;
+    for index in 0..pattern.len() {
+        pattern_hash = (pattern_hash * BASE + u64::from(pattern[index])) % MODULUS;
+        window_hash = (window_hash * BASE + u64::from(text[index])) % MODULUS;
+    }
+    let mut matches = Vec::new();
+    for start in 0..=text.len() - pattern.len() {
+        if pattern_hash == window_hash && text[start..start + pattern.len()] == *pattern {
+            matches.push(start);
+        }
+        if start + pattern.len() < text.len() {
+            let outgoing = (u64::from(text[start]) * high) % MODULUS;
+            window_hash = (window_hash + MODULUS - outgoing) % MODULUS;
+            window_hash = (window_hash * BASE + u64::from(text[start + pattern.len()])) % MODULUS;
+        }
+    }
+    matches
+}
+
+fn boyer_moore(text: &[u8], pattern: &[u8]) -> Vec<usize> {
+    if pattern.is_empty() {
+        return (0..=text.len()).collect();
+    }
+    if pattern.len() > text.len() {
+        return Vec::new();
+    }
+    let mut last = [usize::MAX; 256];
+    for (index, &byte) in pattern.iter().enumerate() {
+        last[byte as usize] = index;
+    }
+    let mut matches = Vec::new();
+    let mut offset = 0;
+    while offset + pattern.len() <= text.len() {
+        let mut index = pattern.len();
+        while index > 0 && pattern[index - 1] == text[offset + index - 1] {
+            index -= 1;
+        }
+        if index == 0 {
+            matches.push(offset);
+            offset += 1;
+        } else {
+            let bad = text[offset + index - 1];
+            let shift = match last[bad as usize] {
+                usize::MAX => index,
+                position if position < index - 1 => index - 1 - position,
+                _ => 1,
+            };
+            offset += shift;
+        }
+    }
+    matches
+}
+
+fn aho_corasick(text: &[u8], patterns: &[Vec<u8>]) -> Vec<(usize, usize)> {
+    let mut transitions = vec![HashMap::new()];
+    let mut outputs = vec![Vec::new()];
+    let mut lengths = Vec::with_capacity(patterns.len());
+    for (pattern_index, pattern) in patterns.iter().enumerate() {
+        lengths.push(pattern.len());
+        if pattern.is_empty() {
+            continue;
+        }
+        let mut node = 0;
+        for &byte in pattern {
+            let next = if let Some(&next) = transitions[node].get(&byte) {
+                next
+            } else {
+                let next = transitions.len();
+                transitions[node].insert(byte, next);
+                transitions.push(HashMap::new());
+                outputs.push(Vec::new());
+                next
+            };
+            node = next;
+        }
+        outputs[node].push(pattern_index);
+    }
+    let mut failure = vec![0; transitions.len()];
+    let mut queue = VecDeque::new();
+    for &child in transitions[0].values() {
+        queue.push_back(child);
+    }
+    while let Some(node) = queue.pop_front() {
+        let edges = transitions[node].clone();
+        for (byte, child) in edges {
+            let mut fallback = failure[node];
+            while fallback != 0 && !transitions[fallback].contains_key(&byte) {
+                fallback = failure[fallback];
+            }
+            if let Some(&next) = transitions[fallback].get(&byte) {
+                failure[child] = next;
+            }
+            let inherited = outputs[failure[child]].clone();
+            outputs[child].extend(inherited);
+            queue.push_back(child);
+        }
+    }
+    let mut node = 0;
+    let mut matches = Vec::new();
+    for (index, &byte) in text.iter().enumerate() {
+        while node != 0 && !transitions[node].contains_key(&byte) {
+            node = failure[node];
+        }
+        node = transitions[node].get(&byte).copied().unwrap_or(0);
+        for &pattern_index in &outputs[node] {
+            if lengths[pattern_index] > 0 {
+                matches.push((index, pattern_index));
+            }
+        }
+    }
+    matches.sort_unstable();
+    matches
+}
+
+fn levenshtein(a: &[u8], b: &[u8]) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, &left) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, &right) in b.iter().enumerate() {
+            let old = row[j + 1];
+            row[j + 1] = if left == right {
+                diagonal
+            } else {
+                1 + row[j].min(old).min(diagonal)
+            };
+            diagonal = old;
+        }
+    }
+    row[b.len()]
+}
+
+unsafe fn string_parts(data: *const c_char, length: usize) -> Option<&'static [u8]> {
+    bytes(data, length)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_kmp_search(
+    text: *const c_char,
+    text_len: usize,
+    pattern: *const c_char,
+    pattern_len: usize,
+    output: *mut TyrusArray,
+) {
+    let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len)) else {
+        return;
+    };
+    write_usize_array(output, kmp_search(text, pattern));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_z_algorithm(
+    text: *const c_char,
+    text_len: usize,
+    output: *mut TyrusArray,
+) {
+    let Some(text) = bytes(text, text_len) else {
+        return;
+    };
+    write_usize_array(output, z_algorithm(text));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_rabin_karp(
+    text: *const c_char,
+    text_len: usize,
+    pattern: *const c_char,
+    pattern_len: usize,
+    output: *mut TyrusArray,
+) {
+    let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len)) else {
+        return;
+    };
+    write_usize_array(output, rabin_karp(text, pattern));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_boyer_moore(
+    text: *const c_char,
+    text_len: usize,
+    pattern: *const c_char,
+    pattern_len: usize,
+    output: *mut TyrusArray,
+) {
+    let (Some(text), Some(pattern)) = (bytes(text, text_len), bytes(pattern, pattern_len)) else {
+        return;
+    };
+    write_usize_array(output, boyer_moore(text, pattern));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_aho_corasick(
+    text: *const c_char,
+    text_len: usize,
+    patterns: *const TyrusArray,
+    output: *mut TyrusArray,
+) {
+    let (Some(text), Some(patterns)) = (bytes(text, text_len), patterns.as_ref()) else {
+        return;
+    };
+    if patterns.length > 0 && patterns.data.is_null() {
+        return;
+    }
+    let pointers =
+        std::slice::from_raw_parts(patterns.data.cast::<*const c_char>(), patterns.length);
+    let pattern_values = pointers
+        .iter()
+        .map(|pattern| {
+            if pattern.is_null() {
+                Vec::new()
+            } else {
+                std::ffi::CStr::from_ptr(*pattern).to_bytes().to_vec()
+            }
+        })
+        .collect::<Vec<_>>();
+    write_pair_array(output, aho_corasick(text, &pattern_values));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_levenshtein(
+    a: *const c_char,
+    a_len: usize,
+    b: *const c_char,
+    b_len: usize,
+    output: *mut usize,
+) -> i32 {
+    let (Some(a), Some(b), Some(output)) = (
+        string_parts(a, a_len),
+        string_parts(b, b_len),
+        output.as_mut(),
+    ) else {
+        return 0;
+    };
+    *output = levenshtein(a, b);
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn string_search_algorithms_cover_matches_and_empty_patterns() {
+        let text = b"ababa";
+        assert_eq!(kmp_search(text, b"aba"), vec![0, 2]);
+        assert_eq!(z_algorithm(b"aabcaab"), vec![0, 1, 0, 0, 3, 1, 0]);
+        assert_eq!(rabin_karp(text, b"ba"), vec![1, 3]);
+        assert_eq!(boyer_moore(text, b"aba"), vec![0, 2]);
+        assert_eq!(
+            aho_corasick(text, &[b"aba".to_vec(), b"ba".to_vec()]),
+            vec![(2, 0), (2, 1), (4, 0), (4, 1)]
+        );
+        assert_eq!(kmp_search(text, b""), vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn levenshtein_covers_empty_and_unicode_bytes() {
+        assert_eq!(levenshtein(b"kitten", b"sitting"), 3);
+        assert_eq!(levenshtein(b"", b"abc"), 3);
+        assert_eq!(levenshtein("café".as_bytes(), "cafe".as_bytes()), 2);
+    }
+}
