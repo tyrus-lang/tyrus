@@ -19,27 +19,7 @@ tyrus keeps familiar TypeScript syntax where it does not weaken the language gua
 
 Functions use explicit parameter and return types. A non-`void` function must return a value on every reachable path.
 
-## Result values
-
-`Result<T, E>` represents either a success payload of exactly `T` or an error payload of exactly `E`. A function may return either payload directly; use `Ok(value)` or `Err(value)` when both payload types are identical. The `?` postfix extracts the success payload and returns the error from the current function when needed.
-
-```tyrus
-function loadUser(): Result<User, string> {
-    return fetchUser();
-}
-
-function render(): Result<void, string> {
-    const user = loadUser()?;
-    console.log(user.name);
-    return;
-}
-
-function explicit(): Result<string, string> {
-    return Ok("ready");
-}
-```
-
-The payload types must be exact, and optional payloads such as `Result<User?, string>` are rejected. `Result<void, E>` accepts both `return;` and `return void;`. A result is narrowed with `match`; its success arm is first and its error arm is second.
+`Result<T, E>` is a type-level success-or-error value. See [Result values](../language/types.md#result-values) for its payload rules, constructors, narrowing, and propagation.
 
 ## Objects
 

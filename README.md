@@ -699,6 +699,28 @@ const largestDecimal: decimal = decimal.MAX;
 
 `isize` and `usize` are as wide as a pointer on the machine the program is built for, so their bounds are not fixed by the language and they expose no `MIN` or `MAX`; use a fixed-width type when the limit itself matters.
 
+### Result values
+
+`Result<T, E>` represents either a success payload of exactly `T` or an error payload of exactly `E`. A function may return either payload directly; use `Ok(value)` or `Err(value)` when both payload types are identical. The `?` postfix extracts the success payload and returns the error from the current function when needed.
+
+```tyrus
+function loadUser(): Result<User, string> {
+    return fetchUser();
+}
+
+function render(): Result<void, string> {
+    const user = loadUser()?;
+    console.log(user.name);
+    return;
+}
+
+function explicit(): Result<string, string> {
+    return Ok("ready");
+}
+```
+
+Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected, and `Result<void, E>` accepts both `return;` and `return void;`. `match` handles the success arm first and the error arm second; `if (result)` and `if (!result)` narrow those payloads in their respective branches.
+
 A `char` holds exactly one Unicode character and is never inferred: it arrives through an annotation, and the value is written as a one-character literal. Text of any other length is a `string`.
 
 ```typescript
@@ -1093,27 +1115,7 @@ const result: i32 = double(21);
 
 Function values may capture `Copy` values from an outer scope. See [Closures](#closures) for the native representation and current ownership limitations.
 
-### Result values
-
-`Result<T, E>` represents either a success payload of exactly `T` or an error payload of exactly `E`. A function may return either payload directly; use `Ok(value)` or `Err(value)` when both payload types are identical. The `?` postfix extracts the success payload and returns the error from the current function when needed.
-
-```tyrus
-function loadUser(): Result<User, string> {
-    return fetchUser();
-}
-
-function render(): Result<void, string> {
-    const user = loadUser()?;
-    console.log(user.name);
-    return;
-}
-
-function explicit(): Result<string, string> {
-    return Ok("ready");
-}
-```
-
-Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected, and `Result<void, E>` accepts both `return;` and `return void;`. `match` handles the success arm first and the error arm second; `if (result)` and `if (!result)` narrow those payloads in their respective branches.
+Functions that return `Result<T, E>` are covered in the type reference above.
 
 ### Compile-time evaluation
 
