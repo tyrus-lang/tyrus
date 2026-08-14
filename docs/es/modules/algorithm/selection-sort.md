@@ -14,6 +14,5 @@ description: "Selection sort en tyrus:algorithm."
 ```tyrus
 import { selectionSort } from "tyrus:algorithm";
 const sorted: i32[] = selectionSort([4, 2, 3, 1]);
-console.log(sorted[0], sorted[3]);
-console.log("assert:", 1, 4);
+console.log(sorted[0], sorted[3]);  // 1 4
 ```

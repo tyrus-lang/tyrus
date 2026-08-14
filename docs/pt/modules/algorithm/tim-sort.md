@@ -14,6 +14,5 @@ description: "Ordenação híbrida por comparação em tyrus:algorithm."
 ```tyrus
 import { timSort } from "tyrus:algorithm";
 const sorted: i32[] = timSort([5, 1, 4, 2]);
-console.log(sorted[0], sorted[3]);
-console.log("assert:", 1, 5);
+console.log(sorted[0], sorted[3]);  // 1 5
 ```

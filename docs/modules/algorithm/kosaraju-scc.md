@@ -20,6 +20,5 @@ Each returned inner array is one maximal mutually reachable set of vertices. Com
 import { kosarajuScc } from "tyrus:algorithm";
 
 const components: usize[][] = kosarajuScc([[1], [0]]);
-console.log(components.length);
-console.log("assert:", 1);
+console.log(components.length);  // 1
 ```

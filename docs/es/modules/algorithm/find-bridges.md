@@ -20,6 +20,5 @@ La lista debe contener entradas simétricas. Cada resultado es un par de índice
 import { findBridges } from "tyrus:algorithm";
 
 const bridges: [usize, usize][] = findBridges([[1, 2], [0, 2, 3], [0, 1], [1]]);
-console.log(bridges.length);
-console.log("assert:", 1);
+console.log(bridges.length);  // 1
 ```

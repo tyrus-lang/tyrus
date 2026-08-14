@@ -14,6 +14,5 @@ description: "Shell sort from tyrus:algorithm."
 ```tyrus
 import { shellSort } from "tyrus:algorithm";
 const sorted: i32[] = shellSort([9, 2, 6, 1]);
-console.log(sorted[0], sorted[3]);
-console.log("assert:", 1, 9);
+console.log(sorted[0], sorted[3]);  // 1 9
 ```

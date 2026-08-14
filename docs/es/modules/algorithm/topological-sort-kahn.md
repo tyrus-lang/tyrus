@@ -21,7 +21,6 @@ import { topologicalSortKahn } from "tyrus:algorithm";
 
 const order: usize[]? = topologicalSortKahn([[1], []]);
 if (order) {
-    console.log(order[0]);
-    console.log("assert:", 0);
+    console.log(order[0]);  // 0
 }
 ```

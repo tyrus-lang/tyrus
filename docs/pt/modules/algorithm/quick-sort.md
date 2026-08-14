@@ -14,6 +14,5 @@ description: "Quick sort em tyrus:algorithm."
 ```tyrus
 import { quickSort } from "tyrus:algorithm";
 const sorted: i32[] = quickSort([4, 1, 3, 2]);
-console.log(sorted[1], sorted[2]);
-console.log("assert:", 2, 3);
+console.log(sorted[1], sorted[2]);  // 2 3
 ```

@@ -20,6 +20,5 @@ Cada array interno es un conjunto maximal de vértices mutuamente alcanzables.
 import { kosarajuScc } from "tyrus:algorithm";
 
 const components: usize[][] = kosarajuScc([[1], [0]]);
-console.log(components.length);
-console.log("assert:", 1);
+console.log(components.length);  // 1
 ```

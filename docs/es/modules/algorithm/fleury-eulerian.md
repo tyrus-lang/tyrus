@@ -21,7 +21,6 @@ import { fleuryEulerian } from "tyrus:algorithm";
 
 const path: usize[]? = fleuryEulerian([[1, 2], [0, 2], [0, 1]]);
 if (path) {
-    console.log(path.length);
-    console.log("assert:", 4);
+    console.log(path.length);  // 4
 }
 ```

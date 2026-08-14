@@ -21,7 +21,6 @@ import { hierholzerEulerian } from "tyrus:algorithm";
 
 const path: usize[]? = hierholzerEulerian([[1, 2], [0, 2], [0, 1]]);
 if (path) {
-    console.log(path.length);
-    console.log("assert:", 4);
+    console.log(path.length);  // 4
 }
 ```

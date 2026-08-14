@@ -14,6 +14,5 @@ description: "Insertion sort en tyrus:algorithm."
 ```tyrus
 import { insertionSort } from "tyrus:algorithm";
 const sorted: i32[] = insertionSort([3, 1, 2]);
-console.log(sorted[0], sorted[2]);
-console.log("assert:", 1, 3);
+console.log(sorted[0], sorted[2]);  // 1 3
 ```

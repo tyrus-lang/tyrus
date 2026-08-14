@@ -20,6 +20,5 @@ Cada array interno contiene vértices que se alcanzan mutuamente. El orden depen
 import { tarjanScc } from "tyrus:algorithm";
 
 const components: usize[][] = tarjanScc([[1], [0]]);
-console.log(components.length);
-console.log("assert:", 1);
+console.log(components.length);  // 1
 ```
