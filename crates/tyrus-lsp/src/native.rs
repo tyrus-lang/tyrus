@@ -868,6 +868,14 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "bubbleSortInfo") => Some(
             "(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics",
         ),
+        ("tyrus:algorithm", "binarySearchInfo") => Some("(values: i32[], target: i32) => SearchInfo — binary search snapshot and metrics"),
+        ("tyrus:algorithm", "interpolationSearchInfo") => Some("(values: i32[], target: i32) => InterpolationSearchInfo — interpolation probes and estimates"),
+        ("tyrus:algorithm", "exponentialSearchInfo") => Some("(values: i32[], target: i32) => ExponentialSearchInfo — exponential range and binary search metrics"),
+        ("tyrus:algorithm", "quickselectInfo") => Some("(values: i32[], rank: usize) => SelectionInfo — quickselect snapshot and partition metrics"),
+        ("tyrus:algorithm", "SearchInfo") => Some("interface SearchInfo"),
+        ("tyrus:algorithm", "InterpolationSearchInfo") => Some("interface InterpolationSearchInfo extends SearchInfo"),
+        ("tyrus:algorithm", "ExponentialSearchInfo") => Some("interface ExponentialSearchInfo extends SearchInfo"),
+        ("tyrus:algorithm", "SelectionInfo") => Some("interface SelectionInfo"),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
         _ => None,
@@ -995,6 +1003,11 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "centroidDecomposition") => &["adj"][..],
         ("tyrus:algorithm", "Centroid") => &[][..],
         ("tyrus:algorithm", "bubbleSortInfo") => &["values"][..],
+        (
+            "tyrus:algorithm",
+            "binarySearchInfo" | "interpolationSearchInfo" | "exponentialSearchInfo",
+        ) => &["values", "target"][..],
+        ("tyrus:algorithm", "quickselectInfo") => &["values", "rank"][..],
         ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => &[][..],
         _ => return None,
     };
@@ -1630,6 +1643,14 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "centroidDecomposition"),
         ("tyrus:algorithm", "Centroid"),
         ("tyrus:algorithm", "bubbleSortInfo"),
+        ("tyrus:algorithm", "binarySearchInfo"),
+        ("tyrus:algorithm", "interpolationSearchInfo"),
+        ("tyrus:algorithm", "exponentialSearchInfo"),
+        ("tyrus:algorithm", "quickselectInfo"),
+        ("tyrus:algorithm", "SearchInfo"),
+        ("tyrus:algorithm", "InterpolationSearchInfo"),
+        ("tyrus:algorithm", "ExponentialSearchInfo"),
+        ("tyrus:algorithm", "SelectionInfo"),
         ("tyrus:algorithm", "SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo"),
     ]
@@ -1647,6 +1668,13 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Centroid") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => SymbolKind::Interface,
+            (
+                "tyrus:algorithm",
+                "SearchInfo"
+                | "InterpolationSearchInfo"
+                | "ExponentialSearchInfo"
+                | "SelectionInfo",
+            ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }

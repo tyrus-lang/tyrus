@@ -117,11 +117,54 @@ pub fn bubble_sort_info_fields() -> Vec<Field> {
     fields
 }
 
+pub fn search_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("values", Type::Array(Box::new(Type::I32))),
+        readonly_field("target", Type::I32),
+        readonly_field("index", Type::Optional(Box::new(Type::Usize))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("probeCount", Type::Usize),
+    ]
+}
+
+pub fn interpolation_search_info_fields() -> Vec<Field> {
+    let mut fields = search_info_fields();
+    fields.push(readonly_field(
+        "estimatedPositions",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields
+}
+
+pub fn exponential_search_info_fields() -> Vec<Field> {
+    let mut fields = search_info_fields();
+    fields.push(readonly_field("rangeExpansions", Type::Usize));
+    fields.push(readonly_field("finalLow", Type::Usize));
+    fields.push(readonly_field("finalHigh", Type::Usize));
+    fields
+}
+
+pub fn selection_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("values", Type::Array(Box::new(Type::I32))),
+        readonly_field("selected", Type::Optional(Box::new(Type::I32))),
+        readonly_field("rank", Type::Usize),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("swapCount", Type::Usize),
+        readonly_field("partitionCount", Type::Usize),
+    ]
+}
+
 /// Whether one import-required native interface extends another. Native
 /// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
 /// travel with the same shared metadata as their fields.
 pub fn interface_extends(interface: &str, base: &str) -> bool {
-    matches!((interface, base), ("BubbleSortInfo", "SortInfo"))
+    matches!(
+        (interface, base),
+        ("BubbleSortInfo", "SortInfo")
+            | ("InterpolationSearchInfo", "SearchInfo")
+            | ("ExponentialSearchInfo", "SearchInfo")
+    )
 }
 
 pub fn net_error_fields() -> Vec<Field> {
@@ -461,6 +504,16 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("OsError".to_string(), os_error_fields());
     interfaces.insert("SortInfo".to_string(), sort_info_fields());
     interfaces.insert("BubbleSortInfo".to_string(), bubble_sort_info_fields());
+    interfaces.insert("SearchInfo".to_string(), search_info_fields());
+    interfaces.insert(
+        "InterpolationSearchInfo".to_string(),
+        interpolation_search_info_fields(),
+    );
+    interfaces.insert(
+        "ExponentialSearchInfo".to_string(),
+        exponential_search_info_fields(),
+    );
+    interfaces.insert("SelectionInfo".to_string(), selection_info_fields());
     interfaces.insert("NetError".to_string(), net_error_fields());
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());

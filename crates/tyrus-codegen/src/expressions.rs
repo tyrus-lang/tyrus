@@ -6566,6 +6566,10 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::SELECTION_SORT_TARGET
                     | tyrus_core::algorithm::BUBBLE_SORT_TARGET
                     | tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET
+                    | tyrus_core::algorithm::QUICKSELECT_INFO_TARGET
+                    | tyrus_core::algorithm::BINARY_SEARCH_INFO_TARGET
+                    | tyrus_core::algorithm::INTERPOLATION_SEARCH_INFO_TARGET
+                    | tyrus_core::algorithm::EXPONENTIAL_SEARCH_INFO_TARGET
                     | tyrus_core::algorithm::SHAKER_SORT_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
@@ -12488,6 +12492,10 @@ impl<'ctx> Codegen<'ctx> {
             DEQUE_NEW_TARGET => Type::Deque(Box::new(elem())),
             FENWICK_TREE_NEW_TARGET => Type::FenwickTree,
             BUBBLE_SORT_INFO_TARGET => Type::Named("BubbleSortInfo".to_string()),
+            BINARY_SEARCH_INFO_TARGET => Type::Named("SearchInfo".to_string()),
+            INTERPOLATION_SEARCH_INFO_TARGET => Type::Named("InterpolationSearchInfo".to_string()),
+            EXPONENTIAL_SEARCH_INFO_TARGET => Type::Named("ExponentialSearchInfo".to_string()),
+            QUICKSELECT_INFO_TARGET => Type::Named("SelectionInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,

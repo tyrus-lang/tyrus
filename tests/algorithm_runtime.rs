@@ -280,6 +280,44 @@ const main = (): void => {
 }
 
 #[test]
+fn search_and_selection_info_results_expose_snapshots_and_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { SearchInfo, InterpolationSearchInfo, ExponentialSearchInfo, SelectionInfo, binarySearchInfo, interpolationSearchInfo, exponentialSearchInfo, quickselectInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const values: i32[] = [1, 2, 4, 7, 9];
+    const binary: SearchInfo = binarySearchInfo(values, 7);
+    const interpolation: InterpolationSearchInfo = interpolationSearchInfo(values, 4);
+    const exponential: ExponentialSearchInfo = exponentialSearchInfo(values, 9);
+    const selection: SelectionInfo = quickselectInfo([7, 1, 4, 9, 2], 2);
+    const missing: SearchInfo = binarySearchInfo(values, 6);
+    const outside: SelectionInfo = quickselectInfo(values, 8);
+    console.log(binary.values[0], binary.index ?? 99, binary.comparisonCount, binary.probeCount);
+    console.log(interpolation.index ?? 99, interpolation.estimatedPositions[0]);
+    console.log(exponential.index ?? 99, exponential.rangeExpansions, exponential.finalLow, exponential.finalHigh);
+    console.log(selection.values[0], selection.selected ?? -1, selection.rank, selection.partitionCount);
+    console.log(missing.index ?? 99, outside.selected ?? -1, outside.partitionCount);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "1 3 3 3\n2 1\n4 2 2 5\n7 4 2 1\n99 -1 0\n"
+    );
+}
+
+#[test]
 fn string_search_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { ahoCorasick, boyerMoore, kmpSearch, levenshtein, rabinKarp, zAlgorithm } from "tyrus:algorithm";

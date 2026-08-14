@@ -1838,9 +1838,17 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
 
-        if target == tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET {
-            if args.len() != 1 {
-                return Err("error: `bubbleSortInfo` expects 1 argument".into());
+        if matches!(
+            target,
+            tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET
+                | tyrus_core::algorithm::BINARY_SEARCH_INFO_TARGET
+                | tyrus_core::algorithm::INTERPOLATION_SEARCH_INFO_TARGET
+                | tyrus_core::algorithm::EXPONENTIAL_SEARCH_INFO_TARGET
+                | tyrus_core::algorithm::QUICKSELECT_INFO_TARGET
+        ) {
+            let bubble = target == tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET;
+            if args.len() != if bubble { 1 } else { 2 } {
+                return Err("error: study algorithm received an invalid argument count".into());
             }
             let array_ty = Type::Array(Box::new(Type::I32));
             let input = self.emit_expr_as(&args[0], &array_ty)?;
@@ -1851,30 +1859,63 @@ impl<'ctx> Codegen<'ctx> {
             self.builder
                 .build_store(input_slot, input)
                 .map_err(|error| error.to_string())?;
-            let result_ty = Type::Named("BubbleSortInfo".to_string());
+            let (result_name, runtime_name) = match target {
+                tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET => {
+                    ("BubbleSortInfo", "tyrus_algorithm_bubble_sort_info")
+                }
+                tyrus_core::algorithm::BINARY_SEARCH_INFO_TARGET => {
+                    ("SearchInfo", "tyrus_algorithm_binary_search_info")
+                }
+                tyrus_core::algorithm::INTERPOLATION_SEARCH_INFO_TARGET => (
+                    "InterpolationSearchInfo",
+                    "tyrus_algorithm_interpolation_search_info",
+                ),
+                tyrus_core::algorithm::EXPONENTIAL_SEARCH_INFO_TARGET => (
+                    "ExponentialSearchInfo",
+                    "tyrus_algorithm_exponential_search_info",
+                ),
+                tyrus_core::algorithm::QUICKSELECT_INFO_TARGET => {
+                    ("SelectionInfo", "tyrus_algorithm_quickselect_info")
+                }
+                _ => unreachable!(),
+            };
+            let result_ty = Type::Named(result_name.to_string());
             let llvm_result_ty = self.llvm_type(&result_ty);
             let output = self
                 .builder
-                .build_alloca(llvm_result_ty, "bubble_sort_info.output")
+                .build_alloca(llvm_result_ty, "study_info.output")
                 .map_err(|error| error.to_string())?;
             self.builder
                 .build_store(output, llvm_result_ty.const_zero())
                 .map_err(|error| error.to_string())?;
+            let query = if bubble {
+                None
+            } else if target == tyrus_core::algorithm::QUICKSELECT_INFO_TARGET {
+                Some(self.emit_expr_as(&args[1], &Type::Usize)?)
+            } else {
+                Some(self.emit_expr_as(&args[1], &Type::I32)?)
+            };
+            let mut parameter_types = vec![pointer.into()];
+            if let Some(query) = query {
+                parameter_types.push(query.get_type().into());
+            }
+            parameter_types.push(pointer.into());
             let function = self.declare_libc_fn(
-                "tyrus_algorithm_bubble_sort_info",
-                &[pointer.into(), pointer.into()],
+                runtime_name,
+                &parameter_types,
                 Some(self.context.i32_type().into()),
             );
+            let mut call_args = vec![input_slot.into()];
+            if let Some(query) = query {
+                call_args.push(query.into());
+            }
+            call_args.push(output.into());
             self.builder
-                .build_call(
-                    function,
-                    &[input_slot.into(), output.into()],
-                    "bubble_sort_info.call",
-                )
+                .build_call(function, &call_args, "study_info.call")
                 .map_err(|error| error.to_string())?;
             let result = self
                 .builder
-                .build_load(llvm_result_ty, output, "bubble_sort_info.result")
+                .build_load(llvm_result_ty, output, "study_info.result")
                 .map_err(|error| error.to_string())?;
             self.record_owned_native_result(result, result_ty);
             return Ok(result);
@@ -1903,6 +1944,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::BINARY_SEARCH_TARGET
                 | tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET
                 | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET
+                | tyrus_core::algorithm::QUICKSELECT_INFO_TARGET
+                | tyrus_core::algorithm::BINARY_SEARCH_INFO_TARGET
+                | tyrus_core::algorithm::INTERPOLATION_SEARCH_INFO_TARGET
+                | tyrus_core::algorithm::EXPONENTIAL_SEARCH_INFO_TARGET
         ) {
             return self.emit_search_algorithm_call(target, args);
         }

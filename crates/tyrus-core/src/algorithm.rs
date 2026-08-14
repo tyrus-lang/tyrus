@@ -261,9 +261,13 @@ pub const BUBBLE_SORT_SWAPS_TARGET: &str = "__tyrus_algorithm_bubble_sort_swaps"
 pub const BUBBLE_SORT_RESET_TARGET: &str = "__tyrus_algorithm_bubble_sort_reset";
 pub const BUBBLE_SORT_FREE_TARGET: &str = "__tyrus_algorithm_bubble_sort_free";
 pub const QUICKSELECT_TARGET: &str = "__tyrus_algorithm_quickselect";
+pub const QUICKSELECT_INFO_TARGET: &str = "__tyrus_algorithm_quickselect_info";
 pub const BINARY_SEARCH_TARGET: &str = "__tyrus_algorithm_binary_search";
+pub const BINARY_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_binary_search_info";
 pub const INTERPOLATION_SEARCH_TARGET: &str = "__tyrus_algorithm_interpolation_search";
+pub const INTERPOLATION_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_interpolation_search_info";
 pub const EXPONENTIAL_SEARCH_TARGET: &str = "__tyrus_algorithm_exponential_search";
+pub const EXPONENTIAL_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_exponential_search_info";
 pub const KMP_SEARCH_TARGET: &str = "__tyrus_algorithm_kmp_search";
 pub const Z_ALGORITHM_TARGET: &str = "__tyrus_algorithm_z_algorithm";
 pub const RABIN_KARP_TARGET: &str = "__tyrus_algorithm_rabin_karp";
@@ -2361,6 +2365,69 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, result) in [
+        ("binarySearchInfo", BINARY_SEARCH_INFO_TARGET, "SearchInfo"),
+        (
+            "interpolationSearchInfo",
+            INTERPOLATION_SEARCH_INFO_TARGET,
+            "InterpolationSearchInfo",
+        ),
+        (
+            "exponentialSearchInfo",
+            EXPONENTIAL_SEARCH_INFO_TARGET,
+            "ExponentialSearchInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![i32_array(), Type::I32],
+                Type::Named(result.to_string()),
+                false,
+            ),
+        );
+    }
+    builtins.insert(
+        "quickselectInfo".to_string(),
+        path_algorithm_export(
+            QUICKSELECT_INFO_TARGET,
+            vec![i32_array(), Type::Usize],
+            Type::Named("SelectionInfo".to_string()),
+            false,
+        ),
+    );
+    for (name, fields) in [
+        (
+            "SearchInfo",
+            crate::builtin_interfaces::search_info_fields(),
+        ),
+        (
+            "InterpolationSearchInfo",
+            crate::builtin_interfaces::interpolation_search_info_fields(),
+        ),
+        (
+            "ExponentialSearchInfo",
+            crate::builtin_interfaces::exponential_search_info_fields(),
+        ),
+        (
+            "SelectionInfo",
+            crate::builtin_interfaces::selection_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     for (name, target) in [
         ("kmpSearch", KMP_SEARCH_TARGET),
         ("rabinKarp", RABIN_KARP_TARGET),
