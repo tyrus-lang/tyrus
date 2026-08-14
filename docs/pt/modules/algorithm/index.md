@@ -34,6 +34,11 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `prim` | Árvore geradora mínima com fila de prioridade | [prim](./prim) |
 | `boruvka` | Floresta geradora mínima para grafos densos | [boruvka](./boruvka) |
 | `steinerTree` | Árvore de conexão ponderada de terminais | [steinerTree](./steiner-tree) |
+| `edmondsKarp` | Fluxo máximo com caminhos aumentantes em largura | [edmondsKarp](./edmonds-karp) |
+| `dinic` | Fluxo máximo com grafos de níveis | [dinic](./dinic) |
+| `pushRelabel` | Fluxo máximo com alturas de vértices | [pushRelabel](./push-relabel) |
+| `minCut` | Corte mínimo obtido do fluxo máximo | [minCut](./min-cut) |
+| `minCostMaxFlow` | Fluxo máximo de custo mínimo | [minCostMaxFlow](./min-cost-max-flow) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

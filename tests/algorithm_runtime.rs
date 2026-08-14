@@ -267,6 +267,57 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+#[test]
+fn flow_and_cut_algorithms_run_end_to_end() {
+    let project = AlgorithmProject::new(
+        r#"import { dinic, edmondsKarp, minCostMaxFlow, minCut, pushRelabel } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const capacity: i32[][] = [[0, 3, 2, 0], [0, 0, 1, 2], [0, 0, 0, 3], [0, 0, 0, 0]];
+    const ek: [i32, [usize, usize, i32][]] = edmondsKarp(capacity, 0, 3);
+    console.log(ek[0]);
+    console.log("assert:", 5);
+    const di: [i32, [usize, usize, i32][]] = dinic(capacity, 0, 3);
+    console.log(di[0]);
+    console.log("assert:", 5);
+    const pr: [i32, [usize, usize, i32][]] = pushRelabel(capacity, 0, 3);
+    console.log(pr[0]);
+    console.log("assert:", 5);
+    const cut: [i32, [usize, usize][]] = minCut(capacity, 0, 3);
+    console.log(cut[0], cut[1].length);
+    console.log("assert:", 5, 2);
+
+    const network: [usize, usize, i32, i32][] = [[0, 1, 2, 1], [0, 2, 1, 2], [1, 2, 1, 1], [1, 3, 1, 3], [2, 3, 2, 1]];
+    const minCost: [i32, i32] = minCostMaxFlow(network, 4, 0, 3);
+    console.log(minCost[0], minCost[1]);
+    console.log("assert:", 3, 10);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "5\nassert: 5\n5\nassert: 5\n5\nassert: 5\n5 2\nassert: 5 2\n3 10\nassert: 3 10\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 // ─── UnionFind ───
 
 #[test]

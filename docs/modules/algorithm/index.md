@@ -34,6 +34,11 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `prim` | Minimum spanning tree with a priority queue | [prim](./prim) |
 | `boruvka` | Minimum spanning forest for dense graphs | [boruvka](./boruvka) |
 | `steinerTree` | Weighted terminal connection tree | [steinerTree](./steiner-tree) |
+| `edmondsKarp` | Maximum flow with breadth-first augmenting paths | [edmondsKarp](./edmonds-karp) |
+| `dinic` | Maximum flow with level graphs | [dinic](./dinic) |
+| `pushRelabel` | Maximum flow with vertex heights | [pushRelabel](./push-relabel) |
+| `minCut` | Minimum cut from maximum flow | [minCut](./min-cut) |
+| `minCostMaxFlow` | Minimum-cost maximum flow | [minCostMaxFlow](./min-cost-max-flow) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

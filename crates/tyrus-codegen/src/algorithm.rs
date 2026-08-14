@@ -295,6 +295,167 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    fn emit_flow_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let matrix_ty = Type::Array(Box::new(Type::Array(Box::new(Type::I32))));
+        let pair_ty = Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])));
+        let triple_ty = Type::Array(Box::new(Type::Tuple(vec![
+            Type::Usize,
+            Type::Usize,
+            Type::I32,
+        ])));
+        let is_cost = target == tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET;
+        let is_cut = target == tyrus_core::algorithm::MIN_CUT_TARGET;
+        let result_ty = if is_cost {
+            Type::Tuple(vec![Type::I32, Type::I32])
+        } else if is_cut {
+            Type::Tuple(vec![Type::I32, pair_ty.clone()])
+        } else {
+            Type::Tuple(vec![Type::I32, triple_ty.clone()])
+        };
+        let value = self
+            .builder
+            .build_alloca(self.llvm_type(&Type::I32), "flow.value")
+            .map_err(|e| e.to_string())?;
+        let cost = if is_cost {
+            Some(
+                self.builder
+                    .build_alloca(self.llvm_type(&Type::I32), "flow.cost")
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            None
+        };
+        let output = if is_cost {
+            None
+        } else {
+            Some(
+                self.builder
+                    .build_alloca(
+                        self.llvm_type(if is_cut { &pair_ty } else { &triple_ty }),
+                        "flow.edges",
+                    )
+                    .map_err(|e| e.to_string())?,
+            )
+        };
+        let (name, params, call_args) = if is_cost {
+            let edge_input = Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+                Type::I32,
+            ])));
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &edge_input, "flow.edges.input")?;
+            (
+                "tyrus_algorithm_min_cost_max_flow",
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                vec![
+                    data,
+                    length,
+                    self.type_size(&Type::Tuple(vec![
+                        Type::Usize,
+                        Type::Usize,
+                        Type::I32,
+                        Type::I32,
+                    ]))?
+                    .into(),
+                    self.emit_expr_as(&args[1], &Type::Usize)?,
+                    self.emit_expr_as(&args[2], &Type::Usize)?,
+                    self.emit_expr_as(&args[3], &Type::Usize)?,
+                    value.into(),
+                    cost.unwrap().into(),
+                ],
+            )
+        } else {
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &matrix_ty, "flow.matrix")?;
+            let runtime = match target {
+                tyrus_core::algorithm::EDMONDS_KARP_TARGET => "tyrus_algorithm_edmonds_karp",
+                tyrus_core::algorithm::DINIC_TARGET => "tyrus_algorithm_dinic",
+                tyrus_core::algorithm::PUSH_RELABEL_TARGET => "tyrus_algorithm_push_relabel",
+                _ => "tyrus_algorithm_min_cut",
+            };
+            (
+                runtime,
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                    pointer.into(),
+                ],
+                vec![
+                    data,
+                    length,
+                    self.emit_expr_as(&args[1], &Type::Usize)?,
+                    self.emit_expr_as(&args[2], &Type::Usize)?,
+                    value.into(),
+                    output.unwrap().into(),
+                ],
+            )
+        };
+        let function = self.declare_libc_fn(name, &params, None);
+        let metadata: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(function, &metadata, "flow.call")
+            .map_err(|e| e.to_string())?;
+        let first = self
+            .builder
+            .build_load(self.llvm_type(&Type::I32), value, "flow.value.result")
+            .map_err(|e| e.to_string())?;
+        let tuple = self.llvm_type(&result_ty).into_struct_type().const_zero();
+        let tuple = self
+            .builder
+            .build_insert_value(tuple, first, 0, "flow.result.value")
+            .map_err(|e| e.to_string())?;
+        let result = if is_cost {
+            let second = self
+                .builder
+                .build_load(
+                    self.llvm_type(&Type::I32),
+                    cost.unwrap(),
+                    "flow.cost.result",
+                )
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_insert_value(tuple, second, 1, "flow.result.cost")
+                .map_err(|e| e.to_string())?
+                .into_struct_value()
+        } else {
+            let edge_value = self
+                .builder
+                .build_load(
+                    self.llvm_type(if is_cut { &pair_ty } else { &triple_ty }),
+                    output.unwrap(),
+                    "flow.edges.result",
+                )
+                .map_err(|e| e.to_string())?;
+            self.builder
+                .build_insert_value(tuple, edge_value, 1, "flow.result.edges")
+                .map_err(|e| e.to_string())?
+                .into_struct_value()
+        };
+        let result = result.into();
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     fn emit_path_algorithm_call(
         &mut self,
         target: &str,
@@ -1008,8 +1169,22 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::PRIM_TARGET
                 | tyrus_core::algorithm::BORUVKA_TARGET
                 | tyrus_core::algorithm::STEINER_TREE_TARGET
+                | tyrus_core::algorithm::EDMONDS_KARP_TARGET
+                | tyrus_core::algorithm::DINIC_TARGET
+                | tyrus_core::algorithm::PUSH_RELABEL_TARGET
+                | tyrus_core::algorithm::MIN_CUT_TARGET
+                | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
         ) {
             return if matches!(
+                target,
+                tyrus_core::algorithm::EDMONDS_KARP_TARGET
+                    | tyrus_core::algorithm::DINIC_TARGET
+                    | tyrus_core::algorithm::PUSH_RELABEL_TARGET
+                    | tyrus_core::algorithm::MIN_CUT_TARGET
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
+            ) {
+                self.emit_flow_algorithm_call(target, args)
+            } else if matches!(
                 target,
                 tyrus_core::algorithm::KRUSKAL_TARGET
                     | tyrus_core::algorithm::PRIM_TARGET

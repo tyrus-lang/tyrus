@@ -6529,7 +6529,12 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::KRUSKAL_TARGET
                     | tyrus_core::algorithm::PRIM_TARGET
                     | tyrus_core::algorithm::BORUVKA_TARGET
-                    | tyrus_core::algorithm::STEINER_TREE_TARGET => {
+                    | tyrus_core::algorithm::STEINER_TREE_TARGET
+                    | tyrus_core::algorithm::EDMONDS_KARP_TARGET
+                    | tyrus_core::algorithm::DINIC_TARGET
+                    | tyrus_core::algorithm::PUSH_RELABEL_TARGET
+                    | tyrus_core::algorithm::MIN_CUT_TARGET
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }

@@ -218,6 +218,11 @@ pub const KRUSKAL_TARGET: &str = "__tyrus_algorithm_kruskal";
 pub const PRIM_TARGET: &str = "__tyrus_algorithm_prim";
 pub const BORUVKA_TARGET: &str = "__tyrus_algorithm_boruvka";
 pub const STEINER_TREE_TARGET: &str = "__tyrus_algorithm_steiner_tree";
+pub const EDMONDS_KARP_TARGET: &str = "__tyrus_algorithm_edmonds_karp";
+pub const DINIC_TARGET: &str = "__tyrus_algorithm_dinic";
+pub const PUSH_RELABEL_TARGET: &str = "__tyrus_algorithm_push_relabel";
+pub const MIN_CUT_TARGET: &str = "__tyrus_algorithm_min_cut";
+pub const MIN_COST_MAX_FLOW_TARGET: &str = "__tyrus_algorithm_min_cost_max_flow";
 
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
@@ -1611,6 +1616,10 @@ fn weight_matrix() -> Type {
     ))))))
 }
 
+fn capacity_matrix() -> Type {
+    Type::Array(Box::new(Type::Array(Box::new(Type::I32))))
+}
+
 /// Any `Graph<N, i32>` handle — accepted alongside the plain array forms.
 fn any_weighted_graph() -> Type {
     Type::Graph(Box::new(Type::Infer), Box::new(Type::I32))
@@ -1634,6 +1643,22 @@ fn edge_array() -> Type {
         Type::Usize,
         Type::I32,
     ])))
+}
+
+fn cut_edge_array() -> Type {
+    Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])))
+}
+
+fn flow_result() -> Type {
+    Type::Tuple(vec![Type::I32, edge_array()])
+}
+
+fn cut_result() -> Type {
+    Type::Tuple(vec![Type::I32, cut_edge_array()])
+}
+
+fn min_cost_result() -> Type {
+    Type::Tuple(vec![Type::I32, Type::I32])
 }
 
 /// `[path, distance]` — the shortest path and its total weight, absent when the
@@ -1953,6 +1978,61 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             STEINER_TREE_TARGET,
             vec![edge_array(), Type::Usize, usize_array()],
             edge_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "edmondsKarp".to_string(),
+        path_algorithm_export(
+            EDMONDS_KARP_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            flow_result(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "dinic".to_string(),
+        path_algorithm_export(
+            DINIC_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            flow_result(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "pushRelabel".to_string(),
+        path_algorithm_export(
+            PUSH_RELABEL_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            flow_result(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "minCut".to_string(),
+        path_algorithm_export(
+            MIN_CUT_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            cut_result(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "minCostMaxFlow".to_string(),
+        path_algorithm_export(
+            MIN_COST_MAX_FLOW_TARGET,
+            vec![
+                Type::Array(Box::new(Type::Tuple(vec![
+                    Type::Usize,
+                    Type::Usize,
+                    Type::I32,
+                    Type::I32,
+                ]))),
+                Type::Usize,
+                Type::Usize,
+                Type::Usize,
+            ],
+            min_cost_result(),
             false,
         ),
     );

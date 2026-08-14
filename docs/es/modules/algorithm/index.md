@@ -34,6 +34,11 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `prim` | Árbol de expansión mínima con cola de prioridad | [prim](./prim) |
 | `boruvka` | Bosque de expansión mínima para grafos densos | [boruvka](./boruvka) |
 | `steinerTree` | Árbol de conexión ponderado de terminales | [steinerTree](./steiner-tree) |
+| `edmondsKarp` | Flujo máximo con caminos aumentantes en anchura | [edmondsKarp](./edmonds-karp) |
+| `dinic` | Flujo máximo con grafos de niveles | [dinic](./dinic) |
+| `pushRelabel` | Flujo máximo con alturas de vértices | [pushRelabel](./push-relabel) |
+| `minCut` | Corte mínimo obtenido del flujo máximo | [minCut](./min-cut) |
+| `minCostMaxFlow` | Flujo máximo de coste mínimo | [minCostMaxFlow](./min-cost-max-flow) |
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |
