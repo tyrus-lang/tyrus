@@ -30,6 +30,10 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `floydWarshall` | Menores caminhos entre todos os pares para grafos densos | [floydWarshall](./floyd-warshall) |
 | `spfa` | Menores caminhos baseados em fila com pesos negativos | [spfa](./spfa) |
 | `johnson` | Menores caminhos entre todos os pares para grafos esparsos | [johnson](./johnson) |
+| `kruskal` | Floresta geradora mínima com conjuntos disjuntos | [kruskal](./kruskal) |
+| `prim` | Árvore geradora mínima com fila de prioridade | [prim](./prim) |
+| `boruvka` | Floresta geradora mínima para grafos densos | [boruvka](./boruvka) |
+| `steinerTree` | Árvore de conexão ponderada de terminais | [steinerTree](./steiner-tree) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

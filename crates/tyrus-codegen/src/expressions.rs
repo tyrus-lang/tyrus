@@ -6525,7 +6525,11 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::BELLMAN_FORD_TARGET
                     | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
                     | tyrus_core::algorithm::SPFA_TARGET
-                    | tyrus_core::algorithm::JOHNSON_TARGET => {
+                    | tyrus_core::algorithm::JOHNSON_TARGET
+                    | tyrus_core::algorithm::KRUSKAL_TARGET
+                    | tyrus_core::algorithm::PRIM_TARGET
+                    | tyrus_core::algorithm::BORUVKA_TARGET
+                    | tyrus_core::algorithm::STEINER_TREE_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }

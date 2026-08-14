@@ -30,6 +30,10 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `floydWarshall` | Rutas más cortas entre todos los pares para grafos densos | [floydWarshall](./floyd-warshall) |
 | `spfa` | Rutas más cortas basadas en cola con pesos negativos | [spfa](./spfa) |
 | `johnson` | Rutas más cortas entre todos los pares para grafos dispersos | [johnson](./johnson) |
+| `kruskal` | Bosque de expansión mínima con conjuntos disjuntos | [kruskal](./kruskal) |
+| `prim` | Árbol de expansión mínima con cola de prioridad | [prim](./prim) |
+| `boruvka` | Bosque de expansión mínima para grafos densos | [boruvka](./boruvka) |
+| `steinerTree` | Árbol de conexión ponderado de terminales | [steinerTree](./steiner-tree) |
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

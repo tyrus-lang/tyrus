@@ -166,6 +166,135 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    fn emit_mst_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let edge_ty = Type::Array(Box::new(Type::Tuple(vec![
+            Type::Usize,
+            Type::Usize,
+            Type::I32,
+        ])));
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&edge_ty), "mst.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&edge_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let edge_stride =
+            self.type_size(&Type::Tuple(vec![Type::Usize, Type::Usize, Type::I32]))?;
+        let (runtime_name, params, call_args) = match target {
+            tyrus_core::algorithm::KRUSKAL_TARGET | tyrus_core::algorithm::BORUVKA_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: MST edge algorithm expects 2 arguments".into());
+                }
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &edge_ty, "mst.edges")?;
+                let vertices = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let name = if target == tyrus_core::algorithm::KRUSKAL_TARGET {
+                    "tyrus_algorithm_kruskal"
+                } else {
+                    "tyrus_algorithm_boruvka"
+                };
+                (
+                    name,
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    vec![
+                        data,
+                        length,
+                        edge_stride.into(),
+                        vertices.into(),
+                        output.into(),
+                    ],
+                )
+            }
+            tyrus_core::algorithm::PRIM_TARGET => {
+                if args.len() != 2 {
+                    return Err("error: `prim` expects 2 arguments".into());
+                }
+                let weighted_ty = Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(vec![
+                    Type::Usize,
+                    Type::I32,
+                ])))));
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &weighted_ty, "mst.adjacency")?;
+                let origin = self.emit_expr_as(&args[1], &Type::Usize)?;
+                (
+                    "tyrus_algorithm_prim",
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    vec![
+                        data,
+                        length,
+                        self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                            .into(),
+                        origin.into(),
+                        output.into(),
+                    ],
+                )
+            }
+            tyrus_core::algorithm::STEINER_TREE_TARGET => {
+                if args.len() != 3 {
+                    return Err("error: `steinerTree` expects 3 arguments".into());
+                }
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &edge_ty, "mst.edges")?;
+                let vertices = self.emit_expr_as(&args[1], &Type::Usize)?;
+                let terminal_ty = Type::Array(Box::new(Type::Usize));
+                let (terminals, terminal_count) =
+                    self.emit_path_array_argument(&args[2], &terminal_ty, "mst.terminals")?;
+                (
+                    "tyrus_algorithm_steiner_tree",
+                    vec![
+                        pointer.into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                        self.usize_type().into(),
+                        pointer.into(),
+                    ],
+                    vec![
+                        data,
+                        length,
+                        edge_stride.into(),
+                        vertices.into(),
+                        terminals,
+                        terminal_count,
+                        output.into(),
+                    ],
+                )
+            }
+            _ => return Err("error: unknown MST algorithm".into()),
+        };
+        let function = self.declare_libc_fn(runtime_name, &params, None);
+        let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(function, &metadata_args, "mst.call")
+            .map_err(|e| e.to_string())?;
+        let value = self
+            .builder
+            .build_load(self.llvm_type(&edge_ty), output, "mst.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(value, edge_ty);
+        Ok(value)
+    }
+
     fn emit_path_algorithm_call(
         &mut self,
         target: &str,
@@ -875,8 +1004,22 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
                 | tyrus_core::algorithm::SPFA_TARGET
                 | tyrus_core::algorithm::JOHNSON_TARGET
+                | tyrus_core::algorithm::KRUSKAL_TARGET
+                | tyrus_core::algorithm::PRIM_TARGET
+                | tyrus_core::algorithm::BORUVKA_TARGET
+                | tyrus_core::algorithm::STEINER_TREE_TARGET
         ) {
-            return self.emit_path_algorithm_call(target, args);
+            return if matches!(
+                target,
+                tyrus_core::algorithm::KRUSKAL_TARGET
+                    | tyrus_core::algorithm::PRIM_TARGET
+                    | tyrus_core::algorithm::BORUVKA_TARGET
+                    | tyrus_core::algorithm::STEINER_TREE_TARGET
+            ) {
+                self.emit_mst_algorithm_call(target, args)
+            } else {
+                self.emit_path_algorithm_call(target, args)
+            };
         }
 
         let result = match target {

@@ -30,6 +30,10 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `floydWarshall` | All-pairs shortest paths for dense graphs | [floydWarshall](./floyd-warshall) |
 | `spfa` | Queue-based shortest paths with negative weights | [spfa](./spfa) |
 | `johnson` | All-pairs shortest paths for sparse graphs | [johnson](./johnson) |
+| `kruskal` | Minimum spanning forest with disjoint sets | [kruskal](./kruskal) |
+| `prim` | Minimum spanning tree with a priority queue | [prim](./prim) |
+| `boruvka` | Minimum spanning forest for dense graphs | [boruvka](./boruvka) |
+| `steinerTree` | Weighted terminal connection tree | [steinerTree](./steiner-tree) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

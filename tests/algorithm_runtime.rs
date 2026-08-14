@@ -216,6 +216,57 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+#[test]
+fn minimum_spanning_tree_algorithms_run_end_to_end() {
+    let project = AlgorithmProject::new(
+        r#"import { boruvka, kruskal, prim, steinerTree } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const edges: [usize, usize, i32][] = [[0, 1, 4], [0, 2, 2], [1, 2, 1], [1, 3, 5], [2, 3, 8], [2, 4, 10], [3, 4, 2]];
+    const kruskalTree: [usize, usize, i32][] = kruskal(edges, 5);
+    console.log(kruskalTree.length, kruskalTree[0][2] + kruskalTree[1][2] + kruskalTree[2][2] + kruskalTree[3][2]);
+    console.log("assert:", 4, 10);
+
+    const boruvkaTree: [usize, usize, i32][] = boruvka(edges, 5);
+    console.log(boruvkaTree.length, boruvkaTree[0][2] + boruvkaTree[1][2] + boruvkaTree[2][2] + boruvkaTree[3][2]);
+    console.log("assert:", 4, 10);
+
+    const adjacency: [usize, i32][][] = [[ [1, 4], [2, 2] ], [ [0, 4], [2, 1], [3, 5] ], [ [0, 2], [1, 1], [3, 8], [4, 10] ], [ [1, 5], [2, 8], [4, 2] ], [ [2, 10], [3, 2] ]];
+    const primTree: [usize, usize, i32][] = prim(adjacency, 0);
+    console.log(primTree.length, primTree[0][2] + primTree[1][2] + primTree[2][2] + primTree[3][2]);
+    console.log("assert:", 4, 10);
+
+    const terminals: usize[] = [0, 4];
+    const steiner: [usize, usize, i32][] = steinerTree(edges, 5, terminals);
+    console.log(steiner.length);
+    console.log("assert:", 4);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "4 10\nassert: 4 10\n4 10\nassert: 4 10\n4 10\nassert: 4 10\n4\nassert: 4\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
 // ─── UnionFind ───
 
 #[test]

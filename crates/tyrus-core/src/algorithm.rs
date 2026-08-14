@@ -214,6 +214,10 @@ pub const BELLMAN_FORD_TARGET: &str = "__tyrus_algorithm_bellman_ford";
 pub const FLOYD_WARSHALL_TARGET: &str = "__tyrus_algorithm_floyd_warshall";
 pub const SPFA_TARGET: &str = "__tyrus_algorithm_spfa";
 pub const JOHNSON_TARGET: &str = "__tyrus_algorithm_johnson";
+pub const KRUSKAL_TARGET: &str = "__tyrus_algorithm_kruskal";
+pub const PRIM_TARGET: &str = "__tyrus_algorithm_prim";
+pub const BORUVKA_TARGET: &str = "__tyrus_algorithm_boruvka";
+pub const STEINER_TREE_TARGET: &str = "__tyrus_algorithm_steiner_tree";
 
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
@@ -1624,6 +1628,14 @@ fn i32_array() -> Type {
     Type::Array(Box::new(Type::I32))
 }
 
+fn edge_array() -> Type {
+    Type::Array(Box::new(Type::Tuple(vec![
+        Type::Usize,
+        Type::Usize,
+        Type::I32,
+    ])))
+}
+
 /// `[path, distance]` — the shortest path and its total weight, absent when the
 /// destination is unreachable.
 fn path_with_distance() -> Type {
@@ -1905,6 +1917,42 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             JOHNSON_TARGET,
             vec![path_input(weighted_adjacency())],
             weight_matrix(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "kruskal".to_string(),
+        path_algorithm_export(
+            KRUSKAL_TARGET,
+            vec![edge_array(), Type::Usize],
+            edge_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "prim".to_string(),
+        path_algorithm_export(
+            PRIM_TARGET,
+            vec![weighted_adjacency(), Type::Usize],
+            edge_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "boruvka".to_string(),
+        path_algorithm_export(
+            BORUVKA_TARGET,
+            vec![edge_array(), Type::Usize],
+            edge_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "steinerTree".to_string(),
+        path_algorithm_export(
+            STEINER_TREE_TARGET,
+            vec![edge_array(), Type::Usize, usize_array()],
+            edge_array(),
             false,
         ),
     );
