@@ -6529,11 +6529,17 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::IDDFS_INFO_TARGET
                     | tyrus_core::algorithm::IDDFS_TARGET
                     | tyrus_core::algorithm::DIJKSTRA_TARGET
+                    | tyrus_core::algorithm::DIJKSTRA_INFO_TARGET
                     | tyrus_core::algorithm::A_STAR_TARGET
+                    | tyrus_core::algorithm::A_STAR_INFO_TARGET
                     | tyrus_core::algorithm::BELLMAN_FORD_TARGET
+                    | tyrus_core::algorithm::BELLMAN_FORD_INFO_TARGET
                     | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+                    | tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET
                     | tyrus_core::algorithm::SPFA_TARGET
+                    | tyrus_core::algorithm::SPFA_INFO_TARGET
                     | tyrus_core::algorithm::JOHNSON_TARGET
+                    | tyrus_core::algorithm::JOHNSON_INFO_TARGET
                     | tyrus_core::algorithm::KRUSKAL_TARGET
                     | tyrus_core::algorithm::PRIM_TARGET
                     | tyrus_core::algorithm::BORUVKA_TARGET
@@ -12499,6 +12505,12 @@ impl<'ctx> Codegen<'ctx> {
             INTERPOLATION_SEARCH_INFO_TARGET => Type::Named("InterpolationSearchInfo".to_string()),
             EXPONENTIAL_SEARCH_INFO_TARGET => Type::Named("ExponentialSearchInfo".to_string()),
             QUICKSELECT_INFO_TARGET => Type::Named("SelectionInfo".to_string()),
+            DIJKSTRA_INFO_TARGET => Type::Named("DijkstraInfo".to_string()),
+            A_STAR_INFO_TARGET => Type::Named("AStarInfo".to_string()),
+            BELLMAN_FORD_INFO_TARGET => Type::Named("BellmanFordInfo".to_string()),
+            SPFA_INFO_TARGET => Type::Named("SpfaInfo".to_string()),
+            JOHNSON_INFO_TARGET => Type::Named("JohnsonInfo".to_string()),
+            FLOYD_WARSHALL_INFO_TARGET => Type::Named("FloydWarshallInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,

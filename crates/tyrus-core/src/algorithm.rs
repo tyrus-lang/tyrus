@@ -212,11 +212,17 @@ pub const DFS_INFO_TARGET: &str = "__tyrus_algorithm_dfs_info";
 pub const IDDFS_TARGET: &str = "__tyrus_algorithm_iddfs";
 pub const IDDFS_INFO_TARGET: &str = "__tyrus_algorithm_iddfs_info";
 pub const DIJKSTRA_TARGET: &str = "__tyrus_algorithm_dijkstra";
+pub const DIJKSTRA_INFO_TARGET: &str = "__tyrus_algorithm_dijkstra_info";
 pub const A_STAR_TARGET: &str = "__tyrus_algorithm_a_star";
+pub const A_STAR_INFO_TARGET: &str = "__tyrus_algorithm_a_star_info";
 pub const BELLMAN_FORD_TARGET: &str = "__tyrus_algorithm_bellman_ford";
+pub const BELLMAN_FORD_INFO_TARGET: &str = "__tyrus_algorithm_bellman_ford_info";
 pub const FLOYD_WARSHALL_TARGET: &str = "__tyrus_algorithm_floyd_warshall";
+pub const FLOYD_WARSHALL_INFO_TARGET: &str = "__tyrus_algorithm_floyd_warshall_info";
 pub const SPFA_TARGET: &str = "__tyrus_algorithm_spfa";
+pub const SPFA_INFO_TARGET: &str = "__tyrus_algorithm_spfa_info";
 pub const JOHNSON_TARGET: &str = "__tyrus_algorithm_johnson";
+pub const JOHNSON_INFO_TARGET: &str = "__tyrus_algorithm_johnson_info";
 pub const KRUSKAL_TARGET: &str = "__tyrus_algorithm_kruskal";
 pub const PRIM_TARGET: &str = "__tyrus_algorithm_prim";
 pub const BORUVKA_TARGET: &str = "__tyrus_algorithm_boruvka";
@@ -2104,6 +2110,29 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         ),
     );
     builtins.insert(
+        "dijkstraInfo".to_string(),
+        path_algorithm_export(
+            DIJKSTRA_INFO_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize, Type::Usize],
+            Type::Named("DijkstraInfo".to_string()),
+            false,
+        ),
+    );
+    builtins.insert(
+        "aStarInfo".to_string(),
+        path_algorithm_export(
+            A_STAR_INFO_TARGET,
+            vec![
+                path_input(weighted_adjacency()),
+                Type::Usize,
+                Type::Usize,
+                i32_array(),
+            ],
+            Type::Named("AStarInfo".to_string()),
+            false,
+        ),
+    );
+    builtins.insert(
         "bellmanFord".to_string(),
         path_algorithm_export(
             BELLMAN_FORD_TARGET,
@@ -2139,6 +2168,79 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    builtins.insert(
+        "bellmanFordInfo".to_string(),
+        path_algorithm_export(
+            BELLMAN_FORD_INFO_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize],
+            Type::Named("BellmanFordInfo".to_string()),
+            false,
+        ),
+    );
+    builtins.insert(
+        "spfaInfo".to_string(),
+        path_algorithm_export(
+            SPFA_INFO_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize],
+            Type::Named("SpfaInfo".to_string()),
+            true,
+        ),
+    );
+    builtins.insert(
+        "johnsonInfo".to_string(),
+        path_algorithm_export(
+            JOHNSON_INFO_TARGET,
+            vec![path_input(weighted_adjacency())],
+            Type::Named("JohnsonInfo".to_string()),
+            true,
+        ),
+    );
+    builtins.insert(
+        "floydWarshallInfo".to_string(),
+        path_algorithm_export(
+            FLOYD_WARSHALL_INFO_TARGET,
+            vec![path_input(weight_matrix())],
+            Type::Named("FloydWarshallInfo".to_string()),
+            false,
+        ),
+    );
+    for (name, fields) in [
+        (
+            "ShortestPathInfo",
+            crate::builtin_interfaces::shortest_path_info_fields(),
+        ),
+        (
+            "DijkstraInfo",
+            crate::builtin_interfaces::dijkstra_info_fields(),
+        ),
+        ("AStarInfo", crate::builtin_interfaces::a_star_info_fields()),
+        (
+            "BellmanFordInfo",
+            crate::builtin_interfaces::bellman_ford_info_fields(),
+        ),
+        ("SpfaInfo", crate::builtin_interfaces::spfa_info_fields()),
+        (
+            "JohnsonInfo",
+            crate::builtin_interfaces::johnson_info_fields(),
+        ),
+        (
+            "FloydWarshallInfo",
+            crate::builtin_interfaces::floyd_warshall_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "kruskal".to_string(),
         path_algorithm_export(

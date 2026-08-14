@@ -1,9 +1,9 @@
 ---
-title: bellmanFord
+title: Bellman-Ford
 description: "Menores caminhos de Bellman-Ford de tyrus:algorithm."
 ---
 
-# bellmanFord
+# Bellman-Ford
 
 `bellmanFord(graph, start)` retorna distâncias e predecessores e aceita pesos negativos. Um ciclo negativo lança `AlgorithmError` com o código `ERR_ALGORITHM_NEGATIVE_CYCLE`.
 
@@ -21,3 +21,9 @@ try {
     console.log(error.code);
 }
 ```
+
+## Resultado de estudo
+
+`bellmanFordInfo` retorna as métricas de todas as passagens e relaxações e relata um ciclo negativo alcançável como dado, incluindo a primeira aresta que ainda permite relaxação.
+
+<!-- @include: ../../../.fragments/modules/algorithm/bellman-ford/study-result.md -->

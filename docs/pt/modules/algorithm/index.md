@@ -21,15 +21,15 @@ Importe estruturas de dados, funções diretas e resultados de estudo de `tyrus:
 | `BitSet` | Conjunto de bits compacto com operações de conjunto | [BitSet](./bit-set) |
 | `BloomFilter` | Pertinência probabilística em conjuntos com taxa de falso positivo configurável | [BloomFilter](./bloom-filter) |
 | `Graph<N, W>` | Grafo direcionado com pesos, criação automática de nós e renderização DOT | [Graph](./graph) |
-| `bfs` | Travessia de grafo em largura que retorna a ordem de visita dos nós | [bfs](./bfs) |
-| `dfs` | Travessia de grafo em profundidade iterativa que retorna a ordem de visita dos nós | [dfs](./dfs) |
-| `iddfs` | Travessia em profundidade com aprofundamento iterativo | [iddfs](./iddfs) |
-| `dijkstra` | Menor caminho com pesos não negativos | [dijkstra](./dijkstra) |
-| `aStar` | Busca de menor caminho com heurística | [aStar](./a-star) |
-| `bellmanFord` | Menores caminhos a partir de uma origem com pesos negativos | [bellmanFord](./bellman-ford) |
-| `floydWarshall` | Menores caminhos entre todos os pares para grafos densos | [floydWarshall](./floyd-warshall) |
-| `spfa` | Menores caminhos baseados em fila com pesos negativos | [spfa](./spfa) |
-| `johnson` | Menores caminhos entre todos os pares para grafos esparsos | [johnson](./johnson) |
+| `bfs` / `bfsInfo` | Travessia em largura ou seu resultado de estudo | [BFS](./bfs) |
+| `dfs` / `dfsInfo` | Travessia em profundidade iterativa ou seu resultado de estudo | [DFS](./dfs) |
+| `iddfs` / `iddfsInfo` | Travessia com aprofundamento iterativo ou seu resultado de estudo | [IDDFS](./iddfs) |
+| `dijkstra` / `dijkstraInfo` | Menor caminho com pesos não negativos ou seu resultado de estudo | [Dijkstra](./dijkstra) |
+| `aStar` / `aStarInfo` | Menor caminho com heurística ou seu resultado de estudo | [A*](./a-star) |
+| `bellmanFord` / `bellmanFordInfo` | Menores caminhos com pesos negativos ou seu resultado de estudo | [Bellman-Ford](./bellman-ford) |
+| `floydWarshall` / `floydWarshallInfo` | Menores caminhos entre todos os pares densos ou seu resultado de estudo | [Floyd-Warshall](./floyd-warshall) |
+| `spfa` / `spfaInfo` | Menores caminhos baseados em fila ou seu resultado de estudo | [SPFA](./spfa) |
+| `johnson` / `johnsonInfo` | Menores caminhos entre todos os pares esparsos ou seu resultado de estudo | [Johnson](./johnson) |
 | `kruskal` | Floresta geradora mínima com conjuntos disjuntos | [kruskal](./kruskal) |
 | `prim` | Árvore geradora mínima com fila de prioridade | [prim](./prim) |
 | `boruvka` | Floresta geradora mínima para grafos densos | [boruvka](./boruvka) |

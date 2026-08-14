@@ -881,6 +881,19 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "iddfsInfo") => Some("(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo — iterative-deepening traversal metrics"),
         ("tyrus:algorithm", "TraversalInfo") => Some("interface TraversalInfo"),
         ("tyrus:algorithm", "IddfsInfo") => Some("interface IddfsInfo extends TraversalInfo"),
+        ("tyrus:algorithm", "dijkstraInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize, end: usize) => DijkstraInfo — Dijkstra shortest-path metrics"),
+        ("tyrus:algorithm", "aStarInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize, end: usize, heuristic: i32[]) => AStarInfo — A* shortest-path metrics"),
+        ("tyrus:algorithm", "bellmanFordInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize) => BellmanFordInfo — Bellman-Ford passes, relaxations and negative-cycle evidence"),
+        ("tyrus:algorithm", "spfaInfo") => Some("(adj: [usize, i32][][] | Graph, start: usize) => SpfaInfo — SPFA queue and shortest-path metrics"),
+        ("tyrus:algorithm", "johnsonInfo") => Some("(adj: [usize, i32][][] | Graph) => JohnsonInfo — Johnson all-pairs distances and execution metrics"),
+        ("tyrus:algorithm", "floydWarshallInfo") => Some("(matrix: i32?[][] | Graph) => FloydWarshallInfo — Floyd-Warshall all-pairs distances and update metrics"),
+        ("tyrus:algorithm", "ShortestPathInfo") => Some("interface ShortestPathInfo"),
+        ("tyrus:algorithm", "DijkstraInfo") => Some("interface DijkstraInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "AStarInfo") => Some("interface AStarInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "BellmanFordInfo") => Some("interface BellmanFordInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "SpfaInfo") => Some("interface SpfaInfo extends ShortestPathInfo"),
+        ("tyrus:algorithm", "JohnsonInfo") => Some("interface JohnsonInfo"),
+        ("tyrus:algorithm", "FloydWarshallInfo") => Some("interface FloydWarshallInfo"),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
         _ => None,
@@ -1015,7 +1028,27 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "quickselectInfo") => &["values", "rank"][..],
         ("tyrus:algorithm", "bfsInfo" | "dfsInfo") => &["adj", "start"][..],
         ("tyrus:algorithm", "iddfsInfo") => &["adj", "start", "maxDepth"][..],
-        ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => &[][..],
+        ("tyrus:algorithm", "dijkstraInfo") => &["adj", "start", "end"][..],
+        ("tyrus:algorithm", "aStarInfo") => &["adj", "start", "end", "heuristic"][..],
+        ("tyrus:algorithm", "bellmanFordInfo" | "spfaInfo") => &["adj", "start"][..],
+        ("tyrus:algorithm", "johnsonInfo") => &["adj"][..],
+        ("tyrus:algorithm", "floydWarshallInfo") => &["matrix"][..],
+        (
+            "tyrus:algorithm",
+            "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"
+            | "JohnsonInfo" | "FloydWarshallInfo",
+        ) => &[][..],
+        (
+            "tyrus:algorithm",
+            "SortInfo"
+            | "BubbleSortInfo"
+            | "SearchInfo"
+            | "InterpolationSearchInfo"
+            | "ExponentialSearchInfo"
+            | "SelectionInfo"
+            | "TraversalInfo"
+            | "IddfsInfo",
+        ) => &[][..],
         _ => return None,
     };
     Some(
@@ -1147,6 +1180,12 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "heavyLightDecomposition") => Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);".to_string()),
         ("tyrus:algorithm", "centroidDecomposition") => Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);".to_string()),
         ("tyrus:algorithm", "bubbleSortInfo") => Some("const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]);".to_string()),
+        ("tyrus:algorithm", "dijkstraInfo") => Some("const info: DijkstraInfo = dijkstraInfo([[[1, 2]], []], 0, 1);".to_string()),
+        ("tyrus:algorithm", "aStarInfo") => Some("const info: AStarInfo = aStarInfo([[[1, 2]], []], 0, 1, [2, 0]);".to_string()),
+        ("tyrus:algorithm", "bellmanFordInfo") => Some("const info: BellmanFordInfo = bellmanFordInfo([[[1, 2]], []], 0);".to_string()),
+        ("tyrus:algorithm", "spfaInfo") => Some("const info: SpfaInfo = spfaInfo([[[1, 2]], []], 0);".to_string()),
+        ("tyrus:algorithm", "johnsonInfo") => Some("const info: JohnsonInfo = johnsonInfo([[[1, 2]], []]);".to_string()),
+        ("tyrus:algorithm", "floydWarshallInfo") => Some("const info: FloydWarshallInfo = floydWarshallInfo([[0, 2], [2, 0]]);".to_string()),
         _ => None,
     }
 }
@@ -1665,6 +1704,19 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "IddfsInfo"),
         ("tyrus:algorithm", "SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo"),
+        ("tyrus:algorithm", "dijkstraInfo"),
+        ("tyrus:algorithm", "aStarInfo"),
+        ("tyrus:algorithm", "bellmanFordInfo"),
+        ("tyrus:algorithm", "spfaInfo"),
+        ("tyrus:algorithm", "johnsonInfo"),
+        ("tyrus:algorithm", "floydWarshallInfo"),
+        ("tyrus:algorithm", "ShortestPathInfo"),
+        ("tyrus:algorithm", "DijkstraInfo"),
+        ("tyrus:algorithm", "AStarInfo"),
+        ("tyrus:algorithm", "BellmanFordInfo"),
+        ("tyrus:algorithm", "SpfaInfo"),
+        ("tyrus:algorithm", "JohnsonInfo"),
+        ("tyrus:algorithm", "FloydWarshallInfo"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1687,7 +1739,14 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 | "ExponentialSearchInfo"
                 | "SelectionInfo"
                 | "TraversalInfo"
-                | "IddfsInfo",
+                | "IddfsInfo"
+                | "ShortestPathInfo"
+                | "DijkstraInfo"
+                | "AStarInfo"
+                | "BellmanFordInfo"
+                | "SpfaInfo"
+                | "JohnsonInfo"
+                | "FloydWarshallInfo",
             ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias

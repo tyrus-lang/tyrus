@@ -751,6 +751,14 @@ impl<'ctx> Codegen<'ctx> {
                     Type::I32,
                 ]))),
             ),
+            tyrus_core::algorithm::DIJKSTRA_INFO_TARGET => (
+                "tyrus_algorithm_dijkstra_info",
+                Type::Named("DijkstraInfo".to_string()),
+            ),
+            tyrus_core::algorithm::A_STAR_INFO_TARGET => (
+                "tyrus_algorithm_a_star_info",
+                Type::Named("AStarInfo".to_string()),
+            ),
             tyrus_core::algorithm::BELLMAN_FORD_TARGET | tyrus_core::algorithm::SPFA_TARGET => (
                 if target == tyrus_core::algorithm::BELLMAN_FORD_TARGET {
                     "tyrus_algorithm_bellman_ford"
@@ -761,6 +769,14 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Array(Box::new(Type::I32)),
                     Type::Array(Box::new(Type::Optional(Box::new(Type::Usize)))),
                 ]),
+            ),
+            tyrus_core::algorithm::BELLMAN_FORD_INFO_TARGET => (
+                "tyrus_algorithm_bellman_ford_info",
+                Type::Named("BellmanFordInfo".to_string()),
+            ),
+            tyrus_core::algorithm::SPFA_INFO_TARGET => (
+                "tyrus_algorithm_spfa_info",
+                Type::Named("SpfaInfo".to_string()),
             ),
             tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
             | tyrus_core::algorithm::JOHNSON_TARGET => (
@@ -773,8 +789,109 @@ impl<'ctx> Codegen<'ctx> {
                     Type::I32,
                 )))))),
             ),
+            tyrus_core::algorithm::JOHNSON_INFO_TARGET => (
+                "tyrus_algorithm_johnson_info",
+                Type::Named("JohnsonInfo".to_string()),
+            ),
+            tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET => (
+                "tyrus_algorithm_floyd_warshall_info",
+                Type::Named("FloydWarshallInfo".to_string()),
+            ),
             _ => return Err("error: unknown graph path algorithm".into()),
         };
+
+        if matches!(
+            target,
+            tyrus_core::algorithm::DIJKSTRA_INFO_TARGET
+                | tyrus_core::algorithm::A_STAR_INFO_TARGET
+                | tyrus_core::algorithm::BELLMAN_FORD_INFO_TARGET
+                | tyrus_core::algorithm::SPFA_INFO_TARGET
+                | tyrus_core::algorithm::JOHNSON_INFO_TARGET
+                | tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET
+        ) {
+            let output = self
+                .builder
+                .build_alloca(self.llvm_type(&result_ty), "path.study.output")
+                .map_err(|error| error.to_string())?;
+            self.builder
+                .build_store(output, self.llvm_type(&result_ty).const_zero())
+                .map_err(|error| error.to_string())?;
+            let is_a_star = target == tyrus_core::algorithm::A_STAR_INFO_TARGET;
+            let is_point_to_point = matches!(
+                target,
+                tyrus_core::algorithm::DIJKSTRA_INFO_TARGET
+                    | tyrus_core::algorithm::A_STAR_INFO_TARGET
+            );
+            let has_start = matches!(
+                target,
+                tyrus_core::algorithm::DIJKSTRA_INFO_TARGET
+                    | tyrus_core::algorithm::A_STAR_INFO_TARGET
+                    | tyrus_core::algorithm::BELLMAN_FORD_INFO_TARGET
+                    | tyrus_core::algorithm::SPFA_INFO_TARGET
+            );
+            let is_matrix = target == tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET;
+            let mut call_args: Vec<BasicValueEnum<'ctx>> = Vec::new();
+            let mut params: Vec<inkwell::types::BasicTypeEnum<'ctx>> = Vec::new();
+            if graph_input {
+                call_args.push(self.emit_expr(&args[0])?);
+                params.push(pointer.into());
+            } else {
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &input_ty, "path.study.input")?;
+                call_args.extend([data, length]);
+                params.push(pointer.into());
+                params.push(self.usize_type().into());
+                if !is_matrix {
+                    call_args.push(
+                        self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                            .into(),
+                    );
+                    params.push(self.usize_type().into());
+                }
+            }
+            if has_start {
+                call_args.push(start.ok_or("error: missing source vertex")?);
+                params.push(self.usize_type().into());
+            }
+            if is_point_to_point {
+                call_args.push(end.ok_or("error: missing destination vertex")?);
+                params.push(self.usize_type().into());
+            }
+            if is_a_star {
+                let heuristic_ty = Type::Array(Box::new(Type::I32));
+                let (data, length) =
+                    self.emit_path_array_argument(&args[3], &heuristic_ty, "path.study.heuristic")?;
+                call_args.extend([data, length]);
+                params.push(pointer.into());
+                params.push(self.usize_type().into());
+            }
+            call_args.push(output.into());
+            params.push(pointer.into());
+            let function_name = if graph_input {
+                format!("{runtime_name}_graph")
+            } else {
+                runtime_name.to_string()
+            };
+            let function = self.declare_libc_fn(&function_name, &params, None);
+            let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
+                call_args.into_iter().map(Into::into).collect();
+            self.builder
+                .build_call(function, &metadata_args, "path.study")
+                .map_err(|error| error.to_string())?;
+            if matches!(
+                target,
+                tyrus_core::algorithm::SPFA_INFO_TARGET
+                    | tyrus_core::algorithm::JOHNSON_INFO_TARGET
+            ) {
+                self.emit_algorithm_error_guard()?;
+            }
+            let value = self
+                .builder
+                .build_load(self.llvm_type(&result_ty), output, "path.study.result")
+                .map_err(|error| error.to_string())?;
+            self.record_owned_native_result(value, result_ty);
+            return Ok(value);
+        }
 
         if matches!(
             target,
@@ -1964,11 +2081,17 @@ impl<'ctx> Codegen<'ctx> {
             tyrus_core::algorithm::IDDFS_TARGET
                 | tyrus_core::algorithm::IDDFS_INFO_TARGET
                 | tyrus_core::algorithm::DIJKSTRA_TARGET
+                | tyrus_core::algorithm::DIJKSTRA_INFO_TARGET
                 | tyrus_core::algorithm::A_STAR_TARGET
+                | tyrus_core::algorithm::A_STAR_INFO_TARGET
                 | tyrus_core::algorithm::BELLMAN_FORD_TARGET
+                | tyrus_core::algorithm::BELLMAN_FORD_INFO_TARGET
                 | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+                | tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET
                 | tyrus_core::algorithm::SPFA_TARGET
+                | tyrus_core::algorithm::SPFA_INFO_TARGET
                 | tyrus_core::algorithm::JOHNSON_TARGET
+                | tyrus_core::algorithm::JOHNSON_INFO_TARGET
                 | tyrus_core::algorithm::KRUSKAL_TARGET
                 | tyrus_core::algorithm::PRIM_TARGET
                 | tyrus_core::algorithm::BORUVKA_TARGET

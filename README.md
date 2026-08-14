@@ -330,6 +330,8 @@ A static library written in Rust that provides the runtime services the generate
 - **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`
 - **Search and selection algorithms** — `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
 - **Search and selection study results** — `binarySearchInfo`, `interpolationSearchInfo`, `exponentialSearchInfo`, and `quickselectInfo` return imported result interfaces with input snapshots and deterministic search, probe, range, partition, comparison, and swap metrics
+- **Graph traversal study results** — `bfsInfo`, `dfsInfo`, and `iddfsInfo` accept adjacency arrays or `Graph` and return explicitly imported `TraversalInfo`/`IddfsInfo` values with visit order, edge, frontier, depth, and iteration metrics
+- **Shortest-path study results** — `dijkstraInfo`, `aStarInfo`, `bellmanFordInfo`, `spfaInfo`, `johnsonInfo`, and `floydWarshallInfo` accept the same array or `Graph` inputs as their direct counterparts and return explicitly imported result interfaces with distances, predecessors, relaxations, queue/heuristic/pass metrics, all-pairs execution counts, and negative-cycle evidence where available
 - **String algorithms** — `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
 
 The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
@@ -1024,7 +1026,7 @@ interface Profile {
 const profile: Profile = {};
 const name: string? = profile.nickname; // absent optional field
 const other: string? = "hello";         // has a value
-const missing: string? = None;            // explicit absence
+const missing: string? = None;          // explicit absence
 
 // Nullish coalescing operator
 const value: string = name ?? "default";

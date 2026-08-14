@@ -53,6 +53,78 @@ pub struct TyrusIddfsInfo {
     pub iterations: usize,
 }
 
+#[repr(C)]
+pub struct TyrusDijkstraInfo {
+    pub distances: TyrusArray,
+    pub predecessors: TyrusArray,
+    pub relaxation_count: usize,
+    pub processed_vertex_count: usize,
+    pub examined_edge_count: usize,
+    pub heap_extraction_count: usize,
+    pub accepted_relaxation_count: usize,
+    pub finalized_vertex_count: usize,
+}
+
+#[repr(C)]
+pub struct TyrusAStarInfo {
+    pub distances: TyrusArray,
+    pub predecessors: TyrusArray,
+    pub relaxation_count: usize,
+    pub processed_vertex_count: usize,
+    pub examined_edge_count: usize,
+    pub heuristic_evaluation_count: usize,
+    pub opened_vertex_count: usize,
+    pub closed_vertex_count: usize,
+    pub final_cost: *mut i32,
+}
+
+#[repr(C)]
+pub struct TyrusWeightedEdge {
+    pub from: usize,
+    pub to: usize,
+    pub weight: i32,
+}
+
+#[repr(C)]
+pub struct TyrusBellmanFordInfo {
+    pub distances: TyrusArray,
+    pub predecessors: TyrusArray,
+    pub relaxation_count: usize,
+    pub processed_vertex_count: usize,
+    pub examined_edge_count: usize,
+    pub pass_count: usize,
+    pub negative_cycle_detected: bool,
+    pub negative_cycle_edge: *mut TyrusWeightedEdge,
+}
+
+#[repr(C)]
+pub struct TyrusSpfaInfo {
+    pub distances: TyrusArray,
+    pub predecessors: TyrusArray,
+    pub relaxation_count: usize,
+    pub processed_vertex_count: usize,
+    pub examined_edge_count: usize,
+    pub queue_push_count: usize,
+    pub queue_pop_count: usize,
+    pub max_queue_size: usize,
+}
+
+#[repr(C)]
+pub struct TyrusJohnsonInfo {
+    pub distances: TyrusArray,
+    pub reweighting_count: usize,
+    pub bellman_ford_relaxation_count: usize,
+    pub dijkstra_execution_count: usize,
+}
+
+#[repr(C)]
+pub struct TyrusFloydWarshallInfo {
+    pub distances: TyrusArray,
+    pub k_pass_count: usize,
+    pub distance_update_count: usize,
+    pub negative_cycle_detected: bool,
+}
+
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
@@ -435,6 +507,268 @@ fn a_star_with_owned_h(
     None
 }
 
+struct ShortestPathStudy {
+    distances: Vec<i32>,
+    predecessors: Vec<Option<usize>>,
+    relaxation_count: usize,
+    processed_vertex_count: usize,
+    examined_edge_count: usize,
+}
+
+struct DijkstraStudy {
+    base: ShortestPathStudy,
+    heap_extraction_count: usize,
+    finalized_vertex_count: usize,
+}
+
+fn dijkstra_info(adj: &[Vec<(usize, i32)>], start: usize, end: usize) -> DijkstraStudy {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    if end >= n {
+        panic_out_of_bounds("end");
+    }
+    let (mut distances, mut predecessors, mut finalized) =
+        (vec![i32::MAX; n], vec![None; n], vec![false; n]);
+    let mut heap = std::collections::BinaryHeap::new();
+    let (mut extractions, mut relaxations, mut examined, mut finalized_count) = (0, 0, 0, 0);
+    distances[start] = 0;
+    heap.push(std::cmp::Reverse((0i32, start)));
+    while let Some(std::cmp::Reverse((distance, vertex))) = heap.pop() {
+        extractions += 1;
+        if distance > distances[vertex] || finalized[vertex] {
+            continue;
+        }
+        finalized[vertex] = true;
+        finalized_count += 1;
+        if vertex == end {
+            break;
+        }
+        for &(neighbor, weight) in &adj[vertex] {
+            examined += 1;
+            let candidate = distance + weight;
+            if candidate < distances[neighbor] {
+                distances[neighbor] = candidate;
+                predecessors[neighbor] = Some(vertex);
+                relaxations += 1;
+                heap.push(std::cmp::Reverse((candidate, neighbor)));
+            }
+        }
+    }
+    DijkstraStudy {
+        base: ShortestPathStudy {
+            distances,
+            predecessors,
+            relaxation_count: relaxations,
+            processed_vertex_count: finalized_count,
+            examined_edge_count: examined,
+        },
+        heap_extraction_count: extractions,
+        finalized_vertex_count: finalized_count,
+    }
+}
+
+struct AStarStudy {
+    base: ShortestPathStudy,
+    heuristic_evaluation_count: usize,
+    opened_vertex_count: usize,
+    closed_vertex_count: usize,
+    final_cost: Option<i32>,
+}
+
+fn a_star_info(
+    adj: &[Vec<(usize, i32)>],
+    start: usize,
+    end: usize,
+    heuristic: &[i32],
+) -> AStarStudy {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    if end >= n {
+        panic_out_of_bounds("end");
+    }
+    let mut h = vec![0i32; n];
+    let copied = heuristic.len().min(n);
+    h[..copied].copy_from_slice(&heuristic[..copied]);
+    let (mut distances, mut predecessors) = (vec![i32::MAX; n], vec![None; n]);
+    let (mut opened, mut closed) = (vec![false; n], vec![false; n]);
+    let mut heap = std::collections::BinaryHeap::new();
+    let (mut relaxations, mut examined, mut heuristic_evaluations) = (0, 0, 1);
+    let (mut opened_count, mut closed_count, mut final_cost) = (1, 0, None);
+    distances[start] = 0;
+    opened[start] = true;
+    heap.push(std::cmp::Reverse((h[start], 0i32, start)));
+    while let Some(std::cmp::Reverse((_estimate, distance, vertex))) = heap.pop() {
+        if distance > distances[vertex] || closed[vertex] {
+            continue;
+        }
+        closed[vertex] = true;
+        closed_count += 1;
+        if vertex == end {
+            final_cost = Some(distance);
+            break;
+        }
+        for &(neighbor, weight) in &adj[vertex] {
+            examined += 1;
+            let candidate = distance + weight;
+            if candidate < distances[neighbor] {
+                distances[neighbor] = candidate;
+                predecessors[neighbor] = Some(vertex);
+                relaxations += 1;
+                heuristic_evaluations += 1;
+                if !opened[neighbor] {
+                    opened[neighbor] = true;
+                    opened_count += 1;
+                }
+                heap.push(std::cmp::Reverse((
+                    candidate + h[neighbor],
+                    candidate,
+                    neighbor,
+                )));
+            }
+        }
+    }
+    AStarStudy {
+        base: ShortestPathStudy {
+            distances,
+            predecessors,
+            relaxation_count: relaxations,
+            processed_vertex_count: closed_count,
+            examined_edge_count: examined,
+        },
+        heuristic_evaluation_count: heuristic_evaluations,
+        opened_vertex_count: opened_count,
+        closed_vertex_count: closed_count,
+        final_cost,
+    }
+}
+
+struct BellmanFordStudy {
+    base: ShortestPathStudy,
+    pass_count: usize,
+    negative_cycle_edge: Option<(usize, usize, i32)>,
+}
+
+fn bellman_ford_info(adj: &[Vec<(usize, i32)>], start: usize) -> BellmanFordStudy {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    let (mut distances, mut predecessors, mut processed) =
+        (vec![i32::MAX; n], vec![None; n], vec![false; n]);
+    let (mut relaxations, mut examined, mut pass_count) = (0, 0, 0);
+    distances[start] = 0;
+    for _ in 0..n.saturating_sub(1) {
+        pass_count += 1;
+        let mut changed = false;
+        for vertex in 0..n {
+            if distances[vertex] == i32::MAX {
+                continue;
+            }
+            processed[vertex] = true;
+            for &(neighbor, weight) in &adj[vertex] {
+                examined += 1;
+                let candidate = distances[vertex] + weight;
+                if candidate < distances[neighbor] {
+                    distances[neighbor] = candidate;
+                    predecessors[neighbor] = Some(vertex);
+                    relaxations += 1;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut negative_cycle_edge = None;
+    'cycle: for vertex in 0..n {
+        if distances[vertex] == i32::MAX {
+            continue;
+        }
+        for &(neighbor, weight) in &adj[vertex] {
+            examined += 1;
+            if distances[vertex] + weight < distances[neighbor] {
+                negative_cycle_edge = Some((vertex, neighbor, weight));
+                break 'cycle;
+            }
+        }
+    }
+    BellmanFordStudy {
+        base: ShortestPathStudy {
+            distances,
+            predecessors,
+            relaxation_count: relaxations,
+            processed_vertex_count: processed.into_iter().filter(|value| *value).count(),
+            examined_edge_count: examined,
+        },
+        pass_count,
+        negative_cycle_edge,
+    }
+}
+
+struct SpfaStudy {
+    base: ShortestPathStudy,
+    queue_push_count: usize,
+    queue_pop_count: usize,
+    max_queue_size: usize,
+}
+
+fn spfa_info(adj: &[Vec<(usize, i32)>], start: usize) -> Result<SpfaStudy, NegativeCycle> {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    let (mut distances, mut predecessors) = (vec![i32::MAX; n], vec![None; n]);
+    let (mut in_queue, mut push_counts, mut processed) =
+        (vec![false; n], vec![0usize; n], vec![false; n]);
+    let mut queue = VecDeque::new();
+    let (mut pushes, mut pops, mut max_queue, mut relaxations, mut examined) = (1, 0, 1, 0, 0);
+    distances[start] = 0;
+    in_queue[start] = true;
+    push_counts[start] = 1;
+    queue.push_back(start);
+    while let Some(vertex) = queue.pop_front() {
+        pops += 1;
+        processed[vertex] = true;
+        in_queue[vertex] = false;
+        for &(neighbor, weight) in &adj[vertex] {
+            examined += 1;
+            let candidate = distances[vertex] + weight;
+            if candidate < distances[neighbor] {
+                distances[neighbor] = candidate;
+                predecessors[neighbor] = Some(vertex);
+                relaxations += 1;
+                if !in_queue[neighbor] {
+                    queue.push_back(neighbor);
+                    in_queue[neighbor] = true;
+                    pushes += 1;
+                    push_counts[neighbor] += 1;
+                    max_queue = max_queue.max(queue.len());
+                    if push_counts[neighbor] > n {
+                        return Err(NegativeCycle);
+                    }
+                }
+            }
+        }
+    }
+    Ok(SpfaStudy {
+        base: ShortestPathStudy {
+            distances,
+            predecessors,
+            relaxation_count: relaxations,
+            processed_vertex_count: processed.into_iter().filter(|value| *value).count(),
+            examined_edge_count: examined,
+        },
+        queue_push_count: pushes,
+        queue_pop_count: pops,
+        max_queue_size: max_queue,
+    })
+}
+
 /// Bellman-Ford single-source distances over possibly negative weights;
 /// `Err(NegativeCycle)` when a negative-weight cycle is reachable.
 fn bellman_ford(
@@ -545,6 +879,31 @@ fn floyd_warshall(adj: &[Vec<Option<i32>>]) -> Vec<Vec<Option<i32>>> {
     dist
 }
 
+fn floyd_warshall_info(adj: &[Vec<Option<i32>>]) -> (Vec<Vec<Option<i32>>>, usize, usize, bool) {
+    let n = adj.len();
+    let mut distances = adj.to_vec();
+    let mut updates = 0usize;
+    for intermediate in 0..n {
+        for from in 0..n {
+            let Some(left) = distances[from][intermediate] else {
+                continue;
+            };
+            for to in 0..n {
+                let Some(right) = distances[intermediate][to] else {
+                    continue;
+                };
+                let candidate = left + right;
+                if distances[from][to].is_none_or(|current| candidate < current) {
+                    distances[from][to] = Some(candidate);
+                    updates += 1;
+                }
+            }
+        }
+    }
+    let negative_cycle = (0..n).any(|vertex| distances[vertex][vertex].is_some_and(|d| d < 0));
+    (distances, n, updates, negative_cycle)
+}
+
 /// Johnson's all-pairs shortest paths for sparse graphs: Bellman-Ford with a
 /// zero-weight super source, reweighting, then Dijkstra from every vertex.
 fn johnson(adj: &[Vec<(usize, i32)>]) -> Result<Vec<Vec<Option<i32>>>, NegativeCycle> {
@@ -589,6 +948,79 @@ fn johnson(adj: &[Vec<(usize, i32)>]) -> Result<Vec<Vec<Option<i32>>>, NegativeC
         }
     }
     Ok(result)
+}
+
+fn johnson_info(
+    adj: &[Vec<(usize, i32)>],
+) -> Result<(Vec<Vec<Option<i32>>>, usize, usize, usize), NegativeCycle> {
+    let n = adj.len();
+    let mut edges = Vec::new();
+    for (from, neighbors) in adj.iter().enumerate() {
+        for &(to, weight) in neighbors {
+            edges.push((from, to, weight));
+        }
+    }
+    let mut augmented = edges.clone();
+    for vertex in 0..n {
+        augmented.push((n, vertex, 0));
+    }
+    let mut potentials = vec![i32::MAX; n + 1];
+    potentials[n] = 0;
+    let mut bellman_ford_relaxations = 0usize;
+    for _ in 0..n {
+        let mut changed = false;
+        for &(from, to, weight) in &augmented {
+            if potentials[from] != i32::MAX && potentials[from] + weight < potentials[to] {
+                potentials[to] = potentials[from] + weight;
+                bellman_ford_relaxations += 1;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for &(from, to, weight) in &augmented {
+        if potentials[from] != i32::MAX && potentials[from] + weight < potentials[to] {
+            return Err(NegativeCycle);
+        }
+    }
+    let reweighted: Vec<Vec<(usize, i32)>> = adj
+        .iter()
+        .enumerate()
+        .map(|(from, neighbors)| {
+            neighbors
+                .iter()
+                .map(|&(to, weight)| (to, weight + potentials[from] - potentials[to]))
+                .collect()
+        })
+        .collect();
+    let mut result = vec![vec![None; n]; n];
+    for source in 0..n {
+        let mut distances = vec![i32::MAX; n];
+        let mut heap = std::collections::BinaryHeap::new();
+        distances[source] = 0;
+        heap.push(std::cmp::Reverse((0i32, source)));
+        while let Some(std::cmp::Reverse((distance, vertex))) = heap.pop() {
+            if distance > distances[vertex] {
+                continue;
+            }
+            for &(neighbor, weight) in &reweighted[vertex] {
+                let candidate = distance + weight;
+                if candidate < distances[neighbor] {
+                    distances[neighbor] = candidate;
+                    heap.push(std::cmp::Reverse((candidate, neighbor)));
+                }
+            }
+        }
+        for target in 0..n {
+            if distances[target] != i32::MAX {
+                result[source][target] =
+                    Some(distances[target] - potentials[source] + potentials[target]);
+            }
+        }
+    }
+    Ok((result, edges.len(), bellman_ford_relaxations, n))
 }
 
 /// Bellman-Ford over an explicit edge list `(u, v, w)` with `n` vertices.
@@ -723,6 +1155,9 @@ fn graph_weighted_adjacency(graph: &TyrusGraph) -> Vec<Vec<(usize, i32)>> {
 fn graph_weight_matrix(graph: &TyrusGraph) -> Vec<Vec<Option<i32>>> {
     let n = graph.node_count();
     let mut matrix = vec![vec![None; n]; n];
+    for (vertex, row) in matrix.iter_mut().enumerate() {
+        row[vertex] = Some(0);
+    }
     for (u, neighbors) in graph.adjacency().iter().enumerate() {
         for edge in neighbors {
             matrix[u][edge.to] = Some(graph.weight_as_i32(&edge.weight));
@@ -910,6 +1345,181 @@ unsafe fn fill_optional_matrix(output: *mut TyrusArray, matrix: &[Vec<Option<i32
         data: rows_data,
         length: row_count,
         capacity: row_count,
+    };
+}
+
+unsafe fn optional_i32(value: Option<i32>) -> *mut i32 {
+    let Some(value) = value else {
+        return ptr::null_mut();
+    };
+    let output = malloc(std::mem::size_of::<i32>()).cast::<i32>();
+    if output.is_null() {
+        allocation_failed();
+    }
+    *output = value;
+    output
+}
+
+unsafe fn fill_shortest_path_arrays(
+    distances: *mut TyrusArray,
+    predecessors: *mut TyrusArray,
+    study: &ShortestPathStudy,
+) {
+    fill_i32_array(distances, &study.distances);
+    fill_optional_usize_array(predecessors, &study.predecessors);
+}
+
+unsafe fn fill_dijkstra_info(output: *mut TyrusDijkstraInfo, study: DijkstraStudy) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut result = TyrusDijkstraInfo {
+        distances: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        predecessors: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        relaxation_count: study.base.relaxation_count,
+        processed_vertex_count: study.base.processed_vertex_count,
+        examined_edge_count: study.base.examined_edge_count,
+        heap_extraction_count: study.heap_extraction_count,
+        accepted_relaxation_count: study.base.relaxation_count,
+        finalized_vertex_count: study.finalized_vertex_count,
+    };
+    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+    *output = result;
+}
+
+unsafe fn fill_a_star_info(output: *mut TyrusAStarInfo, study: AStarStudy) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut result = TyrusAStarInfo {
+        distances: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        predecessors: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        relaxation_count: study.base.relaxation_count,
+        processed_vertex_count: study.base.processed_vertex_count,
+        examined_edge_count: study.base.examined_edge_count,
+        heuristic_evaluation_count: study.heuristic_evaluation_count,
+        opened_vertex_count: study.opened_vertex_count,
+        closed_vertex_count: study.closed_vertex_count,
+        final_cost: optional_i32(study.final_cost),
+    };
+    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+    *output = result;
+}
+
+unsafe fn fill_bellman_ford_info(output: *mut TyrusBellmanFordInfo, study: BellmanFordStudy) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let negative_cycle_edge = study.negative_cycle_edge.map_or(ptr::null_mut(), |edge| {
+        Box::into_raw(Box::new(TyrusWeightedEdge {
+            from: edge.0,
+            to: edge.1,
+            weight: edge.2,
+        }))
+    });
+    let mut result = TyrusBellmanFordInfo {
+        distances: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        predecessors: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        relaxation_count: study.base.relaxation_count,
+        processed_vertex_count: study.base.processed_vertex_count,
+        examined_edge_count: study.base.examined_edge_count,
+        pass_count: study.pass_count,
+        negative_cycle_detected: study.negative_cycle_edge.is_some(),
+        negative_cycle_edge,
+    };
+    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+    *output = result;
+}
+
+unsafe fn fill_spfa_info(output: *mut TyrusSpfaInfo, study: SpfaStudy) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut result = TyrusSpfaInfo {
+        distances: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        predecessors: TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        relaxation_count: study.base.relaxation_count,
+        processed_vertex_count: study.base.processed_vertex_count,
+        examined_edge_count: study.base.examined_edge_count,
+        queue_push_count: study.queue_push_count,
+        queue_pop_count: study.queue_pop_count,
+        max_queue_size: study.max_queue_size,
+    };
+    fill_shortest_path_arrays(&mut result.distances, &mut result.predecessors, &study.base);
+    *output = result;
+}
+
+unsafe fn fill_johnson_info(
+    output: *mut TyrusJohnsonInfo,
+    study: (Vec<Vec<Option<i32>>>, usize, usize, usize),
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut distances = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_optional_matrix(&mut distances, &study.0);
+    *output = TyrusJohnsonInfo {
+        distances,
+        reweighting_count: study.1,
+        bellman_ford_relaxation_count: study.2,
+        dijkstra_execution_count: study.3,
+    };
+}
+
+unsafe fn fill_floyd_warshall_info(
+    output: *mut TyrusFloydWarshallInfo,
+    study: (Vec<Vec<Option<i32>>>, usize, usize, bool),
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let mut distances = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_optional_matrix(&mut distances, &study.0);
+    *output = TyrusFloydWarshallInfo {
+        distances,
+        k_pass_count: study.1,
+        distance_update_count: study.2,
+        negative_cycle_detected: study.3,
     };
 }
 
@@ -1250,6 +1860,74 @@ pub unsafe extern "C" fn tyrus_algorithm_a_star_graph(
     path_result(a_star(&adjacency, start, end, h))
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_dijkstra_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    tuple_stride: usize,
+    start: usize,
+    end: usize,
+    output: *mut TyrusDijkstraInfo,
+) {
+    let adjacency = read_weighted_adjacency(
+        std::slice::from_raw_parts(adj_data, adj_length),
+        tuple_stride,
+    );
+    fill_dijkstra_info(output, dijkstra_info(&adjacency, start, end));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_dijkstra_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    end: usize,
+    output: *mut TyrusDijkstraInfo,
+) {
+    let adjacency = graph_weighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    fill_dijkstra_info(output, dijkstra_info(&adjacency, start, end));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_a_star_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    tuple_stride: usize,
+    start: usize,
+    end: usize,
+    h_data: *const i32,
+    h_length: usize,
+    output: *mut TyrusAStarInfo,
+) {
+    let adjacency = read_weighted_adjacency(
+        std::slice::from_raw_parts(adj_data, adj_length),
+        tuple_stride,
+    );
+    let heuristic = std::slice::from_raw_parts(h_data, h_length);
+    fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_a_star_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    end: usize,
+    h_data: *const i32,
+    h_length: usize,
+    output: *mut TyrusAStarInfo,
+) {
+    let adjacency = graph_weighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    let heuristic = std::slice::from_raw_parts(h_data, h_length);
+    fill_a_star_info(output, a_star_info(&adjacency, start, end, heuristic));
+}
+
 /// Turns a shortest-path result into a heap `PathResult` (or null when the
 /// destination is unreachable).
 fn path_result(found: Option<(Vec<usize>, i32)>) -> *mut PathResult {
@@ -1412,6 +2090,76 @@ pub unsafe extern "C" fn tyrus_algorithm_spfa_graph(
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    tuple_stride: usize,
+    start: usize,
+    output: *mut TyrusBellmanFordInfo,
+) {
+    let adjacency = read_weighted_adjacency(
+        std::slice::from_raw_parts(adj_data, adj_length),
+        tuple_stride,
+    );
+    fill_bellman_ford_info(output, bellman_ford_info(&adjacency, start));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_bellman_ford_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    output: *mut TyrusBellmanFordInfo,
+) {
+    let adjacency = graph_weighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    fill_bellman_ford_info(output, bellman_ford_info(&adjacency, start));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_spfa_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    tuple_stride: usize,
+    start: usize,
+    output: *mut TyrusSpfaInfo,
+) {
+    let adjacency = read_weighted_adjacency(
+        std::slice::from_raw_parts(adj_data, adj_length),
+        tuple_stride,
+    );
+    match spfa_info(&adjacency, start) {
+        Ok(study) => fill_spfa_info(output, study),
+        Err(NegativeCycle) => set_algorithm_error(
+            c"ERR_ALGORITHM_NEGATIVE_CYCLE",
+            c"negative-weight cycle detected",
+        ),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_spfa_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    output: *mut TyrusSpfaInfo,
+) {
+    let adjacency = graph_weighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    match spfa_info(&adjacency, start) {
+        Ok(study) => fill_spfa_info(output, study),
+        Err(NegativeCycle) => set_algorithm_error(
+            c"ERR_ALGORITHM_NEGATIVE_CYCLE",
+            c"negative-weight cycle detected",
+        ),
+    }
+}
+
 // ─── All-pairs ABI ───
 
 /// `floydWarshall(matrix) -> (i32?)[][]` over the matrix form.
@@ -1498,6 +2246,68 @@ pub unsafe extern "C" fn tyrus_algorithm_johnson_graph(
             );
             unsafe { fill_optional_matrix(output, &[]) };
         }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_info(
+    matrix_data: *const TyrusArray,
+    matrix_length: usize,
+    output: *mut TyrusFloydWarshallInfo,
+) {
+    let matrix = read_weight_matrix(std::slice::from_raw_parts(matrix_data, matrix_length));
+    fill_floyd_warshall_info(output, floyd_warshall_info(&matrix));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_floyd_warshall_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusFloydWarshallInfo,
+) {
+    let matrix = graph_weight_matrix(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    fill_floyd_warshall_info(output, floyd_warshall_info(&matrix));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_johnson_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    tuple_stride: usize,
+    output: *mut TyrusJohnsonInfo,
+) {
+    let adjacency = read_weighted_adjacency(
+        std::slice::from_raw_parts(adj_data, adj_length),
+        tuple_stride,
+    );
+    match johnson_info(&adjacency) {
+        Ok(study) => fill_johnson_info(output, study),
+        Err(NegativeCycle) => set_algorithm_error(
+            c"ERR_ALGORITHM_NEGATIVE_CYCLE",
+            c"negative-weight cycle detected",
+        ),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_johnson_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusJohnsonInfo,
+) {
+    let adjacency = graph_weighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    match johnson_info(&adjacency) {
+        Ok(study) => fill_johnson_info(output, study),
+        Err(NegativeCycle) => set_algorithm_error(
+            c"ERR_ALGORITHM_NEGATIVE_CYCLE",
+            c"negative-weight cycle detected",
+        ),
     }
 }
 

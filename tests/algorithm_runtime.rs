@@ -353,6 +353,69 @@ const main = (): void => {
 }
 
 #[test]
+fn shortest_path_info_results_support_arrays_and_graphs() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph, AlgorithmError, ShortestPathInfo, DijkstraInfo, AStarInfo, BellmanFordInfo, SpfaInfo, JohnsonInfo, FloydWarshallInfo, dijkstraInfo, aStarInfo, bellmanFordInfo, spfaInfo, johnsonInfo, floydWarshallInfo } from "tyrus:algorithm";
+const run = (): void throws AlgorithmError => {
+    const adjacency: [usize, i32][][] = [[[1, 4], [2, 1]], [[3, 1]], [[1, 2], [3, 5]], []];
+    const dijkstra: DijkstraInfo = dijkstraInfo(adjacency, 0, 3);
+    const star: AStarInfo = aStarInfo(adjacency, 0, 3, [3, 1, 2, 0]);
+    const bellman: BellmanFordInfo = bellmanFordInfo(adjacency, 0);
+    const queue: SpfaInfo = spfaInfo(adjacency, 0);
+    const johnson: JohnsonInfo = johnsonInfo(adjacency);
+    const graph = Graph<i32, i32>();
+    graph.addEdge(0, 1, 4);
+    graph.addEdge(0, 2, 1);
+    graph.addEdge(1, 3, 1);
+    graph.addEdge(2, 1, 2);
+    graph.addEdge(2, 3, 5);
+    const floyd: FloydWarshallInfo = floydWarshallInfo(graph);
+    const graphResult: DijkstraInfo = dijkstraInfo(graph, 0, 3);
+    const cycle: [usize, i32][][] = [[[1, 1]], [[2, -2]], [[1, -2]]];
+    const negative: BellmanFordInfo = bellmanFordInfo(cycle, 0);
+    console.log(dijkstra.distances, dijkstra.relaxationCount, dijkstra.heapExtractionCount, dijkstra.finalizedVertexCount);
+    console.log(star.finalCost ?? -1, star.heuristicEvaluationCount, star.openedVertexCount, star.closedVertexCount);
+    console.log(bellman.distances, bellman.passCount, bellman.negativeCycleDetected, bellman.negativeCycleEdge ? 1 : 0);
+    console.log(queue.queuePushCount, queue.queuePopCount, queue.maxQueueSize, queue.examinedEdgeCount);
+    console.log(johnson.distances[0][0] ?? -1, johnson.distances[0][1] ?? -1, johnson.distances[0][2] ?? -1, johnson.distances[0][3] ?? -1, johnson.reweightingCount, johnson.bellmanFordRelaxationCount, johnson.dijkstraExecutionCount);
+    console.log(floyd.distances[0][0] ?? -1, floyd.distances[0][1] ?? -1, floyd.distances[0][2] ?? -1, floyd.distances[0][3] ?? -1, floyd.kPassCount, floyd.distanceUpdateCount, floyd.negativeCycleDetected);
+    console.log(graphResult.distances, dijkstra.processedVertexCount);
+    console.log(negative.negativeCycleDetected);
+    const cycleEdge = negative.negativeCycleEdge;
+    if (cycleEdge) {
+        console.log(cycleEdge[0], cycleEdge[1], cycleEdge[2]);
+    }
+};
+const main = (): void => {
+    try {
+        run();
+    } catch (error: AlgorithmError) {
+        console.log(error.code);
+    }
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[0, 3, 1, 4] 5 5 4\n4 6 4 4\n[0, 3, 1, 4] 3 false 0\n6 6 2 6\n0 3 1 4 5 4 4\n0 3 1 4 4 4 false\n[0, 3, 1, 4] 4\ntrue\n1 2 -2\n"
+    );
+}
+
+#[test]
 fn string_search_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { ahoCorasick, boyerMoore, kmpSearch, levenshtein, rabinKarp, zAlgorithm } from "tyrus:algorithm";

@@ -21,15 +21,15 @@ Import algorithm data structures, direct functions, and study results from `tyru
 | `BitSet` | Compact bit set with set-theoretic operations | [BitSet](./bit-set) |
 | `BloomFilter` | Probabilistic set membership with a configurable false-positive rate | [BloomFilter](./bloom-filter) |
 | `Graph<N, W>` | Directed weighted graph with automatic node creation and DOT rendering | [Graph](./graph) |
-| `bfs` | Breadth-first graph traversal returning vertex visit order | [bfs](./bfs) |
-| `dfs` | Iterative depth-first graph traversal returning vertex visit order | [dfs](./dfs) |
-| `iddfs` | Iterative-deepening depth-first traversal | [iddfs](./iddfs) |
-| `dijkstra` | Shortest path with non-negative weights | [dijkstra](./dijkstra) |
-| `aStar` | Heuristic shortest-path search | [aStar](./a-star) |
-| `bellmanFord` | Single-source shortest paths with negative weights | [bellmanFord](./bellman-ford) |
-| `floydWarshall` | All-pairs shortest paths for dense graphs | [floydWarshall](./floyd-warshall) |
-| `spfa` | Queue-based shortest paths with negative weights | [spfa](./spfa) |
-| `johnson` | All-pairs shortest paths for sparse graphs | [johnson](./johnson) |
+| `bfs` / `bfsInfo` | Breadth-first traversal or its study result | [BFS](./bfs) |
+| `dfs` / `dfsInfo` | Iterative depth-first traversal or its study result | [DFS](./dfs) |
+| `iddfs` / `iddfsInfo` | Iterative-deepening traversal or its study result | [IDDFS](./iddfs) |
+| `dijkstra` / `dijkstraInfo` | Non-negative shortest path or its study result | [Dijkstra](./dijkstra) |
+| `aStar` / `aStarInfo` | Heuristic shortest path or its study result | [A*](./a-star) |
+| `bellmanFord` / `bellmanFordInfo` | Negative-weight shortest paths or their study result | [Bellman-Ford](./bellman-ford) |
+| `floydWarshall` / `floydWarshallInfo` | Dense all-pairs shortest paths or their study result | [Floyd-Warshall](./floyd-warshall) |
+| `spfa` / `spfaInfo` | Queue-based shortest paths or their study result | [SPFA](./spfa) |
+| `johnson` / `johnsonInfo` | Sparse all-pairs shortest paths or their study result | [Johnson](./johnson) |
 | `kruskal` | Minimum spanning forest with disjoint sets | [kruskal](./kruskal) |
 | `prim` | Minimum spanning tree with a priority queue | [prim](./prim) |
 | `boruvka` | Minimum spanning forest for dense graphs | [boruvka](./boruvka) |

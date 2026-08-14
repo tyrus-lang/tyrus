@@ -176,6 +176,90 @@ pub fn iddfs_info_fields() -> Vec<Field> {
     fields
 }
 
+pub fn shortest_path_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("distances", Type::Array(Box::new(Type::I32))),
+        readonly_field(
+            "predecessors",
+            Type::Array(Box::new(Type::Optional(Box::new(Type::Usize)))),
+        ),
+        readonly_field("relaxationCount", Type::Usize),
+        readonly_field("processedVertexCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+    ]
+}
+
+pub fn dijkstra_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("heapExtractionCount", Type::Usize));
+    fields.push(readonly_field("acceptedRelaxationCount", Type::Usize));
+    fields.push(readonly_field("finalizedVertexCount", Type::Usize));
+    fields
+}
+
+pub fn a_star_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("heuristicEvaluationCount", Type::Usize));
+    fields.push(readonly_field("openedVertexCount", Type::Usize));
+    fields.push(readonly_field("closedVertexCount", Type::Usize));
+    fields.push(readonly_field(
+        "finalCost",
+        Type::Optional(Box::new(Type::I32)),
+    ));
+    fields
+}
+
+pub fn bellman_ford_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("passCount", Type::Usize));
+    fields.push(readonly_field("negativeCycleDetected", Type::Bool));
+    fields.push(readonly_field(
+        "negativeCycleEdge",
+        Type::Optional(Box::new(Type::Tuple(vec![
+            Type::Usize,
+            Type::Usize,
+            Type::I32,
+        ]))),
+    ));
+    fields
+}
+
+pub fn spfa_info_fields() -> Vec<Field> {
+    let mut fields = shortest_path_info_fields();
+    fields.push(readonly_field("queuePushCount", Type::Usize));
+    fields.push(readonly_field("queuePopCount", Type::Usize));
+    fields.push(readonly_field("maxQueueSize", Type::Usize));
+    fields
+}
+
+pub fn johnson_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "distances",
+            Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+                Type::I32,
+            )))))),
+        ),
+        readonly_field("reweightingCount", Type::Usize),
+        readonly_field("bellmanFordRelaxationCount", Type::Usize),
+        readonly_field("dijkstraExecutionCount", Type::Usize),
+    ]
+}
+
+pub fn floyd_warshall_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "distances",
+            Type::Array(Box::new(Type::Array(Box::new(Type::Optional(Box::new(
+                Type::I32,
+            )))))),
+        ),
+        readonly_field("kPassCount", Type::Usize),
+        readonly_field("distanceUpdateCount", Type::Usize),
+        readonly_field("negativeCycleDetected", Type::Bool),
+    ]
+}
+
 /// Whether one import-required native interface extends another. Native
 /// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
 /// travel with the same shared metadata as their fields.
@@ -186,6 +270,10 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("InterpolationSearchInfo", "SearchInfo")
             | ("ExponentialSearchInfo", "SearchInfo")
             | ("IddfsInfo", "TraversalInfo")
+            | ("DijkstraInfo", "ShortestPathInfo")
+            | ("AStarInfo", "ShortestPathInfo")
+            | ("BellmanFordInfo", "ShortestPathInfo")
+            | ("SpfaInfo", "ShortestPathInfo")
     )
 }
 
@@ -538,6 +626,16 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("SelectionInfo".to_string(), selection_info_fields());
     interfaces.insert("TraversalInfo".to_string(), traversal_info_fields());
     interfaces.insert("IddfsInfo".to_string(), iddfs_info_fields());
+    interfaces.insert("ShortestPathInfo".to_string(), shortest_path_info_fields());
+    interfaces.insert("DijkstraInfo".to_string(), dijkstra_info_fields());
+    interfaces.insert("AStarInfo".to_string(), a_star_info_fields());
+    interfaces.insert("BellmanFordInfo".to_string(), bellman_ford_info_fields());
+    interfaces.insert("SpfaInfo".to_string(), spfa_info_fields());
+    interfaces.insert("JohnsonInfo".to_string(), johnson_info_fields());
+    interfaces.insert(
+        "FloydWarshallInfo".to_string(),
+        floyd_warshall_info_fields(),
+    );
     interfaces.insert("NetError".to_string(), net_error_fields());
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());

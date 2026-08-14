@@ -21,15 +21,15 @@ Importe estructuras de datos, funciones directas y resultados de estudio de `tyr
 | `BitSet` | Conjunto de bits compacto con operaciones de conjunto | [BitSet](./bit-set) |
 | `BloomFilter` | Pertenencia probabilística a conjuntos con tasa de falso positivo configurable | [BloomFilter](./bloom-filter) |
 | `Graph<N, W>` | Grafo dirigido ponderado con creación automática de nodos y renderizado DOT | [Graph](./graph) |
-| `bfs` | Recorrido de grafo en anchura que devuelve el orden de visita de los vértices | [bfs](./bfs) |
-| `dfs` | Recorrido de grafo en profundidad iterativa que devuelve el orden de visita de los vértices | [dfs](./dfs) |
-| `iddfs` | Recorrido en profundidad con profundización iterativa | [iddfs](./iddfs) |
-| `dijkstra` | Ruta más corta con pesos no negativos | [dijkstra](./dijkstra) |
-| `aStar` | Búsqueda de ruta más corta con heurística | [aStar](./a-star) |
-| `bellmanFord` | Rutas más cortas desde un origen con pesos negativos | [bellmanFord](./bellman-ford) |
-| `floydWarshall` | Rutas más cortas entre todos los pares para grafos densos | [floydWarshall](./floyd-warshall) |
-| `spfa` | Rutas más cortas basadas en cola con pesos negativos | [spfa](./spfa) |
-| `johnson` | Rutas más cortas entre todos los pares para grafos dispersos | [johnson](./johnson) |
+| `bfs` / `bfsInfo` | Recorrido en anchura o su resultado de estudio | [BFS](./bfs) |
+| `dfs` / `dfsInfo` | Recorrido en profundidad iterativa o su resultado de estudio | [DFS](./dfs) |
+| `iddfs` / `iddfsInfo` | Recorrido con profundización iterativa o su resultado de estudio | [IDDFS](./iddfs) |
+| `dijkstra` / `dijkstraInfo` | Ruta más corta con pesos no negativos o su resultado de estudio | [Dijkstra](./dijkstra) |
+| `aStar` / `aStarInfo` | Ruta más corta con heurística o su resultado de estudio | [A*](./a-star) |
+| `bellmanFord` / `bellmanFordInfo` | Rutas más cortas con pesos negativos o su resultado de estudio | [Bellman-Ford](./bellman-ford) |
+| `floydWarshall` / `floydWarshallInfo` | Rutas más cortas densas entre todos los pares o su resultado de estudio | [Floyd-Warshall](./floyd-warshall) |
+| `spfa` / `spfaInfo` | Rutas más cortas basadas en cola o su resultado de estudio | [SPFA](./spfa) |
+| `johnson` / `johnsonInfo` | Rutas más cortas dispersas entre todos los pares o su resultado de estudio | [Johnson](./johnson) |
 | `kruskal` | Bosque de expansión mínima con conjuntos disjuntos | [kruskal](./kruskal) |
 | `prim` | Árbol de expansión mínima con cola de prioridad | [prim](./prim) |
 | `boruvka` | Bosque de expansión mínima para grafos densos | [boruvka](./boruvka) |
