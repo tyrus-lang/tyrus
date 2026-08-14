@@ -924,7 +924,16 @@ impl BorrowChecker {
                     self.check_expr_read(e);
                     self.validate_return_references(e);
                     if let ExprKind::Ident(name) = e.kind() {
-                        self.maybe_move(name, &Type::Infer);
+                        let is_result = self.lookup(name).is_some_and(|variable| {
+                            matches!(variable.ty, Type::Result { .. })
+                                || matches!(
+                                    variable.ty,
+                                    Type::Apply { ref name, .. } if name == "Result"
+                                )
+                        });
+                        if is_result {
+                            self.maybe_move(name, &Type::Infer);
+                        }
                     }
                 }
             }

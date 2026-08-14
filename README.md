@@ -1113,7 +1113,7 @@ function explicit(): Result<string, string> {
 }
 ```
 
-Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected, and `Result<void, E>` accepts both `return;` and `return void;`.
+Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected, and `Result<void, E>` accepts both `return;` and `return void;`. `match` handles the success arm first and the error arm second; `if (result)` and `if (!result)` narrow those payloads in their respective branches.
 
 ### Compile-time evaluation
 

@@ -1661,7 +1661,7 @@ pub(super) fn native_promise_hover_at(
     let token = tokens.iter().find(|token| {
         token.range.start <= offset
             && offset <= token.range.end
-            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Error" | "AggregateError"))
+            && matches!(&token.token, tyrus_core::lexer::Token::Ident(name) if matches!(name.as_str(), "Promise" | "Result" | "Error" | "AggregateError"))
     })?;
     let name = match &token.token {
         tyrus_core::lexer::Token::Ident(name) => name.as_str(),
@@ -1672,6 +1672,12 @@ pub(super) fn native_promise_hover_at(
             token.range.clone(),
             "Native asynchronous error type.\n\n```tyrus\ninterface Error {\n    readonly message: string;\n}\n```"
                 .to_string(),
+        ));
+    }
+    if name == "Result" {
+        return Some((
+            token.range.clone(),
+            "Built-in success-or-error result type.\n\n```tyrus\nResult<T, E>\n```\n\nThe first payload is the success value and the second is the error value. Use `match` to inspect the variants or `?` to propagate an error from a Result-returning function.".to_string(),
         ));
     }
     if name == "AggregateError" {

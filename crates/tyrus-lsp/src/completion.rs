@@ -968,6 +968,7 @@ pub(super) fn type_completion_items(source: &str) -> Vec<CompletionItem> {
         ("unknown", "top type"),
         ("never", "bottom type"),
         ("Array", "generic array type"),
+        ("Result", "success-or-error result type"),
         ("Promise", "native async result type"),
         ("Error", "native asynchronous error type"),
         (

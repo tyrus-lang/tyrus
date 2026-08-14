@@ -2183,9 +2183,13 @@ fn completes_keywords_literals_and_types() {
 
     let source = r#"
         interface User { name: string; }
-        type Result = { ok: true } | { ok: false };
     "#;
     let types = type_completion_items(source);
+    let result = types.iter().find(|item| item.label == "Result").unwrap();
+    assert_eq!(
+        result.detail.as_deref(),
+        Some("success-or-error result type")
+    );
     for expected in [
         "i32",
         "i128",
@@ -2221,6 +2225,17 @@ fn native_promise_hover_describes_current_support() {
     assert!(markdown.contains("Promise<T>"));
     assert!(markdown.contains("native asynchronous result type"));
     assert!(markdown.contains("failure propagation"));
+}
+
+#[test]
+fn result_hover_describes_success_and_error_payloads() {
+    let source = "const value: Result<i32, string> = load();\n";
+    let offset = source.find("Result").unwrap();
+    let (range, markdown) = crate::server::native_promise_hover_at(source, offset).unwrap();
+    assert_eq!(range, offset..offset + "Result".len());
+    assert!(markdown.contains("Result<T, E>"));
+    assert!(markdown.contains("success value"));
+    assert!(markdown.contains("`match`"));
 }
 
 #[test]
