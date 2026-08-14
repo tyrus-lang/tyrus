@@ -959,7 +959,27 @@ impl<'ctx> Codegen<'ctx> {
                             self.return_types.last(),
                             Some(ty) if matches!(transparent_codegen_type(ty), Type::Optional(_))
                         );
-                        if fn_val.get_name().to_bytes() == b"main" {
+                        let returns_result_void = self.return_types.last().and_then(|ty| {
+                            let Type::Result { success, error } = self.resolve_type(ty) else {
+                                return None;
+                            };
+                            matches!(success.as_ref(), Type::Void).then_some(error)
+                        });
+                        if let Some(error) = returns_result_void {
+                            let variants = vec![Type::Void, (*error).clone()];
+                            let result_ty = self.union_llvm_type(&variants);
+                            let result = result_ty.const_zero();
+                            let result = self
+                                .builder
+                                .build_insert_value(
+                                    result,
+                                    self.context.i8_type().const_zero(),
+                                    0,
+                                    "result.success.void",
+                                )
+                                .map_err(|error| error.to_string())?;
+                            self.builder.build_return(Some(&result)).unwrap();
+                        } else if fn_val.get_name().to_bytes() == b"main" {
                             self.builder
                                 .build_return(Some(&self.context.i32_type().const_zero()))
                                 .unwrap();
@@ -3026,7 +3046,24 @@ impl<'ctx> Codegen<'ctx> {
                                 .unwrap();
                             (payload_ty, payload)
                         }
-                        _ => (resolved_subject_ty, subject),
+                        Type::Result { success, error } => {
+                            let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
+                            let variant_index = index.min(1);
+                            let payload_ty = variants[variant_index].clone();
+                            let slot = self.native_value_slot(
+                                self.llvm_type(&resolved_subject_ty),
+                                subject,
+                                &format!("match.binding.{name}.result"),
+                            )?;
+                            let payload = self.load_union_payload(
+                                &variants,
+                                slot,
+                                &payload_ty,
+                                &format!("match.binding.{name}.payload"),
+                            )?;
+                            (payload_ty, payload)
+                        }
+                        _ => (resolved_subject_ty.clone(), subject),
                     };
                 let llvm_ty = self.llvm_type(&resolved_ty);
                 let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
@@ -3035,9 +3072,54 @@ impl<'ctx> Codegen<'ctx> {
 
                 if let Some(guard_expr) = guard {
                     let guard_val = self.emit_expr(guard_expr)?.into_int_value();
-                    Ok(guard_val)
+                    if matches!(
+                        transparent_codegen_type(&resolved_subject_ty),
+                        Type::Result { .. }
+                    ) {
+                        let tag = self
+                            .builder
+                            .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
+                            .unwrap()
+                            .into_int_value();
+                        let variant = self.context.i8_type().const_int(index.min(1) as u64, false);
+                        let matches_variant = self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                variant,
+                                "match.result.variant",
+                            )
+                            .unwrap();
+                        Ok(self
+                            .builder
+                            .build_and(matches_variant, guard_val, "match.result.guard")
+                            .unwrap())
+                    } else {
+                        Ok(guard_val)
+                    }
                 } else {
-                    Ok(self.context.bool_type().const_all_ones())
+                    if matches!(
+                        transparent_codegen_type(&resolved_subject_ty),
+                        Type::Result { .. }
+                    ) {
+                        let tag = self
+                            .builder
+                            .build_extract_value(subject.into_struct_value(), 0, "match.result.tag")
+                            .unwrap()
+                            .into_int_value();
+                        Ok(self
+                            .builder
+                            .build_int_compare(
+                                IntPredicate::EQ,
+                                tag,
+                                self.context.i8_type().const_int(index.min(1) as u64, false),
+                                "match.result.variant",
+                            )
+                            .unwrap())
+                    } else {
+                        Ok(self.context.bool_type().const_all_ones())
+                    }
                 }
             }
             MatchPattern::Array(_) => {

@@ -1450,6 +1450,7 @@ impl EntityScanner<'_> {
                     format!("comptime entity `{}` cannot await", self.entity_name),
                 );
             }
+            ExprKind::Try(inner) => self.expr(inner),
             ExprKind::Borrow { .. } => self.violations.push(Violation {
                 code: UNSUPPORTED_VALUE,
                 message: "references are not materializable comptime values".to_string(),
@@ -1620,6 +1621,7 @@ impl ConstantExpression<'_> {
             | ExprKind::BitNot(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Typeof(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Spread(inner)
             | ExprKind::ConstAssert(inner)
             | ExprKind::Comptime(inner) => self.check(inner),
@@ -1743,6 +1745,7 @@ impl ExpressionValidator<'_, '_> {
                 self.check(inner);
                 self.push(FORBIDDEN_EFFECT, "`await` is not allowed in comptime evaluation".to_string(), self.analyzer.keyword_span(expr.span, "await"), Some("remove `await` from the compile-time expression or evaluate the expression at runtime".to_string()));
             }
+            ExprKind::Try(inner) => self.check(inner),
             ExprKind::Borrow { .. } => self.push(
                 UNSUPPORTED_VALUE,
                 "references are not materializable comptime values".to_string(),
@@ -2095,6 +2098,7 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
         | ExprKind::Unwrap(value)
         | ExprKind::Typeof(value)
         | ExprKind::Await(value)
+        | ExprKind::Try(value)
         | ExprKind::Spread(value)
         | ExprKind::ConstAssert(value)
         | ExprKind::Comptime(value) => visitor(value),

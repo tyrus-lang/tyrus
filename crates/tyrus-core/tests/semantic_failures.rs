@@ -1556,6 +1556,41 @@ fn count_implicit_condition_shadowed_by_an_outer_binding_is_a_type_mismatch_with
 }
 
 #[test]
+fn rejects_ambiguous_result_return_and_offers_explicit_variants() {
+    let source = r#"function ambiguous(): Result<string, string> { return "value"; }"#;
+    let codes = error_codes(source);
+    assert!(codes.contains(&"result-ambiguous-return"), "got: {codes:?}");
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let diagnostic = TypeChecker::new()
+        .check_program(&program)
+        .into_iter()
+        .find(|diagnostic| diagnostic.code == "result-ambiguous-return")
+        .expect("expected ambiguous Result return diagnostic");
+    assert!(diagnostic.help.iter().any(|help| help.contains("Ok")));
+    assert!(diagnostic.help.iter().any(|help| help.contains("Err")));
+}
+
+#[test]
+fn rejects_optional_result_payloads() {
+    let codes = error_codes("function invalid(): Result<string?, string> { return \"x\"; }");
+    assert!(codes.contains(&"result-optional-payload"), "got: {codes:?}");
+}
+
+#[test]
+fn rejects_result_propagation_with_a_non_result_enclosing_return() {
+    let codes = error_codes(
+        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): i32 {\n    let value = load()?;\n    return value;\n}",
+    );
+    assert!(
+        codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
+        "got: {codes:?}"
+    );
+}
+
+#[test]
 fn count_value_form_rejects_a_mismatched_element_type() {
     let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();

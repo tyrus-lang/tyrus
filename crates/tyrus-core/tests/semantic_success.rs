@@ -51,6 +51,28 @@ fn accepts_none_as_explicit_optional_absence() {
 }
 
 #[test]
+fn accepts_result_success_error_propagation_match_and_void_success() {
+    assert_well_typed(
+        r#"
+            function load(): Result<i32, string> { return 7; }
+            function fail(): Result<i32, string> { return "failed"; }
+            function use_result(): Result<i32, string> {
+                let value = load()?;
+                return value;
+            }
+            function done(): Result<void, string> { return void; }
+            const main = (): void => {
+                let result = fail();
+                match (result) {
+                    value => { console.log(value); }
+                    error => { console.log(error); }
+                }
+            };
+        "#,
+    );
+}
+
+#[test]
 fn accepts_none_as_an_optional_match_pattern() {
     assert_well_typed(
         r#"

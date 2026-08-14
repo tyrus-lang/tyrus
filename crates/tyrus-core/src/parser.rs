@@ -2127,6 +2127,10 @@ impl Parser {
                 ) {
                     self.skip_semicolon();
                     Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
+                } else if matches!(self.peek(), Some(Token::TyVoid)) {
+                    self.advance();
+                    self.skip_semicolon();
+                    Ok(StmtKind::Return(None).spanned(self.finish_span(__stmt_start)))
                 } else {
                     let expr = self.parse_expr()?;
                     self.skip_semicolon();
@@ -2923,6 +2927,28 @@ impl Parser {
                         args,
                     }
                     .spanned(self.finish_span(__start));
+                }
+                // expr? propagates a Result error and extracts its success
+                // payload. The existing ternary operator also starts with `?`,
+                // so consume postfix propagation only when the next token
+                // clearly terminates or continues the postfix expression.
+                Some(Token::Question)
+                    if matches!(
+                        self.peek2(),
+                        Some(
+                            Token::Semicolon
+                                | Token::Comma
+                                | Token::RParen
+                                | Token::RBracket
+                                | Token::RBrace
+                                | Token::Dot
+                                | Token::OptChain
+                                | Token::As
+                        ) | None
+                    ) =>
+                {
+                    self.advance();
+                    expr = ExprKind::Try(Box::new(expr)).spanned(self.finish_span(__start));
                 }
                 // expr!  (unwrap nullable). `Bang` immediately followed by
                 // `in` is `not in` instead (`not` lexes to the same token as

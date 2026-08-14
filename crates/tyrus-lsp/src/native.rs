@@ -1292,7 +1292,7 @@ pub(super) fn function_usage_example(name: &str, symbol: &Symbol) -> Option<Stri
                 }
                 Type::Readonly(_) => param_name,
                 Type::Object(_) => "{{\"key\": value}}".to_string(),
-                Type::Union(_) => param_name,
+                Type::Union(_) | Type::Result { .. } => param_name,
                 Type::Unknown => param_name,
                 Type::Never => param_name,
                 Type::Lit(e) => lit_display(e),

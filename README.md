@@ -1093,6 +1093,28 @@ const result: i32 = double(21);
 
 Function values may capture `Copy` values from an outer scope. See [Closures](#closures) for the native representation and current ownership limitations.
 
+### Result values
+
+`Result<T, E>` represents either a success payload of exactly `T` or an error payload of exactly `E`. A function may return either payload directly; use `Ok(value)` or `Err(value)` when both payload types are identical. The `?` postfix extracts the success payload and returns the error from the current function when needed.
+
+```tyrus
+function loadUser(): Result<User, string> {
+    return fetchUser();
+}
+
+function render(): Result<void, string> {
+    const user = loadUser()?;
+    console.log(user.name);
+    return;
+}
+
+function explicit(): Result<string, string> {
+    return Ok("ready");
+}
+```
+
+Payload types must be exact, optional payloads such as `Result<User?, string>` are rejected, and `Result<void, E>` accepts both `return;` and `return void;`.
+
 ### Compile-time evaluation
 
 `comptime(expression)` evaluates a deterministic expression during compilation and materializes its result as an ordinary scalar or structural literal. A called function must be declared explicitly with `comptime function`, or as a `comptime const` arrow; qualified functions remain callable at runtime, and only calls wrapped in `comptime(...)` are removed from runtime execution.

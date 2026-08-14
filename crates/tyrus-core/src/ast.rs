@@ -121,6 +121,11 @@ pub enum Type {
     MutRef(Box<Type>),
     /// T?  (nullable — equivalent to Option<T>)
     Optional(Box<Type>),
+    /// Result<T, E>: an internally tagged success or error value.
+    Result {
+        success: Box<Type>,
+        error: Box<Type>,
+    },
     /// Range<T> — a bounded numeric range (`a..b`, `a..=b`).
     Range(Box<Type>),
     /// (T1, T2) => Ret (non-capturing function value)
@@ -228,6 +233,7 @@ impl std::fmt::Display for Type {
             Type::Ref(t) => write!(f, "&{t}"),
             Type::MutRef(t) => write!(f, "&mut {t}"),
             Type::Optional(t) => write!(f, "{t}?"),
+            Type::Result { success, error } => write!(f, "Result<{success}, {error}>"),
             Type::Function { params, ret } => {
                 let params = params
                     .iter()
@@ -386,6 +392,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
         | ExprKind::ConstAssert(inner)
@@ -638,6 +645,7 @@ impl Type {
             // A tuple is Copy when all of its elements are Copy, mirroring Rust:
             // `(i32, bool)` is Copy, but `(i32, string)` moves.
             Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
+            Type::Result { success, error } => success.is_copy() && error.is_copy(),
             _ => false,
         }
     }
@@ -912,6 +920,9 @@ pub enum ExprKind {
 
     // Await: await expr
     Await(Box<Expr>),
+
+    /// Result propagation: expr? extracts success or returns its error.
+    Try(Box<Expr>),
 
     // Spread: ...expr (in arrays, calls, or destructure)
     Spread(Box<Expr>),
@@ -1811,6 +1822,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
         | ExprKind::BitNot(value)
         | ExprKind::Typeof(value)
         | ExprKind::Await(value)
+        | ExprKind::Try(value)
         | ExprKind::Unwrap(value) => collect_expr_identifiers(value, names),
         ExprKind::TypeAssert { value, .. } => collect_expr_identifiers(value, names),
         ExprKind::ConstAssert(inner) | ExprKind::Comptime(inner) => {

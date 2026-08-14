@@ -400,6 +400,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
         | ExprKind::Comptime(inner) => collect_expr_names(inner, used),
@@ -549,6 +550,10 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Ref(inner)
         | Type::MutRef(inner)
         | Type::Optional(inner) => collect_type_names(inner, used),
+        Type::Result { success, error } => {
+            collect_type_names(success, used);
+            collect_type_names(error, used);
+        }
         Type::Tuple(elements) | Type::Union(elements) => {
             for element in elements {
                 collect_type_names(element, used);

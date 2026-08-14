@@ -1657,6 +1657,7 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => {
                 self.expression(inner);
@@ -1841,6 +1842,7 @@ impl<'a> NodeSpanCollector<'a> {
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Unwrap(inner)
             | ExprKind::Spread(inner) => self.synthetic_expression(inner, range),
             ExprKind::TypeAssert { value, .. } => self.synthetic_expression(value, range),
@@ -4396,6 +4398,7 @@ fn collect_expr(
         | ExprKind::BitNot(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Spread(inner) => collect_expr(inner, prototypes, interfaces),
         ExprKind::TypeAssert { value, .. } => collect_expr(value, prototypes, interfaces),

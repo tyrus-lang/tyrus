@@ -264,6 +264,31 @@ impl GenericDefs {
                 });
                 return Type::Unknown;
             }
+            "Result" if args.len() == 2 => {
+                if args.iter().any(|arg| contains_optional(arg)) {
+                    diags.push(ResolveDiag {
+                        code: "result-optional-payload",
+                        message: "`Result<T, E>` does not accept optional payload types; use `T?` separately for absence".to_string(),
+                        subject: Some(name.to_string()),
+                    });
+                    return Type::Unknown;
+                }
+                return Type::Result {
+                    success: Box::new(args[0].clone()),
+                    error: Box::new(args[1].clone()),
+                };
+            }
+            "Result" => {
+                diags.push(ResolveDiag {
+                    code: "generic-arity",
+                    message: format!(
+                        "type `Result` expects 2 type argument(s), but {} were provided",
+                        args.len()
+                    ),
+                    subject: Some(name.to_string()),
+                });
+                return Type::Unknown;
+            }
             "Range" if args.len() == 1 => {
                 return Type::Range(Box::new(args.into_iter().next().unwrap()))
             }
@@ -853,6 +878,10 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),
         Type::Optional(inner) => Type::Optional(Box::new(substitute(inner, map))),
+        Type::Result { success, error } => Type::Result {
+            success: Box::new(substitute(success, map)),
+            error: Box::new(substitute(error, map)),
+        },
         Type::KeyOf(inner) => Type::KeyOf(Box::new(substitute(inner, map))),
         Type::Tuple(elements) => Type::Tuple(elements.iter().map(|e| substitute(e, map)).collect()),
         Type::Union(variants) => Type::Union(variants.iter().map(|v| substitute(v, map)).collect()),
@@ -885,6 +914,27 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             otherwise: Box::new(substitute(otherwise, map)),
         },
         _ => ty.clone(),
+    }
+}
+
+fn contains_optional(ty: &Type) -> bool {
+    match ty {
+        Type::Optional(_) => true,
+        Type::Array(inner)
+        | Type::Readonly(inner)
+        | Type::Ref(inner)
+        | Type::MutRef(inner)
+        | Type::Set(inner)
+        | Type::Range(inner)
+        | Type::KeyOf(inner) => contains_optional(inner),
+        Type::Result { success, error } => contains_optional(success) || contains_optional(error),
+        Type::Tuple(types) | Type::Union(types) => types.iter().any(contains_optional),
+        Type::Map(key, value) => contains_optional(key) || contains_optional(value),
+        Type::Function { params, ret } => {
+            params.iter().any(contains_optional) || contains_optional(ret)
+        }
+        Type::Object(fields) => fields.iter().any(|field| contains_optional(&field.ty)),
+        _ => false,
     }
 }
 
@@ -1263,6 +1313,7 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
         | ExprKind::Comptime(inner) => normalize_expr(inner, defs, diags),

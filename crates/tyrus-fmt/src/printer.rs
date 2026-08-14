@@ -764,6 +764,13 @@ impl Printer {
                 self.print_type(t);
                 self.push("?");
             }
+            Type::Result { success, error } => {
+                self.push("Result<");
+                self.print_type(success);
+                self.push(", ");
+                self.print_type(error);
+                self.push(">");
+            }
             Type::Function { params, ret } => {
                 self.push("(");
                 let mut first = true;
@@ -1628,6 +1635,10 @@ impl Printer {
             ExprKind::Await(inner) => {
                 self.push("await ");
                 self.print_expr(inner);
+            }
+            ExprKind::Try(inner) => {
+                self.print_expr(inner);
+                self.push("?");
             }
             ExprKind::PrefixIncr(inner) => {
                 self.push("++");
@@ -2574,6 +2585,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::BitNot(inner) => 1 + expr_inline_len(inner),
         ExprKind::Typeof(inner) => 7 + expr_inline_len(inner),
         ExprKind::Await(inner) => 6 + expr_inline_len(inner),
+        ExprKind::Try(inner) => expr_inline_len(inner) + 1,
         ExprKind::PrefixIncr(inner) => 2 + expr_inline_len(inner),
         ExprKind::PrefixDecr(inner) => 2 + expr_inline_len(inner),
         ExprKind::PostfixIncr(inner) => expr_inline_len(inner) + 2,
@@ -2746,6 +2758,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
         Type::Set(value) => 6 + type_inline_len(value),
         Type::Range(element) => 8 + type_inline_len(element),
+        Type::Result { success, error } => 8 + type_inline_len(success) + type_inline_len(error),
     }
 }
 

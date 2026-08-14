@@ -2711,6 +2711,7 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
         | ExprKind::Unwrap(value)
         | ExprKind::Typeof(value)
         | ExprKind::Await(value)
+        | ExprKind::Try(value)
         | ExprKind::Spread(value)
         | ExprKind::ConstAssert(value)
         | ExprKind::Comptime(value) => visitor(value),
@@ -2830,6 +2831,7 @@ fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(&mut Expr))
         | ExprKind::Unwrap(value)
         | ExprKind::Typeof(value)
         | ExprKind::Await(value)
+        | ExprKind::Try(value)
         | ExprKind::Spread(value)
         | ExprKind::ConstAssert(value)
         | ExprKind::Comptime(value) => visitor(value),

@@ -2284,6 +2284,9 @@ impl<'ctx> Codegen<'ctx> {
                     false,
                 )
                 .into(),
+            Type::Result { success, error } => self
+                .union_llvm_type(&[success.as_ref().clone(), error.as_ref().clone()])
+                .into(),
             Type::Union(variants) => self.union_llvm_type(variants).into(),
             Type::Unknown => self
                 .context
@@ -2396,6 +2399,10 @@ impl<'ctx> Codegen<'ctx> {
                 let size = align_to(offset + payload.0, payload.1);
                 (size, payload.1)
             }
+            Type::Result { success, error } => self.type_layout(&Type::Union(vec![
+                success.as_ref().clone(),
+                error.as_ref().clone(),
+            ])),
             Type::Lit(expr) => self.type_layout(&self.lit_underlying_type(expr)),
             Type::TypeQuery(expr) => self.type_layout(&self.type_query_underlying_type(expr)),
             Type::Infer | Type::Void | Type::Unknown | Type::Never => (0, 1),
@@ -17231,6 +17238,7 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
 fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
     match expr.kind() {
         ExprKind::Await(_) => return Err("error: await codegen is not implemented yet".to_string()),
+        ExprKind::Try(inner) => validate_codegen_expr(inner)?,
         ExprKind::ArrowFn {
             is_async,
             params,
@@ -17426,6 +17434,10 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
         | Type::Readonly(inner)
         | Type::Range(inner)
         | Type::KeyOf(inner) => validate_codegen_type(inner),
+        Type::Result { success, error } => {
+            validate_codegen_type(success)?;
+            validate_codegen_type(error)
+        }
         Type::Tuple(elements) | Type::Union(elements) => {
             for element in elements {
                 validate_codegen_type(element)?;
@@ -17608,6 +17620,7 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
         | ExprKind::ConstAssert(inner)

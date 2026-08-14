@@ -3181,6 +3181,7 @@ impl Renamer {
             | ExprKind::BitNot(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Unwrap(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Spread(inner) => self.rename_expr(inner),
             ExprKind::TypeAssert { value, ty } => {
                 self.rename_expr(value);
@@ -3329,6 +3330,10 @@ impl Renamer {
             | Type::KeyOf(inner)
             | Type::Set(inner)
             | Type::Range(inner) => self.rename_type(inner),
+            Type::Result { success, error } => {
+                self.rename_type(success);
+                self.rename_type(error);
+            }
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
                     self.rename_type(element);

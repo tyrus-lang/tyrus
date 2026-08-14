@@ -82,6 +82,7 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
         | ExprKind::ConstAssert(inner)
@@ -133,6 +134,7 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
 pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
     match expression.kind() {
         ExprKind::Await(dependency) => vec![dependency],
+        ExprKind::Try(inner) => vec![inner],
         ExprKind::NewRegex { pattern, flags } => {
             let mut children = vec![pattern.as_ref()];
             children.extend(flags.as_deref());
@@ -315,6 +317,7 @@ pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
         | ExprKind::ConstAssert(inner)

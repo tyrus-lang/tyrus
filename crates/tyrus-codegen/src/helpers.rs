@@ -226,6 +226,9 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Ref(inner) => format!("ref_{}", mangle_type(inner)),
         Type::MutRef(inner) => format!("mut_ref_{}", mangle_type(inner)),
         Type::Optional(inner) => format!("optional_{}", mangle_type(inner)),
+        Type::Result { success, error } => {
+            format!("result_{}_or_{}", mangle_type(success), mangle_type(error))
+        }
         Type::Function { params, ret } | Type::GenericFunction { params, ret, .. } => format!(
             "fn_{}_to_{}",
             params.iter().map(mangle_type).collect::<Vec<_>>().join("_"),

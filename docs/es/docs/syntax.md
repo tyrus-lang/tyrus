@@ -19,6 +19,28 @@ Los bindings `const` son inmutables después de la inicialización. Los bindings
 
 Las funciones usan tipos explícitos para parámetros y retorno. Una función que no retorna `void` debe retornar un valor en todo camino alcanzable.
 
+## Valores Result
+
+`Result<T, E>` representa un payload de éxito exactamente `T` o un payload de error exactamente `E`. Una función puede retornar cualquiera de los payloads directamente; usa `Ok(value)` o `Err(value)` cuando los tipos de ambos payloads son idénticos. El postfix `?` extrae el payload de éxito y retorna el error desde la función actual cuando es necesario.
+
+```tyrus
+function loadUser(): Result<User, string> {
+    return fetchUser();
+}
+
+function render(): Result<void, string> {
+    const user = loadUser()?;
+    console.log(user.name);
+    return;
+}
+
+function explicit(): Result<string, string> {
+    return Ok("ready");
+}
+```
+
+Los tipos de los payloads deben ser exactos, y los payloads opcionales como `Result<User?, string>` son rechazados. `Result<void, E>` acepta tanto `return;` como `return void;`. Un result se estrecha con `match`; su brazo de éxito es el primero y el brazo de error es el segundo.
+
 ## Objetos
 
 <!-- @include: ../../.fragments/docs/syntax-objects.md -->

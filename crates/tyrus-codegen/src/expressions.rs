@@ -175,7 +175,7 @@ fn exact_codegen_interface_match(expected_fields: &[Field], actual_fields: &[Fie
 }
 
 impl<'ctx> Codegen<'ctx> {
-    fn native_value_slot(
+    pub(super) fn native_value_slot(
         &self,
         ty: BasicTypeEnum<'ctx>,
         value: BasicValueEnum<'ctx>,
@@ -1576,6 +1576,55 @@ impl<'ctx> Codegen<'ctx> {
                 kind: ExprKind::Comptime(inner),
                 ..
             } => self.emit_expr(inner),
+            Expr {
+                kind: ExprKind::Try(inner),
+                ..
+            } => {
+                let source_ty = self
+                    .expr_type_hint(inner)
+                    .map(|ty| self.resolve_type(&ty))
+                    .ok_or("error: cannot determine the type propagated by `?`")?;
+                let Type::Result { success, error } = source_ty.clone() else {
+                    return Err("error: `?` requires a Result value".to_string());
+                };
+                let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
+                let value = self.emit_expr(inner)?;
+                let result_struct = value.into_struct_value();
+                let tag = self
+                    .builder
+                    .build_extract_value(result_struct, 0, "result.tag")
+                    .map_err(|error| error.to_string())?
+                    .into_int_value();
+                let current_fn = self
+                    .builder
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("internal: `?` outside a function")?;
+                let success_block = self
+                    .context
+                    .append_basic_block(current_fn, "result.success");
+                let error_block = self.context.append_basic_block(current_fn, "result.error");
+                let is_success = self
+                    .builder
+                    .build_int_compare(
+                        IntPredicate::EQ,
+                        tag,
+                        self.context.i8_type().const_zero(),
+                        "result.is_success",
+                    )
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_conditional_branch(is_success, success_block, error_block)
+                    .map_err(|error| error.to_string())?;
+                self.builder.position_at_end(error_block);
+                self.builder
+                    .build_return(Some(&result_struct))
+                    .map_err(|error| error.to_string())?;
+                self.builder.position_at_end(success_block);
+                let slot =
+                    self.native_value_slot(self.llvm_type(&source_ty), value, "result.try")?;
+                self.load_union_payload(&variants, slot, &success, "result.success.value")
+            }
             // Calling the result of an expression. There is no symbol to look
             // up, so the callee is always a closure value and the call is
             // always indirect through its function pointer.
@@ -7100,6 +7149,36 @@ impl<'ctx> Codegen<'ctx> {
                 }
             }
         }
+        if let Type::Result { success, error } = transparent_codegen_type(expected) {
+            let variants = vec![success.as_ref().clone(), error.as_ref().clone()];
+            if let ExprKind::FnCall { callee, args, .. } = expr.kind() {
+                if matches!(callee.as_str(), "Ok" | "Err") && args.len() == 1 {
+                    let variant = if callee == "Ok" { 0 } else { 1 };
+                    let payload_ty = &variants[variant];
+                    let payload = self.emit_expr_as(&args[0], payload_ty)?;
+                    let union_ty = self.union_llvm_type(&variants);
+                    let slot = self
+                        .builder
+                        .build_alloca(union_ty, "result.explicit")
+                        .unwrap();
+                    self.store_union_variant(&variants, slot, variant as u8, payload)?;
+                    return self
+                        .builder
+                        .build_load(union_ty, slot, "result.explicit.value")
+                        .map_err(|error| error.to_string());
+                }
+            }
+            if self
+                .expr_type_hint(expr)
+                .map(|ty| matches!(self.resolve_type(&ty), Type::Result { .. }))
+                .unwrap_or(false)
+            {
+                return self.emit_expr(expr);
+            }
+            return self
+                .build_union_value(&variants, expr, "result.value")
+                .map(|(value, _)| value);
+        }
         if let Type::Union(variants) = transparent_codegen_type(expected) {
             if self
                 .expr_type_hint(expr)
@@ -10912,6 +10991,10 @@ impl<'ctx> Codegen<'ctx> {
         }
         match expr.kind() {
             ExprKind::ObjectLit(_) => None,
+            ExprKind::Try(inner) => self.expr_type_hint(inner).and_then(|ty| match ty {
+                Type::Result { success, .. } => Some(*success),
+                _ => None,
+            }),
             // The result of calling a function value is its return type.
             ExprKind::CallValue { callee, .. } => match self.expr_type_hint(callee) {
                 Some(Type::Function { ret, .. }) => Some(*ret),

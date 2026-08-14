@@ -3138,6 +3138,93 @@ impl TypeChecker {
                             returns.push(ValueType::Known(Type::Void));
                         }
                     }
+                    (
+                        Some(Type::Result { success, error }),
+                        Some(expr),
+                    ) => {
+                        if let ExprKind::FnCall { callee, args, type_args } = expr.kind() {
+                            if matches!(callee.as_str(), "Ok" | "Err") {
+                                if !type_args.is_empty() || args.len() != 1 {
+                                    self.error(
+                                        "result-constructor-arity",
+                                        format!("`{callee}` requires exactly one payload argument"),
+                                        Some(callee),
+                                    );
+                                    return;
+                                }
+                                let actual = self.check_expr(&args[0]);
+                                let target = if callee == "Ok" { success.as_ref() } else { error.as_ref() };
+                                let actual_ty = value_type_to_type(&actual);
+                                let exact = actual_ty.as_ref().is_some_and(|ty| {
+                                    ty == target
+                                        || matches!((&actual, target),
+                                            (ValueType::IntegerLiteral, Type::I32)
+                                                | (ValueType::NegativeIntegerLiteral, Type::I32)
+                                                | (ValueType::FloatLiteral, Type::F64))
+                                });
+                                if !exact && !matches!(actual, ValueType::Error) {
+                                    self.error(
+                                        "E0308",
+                                        format!("`{callee}` payload must have exactly type `{target}`, found `{}`", actual.display()),
+                                        expression_subject(&args[0]),
+                                    );
+                                }
+                                return;
+                            }
+                        }
+                        let actual = self.check_expr(expr);
+                        let actual_ty = value_type_to_type(&actual);
+                        if let Some(Type::Result {
+                            success: actual_success,
+                            error: actual_error,
+                        }) = actual_ty.as_ref()
+                        {
+                            if actual_success.as_ref() == success.as_ref()
+                                && actual_error.as_ref() == error.as_ref()
+                            {
+                                return;
+                            }
+                        }
+                        let success_match = actual_ty.as_ref().is_some_and(|ty| {
+                            ty == success.as_ref()
+                                || matches!((&actual, success.as_ref()),
+                                    (ValueType::IntegerLiteral, Type::I32)
+                                        | (ValueType::NegativeIntegerLiteral, Type::I32)
+                                        | (ValueType::FloatLiteral, Type::F64))
+                        });
+                        let error_match = actual_ty.as_ref().is_some_and(|ty| {
+                            ty == error.as_ref()
+                                || matches!((&actual, error.as_ref()),
+                                    (ValueType::IntegerLiteral, Type::I32)
+                                        | (ValueType::NegativeIntegerLiteral, Type::I32)
+                                        | (ValueType::FloatLiteral, Type::F64))
+                        });
+                        if success_match && error_match {
+                            self.error_on_declaration_with_help(
+                                "result-ambiguous-return",
+                                format!(
+                                    "return value has type `{}` which matches both success and error in `Result<{}, {}>`",
+                                    actual.display(), success, error
+                                ),
+                                Some("return"),
+                                vec![
+                                    "mark this return as success with `Ok(...)`".to_string(),
+                                    "mark this return as error with `Err(...)`".to_string(),
+                                ],
+                            );
+                        } else if !success_match && !error_match && !matches!(actual, ValueType::Error) {
+                            self.error(
+                                "E0308",
+                                format!(
+                                    "return value `{}` does not exactly match success type `{}` or error type `{}`",
+                                    actual.display(), success, error
+                                ),
+                                Some("return"),
+                            );
+                        }
+                    }
+                    (Some(Type::Result { success, .. }), None)
+                        if matches!(success.as_ref(), Type::Void) => {}
                     (Some(expected), Some(expr)) => {
                         // Check against the declared return type so literals coerce
                         // to it (e.g. `return false` to a `false` literal member of
@@ -3480,10 +3567,10 @@ impl TypeChecker {
                 self.check_match_exhaustiveness(&expr_ty, arms, default.is_some());
                 self.branch_depth += 1;
                 self.control_stack.push(ControlContext::Branch("match"));
-                for arm in arms {
+                for (i, arm) in arms.iter().enumerate() {
                     self.push_scope();
                     self.check_match_pattern_support(&arm.pattern, &expr_ty);
-                    self.declare_match_bindings(&arm.pattern, &expr_ty);
+                    self.declare_match_bindings(&arm.pattern, &expr_ty, i);
                     if let Some(guard) = &arm.guard {
                         let guard_ty = self.check_expr(guard);
                         self.require_assignable(&Type::Bool, &guard_ty, "match guard", "E0308");
@@ -3615,6 +3702,9 @@ impl TypeChecker {
                 Some(vec![inner.as_ref().clone(), Type::Optional(inner.clone())])
             }
             ValueType::Known(Type::Union(variants)) => Some(variants.clone()),
+            ValueType::Known(Type::Result { success, error }) => {
+                Some(vec![success.as_ref().clone(), error.as_ref().clone()])
+            }
             ValueType::Known(Type::Named(name)) => match self.type_aliases.get(name) {
                 Some(Type::Union(variants)) => Some(variants.clone()),
                 _ => None,
@@ -3660,6 +3750,10 @@ impl TypeChecker {
             | Type::KeyOf(inner)
             | Type::Set(inner)
             | Type::Range(inner) => self.mark_type_names_used(inner),
+            Type::Result { success, error } => {
+                self.mark_type_names_used(success);
+                self.mark_type_names_used(error);
+            }
             Type::Tuple(types) | Type::Union(types) => {
                 for ty in types {
                     self.mark_type_names_used(ty);
@@ -4306,7 +4400,7 @@ impl TypeChecker {
                 for arg in args.iter().skip(params.len()) {
                     self.check_expr(arg);
                 }
-                ValueType::Known(ret)
+                ValueType::Known(normalize_builtin_type(ret))
             }
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
                 if let ExprKind::TemplateLit(parts) = expr.kind() {
@@ -4712,6 +4806,55 @@ impl TypeChecker {
                         self.error(
                             "E0277",
                             format!("cannot unwrap non-optional type `{}`", actual.display()),
+                            expression_subject(inner),
+                        );
+                        ValueType::Error
+                    }
+                }
+            }
+            ExprKind::Try(inner) => {
+                let actual = self.check_expr(inner);
+                match actual {
+                    ValueType::Known(Type::Result { success, error }) => {
+                        let Some(expected) = self.expected_return.as_ref() else {
+                            self.error(
+                                "result-try-outside-function",
+                                "`?` can only be used inside a function returning `Result`"
+                                    .to_string(),
+                                expression_subject(inner),
+                            );
+                            return ValueType::Error;
+                        };
+                        let Type::Result {
+                            error: expected_error,
+                            ..
+                        } = expected
+                        else {
+                            self.error(
+                                "result-try-return-type",
+                                "`?` requires the enclosing function to return `Result<T, E>`"
+                                    .to_string(),
+                                expression_subject(inner),
+                            );
+                            return ValueType::Error;
+                        };
+                        if *error != **expected_error {
+                            self.error(
+                                "result-error-type-mismatch",
+                                format!("`?` propagates `{error}`, but the enclosing function returns `{expected_error}` as its error type"),
+                                expression_subject(inner),
+                            );
+                        }
+                        ValueType::Known(*success)
+                    }
+                    ValueType::Error => ValueType::Error,
+                    other => {
+                        self.error(
+                            "result-try-non-result",
+                            format!(
+                                "`?` requires a `Result<T, E>` value, found `{}`",
+                                other.display()
+                            ),
                             expression_subject(inner),
                         );
                         ValueType::Error
@@ -5537,7 +5680,10 @@ impl TypeChecker {
                 }
             }
             self.validate_decorated_call_arguments(callee, args);
-            return ValueType::Known(substitute_generics(&ret, &substitutions));
+            return ValueType::Known(normalize_builtin_type(substitute_generics(
+                &ret,
+                &substitutions,
+            )));
         }
 
         let ValueType::Known(Type::Function {
@@ -5670,7 +5816,7 @@ impl TypeChecker {
                 }
             }
         }
-        ValueType::Known(*ret)
+        ValueType::Known(normalize_builtin_type(*ret))
     }
 
     /// The `encoding` argument of `tyrus:fs` reads and writes.
@@ -8815,6 +8961,10 @@ impl TypeChecker {
             | Type::Ref(inner)
             | Type::MutRef(inner)
             | Type::KeyOf(inner) => self.collect_unknown_type_names(inner, missing),
+            Type::Result { success, error } => {
+                self.collect_unknown_type_names(success, missing);
+                self.collect_unknown_type_names(error, missing);
+            }
             Type::Tuple(items) | Type::Union(items) => {
                 for item in items {
                     self.collect_unknown_type_names(item, missing);
@@ -10523,7 +10673,12 @@ impl TypeChecker {
             .copied()
     }
 
-    fn declare_match_bindings(&mut self, pattern: &MatchPattern, subject_ty: &ValueType) {
+    fn declare_match_bindings(
+        &mut self,
+        pattern: &MatchPattern,
+        subject_ty: &ValueType,
+        arm_index: usize,
+    ) {
         // Resolve union types for discriminated narrowing
         let resolved_ty = match subject_ty {
             ValueType::Known(Type::Optional(inner)) => ValueType::Known(inner.as_ref().clone()),
@@ -10536,6 +10691,13 @@ impl TypeChecker {
                     })
                     .collect(),
             ),
+            ValueType::Known(Type::Result { success, error }) => {
+                let variant = if arm_index == 0 { success } else { error };
+                match self.resolve_object_type(variant) {
+                    Some(fields) => ValueType::Object(fields),
+                    None => ValueType::Known((**variant).clone()),
+                }
+            }
             ValueType::Known(Type::Named(name)) => {
                 // Look up type alias to see if it resolves to a union
                 match self.type_aliases.get(name) {
@@ -11876,6 +12038,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         | ExprKind::PostfixDecr(inner)
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::TypeAssert { value: inner, .. }
         | ExprKind::ConstAssert(inner)
@@ -11973,6 +12136,7 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         | ExprKind::TypeAssert { value: inner, .. }
         | ExprKind::ConstAssert(inner)
         | ExprKind::Comptime(inner) => first_await_dependency_in_expr(inner),
+        ExprKind::Try(inner) => first_await_dependency_in_expr(inner),
         ExprKind::Ternary {
             cond,
             then_expr,
@@ -13070,6 +13234,16 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
     }
 }
 
+fn normalize_builtin_type(ty: Type) -> Type {
+    match ty {
+        Type::Apply { name, args } if name == "Result" && args.len() == 2 => Type::Result {
+            success: Box::new(args[0].clone()),
+            error: Box::new(args[1].clone()),
+        },
+        other => other,
+    }
+}
+
 fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
     match (expected, actual) {
         (
@@ -13674,6 +13848,7 @@ fn is_builtin_type_name(name: &str) -> bool {
         "Promise"
             | "Tuple"
             | "Optional"
+            | "Result"
             | "Range"
             | "Error"
             | "AggregateError"
@@ -14607,6 +14782,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         | ExprKind::Unwrap(inner)
         | ExprKind::Typeof(inner)
         | ExprKind::Await(inner)
+        | ExprKind::Try(inner)
         | ExprKind::Spread(inner)
         | ExprKind::ConstAssert(inner)
         | ExprKind::Comptime(inner)

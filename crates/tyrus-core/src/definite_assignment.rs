@@ -425,6 +425,7 @@ impl Analyzer {
             | ExprKind::Unwrap(inner)
             | ExprKind::Typeof(inner)
             | ExprKind::Await(inner)
+            | ExprKind::Try(inner)
             | ExprKind::Spread(inner)
             | ExprKind::ConstAssert(inner)
             | ExprKind::Comptime(inner)

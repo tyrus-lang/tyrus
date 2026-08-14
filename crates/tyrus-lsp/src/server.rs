@@ -862,6 +862,10 @@ impl LanguageServer for Backend {
         };
         let mut actions = Vec::new();
         for diagnostic in params.context.diagnostics {
+            if diagnostic_code_is(&diagnostic, "result-ambiguous-return") {
+                push_result_variant_code_actions(&mut actions, &uri, &source, &diagnostic);
+                continue;
+            }
             if diagnostic_code_is(&diagnostic, "optional-presence-comparison") {
                 push_optional_presence_code_action(&mut actions, &uri, &source, &diagnostic);
                 continue;
@@ -1020,6 +1024,60 @@ impl LanguageServer for Backend {
             result_id: None,
             data: encode_semantic_tokens(&source, entries),
         })))
+    }
+}
+
+/// Offers the two deterministic ways to disambiguate a plain value returned from
+/// `Result<T, E>` when its exact type matches both payloads.
+fn push_result_variant_code_actions(
+    actions: &mut Vec<CodeActionOrCommand>,
+    uri: &Url,
+    source: &str,
+    diagnostic: &Diagnostic,
+) {
+    let cause = position_to_byte_offset(source, diagnostic.range.start);
+    let Some(return_start) = source[cause..].find("return").map(|offset| cause + offset) else {
+        return;
+    };
+    let payload_start = return_start + "return".len();
+    let payload_start =
+        payload_start + source[payload_start..].len() - source[payload_start..].trim_start().len();
+    let Some(payload_end) = source[payload_start..]
+        .find(';')
+        .map(|offset| payload_start + offset)
+    else {
+        return;
+    };
+    if payload_start >= payload_end || source[payload_start..payload_end].trim().is_empty() {
+        return;
+    }
+    for (variant, title) in [
+        ("Ok", "Return this value as `Ok(...)`"),
+        ("Err", "Return this value as `Err(...)`"),
+    ] {
+        actions.push(CodeActionOrCommand::CodeAction(CodeAction {
+            title: title.to_string(),
+            kind: Some(CodeActionKind::QUICKFIX),
+            diagnostics: Some(vec![diagnostic.clone()]),
+            edit: Some(WorkspaceEdit {
+                changes: Some(HashMap::from([(
+                    uri.clone(),
+                    vec![
+                        TextEdit {
+                            range: byte_range_to_lsp(source, payload_start..payload_start),
+                            new_text: format!("{variant}("),
+                        },
+                        TextEdit {
+                            range: byte_range_to_lsp(source, payload_end..payload_end),
+                            new_text: ")".to_string(),
+                        },
+                    ],
+                )])),
+                ..WorkspaceEdit::default()
+            }),
+            is_preferred: Some(variant == "Ok"),
+            ..CodeAction::default()
+        }));
     }
 }
 

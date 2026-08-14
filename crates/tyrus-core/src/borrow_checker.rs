@@ -491,6 +491,9 @@ impl BorrowChecker {
             ExprKind::Await(inner) => {
                 self.collect_reference_origins(inner, origins);
             }
+            ExprKind::Try(inner) => {
+                self.collect_reference_origins(inner, origins);
+            }
             ExprKind::If { .. } | ExprKind::ArrowFn { .. } => {}
             ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
@@ -1601,6 +1604,9 @@ impl BorrowChecker {
                 self.check_expr_read(inner);
                 self.validate_no_borrow_across_await();
             }
+            ExprKind::Try(inner) => {
+                self.check_expr_read(inner);
+            }
 
             ExprKind::In { key, object } => {
                 self.check_expr_read(key);
@@ -1823,6 +1829,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
             | ExprKind::BitNot(v)
             | ExprKind::Typeof(v)
             | ExprKind::Await(v)
+            | ExprKind::Try(v)
             | ExprKind::Unwrap(v)
             | ExprKind::Spread(v) => expr_refs(v, names),
             ExprKind::TypeAssert { value, .. }
