@@ -583,7 +583,6 @@ function runChecks(): void {
     console.log(steiner.length);
     console.log("assert:", 4);
 }
-
 const main = (): void => {
     runChecks();
 };
@@ -607,6 +606,46 @@ const main = (): void => {
         "4 10\nassert: 4 10\n4 10\nassert: 4 10\n4 10\nassert: 4 10\n4\nassert: 4\n"
     );
     assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn spanning_tree_info_results_expose_construction_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph, SpanningTreeInfo, KruskalInfo, PrimInfo, BoruvkaInfo, SteinerTreeInfo, kruskalInfo, primInfo, boruvkaInfo, steinerTreeInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const edges: [usize, usize, i32][] = [[0, 1, 4], [0, 2, 2], [1, 2, 1], [1, 3, 5], [2, 3, 8], [2, 4, 10], [3, 4, 2]];
+    const kruskal: KruskalInfo = kruskalInfo(edges, 5);
+    const adjacency: [usize, i32][][] = [[[1, 4], [2, 2]], [[0, 4], [2, 1], [3, 5]], [[0, 2], [1, 1], [3, 8], [4, 10]], [[1, 5], [2, 8], [4, 2]], [[2, 10], [3, 2]]];
+    const prim: PrimInfo = primInfo(adjacency, 0);
+    const boruvka: BoruvkaInfo = boruvkaInfo(edges, 5);
+    const steiner: SteinerTreeInfo = steinerTreeInfo(edges, 5, [0, 4]);
+    const graph = Graph<i32, i32>();
+    graph.addEdge(0, 1, 4); graph.addEdge(1, 0, 4); graph.addEdge(0, 2, 2); graph.addEdge(2, 0, 2); graph.addEdge(1, 2, 1); graph.addEdge(2, 1, 1); graph.addEdge(1, 3, 5); graph.addEdge(3, 1, 5); graph.addEdge(2, 3, 8); graph.addEdge(3, 2, 8); graph.addEdge(2, 4, 10); graph.addEdge(4, 2, 10); graph.addEdge(3, 4, 2); graph.addEdge(4, 3, 2);
+    const graphPrim: PrimInfo = primInfo(graph, 0);
+    console.log(kruskal.edges.length, kruskal.totalWeight, kruskal.componentCount, kruskal.examinedEdgeCount, kruskal.acceptedEdgeCount, kruskal.unionAttemptCount, kruskal.successfulUnionCount, kruskal.sortedEdgeExaminationCount);
+    console.log(prim.edges.length, prim.totalWeight, prim.componentCount, prim.examinedEdgeCount, prim.acceptedEdgeCount, prim.heapPushCount, prim.heapPopCount, prim.keyUpdateCount);
+    console.log(boruvka.edges.length, boruvka.totalWeight, boruvka.componentCount, boruvka.examinedEdgeCount, boruvka.acceptedEdgeCount, boruvka.phaseCount, boruvka.componentCountsAfterPhase);
+    console.log(steiner.edges.length, steiner.totalWeight, steiner.terminals, steiner.evaluatedSubsetCount, steiner.vertexCount, steiner.maxTerminalCount, steiner.withinTerminalLimit);
+    console.log(graphPrim.edges.length, graphPrim.totalWeight);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "4 10 1 5 4 5 4 5\n4 10 1 12 4 7 7 7\n4 10 1 14 4 2 [2, 1]\n4 10 [0, 4] 3 5 20 true\n4 10\n"
+    );
 }
 
 #[test]

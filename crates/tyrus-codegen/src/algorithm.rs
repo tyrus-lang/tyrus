@@ -433,47 +433,73 @@ impl<'ctx> Codegen<'ctx> {
             Type::Usize,
             Type::I32,
         ])));
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer MST input type")?;
+        let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
+        let result_ty = match target {
+            tyrus_core::algorithm::KRUSKAL_INFO_TARGET => Type::Named("KruskalInfo".to_string()),
+            tyrus_core::algorithm::PRIM_INFO_TARGET => Type::Named("PrimInfo".to_string()),
+            tyrus_core::algorithm::BORUVKA_INFO_TARGET => Type::Named("BoruvkaInfo".to_string()),
+            tyrus_core::algorithm::STEINER_TREE_INFO_TARGET => {
+                Type::Named("SteinerTreeInfo".to_string())
+            }
+            _ => edge_ty.clone(),
+        };
         let output = self
             .builder
-            .build_alloca(self.llvm_type(&edge_ty), "mst.output")
+            .build_alloca(self.llvm_type(&result_ty), "mst.output")
             .map_err(|e| e.to_string())?;
         self.builder
-            .build_store(output, self.llvm_type(&edge_ty).const_zero())
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
             .map_err(|e| e.to_string())?;
         let edge_stride =
             self.type_size(&Type::Tuple(vec![Type::Usize, Type::Usize, Type::I32]))?;
         let (runtime_name, params, call_args) = match target {
-            tyrus_core::algorithm::KRUSKAL_TARGET | tyrus_core::algorithm::BORUVKA_TARGET => {
+            tyrus_core::algorithm::KRUSKAL_TARGET
+            | tyrus_core::algorithm::KRUSKAL_INFO_TARGET
+            | tyrus_core::algorithm::BORUVKA_TARGET
+            | tyrus_core::algorithm::BORUVKA_INFO_TARGET => {
                 if args.len() != 2 {
                     return Err("error: MST edge algorithm expects 2 arguments".into());
                 }
-                let (data, length) =
-                    self.emit_path_array_argument(&args[0], &edge_ty, "mst.edges")?;
                 let vertices = self.emit_expr_as(&args[1], &Type::Usize)?;
-                let name = if target == tyrus_core::algorithm::KRUSKAL_TARGET {
-                    "tyrus_algorithm_kruskal"
-                } else {
-                    "tyrus_algorithm_boruvka"
+                let name = match target {
+                    tyrus_core::algorithm::KRUSKAL_TARGET => "tyrus_algorithm_kruskal",
+                    tyrus_core::algorithm::KRUSKAL_INFO_TARGET => "tyrus_algorithm_kruskal_info",
+                    tyrus_core::algorithm::BORUVKA_TARGET => "tyrus_algorithm_boruvka",
+                    _ => "tyrus_algorithm_boruvka_info",
                 };
-                (
-                    name,
-                    vec![
-                        pointer.into(),
-                        self.usize_type().into(),
-                        self.usize_type().into(),
-                        self.usize_type().into(),
-                        pointer.into(),
-                    ],
-                    vec![
-                        data,
-                        length,
-                        edge_stride.into(),
-                        vertices.into(),
-                        output.into(),
-                    ],
-                )
+                if graph_input {
+                    let graph = self.emit_expr_as(&args[0], &input_ty)?;
+                    (
+                        format!("{name}_graph"),
+                        vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                        vec![graph, vertices.into(), output.into()],
+                    )
+                } else {
+                    let (data, length) =
+                        self.emit_path_array_argument(&args[0], &edge_ty, "mst.edges")?;
+                    (
+                        name.to_string(),
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ],
+                        vec![
+                            data,
+                            length,
+                            edge_stride.into(),
+                            vertices.into(),
+                            output.into(),
+                        ],
+                    )
+                }
             }
-            tyrus_core::algorithm::PRIM_TARGET => {
+            tyrus_core::algorithm::PRIM_TARGET | tyrus_core::algorithm::PRIM_INFO_TARGET => {
                 if args.len() != 2 {
                     return Err("error: `prim` expects 2 arguments".into());
                 }
@@ -481,63 +507,104 @@ impl<'ctx> Codegen<'ctx> {
                     Type::Usize,
                     Type::I32,
                 ])))));
-                let (data, length) =
-                    self.emit_path_array_argument(&args[0], &weighted_ty, "mst.adjacency")?;
                 let origin = self.emit_expr_as(&args[1], &Type::Usize)?;
-                (
-                    "tyrus_algorithm_prim",
-                    vec![
-                        pointer.into(),
-                        self.usize_type().into(),
-                        self.usize_type().into(),
-                        self.usize_type().into(),
-                        pointer.into(),
-                    ],
-                    vec![
-                        data,
-                        length,
-                        self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
-                            .into(),
-                        origin.into(),
-                        output.into(),
-                    ],
-                )
+                let name = if target == tyrus_core::algorithm::PRIM_TARGET {
+                    "tyrus_algorithm_prim"
+                } else {
+                    "tyrus_algorithm_prim_info"
+                };
+                if graph_input {
+                    let graph = self.emit_expr_as(&args[0], &input_ty)?;
+                    (
+                        format!("{name}_graph"),
+                        vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                        vec![graph, origin.into(), output.into()],
+                    )
+                } else {
+                    let (data, length) =
+                        self.emit_path_array_argument(&args[0], &weighted_ty, "mst.adjacency")?;
+                    (
+                        name.to_string(),
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ],
+                        vec![
+                            data,
+                            length,
+                            self.type_size(&Type::Tuple(vec![Type::Usize, Type::I32]))?
+                                .into(),
+                            origin.into(),
+                            output.into(),
+                        ],
+                    )
+                }
             }
-            tyrus_core::algorithm::STEINER_TREE_TARGET => {
+            tyrus_core::algorithm::STEINER_TREE_TARGET
+            | tyrus_core::algorithm::STEINER_TREE_INFO_TARGET => {
                 if args.len() != 3 {
                     return Err("error: `steinerTree` expects 3 arguments".into());
                 }
-                let (data, length) =
-                    self.emit_path_array_argument(&args[0], &edge_ty, "mst.edges")?;
                 let vertices = self.emit_expr_as(&args[1], &Type::Usize)?;
                 let terminal_ty = Type::Array(Box::new(Type::Usize));
                 let (terminals, terminal_count) =
                     self.emit_path_array_argument(&args[2], &terminal_ty, "mst.terminals")?;
-                (
-                    "tyrus_algorithm_steiner_tree",
-                    vec![
-                        pointer.into(),
-                        self.usize_type().into(),
-                        self.usize_type().into(),
-                        self.usize_type().into(),
-                        pointer.into(),
-                        self.usize_type().into(),
-                        pointer.into(),
-                    ],
-                    vec![
-                        data,
-                        length,
-                        edge_stride.into(),
-                        vertices.into(),
-                        terminals,
-                        terminal_count,
-                        output.into(),
-                    ],
-                )
+                let name = if target == tyrus_core::algorithm::STEINER_TREE_TARGET {
+                    "tyrus_algorithm_steiner_tree"
+                } else {
+                    "tyrus_algorithm_steiner_tree_info"
+                };
+                if graph_input {
+                    let graph = self.emit_expr_as(&args[0], &input_ty)?;
+                    (
+                        format!("{name}_graph"),
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ],
+                        vec![
+                            graph,
+                            vertices.into(),
+                            terminals,
+                            terminal_count,
+                            output.into(),
+                        ],
+                    )
+                } else {
+                    let (data, length) =
+                        self.emit_path_array_argument(&args[0], &edge_ty, "mst.edges")?;
+                    (
+                        name.to_string(),
+                        vec![
+                            pointer.into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                            self.usize_type().into(),
+                            pointer.into(),
+                        ],
+                        vec![
+                            data,
+                            length,
+                            edge_stride.into(),
+                            vertices.into(),
+                            terminals,
+                            terminal_count,
+                            output.into(),
+                        ],
+                    )
+                }
             }
             _ => return Err("error: unknown MST algorithm".into()),
         };
-        let function = self.declare_libc_fn(runtime_name, &params, None);
+        let function = self.declare_libc_fn(&runtime_name, &params, None);
         let metadata_args: Vec<BasicMetadataValueEnum<'ctx>> =
             call_args.into_iter().map(Into::into).collect();
         self.builder
@@ -545,9 +612,9 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|e| e.to_string())?;
         let value = self
             .builder
-            .build_load(self.llvm_type(&edge_ty), output, "mst.result")
+            .build_load(self.llvm_type(&result_ty), output, "mst.result")
             .map_err(|e| e.to_string())?;
-        self.record_owned_native_result(value, edge_ty);
+        self.record_owned_native_result(value, result_ty);
         Ok(value)
     }
 
@@ -2093,9 +2160,13 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::JOHNSON_TARGET
                 | tyrus_core::algorithm::JOHNSON_INFO_TARGET
                 | tyrus_core::algorithm::KRUSKAL_TARGET
+                | tyrus_core::algorithm::KRUSKAL_INFO_TARGET
                 | tyrus_core::algorithm::PRIM_TARGET
+                | tyrus_core::algorithm::PRIM_INFO_TARGET
                 | tyrus_core::algorithm::BORUVKA_TARGET
+                | tyrus_core::algorithm::BORUVKA_INFO_TARGET
                 | tyrus_core::algorithm::STEINER_TREE_TARGET
+                | tyrus_core::algorithm::STEINER_TREE_INFO_TARGET
                 | tyrus_core::algorithm::EDMONDS_KARP_TARGET
                 | tyrus_core::algorithm::DINIC_TARGET
                 | tyrus_core::algorithm::PUSH_RELABEL_TARGET
@@ -2141,9 +2212,13 @@ impl<'ctx> Codegen<'ctx> {
             } else if matches!(
                 target,
                 tyrus_core::algorithm::KRUSKAL_TARGET
+                    | tyrus_core::algorithm::KRUSKAL_INFO_TARGET
                     | tyrus_core::algorithm::PRIM_TARGET
+                    | tyrus_core::algorithm::PRIM_INFO_TARGET
                     | tyrus_core::algorithm::BORUVKA_TARGET
+                    | tyrus_core::algorithm::BORUVKA_INFO_TARGET
                     | tyrus_core::algorithm::STEINER_TREE_TARGET
+                    | tyrus_core::algorithm::STEINER_TREE_INFO_TARGET
             ) {
                 self.emit_mst_algorithm_call(target, args)
             } else {

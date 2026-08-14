@@ -6541,9 +6541,13 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::JOHNSON_TARGET
                     | tyrus_core::algorithm::JOHNSON_INFO_TARGET
                     | tyrus_core::algorithm::KRUSKAL_TARGET
+                    | tyrus_core::algorithm::KRUSKAL_INFO_TARGET
                     | tyrus_core::algorithm::PRIM_TARGET
+                    | tyrus_core::algorithm::PRIM_INFO_TARGET
                     | tyrus_core::algorithm::BORUVKA_TARGET
+                    | tyrus_core::algorithm::BORUVKA_INFO_TARGET
                     | tyrus_core::algorithm::STEINER_TREE_TARGET
+                    | tyrus_core::algorithm::STEINER_TREE_INFO_TARGET
                     | tyrus_core::algorithm::EDMONDS_KARP_TARGET
                     | tyrus_core::algorithm::DINIC_TARGET
                     | tyrus_core::algorithm::PUSH_RELABEL_TARGET
@@ -12511,6 +12515,10 @@ impl<'ctx> Codegen<'ctx> {
             SPFA_INFO_TARGET => Type::Named("SpfaInfo".to_string()),
             JOHNSON_INFO_TARGET => Type::Named("JohnsonInfo".to_string()),
             FLOYD_WARSHALL_INFO_TARGET => Type::Named("FloydWarshallInfo".to_string()),
+            KRUSKAL_INFO_TARGET => Type::Named("KruskalInfo".to_string()),
+            PRIM_INFO_TARGET => Type::Named("PrimInfo".to_string()),
+            BORUVKA_INFO_TARGET => Type::Named("BoruvkaInfo".to_string()),
+            STEINER_TREE_INFO_TARGET => Type::Named("SteinerTreeInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,

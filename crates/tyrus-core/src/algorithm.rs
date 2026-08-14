@@ -224,9 +224,13 @@ pub const SPFA_INFO_TARGET: &str = "__tyrus_algorithm_spfa_info";
 pub const JOHNSON_TARGET: &str = "__tyrus_algorithm_johnson";
 pub const JOHNSON_INFO_TARGET: &str = "__tyrus_algorithm_johnson_info";
 pub const KRUSKAL_TARGET: &str = "__tyrus_algorithm_kruskal";
+pub const KRUSKAL_INFO_TARGET: &str = "__tyrus_algorithm_kruskal_info";
 pub const PRIM_TARGET: &str = "__tyrus_algorithm_prim";
+pub const PRIM_INFO_TARGET: &str = "__tyrus_algorithm_prim_info";
 pub const BORUVKA_TARGET: &str = "__tyrus_algorithm_boruvka";
+pub const BORUVKA_INFO_TARGET: &str = "__tyrus_algorithm_boruvka_info";
 pub const STEINER_TREE_TARGET: &str = "__tyrus_algorithm_steiner_tree";
+pub const STEINER_TREE_INFO_TARGET: &str = "__tyrus_algorithm_steiner_tree_info";
 pub const EDMONDS_KARP_TARGET: &str = "__tyrus_algorithm_edmonds_karp";
 pub const DINIC_TARGET: &str = "__tyrus_algorithm_dinic";
 pub const PUSH_RELABEL_TARGET: &str = "__tyrus_algorithm_push_relabel";
@@ -2245,7 +2249,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         "kruskal".to_string(),
         path_algorithm_export(
             KRUSKAL_TARGET,
-            vec![edge_array(), Type::Usize],
+            vec![path_input(edge_array()), Type::Usize],
             edge_array(),
             false,
         ),
@@ -2254,7 +2258,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         "prim".to_string(),
         path_algorithm_export(
             PRIM_TARGET,
-            vec![weighted_adjacency(), Type::Usize],
+            vec![path_input(weighted_adjacency()), Type::Usize],
             edge_array(),
             false,
         ),
@@ -2263,7 +2267,7 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         "boruvka".to_string(),
         path_algorithm_export(
             BORUVKA_TARGET,
-            vec![edge_array(), Type::Usize],
+            vec![path_input(edge_array()), Type::Usize],
             edge_array(),
             false,
         ),
@@ -2272,11 +2276,74 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         "steinerTree".to_string(),
         path_algorithm_export(
             STEINER_TREE_TARGET,
-            vec![edge_array(), Type::Usize, usize_array()],
+            vec![path_input(edge_array()), Type::Usize, usize_array()],
             edge_array(),
             false,
         ),
     );
+    for (name, target, params, result) in [
+        (
+            "kruskalInfo",
+            KRUSKAL_INFO_TARGET,
+            vec![path_input(edge_array()), Type::Usize],
+            "KruskalInfo",
+        ),
+        (
+            "primInfo",
+            PRIM_INFO_TARGET,
+            vec![path_input(weighted_adjacency()), Type::Usize],
+            "PrimInfo",
+        ),
+        (
+            "boruvkaInfo",
+            BORUVKA_INFO_TARGET,
+            vec![path_input(edge_array()), Type::Usize],
+            "BoruvkaInfo",
+        ),
+        (
+            "steinerTreeInfo",
+            STEINER_TREE_INFO_TARGET,
+            vec![path_input(edge_array()), Type::Usize, usize_array()],
+            "SteinerTreeInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(target, params, Type::Named(result.to_string()), false),
+        );
+    }
+    for (name, fields) in [
+        (
+            "SpanningTreeInfo",
+            crate::builtin_interfaces::spanning_tree_info_fields(),
+        ),
+        (
+            "KruskalInfo",
+            crate::builtin_interfaces::kruskal_info_fields(),
+        ),
+        ("PrimInfo", crate::builtin_interfaces::prim_info_fields()),
+        (
+            "BoruvkaInfo",
+            crate::builtin_interfaces::boruvka_info_fields(),
+        ),
+        (
+            "SteinerTreeInfo",
+            crate::builtin_interfaces::steiner_tree_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "edmondsKarp".to_string(),
         path_algorithm_export(

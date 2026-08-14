@@ -260,6 +260,68 @@ pub fn floyd_warshall_info_fields() -> Vec<Field> {
     ]
 }
 
+pub fn spanning_tree_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "edges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+        readonly_field("totalWeight", Type::I32),
+        readonly_field("componentCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("acceptedEdgeCount", Type::Usize),
+    ]
+}
+
+pub fn kruskal_info_fields() -> Vec<Field> {
+    let mut fields = spanning_tree_info_fields();
+    fields.push(readonly_field("unionAttemptCount", Type::Usize));
+    fields.push(readonly_field("successfulUnionCount", Type::Usize));
+    fields.push(readonly_field("sortedEdgeExaminationCount", Type::Usize));
+    fields
+}
+
+pub fn prim_info_fields() -> Vec<Field> {
+    let mut fields = spanning_tree_info_fields();
+    fields.push(readonly_field("heapPushCount", Type::Usize));
+    fields.push(readonly_field("heapPopCount", Type::Usize));
+    fields.push(readonly_field("keyUpdateCount", Type::Usize));
+    fields
+}
+
+pub fn boruvka_info_fields() -> Vec<Field> {
+    let mut fields = spanning_tree_info_fields();
+    fields.push(readonly_field("phaseCount", Type::Usize));
+    fields.push(readonly_field(
+        "componentCountsAfterPhase",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields
+}
+
+pub fn steiner_tree_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "edges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+        readonly_field("totalWeight", Type::I32),
+        readonly_field("terminals", Type::Array(Box::new(Type::Usize))),
+        readonly_field("evaluatedSubsetCount", Type::Usize),
+        readonly_field("vertexCount", Type::Usize),
+        readonly_field("maxTerminalCount", Type::Usize),
+        readonly_field("withinTerminalLimit", Type::Bool),
+    ]
+}
+
 /// Whether one import-required native interface extends another. Native
 /// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
 /// travel with the same shared metadata as their fields.
@@ -274,6 +336,9 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("AStarInfo", "ShortestPathInfo")
             | ("BellmanFordInfo", "ShortestPathInfo")
             | ("SpfaInfo", "ShortestPathInfo")
+            | ("KruskalInfo", "SpanningTreeInfo")
+            | ("PrimInfo", "SpanningTreeInfo")
+            | ("BoruvkaInfo", "SpanningTreeInfo")
     )
 }
 
@@ -636,6 +701,11 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         "FloydWarshallInfo".to_string(),
         floyd_warshall_info_fields(),
     );
+    interfaces.insert("SpanningTreeInfo".to_string(), spanning_tree_info_fields());
+    interfaces.insert("KruskalInfo".to_string(), kruskal_info_fields());
+    interfaces.insert("PrimInfo".to_string(), prim_info_fields());
+    interfaces.insert("BoruvkaInfo".to_string(), boruvka_info_fields());
+    interfaces.insert("SteinerTreeInfo".to_string(), steiner_tree_info_fields());
     interfaces.insert("NetError".to_string(), net_error_fields());
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());

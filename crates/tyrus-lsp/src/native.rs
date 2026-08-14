@@ -894,6 +894,15 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SpfaInfo") => Some("interface SpfaInfo extends ShortestPathInfo"),
         ("tyrus:algorithm", "JohnsonInfo") => Some("interface JohnsonInfo"),
         ("tyrus:algorithm", "FloydWarshallInfo") => Some("interface FloydWarshallInfo"),
+        ("tyrus:algorithm", "kruskalInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize) => KruskalInfo — Kruskal construction metrics"),
+        ("tyrus:algorithm", "primInfo") => Some("(adjacency: [usize, i32][][], origin: usize) => PrimInfo — Prim construction metrics"),
+        ("tyrus:algorithm", "boruvkaInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize) => BoruvkaInfo — Boruvka phase metrics"),
+        ("tyrus:algorithm", "steinerTreeInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo — Steiner tree result and problem limits"),
+        ("tyrus:algorithm", "SpanningTreeInfo") => Some("interface SpanningTreeInfo"),
+        ("tyrus:algorithm", "KruskalInfo") => Some("interface KruskalInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "PrimInfo") => Some("interface PrimInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "BoruvkaInfo") => Some("interface BoruvkaInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "SteinerTreeInfo") => Some("interface SteinerTreeInfo"),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
         _ => None,
@@ -1033,10 +1042,14 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "bellmanFordInfo" | "spfaInfo") => &["adj", "start"][..],
         ("tyrus:algorithm", "johnsonInfo") => &["adj"][..],
         ("tyrus:algorithm", "floydWarshallInfo") => &["matrix"][..],
+        ("tyrus:algorithm", "kruskalInfo" | "boruvkaInfo") => &["edges", "vertexCount"][..],
+        ("tyrus:algorithm", "primInfo") => &["adjacency", "origin"][..],
+        ("tyrus:algorithm", "steinerTreeInfo") => &["edges", "vertexCount", "terminals"][..],
         (
             "tyrus:algorithm",
             "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"
-            | "JohnsonInfo" | "FloydWarshallInfo",
+            | "JohnsonInfo" | "FloydWarshallInfo" | "SpanningTreeInfo" | "KruskalInfo" | "PrimInfo"
+            | "BoruvkaInfo" | "SteinerTreeInfo",
         ) => &[][..],
         (
             "tyrus:algorithm",
@@ -1186,6 +1199,10 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "spfaInfo") => Some("const info: SpfaInfo = spfaInfo([[[1, 2]], []], 0);".to_string()),
         ("tyrus:algorithm", "johnsonInfo") => Some("const info: JohnsonInfo = johnsonInfo([[[1, 2]], []]);".to_string()),
         ("tyrus:algorithm", "floydWarshallInfo") => Some("const info: FloydWarshallInfo = floydWarshallInfo([[0, 2], [2, 0]]);".to_string()),
+        ("tyrus:algorithm", "kruskalInfo") => Some("const info: KruskalInfo = kruskalInfo([[0, 1, 2]], 2);".to_string()),
+        ("tyrus:algorithm", "primInfo") => Some("const info: PrimInfo = primInfo([[[1, 2]], [[0, 2]]], 0);".to_string()),
+        ("tyrus:algorithm", "boruvkaInfo") => Some("const info: BoruvkaInfo = boruvkaInfo([[0, 1, 2]], 2);".to_string()),
+        ("tyrus:algorithm", "steinerTreeInfo") => Some("const info: SteinerTreeInfo = steinerTreeInfo([[0, 1, 2]], 2, [0, 1]);".to_string()),
         _ => None,
     }
 }
@@ -1717,6 +1734,15 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "SpfaInfo"),
         ("tyrus:algorithm", "JohnsonInfo"),
         ("tyrus:algorithm", "FloydWarshallInfo"),
+        ("tyrus:algorithm", "kruskalInfo"),
+        ("tyrus:algorithm", "primInfo"),
+        ("tyrus:algorithm", "boruvkaInfo"),
+        ("tyrus:algorithm", "steinerTreeInfo"),
+        ("tyrus:algorithm", "SpanningTreeInfo"),
+        ("tyrus:algorithm", "KruskalInfo"),
+        ("tyrus:algorithm", "PrimInfo"),
+        ("tyrus:algorithm", "BoruvkaInfo"),
+        ("tyrus:algorithm", "SteinerTreeInfo"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1746,7 +1772,12 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 | "BellmanFordInfo"
                 | "SpfaInfo"
                 | "JohnsonInfo"
-                | "FloydWarshallInfo",
+                | "FloydWarshallInfo"
+                | "SpanningTreeInfo"
+                | "KruskalInfo"
+                | "PrimInfo"
+                | "BoruvkaInfo"
+                | "SteinerTreeInfo",
             ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
