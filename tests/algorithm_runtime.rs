@@ -167,6 +167,44 @@ const main = (): void => {
 }
 
 #[test]
+fn search_and_selection_algorithms_run_end_to_end() {
+    let project = AlgorithmProject::new(
+        r#"import { quickselect, binarySearch, interpolationSearch, exponentialSearch } from "tyrus:algorithm";
+
+const main = (): void => {
+    const values: i32[] = [1, 2, 4, 7, 9];
+    const selected: i32? = quickselect(values, 2);
+    console.log(selected ?? -1);
+    const binary: usize? = binarySearch(values, 7);
+    console.log(binary ?? 99);
+    const interpolation: usize? = interpolationSearch(values, 4);
+    console.log(interpolation ?? 99);
+    const exponential: usize? = exponentialSearch(values, 9);
+    console.log(exponential ?? 99);
+    const missing: usize? = binarySearch(values, 6);
+    if (missing) { console.log(99); } else { console.log(0); }
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "4\n3\n2\n4\n0\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn graph_path_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import {

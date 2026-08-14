@@ -6564,6 +6564,13 @@ impl<'ctx> Codegen<'ctx> {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::QUICKSELECT_TARGET
+                    | tyrus_core::algorithm::BINARY_SEARCH_TARGET
+                    | tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET
+                    | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        return Ok(result);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -11522,6 +11529,14 @@ impl<'ctx> Codegen<'ctx> {
                         return None;
                     }
                     match callee.as_str() {
+                        tyrus_core::algorithm::QUICKSELECT_TARGET => {
+                            Some(Type::Optional(Box::new(Type::I32)))
+                        }
+                        tyrus_core::algorithm::BINARY_SEARCH_TARGET
+                        | tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET
+                        | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
+                            Some(Type::Optional(Box::new(Type::Usize)))
+                        }
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),

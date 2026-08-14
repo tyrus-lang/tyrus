@@ -246,6 +246,10 @@ pub const SHELL_SORT_TARGET: &str = "__tyrus_algorithm_shell_sort";
 pub const SELECTION_SORT_TARGET: &str = "__tyrus_algorithm_selection_sort";
 pub const BUBBLE_SORT_TARGET: &str = "__tyrus_algorithm_bubble_sort";
 pub const SHAKER_SORT_TARGET: &str = "__tyrus_algorithm_shaker_sort";
+pub const QUICKSELECT_TARGET: &str = "__tyrus_algorithm_quickselect";
+pub const BINARY_SEARCH_TARGET: &str = "__tyrus_algorithm_binary_search";
+pub const INTERPOLATION_SEARCH_TARGET: &str = "__tyrus_algorithm_interpolation_search";
+pub const EXPONENTIAL_SEARCH_TARGET: &str = "__tyrus_algorithm_exponential_search";
 
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
@@ -2195,6 +2199,30 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             COUNTING_SORT_TARGET,
             vec![i32_array(), Type::I32],
             i32_array(),
+            false,
+        ),
+    );
+    for (name, target) in [
+        ("binarySearch", BINARY_SEARCH_TARGET),
+        ("interpolationSearch", INTERPOLATION_SEARCH_TARGET),
+        ("exponentialSearch", EXPONENTIAL_SEARCH_TARGET),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![i32_array(), Type::I32],
+                Type::Optional(Box::new(Type::Usize)),
+                false,
+            ),
+        );
+    }
+    builtins.insert(
+        "quickselect".to_string(),
+        path_algorithm_export(
+            QUICKSELECT_TARGET,
+            vec![i32_array(), Type::Usize],
+            Type::Optional(Box::new(Type::I32)),
             false,
         ),
     );

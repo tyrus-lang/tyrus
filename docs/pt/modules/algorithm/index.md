@@ -62,6 +62,10 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
 | `bubbleSort` | Bubble sort educacional | [bubbleSort](./bubble-sort) |
 | `shakerSort` | Bubble sort bidirecional | [shakerSort](./shaker-sort) |
+| `quickselect` | Seleciona o k-ésimo menor valor sem ordenar o array inteiro | [quickselect](./quickselect) |
+| `binarySearch` | Busca binária em um array crescente de inteiros | [binarySearch](./binary-search) |
+| `interpolationSearch` | Busca sensível à distribuição em um array de inteiros uniformemente distribuído | [interpolationSearch](./interpolation-search) |
+| `exponentialSearch` | Busca em um array crescente expandindo o intervalo exponencialmente | [exponentialSearch](./exponential-search) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

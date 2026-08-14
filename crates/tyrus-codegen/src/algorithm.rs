@@ -1174,6 +1174,181 @@ impl<'ctx> Codegen<'ctx> {
         self.record_owned_native_result(result, array_ty);
         Ok(result)
     }
+
+    #[allow(dead_code)]
+    fn emit_search_algorithm_call_legacy(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 {
+            return Err("error: search algorithm expects 2 arguments".into());
+        }
+        let array_ty = Type::Array(Box::new(Type::I32));
+        let input = self.emit_expr_as(&args[0], &array_ty)?;
+        let input_ptr = self
+            .builder
+            .build_alloca(self.llvm_type(&array_ty), "search.input")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(input_ptr, input)
+            .map_err(|e| e.to_string())?;
+        let index_result = target != tyrus_core::algorithm::QUICKSELECT_TARGET;
+        let element_ty = if index_result { Type::Usize } else { Type::I32 };
+        let query = if index_result {
+            self.emit_expr_as(&args[1], &Type::I32)?
+        } else {
+            self.emit_expr_as(&args[1], &Type::Usize)?
+        };
+        let runtime_name = match target {
+            tyrus_core::algorithm::QUICKSELECT_TARGET => "tyrus_algorithm_quickselect",
+            tyrus_core::algorithm::BINARY_SEARCH_TARGET => "tyrus_algorithm_binary_search",
+            tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET => {
+                "tyrus_algorithm_interpolation_search"
+            }
+            tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
+                "tyrus_algorithm_exponential_search"
+            }
+            _ => return Err("error: unknown search algorithm".into()),
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            runtime_name,
+            &[pointer.into(), query.get_type().into()],
+            Some(pointer.into()),
+        );
+        let result = self
+            .builder
+            .build_call(function, &[input_ptr.into(), query.into()], "search.call")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("error: search algorithm returned no value")?
+            .into_pointer_value();
+        let function_block = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("error: search result is not inside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function_block, "search.present");
+        let absent = self
+            .context
+            .append_basic_block(function_block, "search.absent");
+        let merge = self
+            .context
+            .append_basic_block(function_block, "search.merge");
+        let is_present = self
+            .builder
+            .build_is_not_null(result, "search.present")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(is_present, present, absent)
+            .map_err(|e| e.to_string())?;
+        self.builder.position_at_end(absent);
+        let null = pointer.const_null();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let absent_end = self.builder.get_insert_block().unwrap();
+        self.builder.position_at_end(present);
+        let value = self
+            .builder
+            .build_load(self.llvm_type(&element_ty), result, "search.value")
+            .map_err(|e| e.to_string())?;
+        let boxed = self.emit_optional_box(value, &element_ty)?;
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[result.into()], "search.free")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let present_end = self.builder.get_insert_block().unwrap();
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(pointer, "search.optional")
+            .map_err(|e| e.to_string())?;
+        phi.add_incoming(&[(&null, absent_end), (&boxed, present_end)]);
+        let result = phi.as_basic_value();
+        self.record_owned_native_result_with(
+            result,
+            Type::Optional(Box::new(element_ty)),
+            crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+        );
+        Ok(result)
+    }
+    fn emit_search_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.len() != 2 {
+            return Err("error: search algorithm expects 2 arguments".into());
+        }
+        let array_ty = Type::Array(Box::new(Type::I32));
+        let input = self.emit_expr_as(&args[0], &array_ty)?;
+        let input_ptr = self
+            .builder
+            .build_alloca(self.llvm_type(&array_ty), "search.input")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(input_ptr, input)
+            .map_err(|e| e.to_string())?;
+        let index_result = target != tyrus_core::algorithm::QUICKSELECT_TARGET;
+        let element_ty = if index_result { Type::Usize } else { Type::I32 };
+        let query = if index_result {
+            self.emit_expr_as(&args[1], &Type::I32)?
+        } else {
+            self.emit_expr_as(&args[1], &Type::Usize)?
+        };
+        let runtime_name = match target {
+            tyrus_core::algorithm::QUICKSELECT_TARGET => "tyrus_algorithm_quickselect",
+            tyrus_core::algorithm::BINARY_SEARCH_TARGET => "tyrus_algorithm_binary_search",
+            tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET => {
+                "tyrus_algorithm_interpolation_search"
+            }
+            tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
+                "tyrus_algorithm_exponential_search"
+            }
+            _ => return Err("error: unknown search algorithm".into()),
+        };
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&element_ty), "search.output")
+            .map_err(|e| e.to_string())?;
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let function = self.declare_libc_fn(
+            runtime_name,
+            &[pointer.into(), query.get_type().into(), pointer.into()],
+            Some(self.context.i32_type().into()),
+        );
+        let status = self
+            .builder
+            .build_call(
+                function,
+                &[input_ptr.into(), query.into(), output.into()],
+                "search.call",
+            )
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("error: search algorithm returned no status")?
+            .into_int_value();
+        let present = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                status,
+                self.context.i32_type().const_zero(),
+                "search.present",
+            )
+            .map_err(|e| e.to_string())?;
+        self.emit_binary_heap_optional(present, output, &element_ty, "search")
+    }
+
     pub(super) fn emit_algorithm_static_method(
         &mut self,
         object: &Expr,
@@ -1496,6 +1671,15 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::SHAKER_SORT_TARGET
         ) {
             return self.emit_sorting_algorithm_call(target, args);
+        }
+        if matches!(
+            target,
+            tyrus_core::algorithm::QUICKSELECT_TARGET
+                | tyrus_core::algorithm::BINARY_SEARCH_TARGET
+                | tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET
+                | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET
+        ) {
+            return self.emit_search_algorithm_call(target, args);
         }
 
         if matches!(

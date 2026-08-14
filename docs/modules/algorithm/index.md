@@ -62,6 +62,10 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
 | `bubbleSort` | Educational bubble sort | [bubbleSort](./bubble-sort) |
 | `shakerSort` | Bidirectional bubble sort | [shakerSort](./shaker-sort) |
+| `quickselect` | Select the k-th smallest value without fully sorting the array | [quickselect](./quickselect) |
+| `binarySearch` | Binary search over an ascending integer array | [binarySearch](./binary-search) |
+| `interpolationSearch` | Distribution-aware search over a uniformly distributed integer array | [interpolationSearch](./interpolation-search) |
+| `exponentialSearch` | Search an ascending integer array by exponentially expanding its range | [exponentialSearch](./exponential-search) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |
