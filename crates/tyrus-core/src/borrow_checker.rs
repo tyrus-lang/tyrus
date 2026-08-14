@@ -923,6 +923,9 @@ impl BorrowChecker {
                 if let Some(e) = expr {
                     self.check_expr_read(e);
                     self.validate_return_references(e);
+                    if let ExprKind::Ident(name) = e.kind() {
+                        self.maybe_move(name, &Type::Infer);
+                    }
                 }
             }
 
@@ -1085,6 +1088,18 @@ impl BorrowChecker {
                     branch_scopes.push(scopes_before_branches.clone());
                 }
                 self.scopes = Self::merge_branch_scopes(&scopes_before_branches, &branch_scopes);
+                if let ExprKind::Ident(name) = expr.kind() {
+                    let is_result = self.lookup(name).is_some_and(|variable| {
+                        matches!(variable.ty, Type::Result { .. })
+                            || matches!(
+                                variable.ty,
+                                Type::Apply { ref name, .. } if name == "Result"
+                            )
+                    });
+                    if is_result {
+                        self.maybe_move(name, &Type::Infer);
+                    }
+                }
             }
             StmtKind::Throw(expr) => {
                 self.check_expr_read(expr);
@@ -1606,6 +1621,9 @@ impl BorrowChecker {
             }
             ExprKind::Try(inner) => {
                 self.check_expr_read(inner);
+                if let ExprKind::Ident(name) = inner.kind() {
+                    self.maybe_move(name, &Type::Infer);
+                }
             }
 
             ExprKind::In { key, object } => {

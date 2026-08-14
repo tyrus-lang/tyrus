@@ -5743,6 +5743,39 @@ fn emits_result_return_propagation_and_match() {
 }
 
 #[test]
+fn emits_non_copy_result_payload_storage() {
+    let source = r#"
+        function load(): Result<string, string> { return "ready"; }
+        const main = (): void => {
+            const result = load();
+            match (result) {
+                value => { console.log(value); }
+                error => { console.log(error); }
+            }
+        };
+    "#;
+    let program = Parser::from_source(source)
+        .unwrap()
+        .parse_program()
+        .unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-result-non-copy-codegen-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "result_non_copy_codegen",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir_path = output.with_extension("ll");
+    let ir = std::fs::read_to_string(&ir_path).unwrap();
+    assert!(ir.contains("result.tag"));
+    std::fs::remove_file(ir_path).unwrap();
+}
+
+#[test]
 fn emits_transparent_primitive_borrows() {
     let source = r#"
         const increment = (value: &i32): i32 => value + 1;

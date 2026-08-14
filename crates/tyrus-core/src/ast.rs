@@ -646,6 +646,9 @@ impl Type {
             // `(i32, bool)` is Copy, but `(i32, string)` moves.
             Type::Tuple(elements) | Type::Union(elements) => elements.iter().all(Type::is_copy),
             Type::Result { success, error } => success.is_copy() && error.is_copy(),
+            Type::Apply { name, args } if name == "Result" && args.len() == 2 => {
+                args.iter().all(Type::is_copy)
+            }
             _ => false,
         }
     }

@@ -15597,10 +15597,7 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
-        let ty = match self.resolve_type(ty) {
-            Type::Result { success, error } => Type::Union(vec![*success, *error]),
-            ty => ty,
-        };
+        let ty = self.resolve_type(ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => {
@@ -16307,10 +16304,7 @@ impl<'ctx> Codegen<'ctx> {
         slot: PointerValue<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
-        let ty = match self.resolve_type(ty) {
-            Type::Result { success, error } => Type::Union(vec![*success, *error]),
-            ty => ty,
-        };
+        let ty = self.resolve_type(ty);
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => {
