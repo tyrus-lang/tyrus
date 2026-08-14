@@ -1,11 +1,11 @@
 ---
 title: Bubble sort
-description: "Bubble Sort directo y un resultado de estudio inmutable con métricas deterministas."
+description: "Bubble Sort directo y un resultado de estudio con métricas deterministas."
 ---
 
 # Bubble sort
 
-El módulo ofrece dos funciones importadas. `bubbleSort(values)` devuelve una copia ascendente para uso directo, mientras que `bubbleSortInfo(values)` devuelve snapshots inmutables de la entrada y la salida y contadores semánticos para estudiar el algoritmo. Ninguna función modifica el array de entrada.
+El módulo ofrece dos funciones importadas. `bubbleSort(values)` devuelve una copia ascendente para uso directo, mientras que `bubbleSortInfo(values)` devuelve snapshots independientes de la entrada y la salida y contadores semánticos para estudiar el algoritmo. Ninguna función modifica el array de entrada.
 
 ## Ejecución directa
 
@@ -16,7 +16,7 @@ El módulo ofrece dos funciones importadas. `bubbleSort(values)` devuelve una co
 ```tyrus
 import { bubbleSort } from "tyrus:algorithm";
 const sorted: i32[] = bubbleSort([2, 4, 1, 3]);
-console.log(sorted[0], sorted[3]); // 1 4
+print(sorted); // [1, 2, 3, 4]
 ```
 
 ## Resultado de estudio
@@ -24,12 +24,9 @@ console.log(sorted[0], sorted[3]); // 1 4
 | Export | Tipo | Finalidad |
 |--------|------|-----------|
 | `bubbleSortInfo(values: i32[])` | Función | Devuelve un `BubbleSortInfo` sin modificar `values` |
-| `SortInfo` | Interfaz de datos | Campos de solo lectura comunes a los resultados de estudio de ordenación |
-| `BubbleSortInfo` | Interfaz de datos que extiende `SortInfo` | Añade el conteo de pasadas de Bubble Sort |
-| `SortInfoMethods` | Interfaz de comportamiento | Añade `original()`, `sorted()`, `comparisons()` y `swaps()` |
-| `BubbleSortInfoMethods` | Interfaz de comportamiento | Añade `passes()` |
+| `BubbleSortInfo` | Interfaz de datos | Contiene los snapshots y todas las métricas de Bubble Sort |
 
-Las interfaces de datos exponen los campos de solo lectura `originalValues`, `sortedValues`, `comparisonCount`, `swapCount` y, en `BubbleSortInfo`, `passCount`. Los arrays son snapshots de solo lectura asignados independientemente de la entrada. Importe la interfaz de resultado y cada interfaz de comportamiento `at` cuyos métodos llame el archivo.
+`BubbleSortInfo` expone `originalValues: i32[]`, `sortedValues: i32[]`, `comparisonCount: usize`, `swapCount: usize` y `passCount: usize`. Los arrays son snapshots independientes de la entrada y de la salida ordenada. Importe `SortInfoMethods` para llamar a `original()`, `sorted()`, `comparisons()` y `swaps()`, e importe `BubbleSortInfoMethods` para llamar a `passes()`.
 
 <!-- @include: ../../../.fragments/modules/algorithm/bubble-sort/study-result.md -->
 
@@ -41,4 +38,3 @@ Las interfaces de datos exponen los campos de solo lectura `originalValues`, `so
 - Las entradas vacías o con un elemento realizan cero comparaciones, intercambios y pasadas.
 
 Bubble Sort es estable porque los valores iguales nunca se intercambian. La variante instrumentada tiene el mismo tiempo O(n²) en el peor caso y O(n) en el mejor caso que la función directa, además de O(n) de almacenamiento en el resultado para los snapshots original y ordenado. Las características estáticas como estabilidad y complejidad permanecen en esta documentación en vez de repetirse en cada resultado. La API actual acepta intencionalmente solo `i32[]`.
-

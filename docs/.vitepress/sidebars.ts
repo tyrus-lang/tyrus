@@ -634,7 +634,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'insertionSort', link: withLocale('/modules/algorithm/insertion-sort') },
             { text: 'shellSort', link: withLocale('/modules/algorithm/shell-sort') },
             { text: 'selectionSort', link: withLocale('/modules/algorithm/selection-sort') },
-            { text: 'BubbleSort / bubbleSort', link: withLocale('/modules/algorithm/bubble-sort') },
+            { text: 'Bubble Sort', link: withLocale('/modules/algorithm/bubble-sort') },
             { text: 'shakerSort', link: withLocale('/modules/algorithm/shaker-sort') },
             { text: 'quickselect', link: withLocale('/modules/algorithm/quickselect') },
             { text: 'binarySearch', link: withLocale('/modules/algorithm/binary-search') },

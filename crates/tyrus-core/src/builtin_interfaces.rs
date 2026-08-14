@@ -104,14 +104,8 @@ pub fn os_error_fields() -> Vec<Field> {
 
 pub fn sort_info_fields() -> Vec<Field> {
     vec![
-        readonly_field(
-            "originalValues",
-            Type::Readonly(Box::new(Type::Array(Box::new(Type::I32)))),
-        ),
-        readonly_field(
-            "sortedValues",
-            Type::Readonly(Box::new(Type::Array(Box::new(Type::I32)))),
-        ),
+        readonly_field("originalValues", Type::Array(Box::new(Type::I32))),
+        readonly_field("sortedValues", Type::Array(Box::new(Type::I32))),
         readonly_field("comparisonCount", Type::Usize),
         readonly_field("swapCount", Type::Usize),
     ]

@@ -5,7 +5,7 @@ description: "Primitivas de algoritmos nativos: conjuntos disjuntos, colas de pr
 
 # Algorithm
 
-Importe estructuras de datos, funciones directas y resultados de estudio inmutables de `tyrus:algorithm`. El módulo proporciona implementaciones nativas y de alto rendimiento de estructuras de datos clásicas, además de métricas deterministas de algoritmos. Todos los tipos de handle son genéricos excepto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter` y `Trie`. Los handles nativos se liberan automáticamente cuando la variable sale del ámbito.
+Importe estructuras de datos, funciones directas y resultados de estudio de `tyrus:algorithm`. El módulo proporciona implementaciones nativas y de alto rendimiento de estructuras de datos clásicas, además de métricas deterministas de algoritmos. Todos los tipos de handle son genéricos excepto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter` y `Trie`. Los handles nativos se liberan automáticamente cuando la variable sale del ámbito.
 
 | Algoritmo | Descripción | Página |
 |-----------|-------------|--------|
@@ -60,7 +60,7 @@ Importe estructuras de datos, funciones directas y resultados de estudio inmutab
 | `insertionSort` | Insertion sort para arrays pequeños | [insertionSort](./insertion-sort) |
 | `shellSort` | Insertion sort basado en gaps | [shellSort](./shell-sort) |
 | `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
-| `bubbleSort` / `bubbleSortInfo` | Bubble sort inmediato o resultado de estudio inmutable con métricas semánticas | [Bubble sort](./bubble-sort) |
+| `bubbleSort` / `bubbleSortInfo` | Bubble sort inmediato o resultado de estudio con métricas semánticas | [Bubble sort](./bubble-sort) |
 | `shakerSort` | Bubble sort bidireccional | [shakerSort](./shaker-sort) |
 | `quickselect` | Selecciona el k-ésimo menor valor sin ordenar todo el array | [quickselect](./quickselect) |
 | `binarySearch` | Búsqueda binaria en un array ascendente de enteros | [binarySearch](./binary-search) |

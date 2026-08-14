@@ -327,7 +327,7 @@ A static library written in Rust that provides the runtime services the generate
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
 
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
-- **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns immutable original/sorted snapshots and deterministic comparison, swap, and pass counts through explicitly imported `SortInfo`, `BubbleSortInfo`, `SortInfoMethods`, and `BubbleSortInfoMethods`
+- **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`, `SortInfoMethods`, and `BubbleSortInfoMethods`
 - **Search and selection algorithms** — `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
 - **String algorithms** — `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
 

@@ -1800,16 +1800,8 @@ fn sort_info_behavior() -> BehaviorInterfaceInfo {
         ],
         extends: Vec::new(),
         methods: vec![
-            info_method(
-                "original",
-                "originalValues",
-                Type::Readonly(Box::new(i32_array())),
-            ),
-            info_method(
-                "sorted",
-                "sortedValues",
-                Type::Readonly(Box::new(i32_array())),
-            ),
+            info_method("original", "originalValues", i32_array()),
+            info_method("sorted", "sortedValues", i32_array()),
             info_method("comparisons", "comparisonCount", Type::Usize),
             info_method("swaps", "swapCount", Type::Usize),
         ],

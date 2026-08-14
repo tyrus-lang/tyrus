@@ -1,11 +1,11 @@
 ---
 title: Bubble sort
-description: "Direct Bubble Sort and an immutable study result with deterministic metrics."
+description: "Direct Bubble Sort and a study result with deterministic metrics."
 ---
 
 # Bubble sort
 
-The module offers two imported functions. `bubbleSort(values)` returns an ascending copy for direct use, while `bubbleSortInfo(values)` returns immutable input/output snapshots and semantic counters for studying the algorithm. Neither function changes the input array.
+The module offers two imported functions. `bubbleSort(values)` returns an ascending copy for direct use, while `bubbleSortInfo(values)` returns independent input/output snapshots and semantic counters for studying the algorithm. Neither function changes the input array.
 
 ## Direct execution
 
@@ -16,7 +16,7 @@ The module offers two imported functions. `bubbleSort(values)` returns an ascend
 ```tyrus
 import { bubbleSort } from "tyrus:algorithm";
 const sorted: i32[] = bubbleSort([2, 4, 1, 3]);
-console.log(sorted[0], sorted[3]); // 1 4
+print(sorted); // [1, 2, 3, 4]
 ```
 
 ## Study result
@@ -24,12 +24,9 @@ console.log(sorted[0], sorted[3]); // 1 4
 | Export | Kind | Purpose |
 |--------|------|---------|
 | `bubbleSortInfo(values: i32[])` | Function | Returns a `BubbleSortInfo` without changing `values` |
-| `SortInfo` | Data interface | Common readonly fields for sorting study results |
-| `BubbleSortInfo` | Data interface extending `SortInfo` | Adds the Bubble Sort pass count |
-| `SortInfoMethods` | Behavior interface | Adds `original()`, `sorted()`, `comparisons()`, and `swaps()` |
-| `BubbleSortInfoMethods` | Behavior interface | Adds `passes()` |
+| `BubbleSortInfo` | Data interface | Holds the Bubble Sort snapshots and all metrics |
 
-The data interfaces expose readonly fields: `originalValues`, `sortedValues`, `comparisonCount`, `swapCount`, and, on `BubbleSortInfo`, `passCount`. Arrays are readonly snapshots allocated independently from the input. Import the result interface and each `at` behavior interface whose methods the file calls.
+`BubbleSortInfo` exposes `originalValues: i32[]`, `sortedValues: i32[]`, `comparisonCount: usize`, `swapCount: usize`, and `passCount: usize`. The arrays are independent snapshots of the input and sorted output. Import `SortInfoMethods` to call `original()`, `sorted()`, `comparisons()`, and `swaps()`, and import `BubbleSortInfoMethods` to call `passes()`.
 
 <!-- @include: ../../.fragments/modules/algorithm/bubble-sort/study-result.md -->
 
@@ -41,4 +38,3 @@ The data interfaces expose readonly fields: `originalValues`, `sortedValues`, `c
 - Empty and single-element inputs perform zero comparisons, swaps, and passes.
 
 Bubble Sort is stable because equal values are never exchanged. The instrumented variant has the same O(n²) worst-case and O(n) best-case running time as the direct function, plus O(n) result storage for the original and sorted snapshots. Static characteristics such as stability and complexity remain in this documentation instead of being repeated in every result value. The current API intentionally accepts only `i32[]`.
-
