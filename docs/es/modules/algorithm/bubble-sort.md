@@ -26,7 +26,9 @@ print(sorted); // [1, 2, 3, 4]
 | `bubbleSortInfo(values: i32[])` | Función | Devuelve un `BubbleSortInfo` sin modificar `values` |
 | `BubbleSortInfo` | Interfaz de datos | Contiene los snapshots y todas las métricas de Bubble Sort |
 
-`BubbleSortInfo` expone `originalValues: i32[]`, `sortedValues: i32[]`, `comparisonCount: usize`, `swapCount: usize` y `passCount: usize`. Los arrays son snapshots independientes de la entrada y de la salida ordenada. Importe `SortInfoMethods` para llamar a `original()`, `sorted()`, `comparisons()` y `swaps()`, e importe `BubbleSortInfoMethods` para llamar a `passes()`.
+<!-- @include: ../../../.fragments/modules/algorithm/bubble-sort/bubble-sort-info.md -->
+
+`BubbleSortInfo` expone `originalValues: i32[]`, `sortedValues: i32[]`, `comparisonCount: usize`, `swapCount: usize` y `passCount: usize`. Los arrays son snapshots independientes de la entrada y de la salida ordenada.
 
 <!-- @include: ../../../.fragments/modules/algorithm/bubble-sort/study-result.md -->
 

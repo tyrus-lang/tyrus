@@ -2786,17 +2786,11 @@ fn indexes_native_exports_for_auto_import() {
 }
 
 #[test]
-fn native_algorithm_study_result_metadata_supports_at_methods() {
-    let source = "import { BubbleSortInfo, BubbleSortInfoMethods, SortInfoMethods, bubbleSortInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]); console.log(info.comparisons(), info.passes()); };\n";
-    let names = [
-        "BubbleSortInfo",
-        "BubbleSortInfoMethods",
-        "SortInfoMethods",
-        "bubbleSortInfo",
-    ];
+fn native_algorithm_study_result_metadata_exposes_fields() {
+    let source = "import { BubbleSortInfo, bubbleSortInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]); console.log(info.comparisonCount, info.passCount); };\n";
+    let names = ["BubbleSortInfo", "bubbleSortInfo"];
     let mut types = std::collections::HashMap::new();
     let mut interfaces = std::collections::HashMap::new();
-    let mut behaviors = std::collections::HashMap::new();
     for name in names {
         types.insert(
             name.to_string(),
@@ -2807,18 +2801,12 @@ fn native_algorithm_study_result_metadata_supports_at_methods() {
         {
             interfaces.insert(name.to_string(), fields);
         }
-        if let Some(behavior) =
-            tyrus_core::module_loader::native_export_behavior("tyrus:algorithm", name)
-        {
-            behaviors.insert(name.to_string(), behavior);
-        }
     }
     let analysis = tyrus_core::analysis::analyze_with_context(
         source,
         tyrus_core::analysis::AnalyzeContext {
             import_types: Some(&types),
             import_interfaces: Some(&interfaces),
-            import_behaviors: Some(&behaviors),
             ..tyrus_core::analysis::AnalyzeContext::default()
         },
     );
@@ -2831,9 +2819,12 @@ fn native_algorithm_study_result_metadata_supports_at_methods() {
         native_import_detail("tyrus:algorithm", "bubbleSortInfo"),
         Some("(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics")
     );
-    assert!(native_exports().iter().any(|export| {
-        export.name == "BubbleSortInfoMethods" && export.kind == SymbolKind::Interface
-    }));
+    assert!(native_exports()
+        .iter()
+        .any(|export| { export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface }));
+    assert!(!native_exports()
+        .iter()
+        .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
 }
 
 #[test]

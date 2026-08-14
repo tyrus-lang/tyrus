@@ -870,8 +870,6 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
-        ("tyrus:algorithm", "SortInfoMethods") => Some("interface SortInfoMethods at SortInfo, BubbleSortInfo"),
-        ("tyrus:algorithm", "BubbleSortInfoMethods") => Some("interface BubbleSortInfoMethods at BubbleSortInfo"),
         _ => None,
     }
 }
@@ -997,10 +995,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "centroidDecomposition") => &["adj"][..],
         ("tyrus:algorithm", "Centroid") => &[][..],
         ("tyrus:algorithm", "bubbleSortInfo") => &["values"][..],
-        (
-            "tyrus:algorithm",
-            "SortInfo" | "BubbleSortInfo" | "SortInfoMethods" | "BubbleSortInfoMethods",
-        ) => &[][..],
+        ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => &[][..],
         _ => return None,
     };
     Some(
@@ -1637,8 +1632,6 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "bubbleSortInfo"),
         ("tyrus:algorithm", "SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo"),
-        ("tyrus:algorithm", "SortInfoMethods"),
-        ("tyrus:algorithm", "BubbleSortInfoMethods"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1653,10 +1646,7 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
             ("tyrus:algorithm", "Lca") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Hld") => SymbolKind::TypeAlias,
             ("tyrus:algorithm", "Centroid") => SymbolKind::TypeAlias,
-            (
-                "tyrus:algorithm",
-                "SortInfo" | "BubbleSortInfo" | "SortInfoMethods" | "BubbleSortInfoMethods",
-            ) => SymbolKind::Interface,
+            ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias
             }

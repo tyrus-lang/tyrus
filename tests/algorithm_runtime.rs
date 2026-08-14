@@ -167,22 +167,20 @@ const main = (): void => {
 }
 
 #[test]
-fn bubble_sort_info_exposes_independent_snapshots_and_behavior_methods() {
+fn bubble_sort_info_exposes_independent_snapshots_and_metrics() {
     let project = AlgorithmProject::new(
-        r#"import { BubbleSortInfo, BubbleSortInfoMethods, SortInfo, SortInfoMethods, bubbleSortInfo } from "tyrus:algorithm";
+        r#"import { BubbleSortInfo, bubbleSortInfo } from "tyrus:algorithm";
 
 const main = (): void => {
     const input: i32[] = [4, 1, 3, 2];
     const info: BubbleSortInfo = bubbleSortInfo(input);
-    let original: i32[] = info.original();
-    const sorted: i32[] = info.sorted();
+    let original: i32[] = info.originalValues;
+    const sorted: i32[] = info.sortedValues;
     original[0] = 8;
     console.log(input[0], input[1], input[2], input[3]);
     console.log(original[0], original[1], original[2], original[3]);
     console.log(sorted[0], sorted[1], sorted[2], sorted[3]);
-    console.log(info.comparisons(), info.swaps(), info.passes());
-    const base: SortInfo = info;
-    console.log(base.comparisonCount, base.swapCount);
+    console.log(info.comparisonCount, info.swapCount, info.passCount);
 };
 "#,
     );
@@ -202,7 +200,7 @@ const main = (): void => {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        concat!("4 1 3 2\n", "8 1 3 2\n", "1 2 3 4\n", "6 4 3\n", "6 4\n",)
+        concat!("4 1 3 2\n", "8 1 3 2\n", "1 2 3 4\n", "6 4 3\n",)
     );
     assert!(output.stderr.is_empty());
 }
@@ -210,16 +208,16 @@ const main = (): void => {
 #[test]
 fn bubble_sort_info_supports_aliased_and_namespace_imports() {
     for source in [
-        r#"import { BubbleSortInfo as Result, BubbleSortInfoMethods as PassMethods, SortInfoMethods as CommonMethods, bubbleSortInfo as inspect } from "tyrus:algorithm";
+        r#"import { BubbleSortInfo as Result, bubbleSortInfo as inspect } from "tyrus:algorithm";
 const main = (): void => {
     const info: Result = inspect([3, 2, 1]);
-    console.log(info.comparisons(), info.swaps(), info.passes());
+    console.log(info.comparisonCount, info.swapCount, info.passCount);
 };
 "#,
         r#"import * as algorithm from "tyrus:algorithm";
 const main = (): void => {
     const info = algorithm.bubbleSortInfo([3, 2, 1]);
-    console.log(info.comparisons(), info.swaps(), info.passes());
+    console.log(info.comparisonCount, info.swapCount, info.passCount);
 };
 "#,
     ] {
@@ -241,22 +239,6 @@ const main = (): void => {
         assert_eq!(String::from_utf8(output.stdout).unwrap(), "3 3 2\n");
         assert!(output.stderr.is_empty());
     }
-}
-
-#[test]
-fn bubble_sort_info_methods_require_explicit_behavior_imports() {
-    let project = AlgorithmProject::new(
-        r#"import { BubbleSortInfo, bubbleSortInfo } from "tyrus:algorithm";
-const main = (): void => {
-    const info: BubbleSortInfo = bubbleSortInfo([2, 1]);
-    console.log(info.comparisons());
-};
-"#,
-    );
-    let build = project.build();
-    assert!(!build.status.success(), "build unexpectedly succeeded");
-    let stderr = String::from_utf8(build.stderr).unwrap();
-    assert!(stderr.contains("no method named `comparisons`"), "{stderr}");
 }
 
 #[test]
