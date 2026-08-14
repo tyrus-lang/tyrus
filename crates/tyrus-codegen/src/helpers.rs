@@ -94,6 +94,7 @@ pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
             | Type::Counter(_)
             | Type::Deque(_)
             | Type::FenwickTree
+            | Type::BubbleSort
             | Type::SegmentTree
             | Type::SparseTable
             | Type::SegmentTreeLazy
@@ -283,6 +284,7 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Counter(value) => format!("counter_{}", mangle_type(value)),
         Type::Deque(value) => format!("deque_{}", mangle_type(value)),
         Type::FenwickTree => "fenwick_tree".to_string(),
+        Type::BubbleSort => "bubble_sort".to_string(),
         Type::SegmentTree => "segment_tree".to_string(),
         Type::SparseTable => "sparse_table".to_string(),
         Type::SegmentTreeLazy => "segment_tree_lazy".to_string(),

@@ -6207,6 +6207,11 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::FenwickTree);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::BUBBLE_SORT_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::BubbleSort);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => {
                         if args.len() != 1 {
                             return Err("error: `SegmentTree` expects 1 argument".into());
@@ -12001,6 +12006,15 @@ impl<'ctx> Codegen<'ctx> {
                         _ => None,
                     };
                 }
+                if let Type::BubbleSort = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "step" | "done" | "swapped" => Some(Type::Bool),
+                        "run" | "values" => Some(Type::Array(Box::new(Type::I32))),
+                        "left" | "right" | "pass" | "comparisons" | "swaps" => Some(Type::Usize),
+                        "reset" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
                 if let Type::SegmentTree = transparent_codegen_type(&object_type) {
                     return match method.as_str() {
                         "update" => Some(Type::Void),
@@ -12472,6 +12486,7 @@ impl<'ctx> Codegen<'ctx> {
             COUNTER_FROM_ARRAY_TARGET => Type::Counter(Box::new(elem())),
             DEQUE_NEW_TARGET => Type::Deque(Box::new(elem())),
             FENWICK_TREE_NEW_TARGET => Type::FenwickTree,
+            BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,
             SEGMENT_TREE_LAZY_NEW_TARGET => Type::SegmentTreeLazy,

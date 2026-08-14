@@ -5,7 +5,7 @@ description: "Primitivas de algoritmos nativos: conjuntos disjuntos, colas de pr
 
 # Algorithm
 
-Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo proporciona implementaciones nativas y de alto rendimiento de estructuras de datos clásicas. Todos los tipos son genéricos excepto `FenwickTree`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter` y `Trie`. Los handles nativos se liberan automáticamente cuando la variable sale del ámbito.
+Importe estructuras de datos y ejecuciones observables de `tyrus:algorithm`. El módulo proporciona implementaciones nativas y de alto rendimiento de estructuras de datos clásicas, además de funciones y handles de ejecución orientados al estudio. Todos los tipos son genéricos excepto `FenwickTree`, `BubbleSort`, `SegmentTree`, `SparseTable`, `SegmentTreeLazy`, `BitSet`, `BloomFilter` y `Trie`. Los handles nativos se liberan automáticamente cuando la variable sale del ámbito.
 
 | Algoritmo | Descripción | Página |
 |-----------|-------------|--------|
@@ -60,7 +60,7 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `insertionSort` | Insertion sort para arrays pequeños | [insertionSort](./insertion-sort) |
 | `shellSort` | Insertion sort basado en gaps | [shellSort](./shell-sort) |
 | `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
-| `bubbleSort` | Bubble sort educativo | [bubbleSort](./bubble-sort) |
+| `BubbleSort` / `bubbleSort` | Ejecución observable paso a paso o bubble sort inmediato | [Bubble sort](./bubble-sort) |
 | `shakerSort` | Bubble sort bidireccional | [shakerSort](./shaker-sort) |
 | `quickselect` | Selecciona el k-ésimo menor valor sin ordenar todo el array | [quickselect](./quickselect) |
 | `binarySearch` | Búsqueda binaria en un array ascendente de enteros | [binarySearch](./binary-search) |

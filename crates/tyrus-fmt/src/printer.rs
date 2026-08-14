@@ -906,6 +906,9 @@ impl Printer {
             Type::FenwickTree => {
                 self.push("FenwickTree");
             }
+            Type::BubbleSort => {
+                self.push("BubbleSort");
+            }
             Type::SegmentTree => {
                 self.push("SegmentTree");
             }
@@ -2863,6 +2866,7 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::Counter(value) => 9 + type_inline_len(value),
         Type::Deque(value) => 7 + type_inline_len(value),
         Type::FenwickTree => 11,
+        Type::BubbleSort => 10,
         Type::SegmentTree => 12,
         Type::SparseTable => 12,
         Type::SegmentTreeLazy => 16,

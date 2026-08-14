@@ -178,6 +178,8 @@ pub enum Type {
     Deque(Box<Type>),
     /// `FenwickTree` — a runtime binary indexed tree for prefix sums.
     FenwickTree,
+    /// `BubbleSort` — an observable Bubble Sort execution over `i32` values.
+    BubbleSort,
     /// `SegmentTree` — a runtime segment tree for range sums.
     SegmentTree,
     /// `SparseTable` — a runtime immutable RMQ (range minimum query) table.
@@ -356,6 +358,7 @@ impl std::fmt::Display for Type {
             Type::Counter(value) => write!(f, "Counter<{value}>"),
             Type::Deque(value) => write!(f, "Deque<{value}>"),
             Type::FenwickTree => write!(f, "FenwickTree"),
+            Type::BubbleSort => write!(f, "BubbleSort"),
             Type::SegmentTree => write!(f, "SegmentTree"),
             Type::SparseTable => write!(f, "SparseTable"),
             Type::SegmentTreeLazy => write!(f, "SegmentTreeLazy"),

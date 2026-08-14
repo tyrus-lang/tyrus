@@ -3428,6 +3428,7 @@ impl Renamer {
             | Type::Never
             | Type::InferVar(_)
             | Type::FenwickTree
+            | Type::BubbleSort
             | Type::SegmentTree
             | Type::SegmentTreeLazy
             | Type::SparseTable

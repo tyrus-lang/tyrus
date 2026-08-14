@@ -139,6 +139,7 @@ impl GenericDefs {
             // to the type the constructor call infers.
             Type::Named(name) => match name.as_str() {
                 "FenwickTree" => Type::FenwickTree,
+                "BubbleSort" => Type::BubbleSort,
                 "SegmentTree" => Type::SegmentTree,
                 "SparseTable" => Type::SparseTable,
                 "SegmentTreeLazy" => Type::SegmentTreeLazy,

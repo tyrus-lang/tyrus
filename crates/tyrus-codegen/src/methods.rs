@@ -1239,6 +1239,7 @@ impl<'ctx> Codegen<'ctx> {
                     | Type::Counter(_)
                     | Type::Deque(_)
                     | Type::FenwickTree
+                    | Type::BubbleSort
                     | Type::SegmentTree
                     | Type::SparseTable
                     | Type::SegmentTreeLazy

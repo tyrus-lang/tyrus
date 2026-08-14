@@ -747,6 +747,13 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::BubbleSort => {
+                let free = self.declare_libc_fn("tyrus_bubble_sort_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bubble_sort.drop")
+                    .unwrap();
+                return;
+            }
             Type::SegmentTree => {
                 let free = self.declare_libc_fn("tyrus_segment_tree_free", &[pointer.into()], None);
                 self.builder
@@ -2513,6 +2520,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Counter(_)
             | Type::Deque(_)
             | Type::FenwickTree
+            | Type::BubbleSort
             | Type::SegmentTree
             | Type::SparseTable
             | Type::SegmentTreeLazy
@@ -2633,6 +2641,7 @@ impl<'ctx> Codegen<'ctx> {
             | Type::Counter(_)
             | Type::Deque(_)
             | Type::FenwickTree
+            | Type::BubbleSort
             | Type::SegmentTree
             | Type::SparseTable
             | Type::SegmentTreeLazy
@@ -17787,6 +17796,7 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
             validate_codegen_type(weight)
         }
         Type::FenwickTree
+        | Type::BubbleSort
         | Type::SegmentTree
         | Type::SparseTable
         | Type::SegmentTreeLazy

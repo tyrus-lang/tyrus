@@ -3759,6 +3759,7 @@ impl TypeChecker {
             | Type::Lit(_)
             | Type::TypeQuery(_)
             | Type::FenwickTree
+            | Type::BubbleSort
             | Type::SegmentTree
             | Type::SegmentTreeLazy
             | Type::SparseTable
@@ -5902,6 +5903,31 @@ impl TypeChecker {
             }
             return ValueType::Known(Type::FenwickTree);
         }
+        if callee_short == "BubbleSort" {
+            if !type_args.is_empty() {
+                self.error(
+                    "E0107",
+                    "`BubbleSort` does not accept type arguments".to_string(),
+                    Some(callee),
+                );
+            }
+            if args.len() != 1 {
+                self.error(
+                    "E0061",
+                    format!(
+                        "`BubbleSort` expects 1 argument, but {} were provided",
+                        args.len()
+                    ),
+                    Some(callee),
+                );
+            }
+            if let Some(values) = args.first() {
+                let expected = Type::Array(Box::new(Type::I32));
+                let actual = self.check_expr_as(values, &expected);
+                self.require_assignable(&expected, &actual, callee, "E0308");
+            }
+            return ValueType::Known(Type::BubbleSort);
+        }
         // SegmentTree is non-generic: it stores `i32` leaves built from an array.
         if callee_short == "SegmentTree" {
             if args.len() != 1 {
@@ -6902,6 +6928,42 @@ impl TypeChecker {
                 }
             }
             _ => {}
+        }
+        ValueType::Known(return_type)
+    }
+
+    fn check_bubble_sort_method(&mut self, method: &str, args: &[Expr]) -> ValueType {
+        let return_type = match method {
+            "step" | "done" | "swapped" => Type::Bool,
+            "run" | "values" => Type::Array(Box::new(Type::I32)),
+            "left" | "right" | "pass" | "comparisons" | "swaps" => Type::Usize,
+            "reset" => Type::Void,
+            _ => {
+                self.error(
+                    "E0599",
+                    format!(
+                        "no method named `{method}` for `BubbleSort`; use `step`, `run`, `values`, `done`, `left`, `right`, `swapped`, `pass`, `comparisons`, `swaps`, or `reset`"
+                    ),
+                    Some(method),
+                );
+                for arg in args {
+                    self.check_expr(arg);
+                }
+                return ValueType::Error;
+            }
+        };
+        if !args.is_empty() {
+            self.error(
+                "E0061",
+                format!(
+                    "`{method}` expects 0 arguments, but {} were provided",
+                    args.len()
+                ),
+                Some(method),
+            );
+            for arg in args {
+                self.check_expr(arg);
+            }
         }
         ValueType::Known(return_type)
     }
@@ -8436,6 +8498,10 @@ impl TypeChecker {
             let result = self.check_fenwick_tree_method(object, method, args);
             return optional_value_type(result, optional_receiver);
         }
+        if let ValueType::Known(Type::BubbleSort) = &object_ty {
+            let result = self.check_bubble_sort_method(method, args);
+            return optional_value_type(result, optional_receiver);
+        }
         if let ValueType::Known(Type::SegmentTree) = &object_ty {
             let result = self.check_segment_tree_method(object, method, args);
             return optional_value_type(result, optional_receiver);
@@ -9298,6 +9364,11 @@ impl TypeChecker {
             ValueType::Known(Type::FenwickTree) => self
                 .interfaces
                 .get("FenwickTree")
+                .and_then(|fields| fields.iter().find(|field| field.name == method))
+                .map(|field| field.ty.clone()),
+            ValueType::Known(Type::BubbleSort) => self
+                .interfaces
+                .get("BubbleSort")
                 .and_then(|fields| fields.iter().find(|field| field.name == method))
                 .map(|field| field.ty.clone()),
             ValueType::Known(Type::SegmentTree) => self
@@ -11358,6 +11429,7 @@ impl TypeChecker {
             | Type::SortedMap(_, _)
             | Type::Graph(_, _)
             | Type::FenwickTree
+            | Type::BubbleSort
             | Type::SegmentTree
             | Type::SegmentTreeLazy
             | Type::SparseTable
@@ -14615,6 +14687,7 @@ fn deep_readonly(ty: Type) -> Type {
         | Type::SortedMap(_, _)
         | Type::Graph(_, _)
         | Type::FenwickTree
+        | Type::BubbleSort
         | Type::SegmentTree
         | Type::SegmentTreeLazy
         | Type::SparseTable

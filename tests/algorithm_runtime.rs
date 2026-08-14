@@ -167,6 +167,57 @@ const main = (): void => {
 }
 
 #[test]
+fn observable_bubble_sort_runs_one_comparison_per_step() {
+    let project = AlgorithmProject::new(
+        r#"import { BubbleSort } from "tyrus:algorithm";
+
+const main = (): void => {
+    const execution = BubbleSort([4, 1, 3, 2]);
+    while (execution.step()) {
+        const values: i32[] = execution.values();
+        console.log(execution.pass(), execution.left(), execution.right(), execution.swapped(), values[0], values[1], values[2], values[3]);
+    }
+    console.log(execution.done(), execution.comparisons(), execution.swaps());
+    execution.reset();
+    const reset: i32[] = execution.values();
+    console.log(reset[0], reset[1], reset[2], reset[3], execution.comparisons(), execution.swaps());
+    const result: i32[] = execution.run();
+    console.log(result[0], result[1], result[2], result[3], execution.done());
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        concat!(
+            "0 0 1 true 1 4 3 2\n",
+            "0 1 2 true 1 3 4 2\n",
+            "0 2 3 true 1 3 2 4\n",
+            "1 0 1 false 1 3 2 4\n",
+            "1 1 2 true 1 2 3 4\n",
+            "2 0 1 false 1 2 3 4\n",
+            "true 6 4\n",
+            "4 1 3 2 0 0\n",
+            "1 2 3 4 true\n",
+        )
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn search_and_selection_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { quickselect, binarySearch, interpolationSearch, exponentialSearch } from "tyrus:algorithm";

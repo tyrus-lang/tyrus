@@ -1657,6 +1657,7 @@ impl<'ctx> Codegen<'ctx> {
             Type::SortedMap(key, _) => ("SortedMap".to_string(), Some(key.as_ref().clone())),
             Type::Graph(node, _) => ("Graph".to_string(), Some(node.as_ref().clone())),
             Type::FenwickTree => ("FenwickTree".to_string(), None),
+            Type::BubbleSort => ("BubbleSort".to_string(), None),
             Type::SegmentTree => ("SegmentTree".to_string(), None),
             Type::SparseTable => ("SparseTable".to_string(), None),
             Type::SegmentTreeLazy => ("SegmentTreeLazy".to_string(), None),
@@ -1683,6 +1684,7 @@ impl<'ctx> Codegen<'ctx> {
                     || name == "SkipList"
                     || name == "SortedMap"
                     || name == "FenwickTree"
+                    || name == "BubbleSort"
                     || name == "SegmentTree"
                     || name == "SparseTable"
                     || name == "SegmentTreeLazy"
@@ -2873,6 +2875,139 @@ impl<'ctx> Codegen<'ctx> {
                     .try_as_basic_value()
                     .basic()
                     .ok_or("error: fenwick_tree_new did not return a value")?
+            }
+            tyrus_core::algorithm::BUBBLE_SORT_NEW_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `BubbleSort` expects 1 argument".into());
+                }
+                let array_ty = Type::Array(Box::new(Type::I32));
+                let values = self.emit_expr_as(&args[0], &array_ty)?;
+                let input = self
+                    .builder
+                    .build_alloca(self.llvm_type(&array_ty), "bubble_sort.input")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_store(input, values)
+                    .map_err(|error| error.to_string())?;
+                let function = self.declare_libc_fn(
+                    "tyrus_bubble_sort_new",
+                    &[pointer.into()],
+                    Some(pointer.into()),
+                );
+                self.builder
+                    .build_call(function, &[input.into()], "bubble_sort.new")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: BubbleSort constructor returned no value")?
+            }
+            tyrus_core::algorithm::BUBBLE_SORT_STEP_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_DONE_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_SWAPPED_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: BubbleSort method expects 0 arguments".into());
+                }
+                let handle = self.emit_expr(&args[0])?;
+                let runtime = match target {
+                    tyrus_core::algorithm::BUBBLE_SORT_STEP_TARGET => "tyrus_bubble_sort_step",
+                    tyrus_core::algorithm::BUBBLE_SORT_DONE_TARGET => "tyrus_bubble_sort_done",
+                    _ => "tyrus_bubble_sort_swapped",
+                };
+                let function = self.declare_libc_fn(
+                    runtime,
+                    &[pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(function, &[handle.into()], "bubble_sort.bool")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: BubbleSort method returned no value")?
+            }
+            tyrus_core::algorithm::BUBBLE_SORT_LEFT_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_RIGHT_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_PASS_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_COMPARISONS_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_SWAPS_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: BubbleSort method expects 0 arguments".into());
+                }
+                let handle = self.emit_expr(&args[0])?;
+                let runtime = match target {
+                    tyrus_core::algorithm::BUBBLE_SORT_LEFT_TARGET => "tyrus_bubble_sort_left",
+                    tyrus_core::algorithm::BUBBLE_SORT_RIGHT_TARGET => "tyrus_bubble_sort_right",
+                    tyrus_core::algorithm::BUBBLE_SORT_PASS_TARGET => "tyrus_bubble_sort_pass",
+                    tyrus_core::algorithm::BUBBLE_SORT_COMPARISONS_TARGET => {
+                        "tyrus_bubble_sort_comparisons"
+                    }
+                    _ => "tyrus_bubble_sort_swaps",
+                };
+                let function = self.declare_libc_fn(
+                    runtime,
+                    &[pointer.into()],
+                    Some(self.usize_type().into()),
+                );
+                self.builder
+                    .build_call(function, &[handle.into()], "bubble_sort.metric")
+                    .map_err(|error| error.to_string())?
+                    .try_as_basic_value()
+                    .basic()
+                    .ok_or("error: BubbleSort metric returned no value")?
+            }
+            tyrus_core::algorithm::BUBBLE_SORT_RUN_TARGET
+            | tyrus_core::algorithm::BUBBLE_SORT_VALUES_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: BubbleSort method expects 0 arguments".into());
+                }
+                let handle = self.emit_expr(&args[0])?;
+                let array_ty = Type::Array(Box::new(Type::I32));
+                let output = self
+                    .builder
+                    .build_alloca(self.llvm_type(&array_ty), "bubble_sort.output")
+                    .map_err(|error| error.to_string())?;
+                self.builder
+                    .build_store(output, self.llvm_type(&array_ty).const_zero())
+                    .map_err(|error| error.to_string())?;
+                let runtime = if target == tyrus_core::algorithm::BUBBLE_SORT_RUN_TARGET {
+                    "tyrus_bubble_sort_run"
+                } else {
+                    "tyrus_bubble_sort_values"
+                };
+                let function = self.declare_libc_fn(
+                    runtime,
+                    &[pointer.into(), pointer.into()],
+                    Some(self.context.bool_type().into()),
+                );
+                self.builder
+                    .build_call(
+                        function,
+                        &[handle.into(), output.into()],
+                        "bubble_sort.array",
+                    )
+                    .map_err(|error| error.to_string())?;
+                let result = self
+                    .builder
+                    .build_load(
+                        self.llvm_type(&array_ty),
+                        output,
+                        "bubble_sort.array.result",
+                    )
+                    .map_err(|error| error.to_string())?;
+                self.record_owned_native_result(result, array_ty);
+                result
+            }
+            tyrus_core::algorithm::BUBBLE_SORT_RESET_TARGET => {
+                if args.len() != 1 {
+                    return Err("error: `reset` expects 0 arguments".into());
+                }
+                let handle = self.emit_expr(&args[0])?;
+                let function =
+                    self.declare_libc_fn("tyrus_bubble_sort_reset", &[pointer.into()], None);
+                self.builder
+                    .build_call(function, &[handle.into()], "bubble_sort.reset")
+                    .map_err(|error| error.to_string())?;
+                self.context.i32_type().const_zero().into()
             }
             // FenwickTree.add(index, delta) -> void
             tyrus_core::algorithm::FENWICK_TREE_ADD_TARGET => {

@@ -638,6 +638,7 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Unknown
         | Type::Never
         | Type::FenwickTree
+        | Type::BubbleSort
         | Type::SegmentTree
         | Type::SparseTable
         | Type::SegmentTreeLazy

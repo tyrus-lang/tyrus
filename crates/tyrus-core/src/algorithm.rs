@@ -246,6 +246,19 @@ pub const SHELL_SORT_TARGET: &str = "__tyrus_algorithm_shell_sort";
 pub const SELECTION_SORT_TARGET: &str = "__tyrus_algorithm_selection_sort";
 pub const BUBBLE_SORT_TARGET: &str = "__tyrus_algorithm_bubble_sort";
 pub const SHAKER_SORT_TARGET: &str = "__tyrus_algorithm_shaker_sort";
+pub const BUBBLE_SORT_NEW_TARGET: &str = "__tyrus_algorithm_bubble_sort_new";
+pub const BUBBLE_SORT_STEP_TARGET: &str = "__tyrus_algorithm_bubble_sort_step";
+pub const BUBBLE_SORT_RUN_TARGET: &str = "__tyrus_algorithm_bubble_sort_run";
+pub const BUBBLE_SORT_VALUES_TARGET: &str = "__tyrus_algorithm_bubble_sort_values";
+pub const BUBBLE_SORT_DONE_TARGET: &str = "__tyrus_algorithm_bubble_sort_done";
+pub const BUBBLE_SORT_LEFT_TARGET: &str = "__tyrus_algorithm_bubble_sort_left";
+pub const BUBBLE_SORT_RIGHT_TARGET: &str = "__tyrus_algorithm_bubble_sort_right";
+pub const BUBBLE_SORT_SWAPPED_TARGET: &str = "__tyrus_algorithm_bubble_sort_swapped";
+pub const BUBBLE_SORT_PASS_TARGET: &str = "__tyrus_algorithm_bubble_sort_pass";
+pub const BUBBLE_SORT_COMPARISONS_TARGET: &str = "__tyrus_algorithm_bubble_sort_comparisons";
+pub const BUBBLE_SORT_SWAPS_TARGET: &str = "__tyrus_algorithm_bubble_sort_swaps";
+pub const BUBBLE_SORT_RESET_TARGET: &str = "__tyrus_algorithm_bubble_sort_reset";
+pub const BUBBLE_SORT_FREE_TARGET: &str = "__tyrus_algorithm_bubble_sort_free";
 pub const QUICKSELECT_TARGET: &str = "__tyrus_algorithm_quickselect";
 pub const BINARY_SEARCH_TARGET: &str = "__tyrus_algorithm_binary_search";
 pub const INTERPOLATION_SEARCH_TARGET: &str = "__tyrus_algorithm_interpolation_search";
@@ -706,6 +719,88 @@ pub fn segment_tree_interface_fields() -> Vec<Field> {
             Type::Function {
                 params: vec![],
                 ret: Box::new(Type::Bool),
+            },
+        ),
+    ]
+}
+
+pub fn bubble_sort_interface_fields() -> Vec<Field> {
+    vec![
+        algorithm_field(
+            "step",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "run",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(i32_array()),
+            },
+        ),
+        algorithm_field(
+            "values",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(i32_array()),
+            },
+        ),
+        algorithm_field(
+            "done",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "left",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "right",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "swapped",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Bool),
+            },
+        ),
+        algorithm_field(
+            "pass",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "comparisons",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "swaps",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Usize),
+            },
+        ),
+        algorithm_field(
+            "reset",
+            Type::Function {
+                params: vec![],
+                ret: Box::new(Type::Void),
             },
         ),
     ]
@@ -2427,6 +2522,21 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         },
     );
     builtins.insert(
+        "BubbleSort".to_string(),
+        ExportInfo {
+            target: BUBBLE_SORT_NEW_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![i32_array()],
+                ret: Box::new(Type::Named("BubbleSort".to_string())),
+            },
+            interface_fields: Some(bubble_sort_interface_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
         "LinkedList".to_string(),
         ExportInfo {
             target: LINKED_LIST_NEW_TARGET.to_string(),
@@ -2588,6 +2698,17 @@ pub fn algorithm_method_target(type_name: &str, method: &str) -> Option<&'static
         ("FenwickTree", "sum") => Some(FENWICK_TREE_SUM_TARGET),
         ("FenwickTree", "len") => Some(FENWICK_TREE_LEN_TARGET),
         ("FenwickTree", "isEmpty") => Some(FENWICK_TREE_IS_EMPTY_TARGET),
+        ("BubbleSort", "step") => Some(BUBBLE_SORT_STEP_TARGET),
+        ("BubbleSort", "run") => Some(BUBBLE_SORT_RUN_TARGET),
+        ("BubbleSort", "values") => Some(BUBBLE_SORT_VALUES_TARGET),
+        ("BubbleSort", "done") => Some(BUBBLE_SORT_DONE_TARGET),
+        ("BubbleSort", "left") => Some(BUBBLE_SORT_LEFT_TARGET),
+        ("BubbleSort", "right") => Some(BUBBLE_SORT_RIGHT_TARGET),
+        ("BubbleSort", "swapped") => Some(BUBBLE_SORT_SWAPPED_TARGET),
+        ("BubbleSort", "pass") => Some(BUBBLE_SORT_PASS_TARGET),
+        ("BubbleSort", "comparisons") => Some(BUBBLE_SORT_COMPARISONS_TARGET),
+        ("BubbleSort", "swaps") => Some(BUBBLE_SORT_SWAPS_TARGET),
+        ("BubbleSort", "reset") => Some(BUBBLE_SORT_RESET_TARGET),
         ("SegmentTree", "update") => Some(SEGMENT_TREE_UPDATE_TARGET),
         ("SegmentTree", "query") => Some(SEGMENT_TREE_QUERY_TARGET),
         ("SegmentTree", "len") => Some(SEGMENT_TREE_LEN_TARGET),
@@ -2756,6 +2877,17 @@ pub fn algorithm_method_parameter_names(
         ("FenwickTree", "sum") => Some(&["index"]),
         ("FenwickTree", "len") => Some(&[]),
         ("FenwickTree", "isEmpty") => Some(&[]),
+        ("BubbleSort", "step") => Some(&[]),
+        ("BubbleSort", "run") => Some(&[]),
+        ("BubbleSort", "values") => Some(&[]),
+        ("BubbleSort", "done") => Some(&[]),
+        ("BubbleSort", "left") => Some(&[]),
+        ("BubbleSort", "right") => Some(&[]),
+        ("BubbleSort", "swapped") => Some(&[]),
+        ("BubbleSort", "pass") => Some(&[]),
+        ("BubbleSort", "comparisons") => Some(&[]),
+        ("BubbleSort", "swaps") => Some(&[]),
+        ("BubbleSort", "reset") => Some(&[]),
         ("SegmentTree", "update") => Some(&["index", "value"]),
         ("SegmentTree", "query") => Some(&["from", "to"]),
         ("SegmentTree", "len") => Some(&[]),
@@ -2891,6 +3023,7 @@ pub(crate) fn is_algorithm_type_name(name: &str) -> bool {
             | "Counter"
             | "Deque"
             | "FenwickTree"
+            | "BubbleSort"
             | "SegmentTree"
             | "SparseTable"
             | "SegmentTreeLazy"
