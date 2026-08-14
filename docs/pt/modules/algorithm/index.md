@@ -39,6 +39,17 @@ Importe estruturas de dados algorítmicas de `tyrus:algorithm`. O módulo fornec
 | `pushRelabel` | Fluxo máximo com alturas de vértices | [pushRelabel](./push-relabel) |
 | `minCut` | Corte mínimo obtido do fluxo máximo | [minCut](./min-cut) |
 | `minCostMaxFlow` | Fluxo máximo de custo mínimo | [minCostMaxFlow](./min-cost-max-flow) |
+| `topologicalSortKahn` | Ordenação topológica por graus de entrada | [topologicalSortKahn](./topological-sort-kahn) |
+| `topologicalSortDfs` | Ordenação topológica por DFS | [topologicalSortDfs](./topological-sort-dfs) |
+| `tarjanScc` | Componentes fortemente conexos com Tarjan | [tarjanScc](./tarjan-scc) |
+| `kosarajuScc` | Componentes fortemente conexos com Kosaraju | [kosarajuScc](./kosaraju-scc) |
+| `fleuryEulerian` | Caminho Euleriano com Fleury | [fleuryEulerian](./fleury-eulerian) |
+| `hierholzerEulerian` | Caminho Euleriano com Hierholzer | [hierholzerEulerian](./hierholzer-eulerian) |
+| `findBridges` | Detecção de pontes | [findBridges](./find-bridges) |
+| `findCutVertices` | Detecção de pontos de articulação | [findCutVertices](./find-cut-vertices) |
+| `biconnectedComponents` | Decomposição em componentes biconexos | [biconnectedComponents](./biconnected-components) |
+| `edmondsBlossom` | Emparelhamento máximo em grafo geral | [edmondsBlossom](./edmonds-blossom) |
+| `hungarian` | Atribuição de custo mínimo | [hungarian](./hungarian) |
 | `Trie` | Árvore de prefixo para palavras de string | [Trie](./trie) |
 | `suffixArray` | Construção de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construída com o algoritmo de Ukkonen, com extração de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

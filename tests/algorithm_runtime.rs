@@ -318,6 +318,85 @@ const main = (): void => {
     assert!(output.stderr.is_empty());
 }
 
+#[test]
+fn graph_structure_and_matching_algorithms_run_end_to_end() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";
+
+function runChecks(): void {
+    const dag: usize[][] = [[1, 2], [3], [3], []];
+    const kahn: usize[]? = topologicalSortKahn(dag);
+    const dfs: usize[]? = topologicalSortDfs(dag);
+    let kahnPresent = false;
+    let dfsPresent = false;
+    if (kahn) { kahnPresent = true; }
+    if (dfs) { dfsPresent = true; }
+    console.log(kahnPresent, dfsPresent);
+    console.log("assert:", true, true);
+
+    const directed: usize[][] = [[1], [2], [0, 3], [4], [3]];
+    const tarjan: usize[][] = tarjanScc(directed);
+    const kosaraju: usize[][] = kosarajuScc(directed);
+    console.log(tarjan.length, kosaraju.length);
+    console.log("assert:", 2, 2);
+
+    const undirected: usize[][] = [[1, 2], [0, 2, 3], [0, 1], [1]];
+    const bridges: [usize, usize][] = findBridges(undirected);
+    const cuts: usize[] = findCutVertices(undirected);
+    const blocks: [usize, usize][][] = biconnectedComponents(undirected);
+    console.log(bridges.length, cuts.length, blocks.length);
+    console.log("assert:", 1, 1, 2);
+
+    const cycle: usize[][] = [[1, 2], [0, 2], [0, 1]];
+    const fleury: usize[]? = fleuryEulerian(cycle);
+    const hierholzer: usize[]? = hierholzerEulerian(cycle);
+    let fleuryPresent = false;
+    let hierholzerPresent = false;
+    if (fleury) { fleuryPresent = true; }
+    if (hierholzer) { hierholzerPresent = true; }
+    console.log(fleuryPresent, hierholzerPresent);
+    console.log("assert:", true, true);
+
+    const matchingGraph: usize[][] = [[1, 2], [0, 2], [0, 1, 3], [2]];
+    const matching: [usize, usize][] = edmondsBlossom(matchingGraph);
+    console.log(matching.length);
+    console.log("assert:", 2);
+
+    const assignment: [i32, [usize, usize][]] = hungarian([[4, 1], [2, 3]]);
+    console.log(assignment[0], assignment[1].length);
+    console.log("assert:", 3, 2);
+
+    const graph = Graph<i32, i32>();
+    graph.addEdge(0, 1, 1);
+    graph.addEdge(1, 2, 1);
+    graph.addEdge(2, 3, 1);
+    const graphScc: usize[][] = tarjanScc(graph);
+    console.log(graphScc.length);
+    console.log("assert:", 4);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "true true\nassert: true true\n2 2\nassert: 2 2\n1 1 2\nassert: 1 1 2\ntrue true\nassert: true true\n2\nassert: 2\n3 2\nassert: 3 2\n4\nassert: 4\n");
+    assert!(output.stderr.is_empty());
+}
+
 // ─── UnionFind ───
 
 #[test]

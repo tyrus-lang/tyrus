@@ -223,6 +223,17 @@ pub const DINIC_TARGET: &str = "__tyrus_algorithm_dinic";
 pub const PUSH_RELABEL_TARGET: &str = "__tyrus_algorithm_push_relabel";
 pub const MIN_CUT_TARGET: &str = "__tyrus_algorithm_min_cut";
 pub const MIN_COST_MAX_FLOW_TARGET: &str = "__tyrus_algorithm_min_cost_max_flow";
+pub const TOPOLOGICAL_KAHN_TARGET: &str = "__tyrus_algorithm_topological_sort_kahn";
+pub const TOPOLOGICAL_DFS_TARGET: &str = "__tyrus_algorithm_topological_sort_dfs";
+pub const TARJAN_SCC_TARGET: &str = "__tyrus_algorithm_tarjan_scc";
+pub const KOSARAJU_SCC_TARGET: &str = "__tyrus_algorithm_kosaraju_scc";
+pub const FLEURY_EULERIAN_TARGET: &str = "__tyrus_algorithm_fleury_eulerian";
+pub const HIERHOLZER_EULERIAN_TARGET: &str = "__tyrus_algorithm_hierholzer_eulerian";
+pub const FIND_BRIDGES_TARGET: &str = "__tyrus_algorithm_find_bridges";
+pub const FIND_CUT_VERTICES_TARGET: &str = "__tyrus_algorithm_find_cut_vertices";
+pub const BICONNECTED_COMPONENTS_TARGET: &str = "__tyrus_algorithm_biconnected_components";
+pub const EDMONDS_BLOSSOM_TARGET: &str = "__tyrus_algorithm_edmonds_blossom";
+pub const HUNGARIAN_TARGET: &str = "__tyrus_algorithm_hungarian";
 
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
@@ -1661,6 +1672,19 @@ fn min_cost_result() -> Type {
     Type::Tuple(vec![Type::I32, Type::I32])
 }
 
+fn pair_array() -> Type {
+    Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])))
+}
+fn nested_usize_array() -> Type {
+    Type::Array(Box::new(Type::Array(Box::new(Type::Usize))))
+}
+fn nested_pair_array() -> Type {
+    Type::Array(Box::new(pair_array()))
+}
+fn optional_usize_array() -> Type {
+    Type::Optional(Box::new(usize_array()))
+}
+
 /// `[path, distance]` — the shortest path and its total weight, absent when the
 /// destination is unreachable.
 fn path_with_distance() -> Type {
@@ -2033,6 +2057,105 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 Type::Usize,
             ],
             min_cost_result(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "topologicalSortKahn".to_string(),
+        path_algorithm_export(
+            TOPOLOGICAL_KAHN_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            optional_usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "topologicalSortDfs".to_string(),
+        path_algorithm_export(
+            TOPOLOGICAL_DFS_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            optional_usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "tarjanScc".to_string(),
+        path_algorithm_export(
+            TARJAN_SCC_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            nested_usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "kosarajuScc".to_string(),
+        path_algorithm_export(
+            KOSARAJU_SCC_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            nested_usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "fleuryEulerian".to_string(),
+        path_algorithm_export(
+            FLEURY_EULERIAN_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            optional_usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "hierholzerEulerian".to_string(),
+        path_algorithm_export(
+            HIERHOLZER_EULERIAN_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            optional_usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "findBridges".to_string(),
+        path_algorithm_export(
+            FIND_BRIDGES_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            pair_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "findCutVertices".to_string(),
+        path_algorithm_export(
+            FIND_CUT_VERTICES_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            usize_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "biconnectedComponents".to_string(),
+        path_algorithm_export(
+            BICONNECTED_COMPONENTS_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            nested_pair_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "edmondsBlossom".to_string(),
+        path_algorithm_export(
+            EDMONDS_BLOSSOM_TARGET,
+            vec![unweighted_adjacency()],
+            pair_array(),
+            false,
+        ),
+    );
+    builtins.insert(
+        "hungarian".to_string(),
+        path_algorithm_export(
+            HUNGARIAN_TARGET,
+            vec![capacity_matrix()],
+            Type::Tuple(vec![Type::I32, pair_array()]),
             false,
         ),
     );

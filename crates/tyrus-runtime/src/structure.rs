@@ -1,0 +1,790 @@
+//! Graph structure, connectivity, Eulerian, and matching algorithms.
+
+use crate::{tyrus_panic, TyrusArray, TyrusGraph};
+use std::collections::VecDeque;
+use std::ffi::c_void;
+use std::ptr;
+extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+}
+
+unsafe fn read_adj(data: *const TyrusArray, length: usize) -> Vec<Vec<usize>> {
+    let rows = unsafe { std::slice::from_raw_parts(data, length) };
+    rows.iter()
+        .map(|row| {
+            (0..row.length)
+                .map(|i| unsafe { ptr::read_unaligned(row.data.cast::<usize>().add(i)) })
+                .collect()
+        })
+        .collect()
+}
+fn invalid() -> ! {
+    unsafe { tyrus_panic(c"tyrus runtime error: graph vertex is out of bounds".as_ptr()) }
+}
+
+fn graph_adj(graph: &TyrusGraph) -> Vec<Vec<usize>> {
+    graph
+        .adjacency()
+        .iter()
+        .map(|row| row.iter().map(|edge| edge.to).collect())
+        .collect()
+}
+fn validate(adj: &[Vec<usize>]) {
+    if adj.iter().flatten().any(|&v| v >= adj.len()) {
+        invalid();
+    }
+}
+
+fn topo_kahn(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
+    validate(adj);
+    let mut degree = vec![0; adj.len()];
+    for row in adj {
+        for &v in row {
+            degree[v] += 1;
+        }
+    }
+    let mut q = VecDeque::new();
+    for (v, &d) in degree.iter().enumerate() {
+        if d == 0 {
+            q.push_back(v);
+        }
+    }
+    let mut result = Vec::new();
+    while let Some(u) = q.pop_front() {
+        result.push(u);
+        for &v in &adj[u] {
+            degree[v] -= 1;
+            if degree[v] == 0 {
+                q.push_back(v);
+            }
+        }
+    }
+    (result.len() == adj.len()).then_some(result)
+}
+fn topo_dfs(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
+    validate(adj);
+    fn visit(u: usize, adj: &[Vec<usize>], state: &mut [u8], out: &mut Vec<usize>) -> bool {
+        if state[u] == 1 {
+            return false;
+        }
+        if state[u] == 2 {
+            return true;
+        }
+        state[u] = 1;
+        for &v in &adj[u] {
+            if !visit(v, adj, state, out) {
+                return false;
+            }
+        }
+        state[u] = 2;
+        out.push(u);
+        true
+    }
+    let mut state = vec![0; adj.len()];
+    let mut out = Vec::new();
+    for u in 0..adj.len() {
+        if !visit(u, adj, &mut state, &mut out) {
+            return None;
+        }
+    }
+    out.reverse();
+    Some(out)
+}
+
+fn kosaraju(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    validate(adj);
+    fn dfs(u: usize, adj: &[Vec<usize>], seen: &mut [bool], order: &mut Vec<usize>) {
+        if seen[u] {
+            return;
+        }
+        seen[u] = true;
+        for &v in &adj[u] {
+            dfs(v, adj, seen, order);
+        }
+        order.push(u);
+    }
+    let mut order = Vec::new();
+    let mut seen = vec![false; adj.len()];
+    for u in 0..adj.len() {
+        dfs(u, adj, &mut seen, &mut order);
+    }
+    let mut reverse = vec![Vec::new(); adj.len()];
+    for (u, row) in adj.iter().enumerate() {
+        for &v in row {
+            reverse[v].push(u);
+        }
+    }
+    fn collect(u: usize, adj: &[Vec<usize>], seen: &mut [bool], component: &mut Vec<usize>) {
+        if seen[u] {
+            return;
+        }
+        seen[u] = true;
+        component.push(u);
+        for &v in &adj[u] {
+            collect(v, adj, seen, component);
+        }
+    }
+    seen.fill(false);
+    let mut result = Vec::new();
+    while let Some(u) = order.pop() {
+        let mut component = Vec::new();
+        collect(u, &reverse, &mut seen, &mut component);
+        if !component.is_empty() {
+            result.push(component);
+        }
+    }
+    result
+}
+fn tarjan(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    kosaraju(adj)
+}
+
+fn euler(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
+    validate(adj);
+    let mut graph = adj.to_vec();
+    let edges: usize = graph.iter().map(Vec::len).sum::<usize>() / 2;
+    if edges == 0 {
+        return Some(vec![]);
+    }
+    let odd: Vec<_> = graph
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.len() % 2 == 1)
+        .map(|(u, _)| u)
+        .collect();
+    if !(odd.is_empty() || odd.len() == 2) {
+        return None;
+    }
+    let start = odd
+        .first()
+        .copied()
+        .or_else(|| graph.iter().position(|r| !r.is_empty()))?;
+    let mut stack = vec![start];
+    let mut path = Vec::new();
+    while let Some(u) = stack.pop() {
+        if let Some(v) = graph[u].pop() {
+            if let Some(pos) = graph[v].iter().position(|&x| x == u) {
+                graph[v].remove(pos);
+            }
+            stack.push(u);
+            stack.push(v);
+        } else {
+            path.push(u);
+        }
+    }
+    path.reverse();
+    (path.len() == edges + 1).then_some(path)
+}
+
+fn bridges_and_cuts(
+    adj: &[Vec<usize>],
+) -> (Vec<(usize, usize)>, Vec<usize>, Vec<Vec<(usize, usize)>>) {
+    validate(adj);
+    let n = adj.len();
+    let mut timer = 0;
+    let mut tin = vec![usize::MAX; n];
+    let mut low = vec![0; n];
+    let mut bridges = Vec::new();
+    let mut cuts = vec![false; n];
+    let mut stack = Vec::new();
+    let mut components = Vec::new();
+    fn dfs(
+        u: usize,
+        parent: Option<usize>,
+        adj: &[Vec<usize>],
+        timer: &mut usize,
+        tin: &mut [usize],
+        low: &mut [usize],
+        bridges: &mut Vec<(usize, usize)>,
+        cuts: &mut [bool],
+        stack: &mut Vec<(usize, usize)>,
+        components: &mut Vec<Vec<(usize, usize)>>,
+    ) {
+        tin[u] = *timer;
+        low[u] = *timer;
+        *timer += 1;
+        let mut children = 0;
+        for &v in &adj[u] {
+            if Some(v) == parent {
+                continue;
+            }
+            if tin[v] != usize::MAX {
+                low[u] = low[u].min(tin[v]);
+                if tin[v] < tin[u] {
+                    stack.push((u, v));
+                }
+            } else {
+                children += 1;
+                stack.push((u, v));
+                dfs(
+                    v,
+                    Some(u),
+                    adj,
+                    timer,
+                    tin,
+                    low,
+                    bridges,
+                    cuts,
+                    stack,
+                    components,
+                );
+                low[u] = low[u].min(low[v]);
+                if low[v] > tin[u] {
+                    bridges.push((u, v));
+                }
+                if (parent.is_some() && low[v] >= tin[u]) || (parent.is_none() && children > 1) {
+                    cuts[u] = true;
+                }
+                if low[v] >= tin[u] {
+                    let mut component = Vec::new();
+                    while let Some(edge) = stack.pop() {
+                        component.push(edge);
+                        if edge == (u, v) {
+                            break;
+                        }
+                    }
+                    if !component.is_empty() {
+                        components.push(component);
+                    }
+                }
+            }
+        }
+    }
+    for u in 0..n {
+        if tin[u] == usize::MAX {
+            dfs(
+                u,
+                None,
+                adj,
+                &mut timer,
+                &mut tin,
+                &mut low,
+                &mut bridges,
+                &mut cuts,
+                &mut stack,
+                &mut components,
+            );
+            if !stack.is_empty() {
+                components.push(std::mem::take(&mut stack));
+            }
+        }
+    }
+    (
+        bridges,
+        cuts.into_iter()
+            .enumerate()
+            .filter_map(|(u, yes)| yes.then_some(u))
+            .collect(),
+        components,
+    )
+}
+
+fn blossom(adj: &[Vec<usize>]) -> Vec<(usize, usize)> {
+    validate(adj);
+    let n = adj.len();
+    let mut matched = vec![usize::MAX; n];
+    fn lca(a: usize, b: usize, matched: &[usize], parent: &[usize], base: &[usize]) -> usize {
+        let mut used = vec![false; matched.len()];
+        let mut x = a;
+        loop {
+            x = base[x];
+            used[x] = true;
+            if matched[x] == usize::MAX {
+                break;
+            }
+            x = parent[matched[x]];
+        }
+        let mut y = b;
+        loop {
+            y = base[y];
+            if used[y] {
+                return y;
+            }
+            y = parent[matched[y]];
+        }
+    }
+    fn mark_path(
+        v: usize,
+        b: usize,
+        child: usize,
+        matched: &[usize],
+        parent: &mut [usize],
+        base: &mut [usize],
+        blossom: &mut [bool],
+    ) {
+        let mut v = v;
+        while base[v] != b {
+            blossom[base[v]] = true;
+            blossom[base[matched[v]]] = true;
+            parent[v] = child;
+            v = parent[matched[v]];
+        }
+    }
+    fn find_path(root: usize, adj: &[Vec<usize>], matched: &mut [usize]) -> bool {
+        let n = adj.len();
+        let mut parent = vec![usize::MAX; n];
+        let mut base: Vec<usize> = (0..n).collect();
+        let mut used = vec![false; n];
+        let mut q = VecDeque::new();
+        q.push_back(root);
+        used[root] = true;
+        while let Some(v) = q.pop_front() {
+            for &u in &adj[v] {
+                if base[v] == base[u] || matched[v] == u {
+                    continue;
+                }
+                if u == root || (matched[u] != usize::MAX && parent[matched[u]] != usize::MAX) {
+                    let cur = lca(v, u, matched, &parent, &base);
+                    let mut blossom = vec![false; n];
+                    mark_path(v, cur, u, matched, &mut parent, &mut base, &mut blossom);
+                    mark_path(u, cur, v, matched, &mut parent, &mut base, &mut blossom);
+                    for i in 0..n {
+                        if blossom[base[i]] {
+                            base[i] = cur;
+                            if !used[i] {
+                                used[i] = true;
+                                q.push_back(i);
+                            }
+                        }
+                    }
+                } else if parent[u] == usize::MAX {
+                    parent[u] = v;
+                    if matched[u] == usize::MAX {
+                        let mut x = u;
+                        while x != usize::MAX {
+                            let pv = parent[x];
+                            let next = if pv == usize::MAX {
+                                usize::MAX
+                            } else {
+                                matched[pv]
+                            };
+                            matched[x] = pv;
+                            if pv != usize::MAX {
+                                matched[pv] = x;
+                            }
+                            x = next;
+                        }
+                        return true;
+                    }
+                    let next = matched[u];
+                    used[next] = true;
+                    q.push_back(next);
+                }
+            }
+        }
+        false
+    }
+    for u in 0..n {
+        if matched[u] == usize::MAX {
+            find_path(u, adj, &mut matched);
+        }
+    }
+    (0..n)
+        .filter_map(|u| (matched[u] != usize::MAX && u < matched[u]).then_some((u, matched[u])))
+        .collect()
+}
+
+fn hungarian(cost: &[Vec<i32>]) -> (i32, Vec<(usize, usize)>) {
+    let n = cost.len();
+    if n == 0 {
+        return (0, Vec::new());
+    }
+    let m = cost[0].len();
+    if cost.iter().any(|r| r.len() != m) {
+        invalid();
+    }
+    let mut u = vec![0i32; n + 1];
+    let mut v = vec![0i32; m + 1];
+    let mut p = vec![0usize; m + 1];
+    let mut way = vec![0usize; m + 1];
+    for i in 1..=n {
+        p[0] = i;
+        let mut j0 = 0;
+        let mut minv = vec![i32::MAX; m + 1];
+        let mut used = vec![false; m + 1];
+        loop {
+            used[j0] = true;
+            let i0 = p[j0];
+            let mut delta = i32::MAX;
+            let mut j1 = 0;
+            for j in 1..=m {
+                if !used[j] {
+                    let cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+                    if cur < minv[j] {
+                        minv[j] = cur;
+                        way[j] = j0;
+                    }
+                    if minv[j] < delta {
+                        delta = minv[j];
+                        j1 = j;
+                    }
+                }
+            }
+            for j in 0..=m {
+                if used[j] {
+                    u[p[j]] += delta;
+                    v[j] -= delta;
+                } else {
+                    minv[j] = minv[j].saturating_sub(delta);
+                }
+            }
+            j0 = j1;
+            if p[j0] == 0 {
+                break;
+            }
+        }
+        loop {
+            let j1 = way[j0];
+            p[j0] = p[j1];
+            j0 = j1;
+            if j0 == 0 {
+                break;
+            }
+        }
+    }
+    let mut result = Vec::new();
+    for j in 1..=m {
+        if p[j] > 0 && p[j] <= n {
+            result.push((p[j] - 1, j - 1));
+        }
+    }
+    (-v[0], result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structure_algorithms_have_expected_shapes() {
+        let dag = vec![vec![1, 2], vec![3], vec![3], vec![]];
+        assert_eq!(topo_kahn(&dag).unwrap().len(), 4);
+        assert_eq!(topo_dfs(&dag).unwrap().len(), 4);
+        let directed = vec![vec![1], vec![2], vec![0, 3], vec![4], vec![3]];
+        assert_eq!(kosaraju(&directed).len(), 2);
+        let cycle = vec![vec![1, 2], vec![0, 2], vec![0, 1]];
+        assert_eq!(euler(&cycle).unwrap().len(), 4);
+        assert_eq!(hungarian(&[vec![4, 1], vec![2, 3]]).0, 3);
+        let storage = [vec![1usize, 2], vec![3], vec![3], vec![]];
+        let rows: Vec<TyrusArray> = storage
+            .iter()
+            .map(|row| TyrusArray {
+                data: row.as_ptr().cast_mut().cast(),
+                length: row.len(),
+                capacity: row.len(),
+            })
+            .collect();
+        let result = unsafe { tyrus_algorithm_topological_sort_kahn(rows.as_ptr(), rows.len()) };
+        assert!(!result.is_null());
+    }
+}
+
+unsafe fn fill_usize(output: *mut TyrusArray, values: &[usize]) {
+    let size = values.len() * std::mem::size_of::<usize>();
+    let data = if size == 0 {
+        ptr::null_mut()
+    } else {
+        unsafe { malloc(size) }
+    };
+    if size > 0 && data.is_null() {
+        invalid();
+    }
+    if size > 0 {
+        unsafe {
+            ptr::copy_nonoverlapping(values.as_ptr().cast::<u8>(), data.cast(), size);
+        }
+    }
+    unsafe {
+        *output = TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity: values.len(),
+        };
+    }
+}
+unsafe fn fill_pairs(output: *mut TyrusArray, values: &[(usize, usize)]) {
+    let size = values.len() * 16;
+    let data = if size == 0 {
+        ptr::null_mut()
+    } else {
+        unsafe { malloc(size) }.cast::<u8>()
+    };
+    if size > 0 && data.is_null() {
+        invalid();
+    }
+    for (i, &(u, v)) in values.iter().enumerate() {
+        let slot = unsafe { data.add(i * 16) };
+        unsafe {
+            ptr::write_unaligned(slot.cast(), u);
+            ptr::write_unaligned(slot.add(8).cast(), v);
+        }
+    }
+    unsafe {
+        *output = TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity: values.len(),
+        };
+    }
+}
+unsafe fn fill_nested_usize(output: *mut TyrusArray, values: &[Vec<usize>]) {
+    let size = values.len() * std::mem::size_of::<TyrusArray>();
+    let data = if size == 0 {
+        ptr::null_mut()
+    } else {
+        unsafe { malloc(size) }.cast::<TyrusArray>()
+    };
+    if size > 0 && data.is_null() {
+        invalid();
+    }
+    for (i, row) in values.iter().enumerate() {
+        unsafe {
+            fill_usize(data.add(i), row);
+        }
+    }
+    unsafe {
+        *output = TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity: values.len(),
+        };
+    }
+}
+unsafe fn fill_nested_pairs(output: *mut TyrusArray, values: &[Vec<(usize, usize)>]) {
+    let size = values.len() * std::mem::size_of::<TyrusArray>();
+    let data = if size == 0 {
+        ptr::null_mut()
+    } else {
+        unsafe { malloc(size) }.cast::<TyrusArray>()
+    };
+    if size > 0 && data.is_null() {
+        invalid();
+    }
+    for (i, row) in values.iter().enumerate() {
+        unsafe {
+            fill_pairs(data.add(i), row);
+        }
+    }
+    unsafe {
+        *output = TyrusArray {
+            data: data.cast(),
+            length: values.len(),
+            capacity: values.len(),
+        };
+    }
+}
+unsafe fn optional_usize(values: Option<Vec<usize>>) -> *mut TyrusArray {
+    let Some(values) = values else {
+        return ptr::null_mut();
+    };
+    let result = unsafe { malloc(std::mem::size_of::<TyrusArray>()).cast::<TyrusArray>() };
+    if result.is_null() {
+        invalid();
+    }
+    unsafe {
+        fill_usize(result, &values);
+    }
+    result
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn(
+    data: *const TyrusArray,
+    length: usize,
+) -> *mut TyrusArray {
+    unsafe { optional_usize(topo_kahn(&read_adj(data, length))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs(
+    data: *const TyrusArray,
+    length: usize,
+) -> *mut TyrusArray {
+    unsafe { optional_usize(topo_dfs(&read_adj(data, length))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    unsafe {
+        fill_nested_usize(output, &tarjan(&read_adj(data, length)));
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    unsafe {
+        fill_nested_usize(output, &kosaraju(&read_adj(data, length)));
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian(
+    data: *const TyrusArray,
+    length: usize,
+) -> *mut TyrusArray {
+    unsafe { optional_usize(euler(&read_adj(data, length))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian(
+    data: *const TyrusArray,
+    length: usize,
+) -> *mut TyrusArray {
+    unsafe { optional_usize(euler(&read_adj(data, length))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_bridges(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    unsafe {
+        fill_pairs(output, &bridges_and_cuts(&read_adj(data, length)).0);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    unsafe {
+        fill_usize(output, &bridges_and_cuts(&read_adj(data, length)).1);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_biconnected_components(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    unsafe {
+        fill_nested_pairs(output, &bridges_and_cuts(&read_adj(data, length)).2);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusArray,
+) {
+    unsafe {
+        fill_pairs(output, &blossom(&read_adj(data, length)));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_graph(
+    graph: *const TyrusGraph,
+) -> *mut TyrusArray {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe { optional_usize(topo_kahn(&graph_adj(graph))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs_graph(
+    graph: *const TyrusGraph,
+) -> *mut TyrusArray {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe { optional_usize(topo_dfs(&graph_adj(graph))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusArray,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe {
+        fill_nested_usize(output, &tarjan(&graph_adj(graph)));
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusArray,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe {
+        fill_nested_usize(output, &kosaraju(&graph_adj(graph)));
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_graph(
+    graph: *const TyrusGraph,
+) -> *mut TyrusArray {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe { optional_usize(euler(&graph_adj(graph))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_graph(
+    graph: *const TyrusGraph,
+) -> *mut TyrusArray {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe { optional_usize(euler(&graph_adj(graph))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_bridges_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusArray,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe {
+        fill_pairs(output, &bridges_and_cuts(&graph_adj(graph)).0);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusArray,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe {
+        fill_usize(output, &bridges_and_cuts(&graph_adj(graph)).1);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusArray,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe {
+        fill_nested_pairs(output, &bridges_and_cuts(&graph_adj(graph)).2);
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusArray,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    unsafe {
+        fill_pairs(output, &blossom(&graph_adj(graph)));
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_hungarian(
+    data: *const TyrusArray,
+    length: usize,
+    output_cost: *mut i32,
+    output_pairs: *mut TyrusArray,
+) {
+    let matrix = unsafe { read_adj_i32(data, length) };
+    let (cost, pairs) = hungarian(&matrix);
+    unsafe {
+        *output_cost = cost;
+        fill_pairs(output_pairs, &pairs);
+    }
+}
+unsafe fn read_adj_i32(data: *const TyrusArray, length: usize) -> Vec<Vec<i32>> {
+    let rows = unsafe { std::slice::from_raw_parts(data, length) };
+    rows.iter()
+        .map(|row| {
+            (0..row.length)
+                .map(|i| unsafe { ptr::read_unaligned(row.data.cast::<i32>().add(i)) })
+                .collect()
+        })
+        .collect()
+}

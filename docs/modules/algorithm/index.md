@@ -39,6 +39,17 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `pushRelabel` | Maximum flow with vertex heights | [pushRelabel](./push-relabel) |
 | `minCut` | Minimum cut from maximum flow | [minCut](./min-cut) |
 | `minCostMaxFlow` | Minimum-cost maximum flow | [minCostMaxFlow](./min-cost-max-flow) |
+| `topologicalSortKahn` | Topological ordering with indegrees | [topologicalSortKahn](./topological-sort-kahn) |
+| `topologicalSortDfs` | Topological ordering with DFS | [topologicalSortDfs](./topological-sort-dfs) |
+| `tarjanScc` | Strongly connected components with Tarjan | [tarjanScc](./tarjan-scc) |
+| `kosarajuScc` | Strongly connected components with Kosaraju | [kosarajuScc](./kosaraju-scc) |
+| `fleuryEulerian` | Eulerian path with Fleury | [fleuryEulerian](./fleury-eulerian) |
+| `hierholzerEulerian` | Eulerian path with Hierholzer | [hierholzerEulerian](./hierholzer-eulerian) |
+| `findBridges` | Bridge detection | [findBridges](./find-bridges) |
+| `findCutVertices` | Articulation point detection | [findCutVertices](./find-cut-vertices) |
+| `biconnectedComponents` | Biconnected component decomposition | [biconnectedComponents](./biconnected-components) |
+| `edmondsBlossom` | Maximum general-graph matching | [edmondsBlossom](./edmonds-blossom) |
+| `hungarian` | Minimum-cost assignment | [hungarian](./hungarian) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

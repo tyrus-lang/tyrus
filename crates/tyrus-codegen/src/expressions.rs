@@ -6534,7 +6534,18 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::DINIC_TARGET
                     | tyrus_core::algorithm::PUSH_RELABEL_TARGET
                     | tyrus_core::algorithm::MIN_CUT_TARGET
-                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET => {
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                    | tyrus_core::algorithm::TARJAN_SCC_TARGET
+                    | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
+                    | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
+                    | tyrus_core::algorithm::HIERHOLZER_EULERIAN_TARGET
+                    | tyrus_core::algorithm::FIND_BRIDGES_TARGET
+                    | tyrus_core::algorithm::FIND_CUT_VERTICES_TARGET
+                    | tyrus_core::algorithm::BICONNECTED_COMPONENTS_TARGET
+                    | tyrus_core::algorithm::EDMONDS_BLOSSOM_TARGET
+                    | tyrus_core::algorithm::HUNGARIAN_TARGET => {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }

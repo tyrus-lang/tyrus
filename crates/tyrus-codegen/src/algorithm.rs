@@ -87,6 +87,262 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    fn emit_optional_array_result(
+        &mut self,
+        result: PointerValue<'ctx>,
+        element: Type,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let array_ty = Type::Array(Box::new(element));
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("error: optional graph result is not inside a function")?;
+        let present = self
+            .context
+            .append_basic_block(function, &format!("{name}.present"));
+        let absent = self
+            .context
+            .append_basic_block(function, &format!("{name}.absent"));
+        let merge = self
+            .context
+            .append_basic_block(function, &format!("{name}.merge"));
+        let is_present = self
+            .builder
+            .build_is_not_null(result, &format!("{name}.present"))
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_conditional_branch(is_present, present, absent)
+            .map_err(|e| e.to_string())?;
+        self.builder.position_at_end(absent);
+        let null = pointer.const_null();
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let absent_end = self.builder.get_insert_block().unwrap();
+        self.builder.position_at_end(present);
+        let loaded = self
+            .builder
+            .build_load(self.llvm_type(&array_ty), result, &format!("{name}.value"))
+            .map_err(|e| e.to_string())?;
+        let boxed = self.emit_optional_box(loaded, &array_ty)?;
+        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        self.builder
+            .build_call(free, &[result.into()], &format!("{name}.free"))
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_unconditional_branch(merge)
+            .map_err(|e| e.to_string())?;
+        let present_end = self.builder.get_insert_block().unwrap();
+        self.builder.position_at_end(merge);
+        let phi = self
+            .builder
+            .build_phi(pointer, &format!("{name}.optional"))
+            .map_err(|e| e.to_string())?;
+        phi.add_incoming(&[(&null, absent_end), (&boxed, present_end)]);
+        let value = phi.as_basic_value();
+        self.record_owned_native_result_with(
+            value,
+            Type::Optional(Box::new(array_ty)),
+            crate::ReleasePlan::Box(Box::new(crate::ReleasePlan::Deep)),
+        );
+        Ok(value)
+    }
+
+    fn emit_structure_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer graph structure input type")?;
+        let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
+        let usize_array = Type::Array(Box::new(Type::Usize));
+        let pair_array = Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])));
+        let nested_usize = Type::Array(Box::new(usize_array.clone()));
+        let nested_pairs = Type::Array(Box::new(pair_array.clone()));
+        let optional = matches!(
+            target,
+            tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
+                | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
+                | tyrus_core::algorithm::HIERHOLZER_EULERIAN_TARGET
+        );
+        let (element, result_ty) = match target {
+            tyrus_core::algorithm::TARJAN_SCC_TARGET
+            | tyrus_core::algorithm::KOSARAJU_SCC_TARGET => (usize_array.clone(), nested_usize),
+            tyrus_core::algorithm::BICONNECTED_COMPONENTS_TARGET => {
+                (pair_array.clone(), nested_pairs)
+            }
+            tyrus_core::algorithm::FIND_BRIDGES_TARGET
+            | tyrus_core::algorithm::EDMONDS_BLOSSOM_TARGET => {
+                (Type::Tuple(vec![Type::Usize, Type::Usize]), pair_array)
+            }
+            tyrus_core::algorithm::FIND_CUT_VERTICES_TARGET => (Type::Usize, usize_array),
+            _ => (Type::Usize, usize_array),
+        };
+        let graph = if graph_input {
+            Some(self.emit_expr(&args[0])?)
+        } else {
+            None
+        };
+        let mut output = None;
+        let (name, params, call_args) = if optional {
+            let name = match target {
+                tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET => {
+                    "tyrus_algorithm_topological_sort_kahn"
+                }
+                tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET => {
+                    "tyrus_algorithm_topological_sort_dfs"
+                }
+                tyrus_core::algorithm::FLEURY_EULERIAN_TARGET => "tyrus_algorithm_fleury_eulerian",
+                _ => "tyrus_algorithm_hierholzer_eulerian",
+            };
+            if graph_input {
+                (
+                    format!("{name}_graph"),
+                    vec![pointer.into()],
+                    vec![graph.unwrap()],
+                )
+            } else {
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &input_ty, "structure.input")?;
+                (
+                    name.to_string(),
+                    vec![pointer.into(), self.usize_type().into()],
+                    vec![data, length],
+                )
+            }
+        } else {
+            let output_ptr = self
+                .builder
+                .build_alloca(self.llvm_type(&result_ty), "structure.output")
+                .map_err(|e| e.to_string())?;
+            output = Some(output_ptr);
+            let name = match target {
+                tyrus_core::algorithm::TARJAN_SCC_TARGET => "tyrus_algorithm_tarjan_scc",
+                tyrus_core::algorithm::KOSARAJU_SCC_TARGET => "tyrus_algorithm_kosaraju_scc",
+                tyrus_core::algorithm::FIND_BRIDGES_TARGET => "tyrus_algorithm_find_bridges",
+                tyrus_core::algorithm::FIND_CUT_VERTICES_TARGET => {
+                    "tyrus_algorithm_find_cut_vertices"
+                }
+                tyrus_core::algorithm::BICONNECTED_COMPONENTS_TARGET => {
+                    "tyrus_algorithm_biconnected_components"
+                }
+                _ => "tyrus_algorithm_edmonds_blossom",
+            };
+            if graph_input {
+                (
+                    format!("{name}_graph"),
+                    vec![pointer.into(), pointer.into()],
+                    vec![graph.unwrap(), output_ptr.into()],
+                )
+            } else {
+                let (data, length) =
+                    self.emit_path_array_argument(&args[0], &input_ty, "structure.input")?;
+                (
+                    name.to_string(),
+                    vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                    vec![data, length, output_ptr.into()],
+                )
+            }
+        };
+        let function = self.declare_libc_fn(
+            &name,
+            &params,
+            if optional { Some(pointer.into()) } else { None },
+        );
+        let metadata: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        let call = self
+            .builder
+            .build_call(function, &metadata, "structure.call")
+            .map_err(|e| e.to_string())?;
+        if optional {
+            return self.emit_optional_array_result(
+                call.try_as_basic_value()
+                    .basic()
+                    .ok_or("error: optional structure algorithm returned no value")?
+                    .into_pointer_value(),
+                element,
+                "structure.optional",
+            );
+        }
+        let value = self
+            .builder
+            .build_load(
+                self.llvm_type(&result_ty),
+                output.unwrap(),
+                "structure.result",
+            )
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(value, result_ty);
+        Ok(value)
+    }
+
+    fn emit_hungarian_algorithm_call(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let matrix_ty = Type::Array(Box::new(Type::Array(Box::new(Type::I32))));
+        let pair_ty = Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize])));
+        let result_ty = Type::Tuple(vec![Type::I32, pair_ty.clone()]);
+        let (data, length) =
+            self.emit_path_array_argument(&args[0], &matrix_ty, "hungarian.input")?;
+        let cost = self
+            .builder
+            .build_alloca(self.llvm_type(&Type::I32), "hungarian.cost")
+            .map_err(|e| e.to_string())?;
+        let pairs = self
+            .builder
+            .build_alloca(self.llvm_type(&pair_ty), "hungarian.pairs")
+            .map_err(|e| e.to_string())?;
+        let function = self.declare_libc_fn(
+            "tyrus_algorithm_hungarian",
+            &[
+                pointer.into(),
+                self.usize_type().into(),
+                pointer.into(),
+                pointer.into(),
+            ],
+            None,
+        );
+        let metadata: Vec<BasicMetadataValueEnum<'ctx>> =
+            vec![data, length, cost.into(), pairs.into()]
+                .into_iter()
+                .map(Into::into)
+                .collect();
+        self.builder
+            .build_call(function, &metadata, "hungarian.call")
+            .map_err(|e| e.to_string())?;
+        let value = self
+            .builder
+            .build_load(self.llvm_type(&Type::I32), cost, "hungarian.cost.result")
+            .map_err(|e| e.to_string())?;
+        let matching = self
+            .builder
+            .build_load(self.llvm_type(&pair_ty), pairs, "hungarian.pairs.result")
+            .map_err(|e| e.to_string())?;
+        let tuple = self.llvm_type(&result_ty).into_struct_type().const_zero();
+        let tuple = self
+            .builder
+            .build_insert_value(tuple, value, 0, "hungarian.result.cost")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_insert_value(tuple, matching, 1, "hungarian.result.pairs")
+            .map_err(|e| e.to_string())?
+            .into_struct_value()
+            .into();
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     fn emit_algorithm_error_guard(&mut self) -> Result<(), String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let taken_ty = self
@@ -1174,8 +1430,35 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::PUSH_RELABEL_TARGET
                 | tyrus_core::algorithm::MIN_CUT_TARGET
                 | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
+                | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
+                | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                | tyrus_core::algorithm::TARJAN_SCC_TARGET
+                | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
+                | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
+                | tyrus_core::algorithm::HIERHOLZER_EULERIAN_TARGET
+                | tyrus_core::algorithm::FIND_BRIDGES_TARGET
+                | tyrus_core::algorithm::FIND_CUT_VERTICES_TARGET
+                | tyrus_core::algorithm::BICONNECTED_COMPONENTS_TARGET
+                | tyrus_core::algorithm::EDMONDS_BLOSSOM_TARGET
+                | tyrus_core::algorithm::HUNGARIAN_TARGET
         ) {
-            return if matches!(
+            return if target == tyrus_core::algorithm::HUNGARIAN_TARGET {
+                self.emit_hungarian_algorithm_call(args)
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                    | tyrus_core::algorithm::TARJAN_SCC_TARGET
+                    | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
+                    | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
+                    | tyrus_core::algorithm::HIERHOLZER_EULERIAN_TARGET
+                    | tyrus_core::algorithm::FIND_BRIDGES_TARGET
+                    | tyrus_core::algorithm::FIND_CUT_VERTICES_TARGET
+                    | tyrus_core::algorithm::BICONNECTED_COMPONENTS_TARGET
+                    | tyrus_core::algorithm::EDMONDS_BLOSSOM_TARGET
+            ) {
+                self.emit_structure_algorithm_call(target, args)
+            } else if matches!(
                 target,
                 tyrus_core::algorithm::EDMONDS_KARP_TARGET
                     | tyrus_core::algorithm::DINIC_TARGET
