@@ -5715,6 +5715,13 @@ fn emits_result_return_propagation_and_match() {
             const value = load()?;
             return value;
         }
+        function inspect(result: Result<i32, string>): Result<i32, string> {
+            if (result) {
+                return result;
+            } else {
+                return result;
+            }
+        }
         const main = (): void => {
             const result = useResult();
             match (result) {

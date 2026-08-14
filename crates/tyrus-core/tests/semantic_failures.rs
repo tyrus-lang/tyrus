@@ -1613,6 +1613,14 @@ fn rejects_result_propagation_outside_a_result_function() {
 }
 
 #[test]
+fn rejects_non_exhaustive_result_match() {
+    let codes = error_codes(
+        "function invalid(result: Result<i32, string>): void { match (result) { value => { console.log(value); } } }",
+    );
+    assert!(codes.contains(&"E0004"), "got: {codes:?}");
+}
+
+#[test]
 fn count_value_form_rejects_a_mismatched_element_type() {
     let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();

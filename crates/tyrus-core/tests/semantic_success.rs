@@ -61,6 +61,13 @@ fn accepts_result_success_error_propagation_match_and_void_success() {
                 return value;
             }
             function done(): Result<void, string> { return void; }
+            function narrowWithIf(result: Result<i32, string>): Result<i32, string> {
+                if (result) {
+                    return result;
+                } else {
+                    return result;
+                }
+            }
             const main = (): void => {
                 let result = fail();
                 match (result) {

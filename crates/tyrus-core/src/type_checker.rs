@@ -152,6 +152,12 @@ struct DiscriminantNarrowing {
     matches_in_then: bool,
 }
 
+#[derive(Debug, Clone)]
+struct ResultNarrowing {
+    name: String,
+    success_in_then: bool,
+}
+
 #[derive(Debug, Clone, Default)]
 struct ValidatorFacts {
     numeric_min: Option<f64>,
@@ -3657,8 +3663,14 @@ impl TypeChecker {
         let mut covered = vec![false; variants.len()];
         let mut fully_covered = false;
 
-        for arm in arms {
-            let matched = match_pattern_variant_indices(&arm.pattern, &variants);
+        for (arm_index, arm) in arms.iter().enumerate() {
+            let matched = if matches!(subject_ty, ValueType::Known(Type::Result { .. }))
+                && matches!(arm.pattern, MatchPattern::Binding(_))
+            {
+                vec![arm_index.min(1)]
+            } else {
+                match_pattern_variant_indices(&arm.pattern, &variants)
+            };
             let contributes = matched.iter().any(|index| !covered[*index]);
 
             if fully_covered || matched.is_empty() || !contributes {
@@ -4869,7 +4881,7 @@ impl TypeChecker {
             ExprKind::Not(inner) => {
                 let actual = self.check_expr(inner);
                 // `!opt` tests absence, so an optional operand is accepted.
-                if !is_optional_value(&actual) {
+                if !is_optional_value(&actual) && !is_result_value(&actual) {
                     self.require_bool(&actual, "operand of `!`");
                 }
                 ValueType::Known(Type::Bool)
@@ -5065,11 +5077,13 @@ impl TypeChecker {
                     self.require_bool(&condition, "if condition");
                 }
                 let null_narrow = null_narrowing(cond);
+                let result_narrow = result_narrowing(cond);
                 let typeof_narrow = typeof_narrowing(cond);
                 let discriminant_narrow = discriminant_narrowing(cond);
                 self.check_narrowed_block(
                     then_block,
                     null_narrow.as_ref(),
+                    result_narrow.as_ref(),
                     typeof_narrow.as_ref(),
                     discriminant_narrow.as_ref(),
                     true,
@@ -5078,6 +5092,7 @@ impl TypeChecker {
                     self.check_narrowed_block(
                         block,
                         null_narrow.as_ref(),
+                        result_narrow.as_ref(),
                         typeof_narrow.as_ref(),
                         discriminant_narrow.as_ref(),
                         false,
@@ -7517,6 +7532,7 @@ impl TypeChecker {
         &mut self,
         statements: &[Stmt],
         null_narrowing: Option<&(String, bool)>,
+        result_narrowing: Option<&ResultNarrowing>,
         typeof_narrowing: Option<&(String, String, bool)>,
         discriminant_narrowing: Option<&DiscriminantNarrowing>,
         then_branch: bool,
@@ -7534,6 +7550,31 @@ impl TypeChecker {
                             },
                         );
                     }
+                }
+            }
+        }
+        if let Some(narrowing) = result_narrowing {
+            if narrowing.success_in_then == then_branch {
+                if let Some(symbol) = self.lookup(&narrowing.name).cloned() {
+                    if let ValueType::Known(Type::Result { success, .. }) = symbol.ty {
+                        self.declare(
+                            &narrowing.name,
+                            Symbol {
+                                ty: ValueType::Known(*success),
+                                ..symbol
+                            },
+                        );
+                    }
+                }
+            } else if let Some(symbol) = self.lookup(&narrowing.name).cloned() {
+                if let ValueType::Known(Type::Result { error, .. }) = symbol.ty {
+                    self.declare(
+                        &narrowing.name,
+                        Symbol {
+                            ty: ValueType::Known(*error),
+                            ..symbol
+                        },
+                    );
                 }
             }
         }
@@ -8333,7 +8374,10 @@ impl TypeChecker {
     }
 
     fn require_bool(&mut self, actual: &ValueType, context: &str) {
-        if !self.is_assignable(&Type::Bool, actual) {
+        if !self.is_assignable(&Type::Bool, actual)
+            && !is_optional_value(actual)
+            && !is_result_value(actual)
+        {
             self.error(
                 "E0308",
                 format!(
@@ -13803,6 +13847,10 @@ fn is_optional_value(ty: &ValueType) -> bool {
     matches!(ty, ValueType::Known(Type::Optional(_)))
 }
 
+fn is_result_value(ty: &ValueType) -> bool {
+    matches!(ty, ValueType::Known(Type::Result { .. }))
+}
+
 fn binop_display_name(op: &BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
@@ -14973,6 +15021,23 @@ fn null_narrowing(condition: &Expr) -> Option<(String, bool)> {
     match op {
         BinOp::Neq => Some((name, true)),
         BinOp::Eq => Some((name, false)),
+        _ => None,
+    }
+}
+
+fn result_narrowing(condition: &Expr) -> Option<ResultNarrowing> {
+    match condition.kind() {
+        ExprKind::Ident(name) => Some(ResultNarrowing {
+            name: name.clone(),
+            success_in_then: true,
+        }),
+        ExprKind::Not(inner) => match inner.kind() {
+            ExprKind::Ident(name) => Some(ResultNarrowing {
+                name: name.clone(),
+                success_in_then: false,
+            }),
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -2374,6 +2374,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<(), String> {
         let typeof_narrowing = Self::detect_typeof_narrowing(cond);
         let optional_narrowing = Self::detect_optional_presence_narrowing(cond);
+        let result_narrowing = Self::detect_result_narrowing(cond);
         let discriminant_narrowing = Self::detect_discriminant_narrowing(cond);
         let cond_val = if let Some(narrowing) = &discriminant_narrowing {
             self.emit_discriminant_condition(narrowing)?
@@ -2399,6 +2400,15 @@ impl<'ctx> Codegen<'ctx> {
         }
         if let Some(name) = &optional_narrowing {
             if let Some(concrete) = self.optional_present_type(name) {
+                self.store_concrete_type(name, concrete);
+            }
+        }
+        if let Some((name, success_in_then)) = &result_narrowing {
+            if *success_in_then {
+                if let Some(concrete) = self.result_success_type(name) {
+                    self.store_concrete_type(name, concrete);
+                }
+            } else if let Some(concrete) = self.result_error_type(name) {
                 self.store_concrete_type(name, concrete);
             }
         }
@@ -2429,6 +2439,15 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(else_bb);
         if let Some(else_stmts) = else_block {
             self.push_scope();
+            if let Some((name, success_in_then)) = &result_narrowing {
+                if !*success_in_then {
+                    if let Some(concrete) = self.result_success_type(name) {
+                        self.store_concrete_type(name, concrete);
+                    }
+                } else if let Some(concrete) = self.result_error_type(name) {
+                    self.store_concrete_type(name, concrete);
+                }
+            }
             if let Some((name, type_name, type_in_then)) = &typeof_narrowing {
                 if let Some(concrete) = self.typeof_branch_type(name, type_name, !*type_in_then) {
                     self.store_concrete_type(name, concrete);
@@ -2462,8 +2481,8 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
-    /// Emits `cond` as an `i1` truth value. An optional condition is truthy when
-    /// present, so it lowers to a null check; anything else is already a boolean.
+    /// Emits `cond` as an `i1` truth value. Optional conditions are truthy when
+    /// present, and Result conditions are truthy for their success variant.
     /// Shared by `if`/`while`/`for`, the ternary condition, `!`, and `&&`/`||`.
     pub(super) fn emit_condition_value(&mut self, cond: &Expr) -> Result<IntValue<'ctx>, String> {
         let value = self.emit_expr(cond)?;
@@ -2471,6 +2490,22 @@ impl<'ctx> Codegen<'ctx> {
             return Ok(self
                 .builder
                 .build_is_not_null(value.into_pointer_value(), "optional.is_present")
+                .unwrap());
+        }
+        if matches!(self.expr_type_hint(cond), Some(Type::Result { .. })) {
+            let tag = self
+                .builder
+                .build_extract_value(value.into_struct_value(), 0, "result.condition.tag")
+                .unwrap()
+                .into_int_value();
+            return Ok(self
+                .builder
+                .build_int_compare(
+                    IntPredicate::EQ,
+                    tag,
+                    self.context.i8_type().const_zero(),
+                    "result.is_success",
+                )
                 .unwrap());
         }
         Ok(value.into_int_value())
@@ -2483,10 +2518,37 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    pub(super) fn detect_result_narrowing(cond: &Expr) -> Option<(String, bool)> {
+        match cond.kind() {
+            ExprKind::Ident(name) => Some((name.clone(), true)),
+            ExprKind::Not(inner) => match inner.kind() {
+                ExprKind::Ident(name) => Some((name.clone(), false)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(super) fn optional_present_type(&self, name: &str) -> Option<Type> {
         let (_, ty) = self.load_var(name)?;
         match ty {
             Type::Optional(inner) => Some(*inner),
+            _ => None,
+        }
+    }
+
+    pub(super) fn result_success_type(&self, name: &str) -> Option<Type> {
+        let (_, ty) = self.load_var(name)?;
+        match self.resolve_type(&ty) {
+            Type::Result { success, .. } => Some(*success),
+            _ => None,
+        }
+    }
+
+    pub(super) fn result_error_type(&self, name: &str) -> Option<Type> {
+        let (_, ty) = self.load_var(name)?;
+        match self.resolve_type(&ty) {
+            Type::Result { error, .. } => Some(*error),
             _ => None,
         }
     }
