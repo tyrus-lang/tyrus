@@ -17,3 +17,9 @@ import { iddfs } from "tyrus:algorithm";
 const order: usize[] = iddfs([[1], [2], [3], []], 0, 2);
 console.log(order);  // [0, 1, 2]
 ```
+
+## Resultado de estudio
+
+`iddfsInfo` devuelve `IddfsInfo` con el orden de visita final, los límites de profundidad intentados y métricas deterministas de recorrido.
+
+<!-- @include: ../../../.fragments/modules/algorithm/iddfs/study-result.md -->

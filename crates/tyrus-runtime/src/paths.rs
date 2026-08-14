@@ -31,6 +31,28 @@ use std::ptr;
 
 use crate::{tyrus_panic, TyrusArray, TyrusGraph};
 
+#[repr(C)]
+pub struct TyrusTraversalInfo {
+    pub start: usize,
+    pub visit_order: TyrusArray,
+    pub visited_count: usize,
+    pub examined_edges: usize,
+    pub max_frontier_size: usize,
+    pub max_depth: usize,
+}
+
+#[repr(C)]
+pub struct TyrusIddfsInfo {
+    pub start: usize,
+    pub visit_order: TyrusArray,
+    pub visited_count: usize,
+    pub examined_edges: usize,
+    pub max_frontier_size: usize,
+    pub max_depth: usize,
+    pub depth_limits_tried: TyrusArray,
+    pub iterations: usize,
+}
+
 extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
@@ -121,6 +143,32 @@ fn bfs(adj: &[Vec<usize>], start: usize) -> Vec<usize> {
     order
 }
 
+fn bfs_info(adj: &[Vec<usize>], start: usize) -> (Vec<usize>, usize, usize, usize) {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    let (mut visited, mut queue, mut order, mut depths) =
+        (vec![false; n], VecDeque::new(), Vec::new(), vec![0usize; n]);
+    let (mut examined, mut max_frontier, mut max_depth) = (0, 1, 0);
+    visited[start] = true;
+    queue.push_back(start);
+    while let Some(u) = queue.pop_front() {
+        order.push(u);
+        for &v in &adj[u] {
+            examined += 1;
+            if !visited[v] {
+                visited[v] = true;
+                depths[v] = depths[u] + 1;
+                max_depth = max_depth.max(depths[v]);
+                queue.push_back(v);
+                max_frontier = max_frontier.max(queue.len());
+            }
+        }
+    }
+    (order, examined, max_frontier, max_depth)
+}
+
 /// Iterative depth-first traversal starting at `start`; returns the visit
 /// order (neighbors pushed in reverse, mirroring a recursive DFS).
 fn dfs(adj: &[Vec<usize>], start: usize) -> Vec<usize> {
@@ -143,6 +191,30 @@ fn dfs(adj: &[Vec<usize>], start: usize) -> Vec<usize> {
         }
     }
     order
+}
+
+fn dfs_info(adj: &[Vec<usize>], start: usize) -> (Vec<usize>, usize, usize, usize) {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    let (mut visited, mut stack, mut order) = (vec![false; n], vec![(start, 0usize)], Vec::new());
+    let (mut examined, mut max_frontier, mut max_depth) = (0, 1, 0);
+    while let Some((u, depth)) = stack.pop() {
+        if !visited[u] {
+            visited[u] = true;
+            order.push(u);
+            max_depth = max_depth.max(depth);
+            for &v in adj[u].iter().rev() {
+                examined += 1;
+                if !visited[v] {
+                    stack.push((v, depth + 1));
+                    max_frontier = max_frontier.max(stack.len());
+                }
+            }
+        }
+    }
+    (order, examined, max_frontier, max_depth)
 }
 
 /// Iterative-deepening search up to `max_depth`: repeats a depth-limited DFS
@@ -179,6 +251,49 @@ fn iddfs(adj: &[Vec<usize>], start: usize, max_depth: usize) -> Vec<usize> {
         depth_limit += 1;
     }
     order
+}
+
+fn iddfs_info(
+    adj: &[Vec<usize>],
+    start: usize,
+    max_depth: usize,
+) -> (Vec<usize>, usize, usize, usize, Vec<usize>) {
+    let n = adj.len();
+    if start >= n {
+        panic_out_of_bounds("start");
+    }
+    let (mut recorded, mut order, mut limits) = (vec![false; n], Vec::new(), Vec::new());
+    let (mut examined, mut max_frontier, mut observed_depth) = (0, 0, 0);
+    for limit in 0..=max_depth {
+        limits.push(limit);
+        let mut seen = vec![false; n];
+        let mut stack = vec![(start, 0usize)];
+        max_frontier = max_frontier.max(1);
+        while let Some((u, depth)) = stack.pop() {
+            if seen[u] {
+                continue;
+            }
+            seen[u] = true;
+            observed_depth = observed_depth.max(depth);
+            if !recorded[u] {
+                recorded[u] = true;
+                order.push(u);
+            }
+            if depth < limit {
+                for &v in adj[u].iter().rev() {
+                    examined += 1;
+                    if !seen[v] {
+                        stack.push((v, depth + 1));
+                        max_frontier = max_frontier.max(stack.len());
+                    }
+                }
+            }
+        }
+        if order.len() == n {
+            break;
+        }
+    }
+    (order, examined, max_frontier, observed_depth, limits)
 }
 
 /// Dijkstra's shortest path from `start` to `end` over non-negative weights;
@@ -844,6 +959,56 @@ pub unsafe extern "C" fn tyrus_algorithm_bfs_graph(
     unsafe { fill_usize_array(output, &order) };
 }
 
+unsafe fn fill_traversal_info(
+    output: *mut TyrusTraversalInfo,
+    start: usize,
+    result: (Vec<usize>, usize, usize, usize),
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let (order, examined_edges, max_frontier_size, max_depth) = result;
+    let mut visit_order = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_usize_array(&mut visit_order, &order);
+    *output = TyrusTraversalInfo {
+        start,
+        visit_order,
+        visited_count: order.len(),
+        examined_edges,
+        max_frontier_size,
+        max_depth,
+    };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_bfs_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    start: usize,
+    output: *mut TyrusTraversalInfo,
+) {
+    let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
+    fill_traversal_info(output, start, bfs_info(&adjacency, start));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_bfs_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    output: *mut TyrusTraversalInfo,
+) {
+    let adjacency = graph_unweighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    fill_traversal_info(output, start, bfs_info(&adjacency, start));
+}
+
 /// `dfs(adj, start) -> usize[]` over the array form.
 ///
 /// # Safety
@@ -878,6 +1043,31 @@ pub unsafe extern "C" fn tyrus_algorithm_dfs_graph(
     let adjacency = graph_unweighted_adjacency(graph);
     let order = dfs(&adjacency, start);
     unsafe { fill_usize_array(output, &order) };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_dfs_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    start: usize,
+    output: *mut TyrusTraversalInfo,
+) {
+    let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
+    fill_traversal_info(output, start, dfs_info(&adjacency, start));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_dfs_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    output: *mut TyrusTraversalInfo,
+) {
+    let adjacency = graph_unweighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    fill_traversal_info(output, start, dfs_info(&adjacency, start));
 }
 
 /// `iddfs(adj, start, maxDepth) -> usize[]` over the array form.
@@ -916,6 +1106,68 @@ pub unsafe extern "C" fn tyrus_algorithm_iddfs_graph(
     let adjacency = graph_unweighted_adjacency(graph);
     let order = iddfs(&adjacency, start, max_depth);
     unsafe { fill_usize_array(output, &order) };
+}
+
+unsafe fn fill_iddfs_info(
+    output: *mut TyrusIddfsInfo,
+    start: usize,
+    result: (Vec<usize>, usize, usize, usize, Vec<usize>),
+) {
+    let Some(output) = output.as_mut() else {
+        return;
+    };
+    let (order, examined_edges, max_frontier_size, max_depth, limits) = result;
+    let (mut visit_order, mut depth_limits_tried) = (
+        TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+        TyrusArray {
+            data: ptr::null_mut(),
+            length: 0,
+            capacity: 0,
+        },
+    );
+    fill_usize_array(&mut visit_order, &order);
+    fill_usize_array(&mut depth_limits_tried, &limits);
+    *output = TyrusIddfsInfo {
+        start,
+        visit_order,
+        visited_count: order.len(),
+        examined_edges,
+        max_frontier_size,
+        max_depth,
+        depth_limits_tried,
+        iterations: limits.len(),
+    };
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_iddfs_info(
+    adj_data: *const TyrusArray,
+    adj_length: usize,
+    start: usize,
+    max_depth: usize,
+    output: *mut TyrusIddfsInfo,
+) {
+    let adjacency = read_unweighted_adjacency(std::slice::from_raw_parts(adj_data, adj_length));
+    fill_iddfs_info(output, start, iddfs_info(&adjacency, start, max_depth));
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_iddfs_info_graph(
+    graph: *const TyrusGraph,
+    start: usize,
+    max_depth: usize,
+    output: *mut TyrusIddfsInfo,
+) {
+    let adjacency = graph_unweighted_adjacency(
+        graph
+            .as_ref()
+            .expect("tyrus runtime error: null Graph handle"),
+    );
+    fill_iddfs_info(output, start, iddfs_info(&adjacency, start, max_depth));
 }
 
 // ─── Shortest-path ABI ───

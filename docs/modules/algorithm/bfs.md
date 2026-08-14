@@ -36,6 +36,12 @@ const order: usize[] = bfs(graph, 0);
 console.log(order);  // [0, 1, 2, 3]
 ```
 
+## Study result
+
+`bfsInfo` returns `TraversalInfo` with the visit order and deterministic frontier, depth, and edge metrics.
+
+<!-- @include: ../../.fragments/modules/algorithm/bfs/study-result.md -->
+
 ### Graph input
 
 ```tyrus

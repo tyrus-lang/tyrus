@@ -155,6 +155,27 @@ pub fn selection_info_fields() -> Vec<Field> {
     ]
 }
 
+pub fn traversal_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("start", Type::Usize),
+        readonly_field("visitOrder", Type::Array(Box::new(Type::Usize))),
+        readonly_field("visitedCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("maxFrontierSize", Type::Usize),
+        readonly_field("maxDepth", Type::Usize),
+    ]
+}
+
+pub fn iddfs_info_fields() -> Vec<Field> {
+    let mut fields = traversal_info_fields();
+    fields.push(readonly_field(
+        "depthLimitsTried",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields.push(readonly_field("iterationCount", Type::Usize));
+    fields
+}
+
 /// Whether one import-required native interface extends another. Native
 /// interfaces have no source `Item::InterfaceDecl`, so their inheritance must
 /// travel with the same shared metadata as their fields.
@@ -164,6 +185,7 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
         ("BubbleSortInfo", "SortInfo")
             | ("InterpolationSearchInfo", "SearchInfo")
             | ("ExponentialSearchInfo", "SearchInfo")
+            | ("IddfsInfo", "TraversalInfo")
     )
 }
 
@@ -514,6 +536,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         exponential_search_info_fields(),
     );
     interfaces.insert("SelectionInfo".to_string(), selection_info_fields());
+    interfaces.insert("TraversalInfo".to_string(), traversal_info_fields());
+    interfaces.insert("IddfsInfo".to_string(), iddfs_info_fields());
     interfaces.insert("NetError".to_string(), net_error_fields());
     interfaces.insert("IpAddress".to_string(), ip_address_fields());
     interfaces.insert("SocketAddress".to_string(), socket_address_fields());

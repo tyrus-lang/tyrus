@@ -876,6 +876,11 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "InterpolationSearchInfo") => Some("interface InterpolationSearchInfo extends SearchInfo"),
         ("tyrus:algorithm", "ExponentialSearchInfo") => Some("interface ExponentialSearchInfo extends SearchInfo"),
         ("tyrus:algorithm", "SelectionInfo") => Some("interface SelectionInfo"),
+        ("tyrus:algorithm", "bfsInfo") => Some("(adj: usize[][] | Graph, start: usize) => TraversalInfo — breadth-first traversal metrics"),
+        ("tyrus:algorithm", "dfsInfo") => Some("(adj: usize[][] | Graph, start: usize) => TraversalInfo — depth-first traversal metrics"),
+        ("tyrus:algorithm", "iddfsInfo") => Some("(adj: usize[][] | Graph, start: usize, maxDepth: usize) => IddfsInfo — iterative-deepening traversal metrics"),
+        ("tyrus:algorithm", "TraversalInfo") => Some("interface TraversalInfo"),
+        ("tyrus:algorithm", "IddfsInfo") => Some("interface IddfsInfo extends TraversalInfo"),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
         _ => None,
@@ -1008,6 +1013,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "binarySearchInfo" | "interpolationSearchInfo" | "exponentialSearchInfo",
         ) => &["values", "target"][..],
         ("tyrus:algorithm", "quickselectInfo") => &["values", "rank"][..],
+        ("tyrus:algorithm", "bfsInfo" | "dfsInfo") => &["adj", "start"][..],
+        ("tyrus:algorithm", "iddfsInfo") => &["adj", "start", "maxDepth"][..],
         ("tyrus:algorithm", "SortInfo" | "BubbleSortInfo") => &[][..],
         _ => return None,
     };
@@ -1651,6 +1658,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "InterpolationSearchInfo"),
         ("tyrus:algorithm", "ExponentialSearchInfo"),
         ("tyrus:algorithm", "SelectionInfo"),
+        ("tyrus:algorithm", "bfsInfo"),
+        ("tyrus:algorithm", "dfsInfo"),
+        ("tyrus:algorithm", "iddfsInfo"),
+        ("tyrus:algorithm", "TraversalInfo"),
+        ("tyrus:algorithm", "IddfsInfo"),
         ("tyrus:algorithm", "SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo"),
     ]
@@ -1673,7 +1685,9 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 "SearchInfo"
                 | "InterpolationSearchInfo"
                 | "ExponentialSearchInfo"
-                | "SelectionInfo",
+                | "SelectionInfo"
+                | "TraversalInfo"
+                | "IddfsInfo",
             ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias

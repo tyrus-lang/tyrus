@@ -36,6 +36,12 @@ const order: usize[] = dfs(graph, 0);
 console.log(order);  // [0, 1, 3, 2]
 ```
 
+## Resultado de estudo
+
+`dfsInfo` retorna `TraversalInfo` com a ordem de visita e métricas determinísticas de pilha, profundidade e arestas.
+
+<!-- @include: ../../../.fragments/modules/algorithm/dfs/study-result.md -->
+
 ### entrada Graph
 
 ```tyrus

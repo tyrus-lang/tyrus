@@ -206,8 +206,11 @@ pub const GRAPH_TO_DOT_TARGET: &str = "__tyrus_algorithm_graph_to_dot";
 pub const GRAPH_TO_STRING_TARGET: &str = "__tyrus_algorithm_graph_to_string";
 
 pub const BFS_TARGET: &str = "__tyrus_algorithm_bfs";
+pub const BFS_INFO_TARGET: &str = "__tyrus_algorithm_bfs_info";
 pub const DFS_TARGET: &str = "__tyrus_algorithm_dfs";
+pub const DFS_INFO_TARGET: &str = "__tyrus_algorithm_dfs_info";
 pub const IDDFS_TARGET: &str = "__tyrus_algorithm_iddfs";
+pub const IDDFS_INFO_TARGET: &str = "__tyrus_algorithm_iddfs_info";
 pub const DIJKSTRA_TARGET: &str = "__tyrus_algorithm_dijkstra";
 pub const A_STAR_TARGET: &str = "__tyrus_algorithm_a_star";
 pub const BELLMAN_FORD_TARGET: &str = "__tyrus_algorithm_bellman_ford";
@@ -2032,6 +2035,51 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, params, result) in [
+        (
+            "bfsInfo",
+            BFS_INFO_TARGET,
+            vec![path_input(unweighted_adjacency()), Type::Usize],
+            "TraversalInfo",
+        ),
+        (
+            "dfsInfo",
+            DFS_INFO_TARGET,
+            vec![path_input(unweighted_adjacency()), Type::Usize],
+            "TraversalInfo",
+        ),
+        (
+            "iddfsInfo",
+            IDDFS_INFO_TARGET,
+            vec![path_input(unweighted_adjacency()), Type::Usize, Type::Usize],
+            "IddfsInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(target, params, Type::Named(result.to_string()), false),
+        );
+    }
+    for (name, fields) in [
+        (
+            "TraversalInfo",
+            crate::builtin_interfaces::traversal_info_fields(),
+        ),
+        ("IddfsInfo", crate::builtin_interfaces::iddfs_info_fields()),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "dijkstra".to_string(),
         path_algorithm_export(

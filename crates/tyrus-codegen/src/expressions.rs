@@ -6524,6 +6524,9 @@ impl<'ctx> Codegen<'ctx> {
                     }
                     tyrus_core::algorithm::BFS_TARGET
                     | tyrus_core::algorithm::DFS_TARGET
+                    | tyrus_core::algorithm::BFS_INFO_TARGET
+                    | tyrus_core::algorithm::DFS_INFO_TARGET
+                    | tyrus_core::algorithm::IDDFS_INFO_TARGET
                     | tyrus_core::algorithm::IDDFS_TARGET
                     | tyrus_core::algorithm::DIJKSTRA_TARGET
                     | tyrus_core::algorithm::A_STAR_TARGET

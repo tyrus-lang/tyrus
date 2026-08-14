@@ -736,6 +736,10 @@ impl<'ctx> Codegen<'ctx> {
             tyrus_core::algorithm::IDDFS_TARGET => {
                 ("tyrus_algorithm_iddfs", Type::Array(Box::new(Type::Usize)))
             }
+            tyrus_core::algorithm::IDDFS_INFO_TARGET => (
+                "tyrus_algorithm_iddfs_info",
+                Type::Named("IddfsInfo".to_string()),
+            ),
             tyrus_core::algorithm::DIJKSTRA_TARGET | tyrus_core::algorithm::A_STAR_TARGET => (
                 if target == tyrus_core::algorithm::DIJKSTRA_TARGET {
                     "tyrus_algorithm_dijkstra"
@@ -772,7 +776,10 @@ impl<'ctx> Codegen<'ctx> {
             _ => return Err("error: unknown graph path algorithm".into()),
         };
 
-        if matches!(target, tyrus_core::algorithm::IDDFS_TARGET) {
+        if matches!(
+            target,
+            tyrus_core::algorithm::IDDFS_TARGET | tyrus_core::algorithm::IDDFS_INFO_TARGET
+        ) {
             let output = self
                 .builder
                 .build_alloca(self.llvm_type(&result_ty), "path.iddfs.output")
@@ -1955,6 +1962,7 @@ impl<'ctx> Codegen<'ctx> {
         if matches!(
             target,
             tyrus_core::algorithm::IDDFS_TARGET
+                | tyrus_core::algorithm::IDDFS_INFO_TARGET
                 | tyrus_core::algorithm::DIJKSTRA_TARGET
                 | tyrus_core::algorithm::A_STAR_TARGET
                 | tyrus_core::algorithm::BELLMAN_FORD_TARGET
@@ -2022,14 +2030,23 @@ impl<'ctx> Codegen<'ctx> {
 
         let result = match target {
             // bfs/dfs(adj, start) -> usize[]
-            tyrus_core::algorithm::BFS_TARGET | tyrus_core::algorithm::DFS_TARGET => {
+            tyrus_core::algorithm::BFS_TARGET
+            | tyrus_core::algorithm::DFS_TARGET
+            | tyrus_core::algorithm::BFS_INFO_TARGET
+            | tyrus_core::algorithm::DFS_INFO_TARGET => {
                 if args.len() != 2 {
                     return Err("error: graph traversal expects 2 arguments".into());
                 }
                 let input_ty = self
                     .expr_type_hint(&args[0])
                     .ok_or("error: cannot infer graph traversal input type")?;
-                let output_ty = Type::Array(Box::new(Type::Usize));
+                let output_ty = match target {
+                    tyrus_core::algorithm::BFS_INFO_TARGET
+                    | tyrus_core::algorithm::DFS_INFO_TARGET => {
+                        Type::Named("TraversalInfo".to_string())
+                    }
+                    _ => Type::Array(Box::new(Type::Usize)),
+                };
                 let output = self
                     .builder
                     .build_alloca(self.llvm_type(&output_ty), "path.traversal.output")
@@ -2038,10 +2055,11 @@ impl<'ctx> Codegen<'ctx> {
                     .build_store(output, self.llvm_type(&output_ty).const_zero())
                     .map_err(|e| e.to_string())?;
                 let start = self.emit_expr_as(&args[1], &Type::Usize)?;
-                let runtime_name = if target == tyrus_core::algorithm::BFS_TARGET {
-                    "tyrus_algorithm_bfs"
-                } else {
-                    "tyrus_algorithm_dfs"
+                let runtime_name = match target {
+                    tyrus_core::algorithm::BFS_TARGET => "tyrus_algorithm_bfs",
+                    tyrus_core::algorithm::DFS_TARGET => "tyrus_algorithm_dfs",
+                    tyrus_core::algorithm::BFS_INFO_TARGET => "tyrus_algorithm_bfs_info",
+                    _ => "tyrus_algorithm_dfs_info",
                 };
                 let result = match transparent_codegen_type(&input_ty) {
                     Type::Graph(_, _) => {

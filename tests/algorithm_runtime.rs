@@ -318,6 +318,41 @@ const main = (): void => {
 }
 
 #[test]
+fn traversal_info_results_expose_orders_and_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { Graph, TraversalInfo, IddfsInfo, bfsInfo, dfsInfo, iddfsInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const graph: usize[][] = [[1, 2], [3], [3], []];
+    const breadth: TraversalInfo = bfsInfo(graph, 0);
+    const depth: TraversalInfo = dfsInfo(graph, 0);
+    const deepening: IddfsInfo = iddfsInfo(graph, 0, 2);
+    const handle = Graph<i32, i32>();
+    handle.addEdge(0, 1, 1);
+    handle.addEdge(0, 2, 1);
+    handle.addEdge(1, 3, 1);
+    const graphBreadth: TraversalInfo = bfsInfo(handle, 0);
+    console.log(breadth.visitOrder, breadth.visitedCount, breadth.examinedEdgeCount, breadth.maxFrontierSize, breadth.maxDepth);
+    console.log(depth.visitOrder, depth.visitedCount, depth.examinedEdgeCount, depth.maxFrontierSize, depth.maxDepth);
+    console.log(deepening.visitOrder, deepening.depthLimitsTried, deepening.iterationCount);
+    console.log(graphBreadth.visitOrder, graphBreadth.examinedEdgeCount);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn string_search_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { ahoCorasick, boyerMoore, kmpSearch, levenshtein, rabinKarp, zAlgorithm } from "tyrus:algorithm";
