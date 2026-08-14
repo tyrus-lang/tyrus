@@ -1106,6 +1106,74 @@ impl<'ctx> Codegen<'ctx> {
         self.record_owned_native_result(value, result_ty);
         Ok(value)
     }
+
+    fn emit_sorting_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        if args.is_empty()
+            || (target == tyrus_core::algorithm::COUNTING_SORT_TARGET && args.len() != 2)
+            || (target != tyrus_core::algorithm::COUNTING_SORT_TARGET && args.len() != 1)
+        {
+            return Err("error: sorting algorithm received an invalid number of arguments".into());
+        }
+        let array_ty = Type::Array(Box::new(Type::I32));
+        let input = self.emit_expr_as(&args[0], &array_ty)?;
+        let input_ptr = self
+            .builder
+            .build_alloca(self.llvm_type(&array_ty), "sort.input")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(input_ptr, input)
+            .map_err(|e| e.to_string())?;
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&array_ty), "sort.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&array_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let runtime_name = match target {
+            tyrus_core::algorithm::MERGE_SORT_TARGET => "tyrus_algorithm_merge_sort",
+            tyrus_core::algorithm::QUICK_SORT_TARGET => "tyrus_algorithm_quick_sort",
+            tyrus_core::algorithm::HEAP_SORT_TARGET => "tyrus_algorithm_heap_sort",
+            tyrus_core::algorithm::COUNTING_SORT_TARGET => "tyrus_algorithm_counting_sort",
+            tyrus_core::algorithm::RADIX_SORT_TARGET => "tyrus_algorithm_radix_sort",
+            tyrus_core::algorithm::BUCKET_SORT_TARGET => "tyrus_algorithm_bucket_sort",
+            tyrus_core::algorithm::TIM_SORT_TARGET => "tyrus_algorithm_tim_sort",
+            tyrus_core::algorithm::INSERTION_SORT_TARGET => "tyrus_algorithm_insertion_sort",
+            tyrus_core::algorithm::SHELL_SORT_TARGET => "tyrus_algorithm_shell_sort",
+            tyrus_core::algorithm::SELECTION_SORT_TARGET => "tyrus_algorithm_selection_sort",
+            tyrus_core::algorithm::BUBBLE_SORT_TARGET => "tyrus_algorithm_bubble_sort",
+            tyrus_core::algorithm::SHAKER_SORT_TARGET => "tyrus_algorithm_shaker_sort",
+            _ => return Err("error: unknown sorting algorithm".into()),
+        };
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let mut values: Vec<BasicMetadataValueEnum<'ctx>> = vec![input_ptr.into()];
+        let params = if target == tyrus_core::algorithm::COUNTING_SORT_TARGET {
+            values.push(self.emit_expr_as(&args[1], &Type::I32)?.into());
+            vec![
+                pointer.into(),
+                self.context.i32_type().into(),
+                pointer.into(),
+            ]
+        } else {
+            vec![pointer.into(), pointer.into()]
+        };
+        values.push(output.into());
+        let function =
+            self.declare_libc_fn(runtime_name, &params, Some(self.context.i32_type().into()));
+        self.builder
+            .build_call(function, &values, "sort.call")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&array_ty), output, "sort.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, array_ty);
+        Ok(result)
+    }
     pub(super) fn emit_algorithm_static_method(
         &mut self,
         object: &Expr,
@@ -1411,6 +1479,24 @@ impl<'ctx> Codegen<'ctx> {
         value_type: Option<&Type>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+
+        if matches!(
+            target,
+            tyrus_core::algorithm::MERGE_SORT_TARGET
+                | tyrus_core::algorithm::QUICK_SORT_TARGET
+                | tyrus_core::algorithm::HEAP_SORT_TARGET
+                | tyrus_core::algorithm::COUNTING_SORT_TARGET
+                | tyrus_core::algorithm::RADIX_SORT_TARGET
+                | tyrus_core::algorithm::BUCKET_SORT_TARGET
+                | tyrus_core::algorithm::TIM_SORT_TARGET
+                | tyrus_core::algorithm::INSERTION_SORT_TARGET
+                | tyrus_core::algorithm::SHELL_SORT_TARGET
+                | tyrus_core::algorithm::SELECTION_SORT_TARGET
+                | tyrus_core::algorithm::BUBBLE_SORT_TARGET
+                | tyrus_core::algorithm::SHAKER_SORT_TARGET
+        ) {
+            return self.emit_sorting_algorithm_call(target, args);
+        }
 
         if matches!(
             target,

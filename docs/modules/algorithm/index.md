@@ -50,6 +50,18 @@ Import algorithm data structures from `tyrus:algorithm`. The module provides nat
 | `biconnectedComponents` | Biconnected component decomposition | [biconnectedComponents](./biconnected-components) |
 | `edmondsBlossom` | Maximum general-graph matching | [edmondsBlossom](./edmonds-blossom) |
 | `hungarian` | Minimum-cost assignment | [hungarian](./hungarian) |
+| `mergeSort` | Stable merge sort | [mergeSort](./merge-sort) |
+| `quickSort` | Average-case quick sort | [quickSort](./quick-sort) |
+| `heapSort` | In-place heap sort | [heapSort](./heap-sort) |
+| `countingSort` | Counting sort for bounded non-negative integers | [countingSort](./counting-sort) |
+| `radixSort` | LSD radix sort for signed integers | [radixSort](./radix-sort) |
+| `bucketSort` | Bucket sort for integer distributions | [bucketSort](./bucket-sort) |
+| `timSort` | Hybrid comparison sort | [timSort](./tim-sort) |
+| `insertionSort` | Insertion sort for small arrays | [insertionSort](./insertion-sort) |
+| `shellSort` | Gap-based insertion sort | [shellSort](./shell-sort) |
+| `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
+| `bubbleSort` | Educational bubble sort | [bubbleSort](./bubble-sort) |
+| `shakerSort` | Bidirectional bubble sort | [shakerSort](./shaker-sort) |
 | `Trie` | Prefix tree for string words | [Trie](./trie) |
 | `suffixArray` | Lexicographic suffix array construction for strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree built with Ukkonen's algorithm, with lexicographic suffix array extraction | [suffixTreeUkkonen](./suffix-tree) |

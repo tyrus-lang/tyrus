@@ -234,6 +234,18 @@ pub const FIND_CUT_VERTICES_TARGET: &str = "__tyrus_algorithm_find_cut_vertices"
 pub const BICONNECTED_COMPONENTS_TARGET: &str = "__tyrus_algorithm_biconnected_components";
 pub const EDMONDS_BLOSSOM_TARGET: &str = "__tyrus_algorithm_edmonds_blossom";
 pub const HUNGARIAN_TARGET: &str = "__tyrus_algorithm_hungarian";
+pub const MERGE_SORT_TARGET: &str = "__tyrus_algorithm_merge_sort";
+pub const QUICK_SORT_TARGET: &str = "__tyrus_algorithm_quick_sort";
+pub const HEAP_SORT_TARGET: &str = "__tyrus_algorithm_heap_sort";
+pub const COUNTING_SORT_TARGET: &str = "__tyrus_algorithm_counting_sort";
+pub const RADIX_SORT_TARGET: &str = "__tyrus_algorithm_radix_sort";
+pub const BUCKET_SORT_TARGET: &str = "__tyrus_algorithm_bucket_sort";
+pub const TIM_SORT_TARGET: &str = "__tyrus_algorithm_tim_sort";
+pub const INSERTION_SORT_TARGET: &str = "__tyrus_algorithm_insertion_sort";
+pub const SHELL_SORT_TARGET: &str = "__tyrus_algorithm_shell_sort";
+pub const SELECTION_SORT_TARGET: &str = "__tyrus_algorithm_selection_sort";
+pub const BUBBLE_SORT_TARGET: &str = "__tyrus_algorithm_bubble_sort";
+pub const SHAKER_SORT_TARGET: &str = "__tyrus_algorithm_shaker_sort";
 
 /// Value-kind tags passed to `tyrus_graph_new`, shared with the runtime
 /// (`crates/tyrus-runtime/src/graph.rs`). Nodes and weights are erased at the C
@@ -2156,6 +2168,33 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             HUNGARIAN_TARGET,
             vec![capacity_matrix()],
             Type::Tuple(vec![Type::I32, pair_array()]),
+            false,
+        ),
+    );
+    for (name, target) in [
+        ("mergeSort", MERGE_SORT_TARGET),
+        ("quickSort", QUICK_SORT_TARGET),
+        ("heapSort", HEAP_SORT_TARGET),
+        ("radixSort", RADIX_SORT_TARGET),
+        ("bucketSort", BUCKET_SORT_TARGET),
+        ("timSort", TIM_SORT_TARGET),
+        ("insertionSort", INSERTION_SORT_TARGET),
+        ("shellSort", SHELL_SORT_TARGET),
+        ("selectionSort", SELECTION_SORT_TARGET),
+        ("bubbleSort", BUBBLE_SORT_TARGET),
+        ("shakerSort", SHAKER_SORT_TARGET),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(target, vec![i32_array()], i32_array(), false),
+        );
+    }
+    builtins.insert(
+        "countingSort".to_string(),
+        path_algorithm_export(
+            COUNTING_SORT_TARGET,
+            vec![i32_array(), Type::I32],
+            i32_array(),
             false,
         ),
     );

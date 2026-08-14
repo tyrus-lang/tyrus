@@ -50,6 +50,18 @@ Importe estructuras de datos algorítmicas de `tyrus:algorithm`. El módulo prop
 | `biconnectedComponents` | Descomposición en componentes biconexos | [biconnectedComponents](./biconnected-components) |
 | `edmondsBlossom` | Emparejamiento máximo en grafo general | [edmondsBlossom](./edmonds-blossom) |
 | `hungarian` | Asignación de coste mínimo | [hungarian](./hungarian) |
+| `mergeSort` | Merge sort estable | [mergeSort](./merge-sort) |
+| `quickSort` | Quick sort de caso medio | [quickSort](./quick-sort) |
+| `heapSort` | Heap sort in-place | [heapSort](./heap-sort) |
+| `countingSort` | Counting sort para enteros no negativos acotados | [countingSort](./counting-sort) |
+| `radixSort` | Radix sort LSD para enteros con signo | [radixSort](./radix-sort) |
+| `bucketSort` | Bucket sort para distribuciones enteras | [bucketSort](./bucket-sort) |
+| `timSort` | Ordenación híbrida por comparación | [timSort](./tim-sort) |
+| `insertionSort` | Insertion sort para arrays pequeños | [insertionSort](./insertion-sort) |
+| `shellSort` | Insertion sort basado en gaps | [shellSort](./shell-sort) |
+| `selectionSort` | Selection sort | [selectionSort](./selection-sort) |
+| `bubbleSort` | Bubble sort educativo | [bubbleSort](./bubble-sort) |
+| `shakerSort` | Bubble sort bidireccional | [shakerSort](./shaker-sort) |
 | `Trie` | Árbol de prefijo para palabras de string | [Trie](./trie) |
 | `suffixArray` | Construcción de suffix array lexicográfico para strings | [suffixArray](./suffix-array) |
 | `SuffixTree` | Suffix tree construido con el algoritmo de Ukkonen, con extracción de suffix array lexicográfico | [suffixTreeUkkonen](./suffix-tree) |

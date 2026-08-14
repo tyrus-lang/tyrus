@@ -6549,6 +6549,21 @@ impl<'ctx> Codegen<'ctx> {
                         let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::MERGE_SORT_TARGET
+                    | tyrus_core::algorithm::QUICK_SORT_TARGET
+                    | tyrus_core::algorithm::HEAP_SORT_TARGET
+                    | tyrus_core::algorithm::COUNTING_SORT_TARGET
+                    | tyrus_core::algorithm::RADIX_SORT_TARGET
+                    | tyrus_core::algorithm::BUCKET_SORT_TARGET
+                    | tyrus_core::algorithm::TIM_SORT_TARGET
+                    | tyrus_core::algorithm::INSERTION_SORT_TARGET
+                    | tyrus_core::algorithm::SHELL_SORT_TARGET
+                    | tyrus_core::algorithm::SELECTION_SORT_TARGET
+                    | tyrus_core::algorithm::BUBBLE_SORT_TARGET
+                    | tyrus_core::algorithm::SHAKER_SORT_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        return Ok(result);
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {

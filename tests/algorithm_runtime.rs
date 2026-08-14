@@ -117,6 +117,56 @@ const main = (): void => {
 }
 
 #[test]
+fn sorting_algorithms_return_ordered_arrays() {
+    let project = AlgorithmProject::new(
+        r#"import { mergeSort, quickSort, heapSort, countingSort, radixSort, bucketSort, timSort, insertionSort, shellSort, selectionSort, bubbleSort, shakerSort } from "tyrus:algorithm";
+
+function check(values: i32[]): void {
+    console.log(values[0], values[1], values[2], values[3], values[4], values[5]);
+    console.log("assert:", -1, 0, 2, 2, 3, 4);
+}
+
+const main = (): void => {
+    const values: i32[] = [4, -1, 3, 0, 2, 2];
+    check(mergeSort(values));
+    check(quickSort(values));
+    check(heapSort(values));
+    const counted: i32[] = countingSort([4, 1, 3, 0, 2, 2], 4);
+    console.log(counted[0], counted[1], counted[2], counted[3], counted[4], counted[5]);
+    console.log("assert:", 0, 1, 2, 2, 3, 4);
+    check(radixSort(values));
+    check(bucketSort(values));
+    check(timSort(values));
+    check(insertionSort(values));
+    check(shellSort(values));
+    check(selectionSort(values));
+    check(bubbleSort(values));
+    check(shakerSort(values));
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.matches("assert:").count(), 12);
+    assert!(stdout.contains("assert: -1 0 2 2 3 4"));
+    assert!(stdout.contains("assert: 0 1 2 2 3 4"));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn graph_path_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import {
