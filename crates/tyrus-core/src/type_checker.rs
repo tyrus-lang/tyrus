@@ -2501,6 +2501,10 @@ impl TypeChecker {
             Type::Str => true,
             Type::Array(element) => element.is_copy() || self.async_owned_value_supported(element),
             Type::Optional(inner) => inner.is_copy() || self.async_owned_value_supported(inner),
+            Type::Result { success, error } => {
+                (success.is_copy() || self.async_owned_value_supported(success))
+                    && (error.is_copy() || self.async_owned_value_supported(error))
+            }
             Type::Union(variants) => variants
                 .iter()
                 .all(|variant| variant.is_copy() || self.async_owned_value_supported(variant)),
@@ -2517,6 +2521,7 @@ impl TypeChecker {
         match &ty {
             Type::Array(_)
             | Type::Optional(_)
+            | Type::Result { .. }
             | Type::Union(_)
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
@@ -4400,7 +4405,7 @@ impl TypeChecker {
                 for arg in args.iter().skip(params.len()) {
                     self.check_expr(arg);
                 }
-                ValueType::Known(normalize_builtin_type(ret))
+                ValueType::Known(self.resolve_type_annotation(&ret))
             }
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => {
                 if let ExprKind::TemplateLit(parts) = expr.kind() {
@@ -5680,10 +5685,8 @@ impl TypeChecker {
                 }
             }
             self.validate_decorated_call_arguments(callee, args);
-            return ValueType::Known(normalize_builtin_type(substitute_generics(
-                &ret,
-                &substitutions,
-            )));
+            let return_type = substitute_generics(&ret, &substitutions);
+            return ValueType::Known(self.resolve_type_annotation(&return_type));
         }
 
         let ValueType::Known(Type::Function {
@@ -5816,7 +5819,8 @@ impl TypeChecker {
                 }
             }
         }
-        ValueType::Known(normalize_builtin_type(*ret))
+        let return_type = self.resolve_type_annotation(&ret);
+        ValueType::Known(return_type)
     }
 
     /// The `encoding` argument of `tyrus:fs` reads and writes.
@@ -13234,16 +13238,6 @@ fn value_type_to_type(value: &ValueType) -> Option<Type> {
     }
 }
 
-fn normalize_builtin_type(ty: Type) -> Type {
-    match ty {
-        Type::Apply { name, args } if name == "Result" && args.len() == 2 => Type::Result {
-            success: Box::new(args[0].clone()),
-            error: Box::new(args[1].clone()),
-        },
-        other => other,
-    }
-}
-
 fn literal_expr_matches(expected: &Expr, actual: &Expr) -> bool {
     match (expected, actual) {
         (
@@ -13710,6 +13704,10 @@ fn substitute_generics(ty: &Type, substitutions: &HashMap<String, Type>) -> Type
         Type::Optional(inner) => {
             Type::Optional(Box::new(substitute_generics(inner, substitutions)))
         }
+        Type::Result { success, error } => Type::Result {
+            success: Box::new(substitute_generics(success, substitutions)),
+            error: Box::new(substitute_generics(error, substitutions)),
+        },
         Type::Function { params, ret } => Type::Function {
             params: params
                 .iter()

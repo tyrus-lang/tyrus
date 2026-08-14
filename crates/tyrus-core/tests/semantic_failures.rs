@@ -1591,6 +1591,28 @@ fn rejects_result_propagation_with_a_non_result_enclosing_return() {
 }
 
 #[test]
+fn rejects_result_propagation_with_a_different_error_type() {
+    let codes = error_codes(
+        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): Result<i32, boolean> { let value = load()?; return value; }",
+    );
+    assert!(
+        codes.contains(&"result-error-type-mismatch"),
+        "got: {codes:?}"
+    );
+}
+
+#[test]
+fn rejects_result_propagation_outside_a_result_function() {
+    let codes = error_codes(
+        "function load(): Result<i32, string> { return 1; }\nfunction invalid(): void { let value = load()?; }",
+    );
+    assert!(
+        codes.contains(&"result-try-return-type") || codes.contains(&"result-try-non-result"),
+        "got: {codes:?}"
+    );
+}
+
+#[test]
 fn count_value_form_rejects_a_mismatched_element_type() {
     let source = r#"const main = (): void => { const words: string[] = ["hello", "world"]; const bad = words.count(42); console.log(bad); };"#;
     let tokens = tyrus_core::lexer::lex(source).unwrap();

@@ -73,6 +73,27 @@ fn accepts_result_success_error_propagation_match_and_void_success() {
 }
 
 #[test]
+fn accepts_result_in_generic_and_async_function_returns() {
+    assert_well_typed(
+        r#"
+            type Outcome<T> = Result<T, string>;
+            function identity<T>(value: T): Result<T, string> {
+                return value;
+            }
+            function load(): Outcome<i32> { return 7; }
+            function pass(): Outcome<i32> {
+                return load()?;
+            }
+            async function passAsync(): Promise<Outcome<i32>> {
+                const value = load()?;
+                return value;
+            }
+            const result: Result<i32, string> = identity<i32>(7);
+        "#,
+    );
+}
+
+#[test]
 fn accepts_none_as_an_optional_match_pattern() {
     assert_well_typed(
         r#"

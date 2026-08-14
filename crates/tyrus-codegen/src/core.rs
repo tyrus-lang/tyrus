@@ -14584,6 +14584,10 @@ impl<'ctx> Codegen<'ctx> {
             Type::Optional(inner) => {
                 self.is_copy_for_async(inner) || self.async_owned_value_supported(inner)
             }
+            Type::Result { success, error } => {
+                (self.is_copy_for_async(success) || self.async_owned_value_supported(success))
+                    && (self.is_copy_for_async(error) || self.async_owned_value_supported(error))
+            }
             Type::Union(variants) => variants.iter().all(|variant| {
                 self.is_copy_for_async(variant) || self.async_owned_value_supported(variant)
             }),
@@ -14623,6 +14627,7 @@ impl<'ctx> Codegen<'ctx> {
         match transparent_codegen_type(&ty) {
             Type::Array(_)
             | Type::Optional(_)
+            | Type::Result { .. }
             | Type::Union(_)
             | Type::Named(_)
             | Type::Object(_) => self.async_owned_value_supported(&ty),
@@ -15592,7 +15597,10 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
-        let ty = self.resolve_type(ty);
+        let ty = match self.resolve_type(ty) {
+            Type::Result { success, error } => Type::Union(vec![*success, *error]),
+            ty => ty,
+        };
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => {
@@ -16299,7 +16307,10 @@ impl<'ctx> Codegen<'ctx> {
         slot: PointerValue<'ctx>,
         ty: &Type,
     ) -> Result<(), String> {
-        let ty = self.resolve_type(ty);
+        let ty = match self.resolve_type(ty) {
+            Type::Result { success, error } => Type::Union(vec![*success, *error]),
+            ty => ty,
+        };
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         match transparent_codegen_type(&ty) {
             Type::Named(name) if name == "DigestStream" => {
