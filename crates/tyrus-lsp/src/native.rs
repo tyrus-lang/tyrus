@@ -900,6 +900,17 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "steinerTreeInfo") => Some("(edges: [usize, usize, i32][], vertexCount: usize, terminals: usize[]) => SteinerTreeInfo — Steiner tree result and problem limits"),
         ("tyrus:algorithm", "SpanningTreeInfo") => Some("interface SpanningTreeInfo"),
         ("tyrus:algorithm", "KruskalInfo") => Some("interface KruskalInfo extends SpanningTreeInfo"),
+        ("tyrus:algorithm", "edmondsKarpInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => EdmondsKarpInfo — maximum-flow snapshot and BFS metrics"),
+        ("tyrus:algorithm", "dinicInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => DinicInfo — maximum-flow snapshot and level-graph metrics"),
+        ("tyrus:algorithm", "pushRelabelInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => PushRelabelInfo — maximum-flow snapshot and discharge metrics"),
+        ("tyrus:algorithm", "minCutInfo") => Some("(capacity: i32[][], source: usize, sink: usize) => MinCutInfo — cut partitions and flow snapshot"),
+        ("tyrus:algorithm", "minCostMaxFlowInfo") => Some("(edges: [usize, usize, i32, i32][], vertices: usize, source: usize, sink: usize) => MinCostMaxFlowInfo — flow and cost metrics"),
+        ("tyrus:algorithm", "FlowInfo") => Some("interface FlowInfo"),
+        ("tyrus:algorithm", "EdmondsKarpInfo") => Some("interface EdmondsKarpInfo extends FlowInfo"),
+        ("tyrus:algorithm", "DinicInfo") => Some("interface DinicInfo extends FlowInfo"),
+        ("tyrus:algorithm", "PushRelabelInfo") => Some("interface PushRelabelInfo extends FlowInfo"),
+        ("tyrus:algorithm", "MinCutInfo") => Some("interface MinCutInfo"),
+        ("tyrus:algorithm", "MinCostMaxFlowInfo") => Some("interface MinCostMaxFlowInfo"),
         ("tyrus:algorithm", "PrimInfo") => Some("interface PrimInfo extends SpanningTreeInfo"),
         ("tyrus:algorithm", "BoruvkaInfo") => Some("interface BoruvkaInfo extends SpanningTreeInfo"),
         ("tyrus:algorithm", "SteinerTreeInfo") => Some("interface SteinerTreeInfo"),
@@ -1045,6 +1056,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:algorithm", "kruskalInfo" | "boruvkaInfo") => &["edges", "vertexCount"][..],
         ("tyrus:algorithm", "primInfo") => &["adjacency", "origin"][..],
         ("tyrus:algorithm", "steinerTreeInfo") => &["edges", "vertexCount", "terminals"][..],
+        ("tyrus:algorithm", "edmondsKarpInfo" | "dinicInfo" | "pushRelabelInfo" | "minCutInfo") => {
+            &["capacity", "source", "sink"][..]
+        }
+        ("tyrus:algorithm", "minCostMaxFlowInfo") => &["edges", "vertices", "source", "sink"][..],
         (
             "tyrus:algorithm",
             "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"

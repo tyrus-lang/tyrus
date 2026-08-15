@@ -236,6 +236,11 @@ pub const DINIC_TARGET: &str = "__tyrus_algorithm_dinic";
 pub const PUSH_RELABEL_TARGET: &str = "__tyrus_algorithm_push_relabel";
 pub const MIN_CUT_TARGET: &str = "__tyrus_algorithm_min_cut";
 pub const MIN_COST_MAX_FLOW_TARGET: &str = "__tyrus_algorithm_min_cost_max_flow";
+pub const EDMONDS_KARP_INFO_TARGET: &str = "__tyrus_algorithm_edmonds_karp_info";
+pub const DINIC_INFO_TARGET: &str = "__tyrus_algorithm_dinic_info";
+pub const PUSH_RELABEL_INFO_TARGET: &str = "__tyrus_algorithm_push_relabel_info";
+pub const MIN_CUT_INFO_TARGET: &str = "__tyrus_algorithm_min_cut_info";
+pub const MIN_COST_MAX_FLOW_INFO_TARGET: &str = "__tyrus_algorithm_min_cost_max_flow_info";
 pub const TOPOLOGICAL_KAHN_TARGET: &str = "__tyrus_algorithm_topological_sort_kahn";
 pub const TOPOLOGICAL_DFS_TARGET: &str = "__tyrus_algorithm_topological_sort_dfs";
 pub const TARJAN_SCC_TARGET: &str = "__tyrus_algorithm_tarjan_scc";
@@ -2399,6 +2404,86 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, params, result) in [
+        (
+            "edmondsKarpInfo",
+            EDMONDS_KARP_INFO_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            "EdmondsKarpInfo",
+        ),
+        (
+            "dinicInfo",
+            DINIC_INFO_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            "DinicInfo",
+        ),
+        (
+            "pushRelabelInfo",
+            PUSH_RELABEL_INFO_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            "PushRelabelInfo",
+        ),
+        (
+            "minCutInfo",
+            MIN_CUT_INFO_TARGET,
+            vec![capacity_matrix(), Type::Usize, Type::Usize],
+            "MinCutInfo",
+        ),
+        (
+            "minCostMaxFlowInfo",
+            MIN_COST_MAX_FLOW_INFO_TARGET,
+            vec![
+                Type::Array(Box::new(Type::Tuple(vec![
+                    Type::Usize,
+                    Type::Usize,
+                    Type::I32,
+                    Type::I32,
+                ]))),
+                Type::Usize,
+                Type::Usize,
+                Type::Usize,
+            ],
+            "MinCostMaxFlowInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(target, params, Type::Named(result.to_string()), false),
+        );
+    }
+    for (name, fields) in [
+        ("FlowInfo", crate::builtin_interfaces::flow_info_fields()),
+        (
+            "EdmondsKarpInfo",
+            crate::builtin_interfaces::edmonds_karp_info_fields(),
+        ),
+        ("DinicInfo", crate::builtin_interfaces::dinic_info_fields()),
+        (
+            "PushRelabelInfo",
+            crate::builtin_interfaces::push_relabel_info_fields(),
+        ),
+        (
+            "MinCutInfo",
+            crate::builtin_interfaces::min_cut_info_fields(),
+        ),
+        (
+            "MinCostMaxFlowInfo",
+            crate::builtin_interfaces::min_cost_max_flow_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "topologicalSortKahn".to_string(),
         path_algorithm_export(

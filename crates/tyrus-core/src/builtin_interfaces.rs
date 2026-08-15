@@ -277,6 +277,83 @@ pub fn spanning_tree_info_fields() -> Vec<Field> {
     ]
 }
 
+pub fn flow_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("maxFlow", Type::I32),
+        readonly_field("augmentationCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field(
+            "flowEdges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+    ]
+}
+
+pub fn edmonds_karp_info_fields() -> Vec<Field> {
+    let mut fields = flow_info_fields();
+    fields.extend([
+        readonly_field("bfsRunCount", Type::Usize),
+        readonly_field("augmentingPathLengths", Type::Array(Box::new(Type::Usize))),
+        readonly_field("maxFrontierSize", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn dinic_info_fields() -> Vec<Field> {
+    let mut fields = flow_info_fields();
+    fields.extend([
+        readonly_field("levelGraphCount", Type::Usize),
+        readonly_field("blockingFlowCount", Type::Usize),
+        readonly_field("currentArcAdvanceCount", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn push_relabel_info_fields() -> Vec<Field> {
+    let mut fields = flow_info_fields();
+    fields.extend([
+        readonly_field("pushCount", Type::Usize),
+        readonly_field("relabelCount", Type::Usize),
+        readonly_field("dischargeCount", Type::Usize),
+        readonly_field("maxHeight", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn min_cut_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("cutValue", Type::I32),
+        readonly_field("sourcePartition", Type::Array(Box::new(Type::Usize))),
+        readonly_field("sinkPartition", Type::Array(Box::new(Type::Usize))),
+        readonly_field(
+            "cutEdges",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field(
+            "flowEdges",
+            Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+            ]))),
+        ),
+    ]
+}
+
+pub fn min_cost_max_flow_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("maxFlow", Type::I32),
+        readonly_field("minimumCost", Type::I32),
+        readonly_field("augmentationCount", Type::Usize),
+        readonly_field("costRelaxationCount", Type::Usize),
+        readonly_field("cumulativeCosts", Type::Array(Box::new(Type::I32))),
+    ]
+}
+
 pub fn kruskal_info_fields() -> Vec<Field> {
     let mut fields = spanning_tree_info_fields();
     fields.push(readonly_field("unionAttemptCount", Type::Usize));
@@ -339,6 +416,9 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("KruskalInfo", "SpanningTreeInfo")
             | ("PrimInfo", "SpanningTreeInfo")
             | ("BoruvkaInfo", "SpanningTreeInfo")
+            | ("EdmondsKarpInfo", "FlowInfo")
+            | ("DinicInfo", "FlowInfo")
+            | ("PushRelabelInfo", "FlowInfo")
     )
 }
 
@@ -702,6 +782,15 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         floyd_warshall_info_fields(),
     );
     interfaces.insert("SpanningTreeInfo".to_string(), spanning_tree_info_fields());
+    interfaces.insert("FlowInfo".to_string(), flow_info_fields());
+    interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
+    interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
+    interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());
+    interfaces.insert("MinCutInfo".to_string(), min_cut_info_fields());
+    interfaces.insert(
+        "MinCostMaxFlowInfo".to_string(),
+        min_cost_max_flow_info_fields(),
+    );
     interfaces.insert("KruskalInfo".to_string(), kruskal_info_fields());
     interfaces.insert("PrimInfo".to_string(), prim_info_fields());
     interfaces.insert("BoruvkaInfo".to_string(), boruvka_info_fields());

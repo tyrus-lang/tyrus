@@ -779,6 +779,113 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    fn emit_flow_info_algorithm_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let (runtime_name, result_ty) = match target {
+            tyrus_core::algorithm::EDMONDS_KARP_INFO_TARGET => (
+                "tyrus_algorithm_edmonds_karp_info",
+                Type::Named("EdmondsKarpInfo".to_string()),
+            ),
+            tyrus_core::algorithm::DINIC_INFO_TARGET => (
+                "tyrus_algorithm_dinic_info",
+                Type::Named("DinicInfo".to_string()),
+            ),
+            tyrus_core::algorithm::PUSH_RELABEL_INFO_TARGET => (
+                "tyrus_algorithm_push_relabel_info",
+                Type::Named("PushRelabelInfo".to_string()),
+            ),
+            tyrus_core::algorithm::MIN_CUT_INFO_TARGET => (
+                "tyrus_algorithm_min_cut_info",
+                Type::Named("MinCutInfo".to_string()),
+            ),
+            tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET => (
+                "tyrus_algorithm_min_cost_max_flow_info",
+                Type::Named("MinCostMaxFlowInfo".to_string()),
+            ),
+            _ => return Err("error: unknown flow info algorithm".into()),
+        };
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "flow.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let (params, call_args) = if target == tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
+        {
+            let edge_input = Type::Array(Box::new(Type::Tuple(vec![
+                Type::Usize,
+                Type::Usize,
+                Type::I32,
+                Type::I32,
+            ])));
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &edge_input, "flow.info.edges")?;
+            (
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                ],
+                vec![
+                    data,
+                    length,
+                    self.type_size(&Type::Tuple(vec![
+                        Type::Usize,
+                        Type::Usize,
+                        Type::I32,
+                        Type::I32,
+                    ]))?
+                    .into(),
+                    self.emit_expr_as(&args[1], &Type::Usize)?,
+                    self.emit_expr_as(&args[2], &Type::Usize)?,
+                    self.emit_expr_as(&args[3], &Type::Usize)?,
+                    output.into(),
+                ],
+            )
+        } else {
+            let matrix_ty = Type::Array(Box::new(Type::Array(Box::new(Type::I32))));
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &matrix_ty, "flow.info.matrix")?;
+            (
+                vec![
+                    pointer.into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    self.usize_type().into(),
+                    pointer.into(),
+                ],
+                vec![
+                    data,
+                    length,
+                    self.emit_expr_as(&args[1], &Type::Usize)?,
+                    self.emit_expr_as(&args[2], &Type::Usize)?,
+                    output.into(),
+                ],
+            )
+        };
+        let function = self.declare_libc_fn(runtime_name, &params, None);
+        let metadata: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(function, &metadata, "flow.info.call")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&result_ty), output, "flow.info.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     fn emit_path_algorithm_call(
         &mut self,
         target: &str,
@@ -2172,6 +2279,11 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::PUSH_RELABEL_TARGET
                 | tyrus_core::algorithm::MIN_CUT_TARGET
                 | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
+                | tyrus_core::algorithm::EDMONDS_KARP_INFO_TARGET
+                | tyrus_core::algorithm::DINIC_INFO_TARGET
+                | tyrus_core::algorithm::PUSH_RELABEL_INFO_TARGET
+                | tyrus_core::algorithm::MIN_CUT_INFO_TARGET
+                | tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
                 | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
                 | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
                 | tyrus_core::algorithm::TARJAN_SCC_TARGET
@@ -2209,6 +2321,15 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
             ) {
                 self.emit_flow_algorithm_call(target, args)
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::EDMONDS_KARP_INFO_TARGET
+                    | tyrus_core::algorithm::DINIC_INFO_TARGET
+                    | tyrus_core::algorithm::PUSH_RELABEL_INFO_TARGET
+                    | tyrus_core::algorithm::MIN_CUT_INFO_TARGET
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
+            ) {
+                self.emit_flow_info_algorithm_call(target, args)
             } else if matches!(
                 target,
                 tyrus_core::algorithm::KRUSKAL_TARGET

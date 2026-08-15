@@ -700,6 +700,43 @@ const main = (): void => {
 }
 
 #[test]
+fn flow_info_results_expose_snapshots_and_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { FlowInfo, EdmondsKarpInfo, DinicInfo, PushRelabelInfo, MinCutInfo, MinCostMaxFlowInfo, edmondsKarpInfo, dinicInfo, pushRelabelInfo, minCutInfo, minCostMaxFlowInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const capacity: i32[][] = [[0, 3, 2, 0], [0, 0, 1, 2], [0, 0, 0, 3], [0, 0, 0, 0]];
+    const ek: EdmondsKarpInfo = edmondsKarpInfo(capacity, 0, 3);
+    const di: DinicInfo = dinicInfo(capacity, 0, 3);
+    const pr: PushRelabelInfo = pushRelabelInfo(capacity, 0, 3);
+    const cut: MinCutInfo = minCutInfo(capacity, 0, 3);
+    const cost: MinCostMaxFlowInfo = minCostMaxFlowInfo([[0, 1, 2, 1], [0, 2, 1, 2], [1, 2, 1, 1], [1, 3, 1, 3], [2, 3, 2, 1]], 4, 0, 3);
+    console.log(ek.maxFlow, ek.flowEdges.length, ek.bfsRunCount, ek.augmentingPathLengths.length, ek.maxFrontierSize);
+    console.log(di.maxFlow, di.flowEdges.length, di.levelGraphCount, di.blockingFlowCount, di.currentArcAdvanceCount);
+    console.log(pr.maxFlow, pr.flowEdges.length, pr.pushCount, pr.relabelCount, pr.dischargeCount, pr.maxHeight);
+    console.log(cut.cutValue, cut.sourcePartition, cut.sinkPartition, cut.cutEdges.length, cut.flowEdges.length);
+    console.log(cost.maxFlow, cost.minimumCost, cost.augmentationCount, cost.costRelaxationCount, cost.cumulativeCosts);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "5 5 6 1 4\n5 5 6 5 16\n5 5 5 4 5 4\n5 [0] [1, 2, 3] 2 5\n3 10 5 20 [10]\n"
+    );
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

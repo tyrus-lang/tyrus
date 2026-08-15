@@ -6553,6 +6553,11 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::PUSH_RELABEL_TARGET
                     | tyrus_core::algorithm::MIN_CUT_TARGET
                     | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
+                    | tyrus_core::algorithm::EDMONDS_KARP_INFO_TARGET
+                    | tyrus_core::algorithm::DINIC_INFO_TARGET
+                    | tyrus_core::algorithm::PUSH_RELABEL_INFO_TARGET
+                    | tyrus_core::algorithm::MIN_CUT_INFO_TARGET
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
                     | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
                     | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
                     | tyrus_core::algorithm::TARJAN_SCC_TARGET
@@ -12519,6 +12524,11 @@ impl<'ctx> Codegen<'ctx> {
             PRIM_INFO_TARGET => Type::Named("PrimInfo".to_string()),
             BORUVKA_INFO_TARGET => Type::Named("BoruvkaInfo".to_string()),
             STEINER_TREE_INFO_TARGET => Type::Named("SteinerTreeInfo".to_string()),
+            EDMONDS_KARP_INFO_TARGET => Type::Named("EdmondsKarpInfo".to_string()),
+            DINIC_INFO_TARGET => Type::Named("DinicInfo".to_string()),
+            PUSH_RELABEL_INFO_TARGET => Type::Named("PushRelabelInfo".to_string()),
+            MIN_CUT_INFO_TARGET => Type::Named("MinCutInfo".to_string()),
+            MIN_COST_MAX_FLOW_INFO_TARGET => Type::Named("MinCostMaxFlowInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,
