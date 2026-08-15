@@ -151,6 +151,101 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    fn emit_topological_kahn_info_call(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let result_ty = Type::Named("TopologicalSortKahnInfo".to_string());
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "topological.kahn.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer topological input type")?;
+        let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
+        let (name, params, call_args) = if graph_input {
+            (
+                "tyrus_algorithm_topological_sort_kahn_info_graph",
+                vec![pointer.into(), pointer.into()],
+                vec![self.emit_expr_as(&args[0], &input_ty)?, output.into()],
+            )
+        } else {
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &input_ty, "topological.kahn.info.input")?;
+            (
+                "tyrus_algorithm_topological_sort_kahn_info",
+                vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                vec![data, length, output.into()],
+            )
+        };
+        let function = self.declare_libc_fn(name, &params, None);
+        let metadata: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(function, &metadata, "topological.kahn.info.call")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(
+                self.llvm_type(&result_ty),
+                output,
+                "topological.kahn.info.result",
+            )
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
+    fn emit_topological_dfs_info_call(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let result_ty = Type::Named("TopologicalSortDfsInfo".to_string());
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "topological.dfs.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer topological input type")?;
+        if matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _)) {
+            return Err("error: topologicalSortDfsInfo Graph input is not implemented yet".into());
+        }
+        let (data, length) =
+            self.emit_path_array_argument(&args[0], &input_ty, "topological.dfs.info.input")?;
+        let function = self.declare_libc_fn(
+            "tyrus_algorithm_topological_sort_dfs_info",
+            &[pointer.into(), self.usize_type().into(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(
+                function,
+                &[data.into(), length.into(), output.into()],
+                "topological.dfs.info.call",
+            )
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(
+                self.llvm_type(&result_ty),
+                output,
+                "topological.dfs.info.result",
+            )
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     fn emit_structure_algorithm_call(
         &mut self,
         target: &str,
@@ -2286,6 +2381,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
                 | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
                 | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                | tyrus_core::algorithm::TOPOLOGICAL_KAHN_INFO_TARGET
+                | tyrus_core::algorithm::TOPOLOGICAL_DFS_INFO_TARGET
                 | tyrus_core::algorithm::TARJAN_SCC_TARGET
                 | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
                 | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
@@ -2298,6 +2395,10 @@ impl<'ctx> Codegen<'ctx> {
         ) {
             return if target == tyrus_core::algorithm::HUNGARIAN_TARGET {
                 self.emit_hungarian_algorithm_call(args)
+            } else if target == tyrus_core::algorithm::TOPOLOGICAL_KAHN_INFO_TARGET {
+                self.emit_topological_kahn_info_call(args)
+            } else if target == tyrus_core::algorithm::TOPOLOGICAL_DFS_INFO_TARGET {
+                self.emit_topological_dfs_info_call(args)
             } else if matches!(
                 target,
                 tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET

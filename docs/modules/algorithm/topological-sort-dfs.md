@@ -24,3 +24,7 @@ if (order) {
     console.log(order[1]);  // 1
 }
 ```
+
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/topological-sort-dfs/study-result.md -->

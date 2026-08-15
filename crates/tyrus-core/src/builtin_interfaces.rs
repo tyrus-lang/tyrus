@@ -293,6 +293,38 @@ pub fn flow_info_fields() -> Vec<Field> {
     ]
 }
 
+pub fn topological_sort_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("order", Type::Array(Box::new(Type::Usize))),
+        readonly_field("processedVertexCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("cycleDetected", Type::Bool),
+    ]
+}
+
+pub fn topological_sort_kahn_info_fields() -> Vec<Field> {
+    let mut fields = topological_sort_info_fields();
+    fields.extend([
+        readonly_field("initialIndegrees", Type::Array(Box::new(Type::Usize))),
+        readonly_field("indegreeDecrementCount", Type::Usize),
+        readonly_field("maxQueueSize", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn topological_sort_dfs_info_fields() -> Vec<Field> {
+    let mut fields = topological_sort_info_fields();
+    fields.extend([
+        readonly_field("finalStates", Type::Array(Box::new(Type::Usize))),
+        readonly_field("maxDepth", Type::Usize),
+        readonly_field(
+            "backEdge",
+            Type::Optional(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+    ]);
+    fields
+}
+
 pub fn edmonds_karp_info_fields() -> Vec<Field> {
     let mut fields = flow_info_fields();
     fields.extend([
@@ -419,6 +451,8 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("EdmondsKarpInfo", "FlowInfo")
             | ("DinicInfo", "FlowInfo")
             | ("PushRelabelInfo", "FlowInfo")
+            | ("TopologicalSortKahnInfo", "TopologicalSortInfo")
+            | ("TopologicalSortDfsInfo", "TopologicalSortInfo")
     )
 }
 
@@ -783,6 +817,18 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     );
     interfaces.insert("SpanningTreeInfo".to_string(), spanning_tree_info_fields());
     interfaces.insert("FlowInfo".to_string(), flow_info_fields());
+    interfaces.insert(
+        "TopologicalSortInfo".to_string(),
+        topological_sort_info_fields(),
+    );
+    interfaces.insert(
+        "TopologicalSortKahnInfo".to_string(),
+        topological_sort_kahn_info_fields(),
+    );
+    interfaces.insert(
+        "TopologicalSortDfsInfo".to_string(),
+        topological_sort_dfs_info_fields(),
+    );
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());

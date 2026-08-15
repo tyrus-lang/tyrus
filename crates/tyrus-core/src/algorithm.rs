@@ -243,6 +243,8 @@ pub const MIN_CUT_INFO_TARGET: &str = "__tyrus_algorithm_min_cut_info";
 pub const MIN_COST_MAX_FLOW_INFO_TARGET: &str = "__tyrus_algorithm_min_cost_max_flow_info";
 pub const TOPOLOGICAL_KAHN_TARGET: &str = "__tyrus_algorithm_topological_sort_kahn";
 pub const TOPOLOGICAL_DFS_TARGET: &str = "__tyrus_algorithm_topological_sort_dfs";
+pub const TOPOLOGICAL_KAHN_INFO_TARGET: &str = "__tyrus_algorithm_topological_sort_kahn_info";
+pub const TOPOLOGICAL_DFS_INFO_TARGET: &str = "__tyrus_algorithm_topological_sort_dfs_info";
 pub const TARJAN_SCC_TARGET: &str = "__tyrus_algorithm_tarjan_scc";
 pub const KOSARAJU_SCC_TARGET: &str = "__tyrus_algorithm_kosaraju_scc";
 pub const FLEURY_EULERIAN_TARGET: &str = "__tyrus_algorithm_fleury_eulerian";
@@ -2502,6 +2504,55 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, result) in [
+        (
+            "topologicalSortKahnInfo",
+            TOPOLOGICAL_KAHN_INFO_TARGET,
+            "TopologicalSortKahnInfo",
+        ),
+        (
+            "topologicalSortDfsInfo",
+            TOPOLOGICAL_DFS_INFO_TARGET,
+            "TopologicalSortDfsInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![path_input(unweighted_adjacency())],
+                Type::Named(result.to_string()),
+                false,
+            ),
+        );
+    }
+    for (name, fields) in [
+        (
+            "TopologicalSortInfo",
+            crate::builtin_interfaces::topological_sort_info_fields(),
+        ),
+        (
+            "TopologicalSortKahnInfo",
+            crate::builtin_interfaces::topological_sort_kahn_info_fields(),
+        ),
+        (
+            "TopologicalSortDfsInfo",
+            crate::builtin_interfaces::topological_sort_dfs_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "tarjanScc".to_string(),
         path_algorithm_export(

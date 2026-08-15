@@ -737,6 +737,37 @@ const main = (): void => {
 }
 
 #[test]
+fn topological_sort_info_results_expose_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { TopologicalSortInfo, TopologicalSortKahnInfo, TopologicalSortDfsInfo, topologicalSortKahnInfo, topologicalSortDfsInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const dag: usize[][] = [[1, 2], [3], [3], []];
+    const kahn: TopologicalSortKahnInfo = topologicalSortKahnInfo(dag);
+    const dfs: TopologicalSortDfsInfo = topologicalSortDfsInfo(dag);
+    const cyclicGraph: usize[][] = [[1], [0]];
+    const cycle: TopologicalSortDfsInfo = topologicalSortDfsInfo(cyclicGraph);
+    console.log(kahn.order, kahn.processedVertexCount, kahn.examinedEdgeCount, kahn.cycleDetected, kahn.initialIndegrees, kahn.indegreeDecrementCount, kahn.maxQueueSize);
+    console.log(dfs.order, dfs.processedVertexCount, dfs.examinedEdgeCount, dfs.cycleDetected, dfs.finalStates, dfs.maxDepth, dfs.backEdge ?? [9usize, 9usize]);
+    console.log(cycle.order, cycle.processedVertexCount, cycle.examinedEdgeCount, cycle.cycleDetected, cycle.finalStates, cycle.maxDepth, cycle.backEdge ?? [9usize, 9usize]);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[0, 1, 2, 3] 4 4 false [0, 1, 1, 2] 4 2\n[0, 2, 1, 3] 4 4 false [2, 2, 2, 2] 3 [9, 9]\n[] 0 2 true [1, 1] 2 [1, 0]\n");
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

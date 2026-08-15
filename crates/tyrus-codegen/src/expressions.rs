@@ -6560,6 +6560,8 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
                     | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
                     | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_KAHN_INFO_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_DFS_INFO_TARGET
                     | tyrus_core::algorithm::TARJAN_SCC_TARGET
                     | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
                     | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
@@ -12529,6 +12531,8 @@ impl<'ctx> Codegen<'ctx> {
             PUSH_RELABEL_INFO_TARGET => Type::Named("PushRelabelInfo".to_string()),
             MIN_CUT_INFO_TARGET => Type::Named("MinCutInfo".to_string()),
             MIN_COST_MAX_FLOW_INFO_TARGET => Type::Named("MinCostMaxFlowInfo".to_string()),
+            TOPOLOGICAL_KAHN_INFO_TARGET => Type::Named("TopologicalSortKahnInfo".to_string()),
+            TOPOLOGICAL_DFS_INFO_TARGET => Type::Named("TopologicalSortDfsInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,

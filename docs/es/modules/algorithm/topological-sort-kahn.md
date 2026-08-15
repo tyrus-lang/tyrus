@@ -24,3 +24,7 @@ if (order) {
     console.log(order[0]);  // 0
 }
 ```
+
+## Resultado de estudio
+
+<!-- @include: ../../../.fragments/modules/algorithm/topological-sort-kahn/study-result.md -->

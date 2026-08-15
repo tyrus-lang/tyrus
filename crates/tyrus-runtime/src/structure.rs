@@ -8,6 +8,28 @@ extern "C" {
     fn malloc(size: usize) -> *mut c_void;
 }
 
+#[repr(C)]
+pub struct TyrusTopologicalKahnInfo {
+    pub order: TyrusArray,
+    pub processed_vertex_count: usize,
+    pub examined_edge_count: usize,
+    pub cycle_detected: bool,
+    pub initial_indegrees: TyrusArray,
+    pub indegree_decrement_count: usize,
+    pub max_queue_size: usize,
+}
+
+#[repr(C)]
+pub struct TyrusTopologicalDfsInfo {
+    pub order: TyrusArray,
+    pub processed_vertex_count: usize,
+    pub examined_edge_count: usize,
+    pub cycle_detected: bool,
+    pub final_states: TyrusArray,
+    pub max_depth: usize,
+    pub back_edge: *mut TyrusArray,
+}
+
 unsafe fn read_adj(data: *const TyrusArray, length: usize) -> Vec<Vec<usize>> {
     let rows = unsafe { std::slice::from_raw_parts(data, length) };
     rows.iter()
@@ -89,6 +111,105 @@ fn topo_dfs(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
     }
     out.reverse();
     Some(out)
+}
+
+fn topo_kahn_metrics(adj: &[Vec<usize>]) -> (Vec<usize>, Vec<usize>, usize, usize, bool) {
+    validate(adj);
+    let mut degree = vec![0; adj.len()];
+    for row in adj {
+        for &v in row {
+            degree[v] += 1;
+        }
+    }
+    let initial = degree.clone();
+    let mut q = VecDeque::new();
+    for (v, &d) in degree.iter().enumerate() {
+        if d == 0 {
+            q.push_back(v);
+        }
+    }
+    let mut max_queue = q.len();
+    let mut order = Vec::new();
+    let mut decrements = 0;
+    while let Some(u) = q.pop_front() {
+        order.push(u);
+        for &v in &adj[u] {
+            degree[v] -= 1;
+            decrements += 1;
+            if degree[v] == 0 {
+                q.push_back(v);
+                max_queue = max_queue.max(q.len());
+            }
+        }
+    }
+    let cycle = order.len() != adj.len();
+    (order, initial, decrements, max_queue, cycle)
+}
+
+fn topo_dfs_metrics(
+    adj: &[Vec<usize>],
+) -> (Vec<usize>, Vec<usize>, usize, usize, Option<(usize, usize)>) {
+    validate(adj);
+    fn visit(
+        u: usize,
+        depth: usize,
+        adj: &[Vec<usize>],
+        state: &mut [usize],
+        out: &mut Vec<usize>,
+        examined: &mut usize,
+        max_depth: &mut usize,
+        back_edge: &mut Option<(usize, usize)>,
+    ) -> bool {
+        state[u] = 1;
+        *max_depth = (*max_depth).max(depth);
+        for &v in &adj[u] {
+            *examined += 1;
+            if state[v] == 1 {
+                *back_edge = Some((u, v));
+                return false;
+            }
+            if state[v] == 0
+                && !visit(
+                    v,
+                    depth + 1,
+                    adj,
+                    state,
+                    out,
+                    examined,
+                    max_depth,
+                    back_edge,
+                )
+            {
+                return false;
+            }
+        }
+        state[u] = 2;
+        out.push(u);
+        true
+    }
+    let mut state = vec![0; adj.len()];
+    let mut out = Vec::new();
+    let mut examined = 0;
+    let mut max_depth = 0;
+    let mut back_edge = None;
+    for u in 0..adj.len() {
+        if state[u] == 0
+            && !visit(
+                u,
+                1,
+                adj,
+                &mut state,
+                &mut out,
+                &mut examined,
+                &mut max_depth,
+                &mut back_edge,
+            )
+        {
+            break;
+        }
+    }
+    out.reverse();
+    (out, state, examined, max_depth, back_edge)
 }
 
 fn kosaraju(adj: &[Vec<usize>]) -> Vec<Vec<usize>> {
@@ -600,6 +721,107 @@ pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs(
     length: usize,
 ) -> *mut TyrusArray {
     unsafe { optional_usize(topo_dfs(&read_adj(data, length))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusTopologicalKahnInfo,
+) {
+    let adj = read_adj(data, length);
+    let (order, indegrees, decrements, max_queue, cycle) = topo_kahn_metrics(&adj);
+    let mut order_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut indegrees_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_usize(&mut order_out, &order);
+    fill_usize(&mut indegrees_out, &indegrees);
+    *output = TyrusTopologicalKahnInfo {
+        order: order_out,
+        processed_vertex_count: order.len(),
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        cycle_detected: cycle,
+        initial_indegrees: indegrees_out,
+        indegree_decrement_count: decrements,
+        max_queue_size: max_queue,
+    };
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusTopologicalKahnInfo,
+) {
+    let graph = graph.as_ref().unwrap_or_else(|| invalid());
+    let adj = graph_adj(graph);
+    let (order, indegrees, decrements, max_queue, cycle) = topo_kahn_metrics(&adj);
+    let mut order_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut indegrees_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_usize(&mut order_out, &order);
+    fill_usize(&mut indegrees_out, &indegrees);
+    *output = TyrusTopologicalKahnInfo {
+        order: order_out,
+        processed_vertex_count: order.len(),
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        cycle_detected: cycle,
+        initial_indegrees: indegrees_out,
+        indegree_decrement_count: decrements,
+        max_queue_size: max_queue,
+    };
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_topological_sort_dfs_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusTopologicalDfsInfo,
+) {
+    let adj = read_adj(data, length);
+    let (order, states, examined, max_depth, back_edge) = topo_dfs_metrics(&adj);
+    let mut order_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut states_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_usize(&mut order_out, &order);
+    fill_usize(&mut states_out, &states);
+    let back_edge = back_edge
+        .map(|(u, v)| {
+            let pair = malloc(16).cast::<u8>();
+            if pair.is_null() {
+                invalid();
+            }
+            ptr::write_unaligned(pair.cast::<usize>(), u);
+            ptr::write_unaligned(pair.add(8).cast::<usize>(), v);
+            pair.cast::<TyrusArray>()
+        })
+        .unwrap_or(ptr::null_mut());
+    *output = TyrusTopologicalDfsInfo {
+        order: order_out,
+        processed_vertex_count: order.len(),
+        examined_edge_count: examined,
+        cycle_detected: !back_edge.is_null(),
+        final_states: states_out,
+        max_depth,
+        back_edge,
+    };
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc(
