@@ -10535,3 +10535,73 @@ fn a_string_is_two_fields_wide_as_the_c_abi_requires() {
         context.i64_type()
     );
 }
+
+/// A chain of concatenations is one allocation, not one per operator.
+///
+/// `a + b + c + d` parses left-nested, so the natural emission allocates an
+/// intermediate for every `+` and copies the whole growing prefix into each.
+/// Counting the allocations is what pins the flattening: the shape is invisible
+/// in the program's output, which is identical either way, and only the IR says
+/// whether the work was done once or four times.
+#[test]
+fn a_concatenation_chain_allocates_once() {
+    let source = r#"
+        const main = (): void => {
+            const a: string = "alpha".toUpperCase();
+            const joined: string = a + "-" + a + "-" + a + "-" + a;
+            console.log(joined);
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-concat-chain-{}", std::process::id()));
+    compile(&program, "concat_chain", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+
+    let main = ir
+        .split("define i32 @main(")
+        .nth(1)
+        .expect("the entry function");
+    let main = main.split("\n}\n").next().expect("the function body");
+    let allocations = main.matches("@malloc").count();
+    assert_eq!(
+        allocations, 1,
+        "a six-operator chain must allocate once, found {allocations} allocations:\n{main}"
+    );
+    // One copy per operand, and none for an intermediate that no longer exists.
+    let copies = main.matches("@llvm.memcpy").count();
+    assert!(
+        copies <= 7,
+        "each operand is copied once into the single buffer, found {copies} copies"
+    );
+
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}
+
+/// Two operands keep the pairwise path, which already allocates once.
+#[test]
+fn a_two_operand_concatenation_is_unchanged() {
+    let source = r#"
+        const main = (): void => {
+            const a: string = "alpha".toUpperCase();
+            const joined: string = a + "-";
+            console.log(joined);
+        };
+    "#;
+    let tokens = tyrus_core::lexer::lex(source).unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let output = std::env::temp_dir().join(format!("tyrus-concat-pair-{}", std::process::id()));
+    compile(&program, "concat_pair", output.to_str().unwrap(), false).unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+
+    let main = ir
+        .split("define i32 @main(")
+        .nth(1)
+        .expect("the entry function");
+    let main = main.split("\n}\n").next().expect("the function body");
+    assert_eq!(main.matches("@malloc").count(), 1);
+
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+}

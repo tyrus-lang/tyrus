@@ -219,6 +219,8 @@ Pads the end of the string with a filler string to reach a target length.
 
 Concatenates the string with one or more strings.
 
+A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first — each `string` carries its own length, so measuring reads nothing — and then fills a single buffer.
+
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../.fragments/language/strings/methods/concat.md -->

@@ -55,7 +55,7 @@ fn path_text(value: &TyrusString) -> Result<String, ()> {
 ///
 /// # Safety
 ///
-/// `path` must be either null or a valid NUL-terminated C string pointer.
+/// `path` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_fs_resolve_path(path: TyrusString) -> TyrusString {
     let Ok(text) = path_text(&path) else {

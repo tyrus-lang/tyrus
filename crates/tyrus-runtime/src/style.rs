@@ -53,7 +53,7 @@ unsafe fn text_of(value: &TyrusString) -> String {
 ///
 /// # Safety
 ///
-/// `open`, `text`, and `close` must be null or valid NUL-terminated C strings.
+/// `open`, `text`, `close` must each be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_style(
     open: TyrusString,

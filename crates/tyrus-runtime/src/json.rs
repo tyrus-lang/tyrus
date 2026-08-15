@@ -2,10 +2,11 @@
 //!
 //! # FFI safety contract
 //!
-//! Generated callers must pass live NUL-terminated C strings, valid builder/document handles
-//! created by this module, and correctly aligned writable output pointers. Handles have unique
-//! ownership and must be freed exactly once. Returned strings are allocated C strings whose
-//! ownership transfers to generated code.
+//! Generated callers must pass live `TyrusString` values — whose buffers are not NUL-terminated
+//! and must not be read as C strings — along with valid builder/document handles created by this
+//! module and correctly aligned writable output pointers. Handles have unique ownership and must be
+//! freed exactly once. A returned string owns its buffer, and that ownership transfers to generated
+//! code, which releases it through the value's ownership bit.
 
 use super::*;
 use serde_json::{Number, Value};

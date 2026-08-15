@@ -9020,6 +9020,82 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Binary operations ─────────────────────────────────────────────────────
 
+    /// The operands of a string concatenation chain, left to right, or `None`
+    /// when this is not one.
+    ///
+    /// `a + b + c` parses as `(a + b) + c`, so the chain is found by walking
+    /// the left spine. Every operand has to be a string for the flattening to
+    /// apply: a chain is only a chain if no operator along it does something
+    /// other than concatenate.
+    fn collect_string_concat_chain<'e>(
+        &mut self,
+        left: &'e Expr,
+        right: &'e Expr,
+    ) -> Option<Vec<&'e Expr>> {
+        let mut parts = vec![right];
+        let mut node = left;
+        loop {
+            match node.kind() {
+                ExprKind::BinOp {
+                    op: BinOp::Add,
+                    left: inner_left,
+                    right: inner_right,
+                } => {
+                    parts.push(inner_right);
+                    node = inner_left;
+                }
+                _ => {
+                    parts.push(node);
+                    break;
+                }
+            }
+        }
+        // Fewer than three operands is what `emit_string_concat` already does
+        // in one allocation, so there is nothing to flatten.
+        if parts.len() < 3 {
+            return None;
+        }
+        parts.reverse();
+        if parts
+            .iter()
+            .all(|part| matches!(self.expr_type_hint(part), Some(Type::Str)))
+        {
+            Some(parts)
+        } else {
+            None
+        }
+    }
+
+    /// Emits a flattened concatenation chain.
+    ///
+    /// The operands are emitted in source order, which is what keeps their side
+    /// effects in the order the pairwise form produced them — the flattening
+    /// changes how many buffers are allocated, never when anything runs.
+    fn emit_string_concat_chain(
+        &mut self,
+        parts: &[&Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let mut values = Vec::with_capacity(parts.len());
+        for part in parts {
+            values.push(self.emit_expr_as(part, &Type::Str)?);
+        }
+        let structs = values
+            .iter()
+            .map(|value| value.into_struct_value())
+            .collect::<Vec<_>>();
+        let concatenated = self.emit_string_concat_many(&structs)?;
+        if !self.async_results.is_empty() {
+            for (value, part) in values.iter().zip(parts) {
+                self.emit_async_cleanup_source_expression(*value, &Type::Str, part)?;
+            }
+        }
+        // A fresh buffer that nothing else claims yet, exactly as the pairwise
+        // form produced — the intermediates it used to leave behind are the
+        // only thing that changed.
+        self.record_owned_native_result(concatenated, Type::Str);
+        Ok(concatenated)
+    }
+
     pub(super) fn emit_binop(
         &mut self,
         op: &BinOp,
@@ -9031,6 +9107,11 @@ impl<'ctx> Codegen<'ctx> {
         }
         if matches!(op, BinOp::NullCoalesce) {
             return self.emit_null_coalesce(left, right);
+        }
+        if matches!(op, BinOp::Add) {
+            if let Some(parts) = self.collect_string_concat_chain(left, right) {
+                return self.emit_string_concat_chain(&parts);
+            }
         }
 
         let hint = self

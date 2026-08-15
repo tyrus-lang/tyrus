@@ -1,8 +1,9 @@
 //! Native filesystem operations for `tyrus:fs`.
 
+use super::os::BoxedPayload;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::{CStr, CString};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -739,7 +740,7 @@ pub unsafe extern "C" fn tyrus_fs_disk_usage(path: TyrusString, out: *mut FsDisk
 /// `mime` once did, let a present value's own bytes be misread as a nested
 /// pointer by drop glue that unconditionally dereferences the box,
 /// corrupting memory on the first non-null result.
-fn box_optional_string(value: TyrusString) -> *mut c_char {
+fn box_optional_string(value: TyrusString) -> BoxedPayload {
     let storage = unsafe { libc::malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
     if storage.is_null() {
         return std::ptr::null_mut();
@@ -747,11 +748,11 @@ fn box_optional_string(value: TyrusString) -> *mut c_char {
     // `write` rather than assignment: the slot is uninitialized, and assigning
     // would drop whatever the malloc happened to leave there.
     unsafe { std::ptr::write(storage, value) };
-    storage as *mut c_char
+    storage.cast()
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_fs_mime(path: TyrusString) -> BoxedPayload {
     let Ok(text) = path_text(&path) else {
         return ptr::null_mut();
     };

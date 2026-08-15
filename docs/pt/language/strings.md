@@ -219,6 +219,8 @@ Preenche o final da string com um caractere de preenchimento até atingir um com
 
 Concatena a string com uma ou mais strings.
 
+Uma cadeia de `+` custa uma alocação, não uma por operador: `a + b + c + d` mede todos os operandos primeiro — cada `string` carrega o próprio comprimento, então medir não lê nada — e só então preenche um único buffer.
+
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/concat.md -->

@@ -8,8 +8,7 @@ use tyrus_string::TyrusString;
 ///
 /// # Safety
 ///
-/// `message` must be either null or a valid NUL-terminated C string pointer for
-/// the duration of the call.
+/// `message` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 pub(crate) unsafe fn abort_with(message: TyrusString, fallback: &str) -> ! {
     let text = if message.is_null() {
         fallback.to_string()

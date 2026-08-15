@@ -316,6 +316,78 @@ impl<'ctx> Codegen<'ctx> {
     /// the values now carry, allocated one byte more for a terminator, then
     /// walked both buffers again through `strcpy` and `strcat` — four
     /// traversals to copy two strings.
+    /// One string from many, in a single allocation.
+    ///
+    /// `a + b + c + d` parses left-nested, so emitting it pairwise allocates an
+    /// intermediate per operator and copies the whole growing prefix into each
+    /// one: seven allocations and thirteen copies for a chain of seven parts,
+    /// quadratic in the bytes moved. Given every operand at once, the total
+    /// size is known before anything is allocated, so the answer is one buffer
+    /// and one copy per part.
+    ///
+    /// This is a dividend of the representation rather than a trick: sizing the
+    /// buffer up front needs every operand's length *without reading it*, which
+    /// is exactly what a length carried in the value provides and what a
+    /// NUL-terminated `char*` could never have given — measuring the operands
+    /// would have cost the scan the single allocation was meant to save.
+    pub(super) fn emit_string_concat_many(
+        &self,
+        parts: &[StructValue<'ctx>],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let name = "concat";
+        debug_assert!(
+            parts.len() >= 2,
+            "a concatenation chain has at least two operands"
+        );
+
+        let byte_lens = parts
+            .iter()
+            .map(|part| self.string_byte_len(*part))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut total_bytes = byte_lens[0];
+        for len in &byte_lens[1..] {
+            total_bytes = self
+                .builder
+                .build_int_add(total_bytes, *len, name)
+                .map_err(|error| error.to_string())?;
+        }
+
+        let buffer = self.emit_string_buffer(total_bytes, name)?;
+        let mut offset: Option<IntValue<'ctx>> = None;
+        for (part, len) in parts.iter().zip(&byte_lens) {
+            let destination = match offset {
+                None => buffer,
+                Some(at) => unsafe {
+                    self.builder
+                        .build_gep(self.context.i8_type(), buffer, &[at], name)
+                        .map_err(|error| error.to_string())?
+                },
+            };
+            self.builder
+                .build_memcpy(destination, 1, self.string_data_ptr(*part)?, 1, *len)
+                .map_err(|error| error.to_string())?;
+            offset = Some(match offset {
+                None => *len,
+                Some(at) => self
+                    .builder
+                    .build_int_add(at, *len, name)
+                    .map_err(|error| error.to_string())?,
+            });
+        }
+
+        let mut total_chars = self.string_char_len(parts[0])?;
+        for part in &parts[1..] {
+            total_chars = self
+                .builder
+                .build_int_add(total_chars, self.string_char_len(*part)?, name)
+                .map_err(|error| error.to_string())?;
+        }
+
+        Ok(self
+            .build_owned_string(buffer, total_bytes, total_chars, name)?
+            .into())
+    }
+
     pub(super) fn emit_string_concat(
         &self,
         left: StructValue<'ctx>,

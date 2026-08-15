@@ -219,6 +219,8 @@ Rellena el final de la cadena con un carácter de relleno hasta alcanzar una lon
 
 Concatena la cadena con una o más cadenas.
 
+Una cadena de `+` cuesta una asignación, no una por operador: `a + b + c + d` mide todos los operandos primero — cada `string` lleva su propia longitud, así que medir no lee nada — y solo entonces llena un único búfer.
+
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
 
 <!-- @include: ../../.fragments/language/strings/methods/concat.md -->

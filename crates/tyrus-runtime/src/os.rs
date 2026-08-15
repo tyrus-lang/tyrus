@@ -231,20 +231,33 @@ pub extern "C" fn tyrus_os_temp_dir() -> TyrusString {
 /// **The return is a box, not a string.** It stays a bare pointer because that
 /// is how `Type::Optional` is represented, and the slot it points at is what
 /// grew: a boxed `string?` now holds sixteen bytes rather than eight, and the
+/// A pointer to a box the compiler knows the layout of — never a C string.
+///
+/// These functions used to return `*mut c_char`, from when a `string` *was* a
+/// `char*` and returning one meant returning text. They now return a pointer to
+/// heap storage holding a compiler-laid-out value: a `TyrusString` for a
+/// `string?`, a struct for an interface, packed bytes for a tuple. Nothing
+/// dereferences it as a character, and `c_char` said otherwise for as long as
+/// the name survived the thing it described.
+///
+/// `c_void` is the honest type: opaque to this side, laid out by the compiler
+/// that allocated the shape and reads it back.
+pub type BoxedPayload = *mut std::ffi::c_void;
+
 /// size is taken from the type so the two cannot drift.
-fn box_optional_string(value: TyrusString) -> *mut c_char {
+fn box_optional_string(value: TyrusString) -> BoxedPayload {
     let storage = unsafe { libc::malloc(std::mem::size_of::<TyrusString>()) } as *mut TyrusString;
     if storage.is_null() {
         return std::ptr::null_mut();
     }
     unsafe { std::ptr::write(storage, value) };
-    storage as *mut c_char
+    storage.cast()
 }
 
 /// Returns the user's desktop directory, boxed as `string?`, or null if the
 /// platform has no such directory.
 #[no_mangle]
-pub extern "C" fn tyrus_os_desktop_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_desktop_dir() -> BoxedPayload {
     let found = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::UserDirs::new().and_then(|dirs| {
@@ -261,7 +274,7 @@ pub extern "C" fn tyrus_os_desktop_dir() -> *mut c_char {
 /// Returns the user's documents directory, boxed as `string?`, or null if
 /// the platform has no such directory.
 #[no_mangle]
-pub extern "C" fn tyrus_os_documents_dir() -> *mut c_char {
+pub extern "C" fn tyrus_os_documents_dir() -> BoxedPayload {
     let found = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         directories::UserDirs::new().and_then(|dirs| {
@@ -281,7 +294,7 @@ pub extern "C" fn tyrus_os_documents_dir() -> *mut c_char {
 ///
 /// # Safety
 ///
-/// `app` must be either null or a valid NUL-terminated C string pointer.
+/// `app` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString {
     if app.is_null() {
@@ -301,7 +314,7 @@ pub unsafe extern "C" fn tyrus_os_app_data_dir(app: TyrusString) -> TyrusString 
 /// `string?`, or null if the OS cannot report one — e.g. no GECOS field set,
 /// or a platform where a real name is not a distinct concept from the login.
 #[no_mangle]
-pub extern "C" fn tyrus_os_whoami() -> *mut c_char {
+pub extern "C" fn tyrus_os_whoami() -> BoxedPayload {
     let result = {
         let _guard = PASSWD_LOOKUP_LOCK.lock().unwrap();
         whoami::fallible::realname()
@@ -405,16 +418,16 @@ pub unsafe extern "C" fn tyrus_os_load_avg(out_array: *mut TyrusArray) {
 /// Allocates a `malloc`-backed copy of `bytes`, matching the compiler's
 /// boxed-`T?` layout for an arbitrary size — a generalization of
 /// `box_optional_pointer` for values larger than one pointer.
-fn box_bytes(bytes: &[u8]) -> *mut c_char {
+fn box_bytes(bytes: &[u8]) -> BoxedPayload {
     let storage = unsafe { libc::malloc(bytes.len().max(1)) } as *mut u8;
     if storage.is_null() {
         return std::ptr::null_mut();
     }
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), storage, bytes.len()) };
-    storage as *mut c_char
+    storage.cast()
 }
 
-fn box_optional_u32(value: Option<u32>) -> *mut c_char {
+fn box_optional_u32(value: Option<u32>) -> BoxedPayload {
     match value {
         None => std::ptr::null_mut(),
         Some(value) => box_bytes(&value.to_ne_bytes()),
@@ -429,15 +442,15 @@ fn box_optional_u32(value: Option<u32>) -> *mut c_char {
 pub struct BatteryInfo {
     pub level: f32,
     pub charging: bool,
-    pub time_to_full: *mut c_char,
-    pub time_to_empty: *mut c_char,
+    pub time_to_full: BoxedPayload,
+    pub time_to_empty: BoxedPayload,
 }
 
 /// Returns the first battery's info, boxed as `BatteryInfo?`, or null if the
 /// system has no battery (desktops, most servers) or the platform's battery
 /// API cannot be reached.
 #[no_mangle]
-pub extern "C" fn tyrus_os_battery() -> *mut c_char {
+pub extern "C" fn tyrus_os_battery() -> BoxedPayload {
     let Ok(manager) = starship_battery::Manager::new() else {
         return std::ptr::null_mut();
     };
@@ -489,9 +502,9 @@ fn invalid_cpu_temp_unit(unit: &str) -> ! {
 ///
 /// # Safety
 ///
-/// `unit` must be either null or a valid NUL-terminated C string pointer.
+/// `unit` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_os_cpu_temp(unit: TyrusString) -> BoxedPayload {
     let fahrenheit = if unit.is_null() {
         false
     } else {
@@ -651,7 +664,7 @@ pub unsafe extern "C" fn tyrus_os_take_error(out: *mut OsErrorTaken) {
 ///
 /// # Safety
 ///
-/// `url` must be a valid NUL-terminated C string.
+/// `url` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
     if url.is_null() {
@@ -674,7 +687,7 @@ pub unsafe extern "C" fn tyrus_os_open_url(url: TyrusString) -> bool {
 ///
 /// # Safety
 ///
-/// `path` must be a valid NUL-terminated C string.
+/// `path` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_trash(path: TyrusString) -> bool {
     if path.is_null() {
@@ -714,7 +727,7 @@ pub extern "C" fn tyrus_os_request_attention(critical: bool) {
 ///
 /// # Safety
 ///
-/// `path` must be a valid NUL-terminated C string, or null (a no-op).
+/// `path` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: TyrusString) {
     if path.is_null() {
@@ -781,9 +794,7 @@ unsafe fn unbox_u32(boxed: *mut c_char) -> Option<u32> {
 ///
 /// # Safety
 ///
-/// `title`/`body` must be valid NUL-terminated C strings. `options`, if not
-/// null, must point at a readable `NotifyOptionsFfi` whose boxed fields (if
-/// not null) point at a `*mut c_char`/`i32`/`u32` respectively.
+/// `title`, `body` must each be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_notify(
     title: TyrusString,
@@ -822,7 +833,7 @@ pub unsafe extern "C" fn tyrus_os_notify(
 ///
 /// # Safety
 ///
-/// `text` must be a valid NUL-terminated C string, or null (a no-op).
+/// `text` must be a valid `TyrusString` — the absent value, or one whose buffer stays live for the duration of the call. The buffer is not NUL-terminated and must not be read as a C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
     if text.is_null() {
@@ -837,7 +848,7 @@ pub unsafe extern "C" fn tyrus_os_clipboard_write(text: TyrusString) {
 /// Reads the system clipboard's current text, boxed as `string?` — absent if
 /// the clipboard is empty, holds non-text content, or cannot be reached.
 #[no_mangle]
-pub extern "C" fn tyrus_os_clipboard_read() -> *mut c_char {
+pub extern "C" fn tyrus_os_clipboard_read() -> BoxedPayload {
     let Ok(mut clipboard) = arboard::Clipboard::new() else {
         return std::ptr::null_mut();
     };
@@ -861,7 +872,7 @@ pub extern "C" fn tyrus_os_is_dark_mode() -> bool {
 /// represents a present `[u16, u16]?`, or null if stdout is not attached to
 /// a terminal (piped, redirected, or a headless process).
 #[no_mangle]
-pub extern "C" fn tyrus_os_terminal_size() -> *mut c_char {
+pub extern "C" fn tyrus_os_terminal_size() -> BoxedPayload {
     let Ok((columns, rows)) = crossterm::terminal::size() else {
         return std::ptr::null_mut();
     };
@@ -1415,14 +1426,14 @@ mod tests {
     /// from_raw` for the inner string (`CString::into_raw` in
     /// `alloc_string`) — freeing the box via `CString::from_raw` instead, as
     /// an earlier version of this helper did, mixes allocators and is UB.
-    fn optional_owned_string(pointer: *mut c_char) -> Option<String> {
+    fn optional_owned_string(pointer: BoxedPayload) -> Option<String> {
         if pointer.is_null() {
             return None;
         }
         // Taken, not borrowed: a borrowed value never owns its buffer, so
         // releasing one frees nothing.
         let inner =
-            unsafe { std::mem::replace(&mut *(pointer as *mut TyrusString), TyrusString::null()) };
+            unsafe { std::mem::replace(&mut *pointer.cast::<TyrusString>(), TyrusString::null()) };
         let result = if inner.is_null() {
             None
         } else {

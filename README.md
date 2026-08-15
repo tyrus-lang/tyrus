@@ -867,6 +867,8 @@ tyrus strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r
 
 A `string` carries its own byte length and character count, so U+0000 is an ordinary character in one: the text is delimited by that recorded length rather than by a terminator. `"a\u{0}b".length` is `3`, and the whole of it survives comparison, interpolation and printing. `length` is therefore a field read rather than a scan, which is what makes it cost the same on a three-character string and a three-million-character one.
 
+A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first — each `string` carries its own length, so measuring reads nothing — and then fills a single buffer.
+
 UTF-8 is the storage format, not the addressing unit: `length` and every string position — `charAt`, `charCodeAt`, `slice`, `substring`, `indexOf`, `lastIndexOf`, `padStart`, `padEnd` — count characters (Unicode scalar values), never bytes. So `"héllo".length` is `5`, `"a🚀b".charAt(1)` is `🚀`, and `text.charAt(text.length - 1)` is the last character of any string.
 
 ```typescript
