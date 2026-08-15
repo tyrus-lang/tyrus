@@ -6618,6 +6618,9 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::LEVENSHTEIN_TARGET => {
                         return self.emit_string_search_call(callee, args);
                     }
+                    tyrus_core::algorithm::KMP_SEARCH_INFO_TARGET => {
+                        return self.emit_kmp_search_info_call(args)
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {

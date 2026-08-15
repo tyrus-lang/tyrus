@@ -14,4 +14,8 @@ const matches: usize[] = kmpSearch("ababa", "aba");
 console.log(matches[0], matches[1]); // 0 2
 ```
 
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/kmp-search/study-result.md -->
+
 The algorithm runs in O(n + m) time and uses O(m) auxiliary space.

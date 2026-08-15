@@ -4,6 +4,21 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::c_char;
 use std::ptr;
 
+extern "C" {
+    fn strdup(value: *const c_char) -> *mut c_char;
+}
+
+#[repr(C)]
+pub struct TyrusKmpSearchInfo {
+    pub text: *mut c_char,
+    pub pattern: *mut c_char,
+    pub matches: TyrusArray,
+    pub comparison_count: usize,
+    pub shift_count: usize,
+    pub prefix_table: TyrusArray,
+    pub prefix_fallback_count: usize,
+}
+
 use crate::TyrusArray;
 
 unsafe fn bytes(data: *const c_char, length: usize) -> Option<&'static [u8]> {
@@ -272,6 +287,60 @@ pub unsafe extern "C" fn tyrus_algorithm_kmp_search(
         return;
     };
     write_usize_array(output, kmp_search(text, pattern));
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_kmp_search_info(
+    text: *const c_char,
+    text_len: usize,
+    pattern: *const c_char,
+    pattern_len: usize,
+    output: *mut TyrusKmpSearchInfo,
+) {
+    let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
+        bytes(text, text_len),
+        bytes(pattern, pattern_len),
+        output.as_mut(),
+    ) else {
+        return;
+    };
+    let mut prefix = vec![0; pattern_bytes.len()];
+    let mut comparisons = 0;
+    let mut fallbacks = 0;
+    for i in 1..pattern_bytes.len() {
+        let mut j = prefix[i - 1];
+        while j > 0 && pattern_bytes[i] != pattern_bytes[j] {
+            comparisons += 1;
+            fallbacks += 1;
+            j = prefix[j - 1];
+        }
+        comparisons += 1;
+        if pattern_bytes[i] == pattern_bytes[j] {
+            j += 1;
+        }
+        prefix[i] = j;
+    }
+    let matches = kmp_search(text_bytes, pattern_bytes);
+    let mut matches_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut prefix_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    write_usize_array(&mut matches_out, matches);
+    write_usize_array(&mut prefix_out, prefix);
+    *output = TyrusKmpSearchInfo {
+        text: strdup(text),
+        pattern: strdup(pattern),
+        matches: matches_out,
+        comparison_count: comparisons + text_len,
+        shift_count: text_len,
+        prefix_table: prefix_out,
+        prefix_fallback_count: fallbacks,
+    };
 }
 
 #[no_mangle]

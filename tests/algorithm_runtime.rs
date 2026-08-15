@@ -902,6 +902,30 @@ const main = (): void => {
 }
 
 #[test]
+fn kmp_search_info_exposes_snapshots_and_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { KmpSearchInfo, StringSearchInfo, kmpSearchInfo } from "tyrus:algorithm";
+const main = (): void => { const info: KmpSearchInfo = kmpSearchInfo("ababa", "aba"); console.log(info.text, info.pattern, info.matches, info.comparisonCount, info.shiftCount, info.prefixTable, info.prefixFallbackCount); };"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ababa aba [0, 2] 7 5 [0, 0, 1] 0\n"
+    );
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

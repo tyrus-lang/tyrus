@@ -14,4 +14,8 @@ const matches: usize[] = kmpSearch("ababa", "aba");
 console.log(matches[0], matches[1]); // 0 2
 ```
 
+## Resultado para estudio
+
+<!-- @include: ../../../.fragments/modules/algorithm/kmp-search/study-result.md -->
+
 El algoritmo se ejecuta en O(n + m) y usa espacio auxiliar O(m).

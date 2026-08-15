@@ -299,6 +299,7 @@ pub const INTERPOLATION_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_interpolat
 pub const EXPONENTIAL_SEARCH_TARGET: &str = "__tyrus_algorithm_exponential_search";
 pub const EXPONENTIAL_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_exponential_search_info";
 pub const KMP_SEARCH_TARGET: &str = "__tyrus_algorithm_kmp_search";
+pub const KMP_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_kmp_search_info";
 pub const Z_ALGORITHM_TARGET: &str = "__tyrus_algorithm_z_algorithm";
 pub const RABIN_KARP_TARGET: &str = "__tyrus_algorithm_rabin_karp";
 pub const BOYER_MOORE_TARGET: &str = "__tyrus_algorithm_boyer_moore";
@@ -2855,6 +2856,38 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         builtins.insert(
             name.to_string(),
             path_algorithm_export(target, vec![i32_array()], i32_array(), false),
+        );
+    }
+    builtins.insert(
+        "kmpSearchInfo".to_string(),
+        path_algorithm_export(
+            KMP_SEARCH_INFO_TARGET,
+            vec![Type::Str, Type::Str],
+            Type::Named("KmpSearchInfo".to_string()),
+            false,
+        ),
+    );
+    for (name, fields) in [
+        (
+            "StringSearchInfo",
+            crate::builtin_interfaces::string_search_info_fields(),
+        ),
+        (
+            "KmpSearchInfo",
+            crate::builtin_interfaces::kmp_search_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
         );
     }
     builtins.insert(

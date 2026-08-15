@@ -2159,6 +2159,75 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    pub(super) fn emit_kmp_search_info_call(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let strlen =
+            self.declare_libc_fn("strlen", &[pointer.into()], Some(self.usize_type().into()));
+        let text = self
+            .emit_expr_as(&args[0], &Type::Str)?
+            .into_pointer_value();
+        let pattern = self
+            .emit_expr_as(&args[1], &Type::Str)?
+            .into_pointer_value();
+        let text_len = self
+            .builder
+            .build_call(strlen, &[text.into()], "kmp.info.text.len")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("error: string length returned no value")?
+            .into_int_value();
+        let pattern_len = self
+            .builder
+            .build_call(strlen, &[pattern.into()], "kmp.info.pattern.len")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("error: string length returned no value")?
+            .into_int_value();
+        let result_ty = Type::Named("KmpSearchInfo".to_string());
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "kmp.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let function = self.declare_libc_fn(
+            "tyrus_algorithm_kmp_search_info",
+            &[
+                pointer.into(),
+                self.usize_type().into(),
+                pointer.into(),
+                self.usize_type().into(),
+                pointer.into(),
+            ],
+            None,
+        );
+        self.builder
+            .build_call(
+                function,
+                &[
+                    text.into(),
+                    text_len.into(),
+                    pattern.into(),
+                    pattern_len.into(),
+                    output.into(),
+                ],
+                "kmp.info.call",
+            )
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&result_ty), output, "kmp.info.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     pub(super) fn emit_algorithm_static_method(
         &mut self,
         object: &Expr,

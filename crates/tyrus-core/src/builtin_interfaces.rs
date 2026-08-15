@@ -430,6 +430,23 @@ pub fn matching_info_fields() -> Vec<Field> {
         readonly_field("examinedEdgeCount", Type::Usize),
     ]
 }
+pub fn string_search_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("pattern", Type::Str),
+        readonly_field("matches", Type::Array(Box::new(Type::Usize))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("shiftCount", Type::Usize),
+    ]
+}
+pub fn kmp_search_info_fields() -> Vec<Field> {
+    let mut fields = string_search_info_fields();
+    fields.extend([
+        readonly_field("prefixTable", Type::Array(Box::new(Type::Usize))),
+        readonly_field("prefixFallbackCount", Type::Usize),
+    ]);
+    fields
+}
 pub fn edmonds_blossom_info_fields() -> Vec<Field> {
     let mut fields = matching_info_fields();
     fields.extend([
@@ -587,6 +604,7 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("FindCutVerticesInfo", "ConnectivityInfo")
             | ("BiconnectedComponentsInfo", "ConnectivityInfo")
             | ("EdmondsBlossomInfo", "MatchingInfo")
+            | ("KmpSearchInfo", "StringSearchInfo")
     )
 }
 
@@ -991,6 +1009,8 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         edmonds_blossom_info_fields(),
     );
     interfaces.insert("HungarianInfo".to_string(), hungarian_info_fields());
+    interfaces.insert("StringSearchInfo".to_string(), string_search_info_fields());
+    interfaces.insert("KmpSearchInfo".to_string(), kmp_search_info_fields());
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());
