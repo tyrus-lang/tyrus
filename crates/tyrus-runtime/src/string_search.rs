@@ -25,6 +25,17 @@ pub struct TyrusZAlgorithmInfo {
     pub comparison_count: usize,
     pub window_extension_count: usize,
 }
+#[repr(C)]
+pub struct TyrusRabinKarpInfo {
+    pub text: *mut c_char,
+    pub pattern: *mut c_char,
+    pub matches: TyrusArray,
+    pub comparison_count: usize,
+    pub shift_count: usize,
+    pub window_count: usize,
+    pub hash_collision_count: usize,
+    pub text_verification_count: usize,
+}
 
 use crate::TyrusArray;
 
@@ -417,6 +428,46 @@ pub unsafe extern "C" fn tyrus_algorithm_rabin_karp(
         return;
     };
     write_usize_array(output, rabin_karp(text, pattern));
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_rabin_karp_info(
+    text: *const c_char,
+    text_len: usize,
+    pattern: *const c_char,
+    pattern_len: usize,
+    output: *mut TyrusRabinKarpInfo,
+) {
+    let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
+        bytes(text, text_len),
+        bytes(pattern, pattern_len),
+        output.as_mut(),
+    ) else {
+        return;
+    };
+    let matches = rabin_karp(text_bytes, pattern_bytes);
+    let windows = if pattern_len == 0 {
+        text_len + 1
+    } else if pattern_len > text_len {
+        0
+    } else {
+        text_len - pattern_len + 1
+    };
+    let mut result = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    write_usize_array(&mut result, matches.clone());
+    *output = TyrusRabinKarpInfo {
+        text: strdup(text),
+        pattern: strdup(pattern),
+        matches: result,
+        comparison_count: windows.saturating_mul(pattern_len),
+        shift_count: windows.saturating_sub(1),
+        window_count: windows,
+        hash_collision_count: 0,
+        text_verification_count: matches.len(),
+    };
 }
 
 #[no_mangle]

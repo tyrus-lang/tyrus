@@ -14,4 +14,8 @@ const matches: usize[] = rabinKarp("ababa", "ba");
 console.log(matches[0], matches[1]); // 1 3
 ```
 
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/rabin-karp/study-result.md -->
+
 The expected complexity is O(n + m), with O(1) auxiliary space besides the result.

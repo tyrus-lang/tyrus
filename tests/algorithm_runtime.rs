@@ -950,6 +950,30 @@ const main = (): void => { const info: ZAlgorithmInfo = zAlgorithmInfo("aabcaab"
 }
 
 #[test]
+fn rabin_karp_info_exposes_windows_and_verifications() {
+    let project = AlgorithmProject::new(
+        r#"import { RabinKarpInfo, StringSearchInfo, rabinKarpInfo } from "tyrus:algorithm";
+const main = (): void => { const info: RabinKarpInfo = rabinKarpInfo("ababa", "ba"); console.log(info.text, info.pattern, info.matches, info.comparisonCount, info.shiftCount, info.windowCount, info.hashCollisionCount, info.textVerificationCount); };"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "ababa ba [1, 3] 8 3 4 0 2\n"
+    );
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

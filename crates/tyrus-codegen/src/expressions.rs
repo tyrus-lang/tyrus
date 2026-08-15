@@ -6624,6 +6624,9 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::Z_ALGORITHM_INFO_TARGET => {
                         return self.emit_z_algorithm_info_call(args)
                     }
+                    tyrus_core::algorithm::RABIN_KARP_INFO_TARGET => {
+                        return self.emit_rabin_karp_info_call(args)
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {

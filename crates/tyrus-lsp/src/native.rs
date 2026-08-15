@@ -933,6 +933,8 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "MatchingInfo") => Some("interface MatchingInfo"),
         ("tyrus:algorithm", "EdmondsBlossomInfo") => Some("interface EdmondsBlossomInfo extends MatchingInfo"),
         ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
+        ("tyrus:algorithm", "rabinKarpInfo") => Some("(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics"),
+        ("tyrus:algorithm", "RabinKarpInfo") => Some("interface RabinKarpInfo extends StringSearchInfo"),
         _ => None,
     }
 }
