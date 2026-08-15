@@ -18,6 +18,13 @@ pub struct TyrusKmpSearchInfo {
     pub prefix_table: TyrusArray,
     pub prefix_fallback_count: usize,
 }
+#[repr(C)]
+pub struct TyrusZAlgorithmInfo {
+    pub text: *mut c_char,
+    pub z_table: TyrusArray,
+    pub comparison_count: usize,
+    pub window_extension_count: usize,
+}
 
 use crate::TyrusArray;
 
@@ -353,6 +360,49 @@ pub unsafe extern "C" fn tyrus_algorithm_z_algorithm(
         return;
     };
     write_usize_array(output, z_algorithm(text));
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_z_algorithm_info(
+    text: *const c_char,
+    text_len: usize,
+    output: *mut TyrusZAlgorithmInfo,
+) {
+    let (Some(text_bytes), Some(output)) = (bytes(text, text_len), output.as_mut()) else {
+        return;
+    };
+    let mut table = vec![0; text_bytes.len()];
+    let (mut left, mut right) = (0, 0);
+    let mut comparisons = 0;
+    let mut extensions = 0;
+    for i in 1..text_bytes.len() {
+        if i <= right {
+            table[i] = (right - i + 1).min(table[i - left]);
+        }
+        while i + table[i] < text_bytes.len() {
+            comparisons += 1;
+            if text_bytes[table[i]] != text_bytes[i + table[i]] {
+                break;
+            }
+            table[i] += 1;
+            extensions += 1;
+        }
+        if i + table[i] > 0 && i + table[i] - 1 > right {
+            left = i;
+            right = i + table[i] - 1;
+        }
+    }
+    let mut z_table = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    write_usize_array(&mut z_table, table);
+    *output = TyrusZAlgorithmInfo {
+        text: strdup(text),
+        z_table,
+        comparison_count: comparisons,
+        window_extension_count: extensions,
+    };
 }
 
 #[no_mangle]

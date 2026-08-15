@@ -14,4 +14,8 @@ const values: usize[] = zAlgorithm("aabcaab");
 console.log(values[1], values[4]); // 1 3
 ```
 
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/z-algorithm/study-result.md -->
+
 The algorithm runs in O(n) time and uses O(n) space for the result.

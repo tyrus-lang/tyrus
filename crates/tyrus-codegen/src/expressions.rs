@@ -6621,6 +6621,9 @@ impl<'ctx> Codegen<'ctx> {
                     tyrus_core::algorithm::KMP_SEARCH_INFO_TARGET => {
                         return self.emit_kmp_search_info_call(args)
                     }
+                    tyrus_core::algorithm::Z_ALGORITHM_INFO_TARGET => {
+                        return self.emit_z_algorithm_info_call(args)
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {

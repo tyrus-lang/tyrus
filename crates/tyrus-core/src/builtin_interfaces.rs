@@ -447,6 +447,14 @@ pub fn kmp_search_info_fields() -> Vec<Field> {
     ]);
     fields
 }
+pub fn z_algorithm_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("zTable", Type::Array(Box::new(Type::Usize))),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("windowExtensionCount", Type::Usize),
+    ]
+}
 pub fn edmonds_blossom_info_fields() -> Vec<Field> {
     let mut fields = matching_info_fields();
     fields.extend([
@@ -1011,6 +1019,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("HungarianInfo".to_string(), hungarian_info_fields());
     interfaces.insert("StringSearchInfo".to_string(), string_search_info_fields());
     interfaces.insert("KmpSearchInfo".to_string(), kmp_search_info_fields());
+    interfaces.insert("ZAlgorithmInfo".to_string(), z_algorithm_info_fields());
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());

@@ -301,6 +301,7 @@ pub const EXPONENTIAL_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_exponential_
 pub const KMP_SEARCH_TARGET: &str = "__tyrus_algorithm_kmp_search";
 pub const KMP_SEARCH_INFO_TARGET: &str = "__tyrus_algorithm_kmp_search_info";
 pub const Z_ALGORITHM_TARGET: &str = "__tyrus_algorithm_z_algorithm";
+pub const Z_ALGORITHM_INFO_TARGET: &str = "__tyrus_algorithm_z_algorithm_info";
 pub const RABIN_KARP_TARGET: &str = "__tyrus_algorithm_rabin_karp";
 pub const BOYER_MOORE_TARGET: &str = "__tyrus_algorithm_boyer_moore";
 pub const AHO_CORASICK_TARGET: &str = "__tyrus_algorithm_aho_corasick";
@@ -3032,6 +3033,27 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
     builtins.insert(
         "zAlgorithm".to_string(),
         path_algorithm_export(Z_ALGORITHM_TARGET, vec![Type::Str], usize_array(), false),
+    );
+    builtins.insert(
+        "zAlgorithmInfo".to_string(),
+        path_algorithm_export(
+            Z_ALGORITHM_INFO_TARGET,
+            vec![Type::Str],
+            Type::Named("ZAlgorithmInfo".to_string()),
+            false,
+        ),
+    );
+    builtins.insert(
+        "ZAlgorithmInfo".to_string(),
+        ExportInfo {
+            target: "ZAlgorithmInfo".to_string(),
+            ty: Type::Named("ZAlgorithmInfo".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::z_algorithm_info_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
     );
     builtins.insert(
         "ahoCorasick".to_string(),
