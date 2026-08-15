@@ -464,6 +464,17 @@ pub fn rabin_karp_info_fields() -> Vec<Field> {
     ]);
     fields
 }
+pub fn boyer_moore_info_fields() -> Vec<Field> {
+    let mut fields = string_search_info_fields();
+    fields.extend([
+        readonly_field(
+            "badCharacterTable",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("appliedShifts", Type::Array(Box::new(Type::Usize))),
+    ]);
+    fields
+}
 pub fn edmonds_blossom_info_fields() -> Vec<Field> {
     let mut fields = matching_info_fields();
     fields.extend([
@@ -622,6 +633,8 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("BiconnectedComponentsInfo", "ConnectivityInfo")
             | ("EdmondsBlossomInfo", "MatchingInfo")
             | ("KmpSearchInfo", "StringSearchInfo")
+            | ("RabinKarpInfo", "StringSearchInfo")
+            | ("BoyerMooreInfo", "StringSearchInfo")
     )
 }
 
@@ -1030,6 +1043,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("KmpSearchInfo".to_string(), kmp_search_info_fields());
     interfaces.insert("ZAlgorithmInfo".to_string(), z_algorithm_info_fields());
     interfaces.insert("RabinKarpInfo".to_string(), rabin_karp_info_fields());
+    interfaces.insert("BoyerMooreInfo".to_string(), boyer_moore_info_fields());
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());

@@ -11228,3 +11228,43 @@ fn materializes_f128_literals_from_their_source_text() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn emits_boyer_moore_study_result_with_owned_arrays() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-boyer-moore-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { BoyerMooreInfo, StringSearchInfo, boyerMooreInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: BoyerMooreInfo = boyerMooreInfo("ababa", "aba");
+                console.log(info.matches, info.badCharacterTable, info.appliedShifts);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-boyer-moore-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "boyer_moore_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_algorithm_boyer_moore_info"), "{ir}");
+    assert!(ir.contains("boyer.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}

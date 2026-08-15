@@ -2825,6 +2825,13 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     assert!(!native_exports()
         .iter()
         .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
+        Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
+    );
+    assert!(native_exports()
+        .iter()
+        .any(|export| { export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface }));
 }
 
 #[test]

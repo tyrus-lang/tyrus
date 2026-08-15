@@ -643,7 +643,7 @@ function createMainSidebar(locale: DocsLocale): DefaultTheme.SidebarItem[] {
             { text: 'KMP Search', link: withLocale('/modules/algorithm/kmp-search') },
             { text: 'Z Algorithm', link: withLocale('/modules/algorithm/z-algorithm') },
             { text: 'Rabin-Karp', link: withLocale('/modules/algorithm/rabin-karp') },
-            { text: 'boyerMoore', link: withLocale('/modules/algorithm/boyer-moore') },
+            { text: 'Boyer-Moore', link: withLocale('/modules/algorithm/boyer-moore') },
             { text: 'ahoCorasick', link: withLocale('/modules/algorithm/aho-corasick') },
             { text: 'levenshtein', link: withLocale('/modules/algorithm/levenshtein') },
             { text: 'Trie', link: withLocale('/modules/algorithm/trie') },

@@ -305,6 +305,7 @@ pub const Z_ALGORITHM_INFO_TARGET: &str = "__tyrus_algorithm_z_algorithm_info";
 pub const RABIN_KARP_TARGET: &str = "__tyrus_algorithm_rabin_karp";
 pub const RABIN_KARP_INFO_TARGET: &str = "__tyrus_algorithm_rabin_karp_info";
 pub const BOYER_MOORE_TARGET: &str = "__tyrus_algorithm_boyer_moore";
+pub const BOYER_MOORE_INFO_TARGET: &str = "__tyrus_algorithm_boyer_moore_info";
 pub const AHO_CORASICK_TARGET: &str = "__tyrus_algorithm_aho_corasick";
 pub const LEVENSHTEIN_TARGET: &str = "__tyrus_algorithm_levenshtein";
 
@@ -2879,11 +2880,32 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
         ),
     );
     builtins.insert(
+        "boyerMooreInfo".to_string(),
+        path_algorithm_export(
+            BOYER_MOORE_INFO_TARGET,
+            vec![Type::Str, Type::Str],
+            Type::Named("BoyerMooreInfo".to_string()),
+            false,
+        ),
+    );
+    builtins.insert(
         "RabinKarpInfo".to_string(),
         ExportInfo {
             target: "RabinKarpInfo".to_string(),
             ty: Type::Named("RabinKarpInfo".to_string()),
             interface_fields: Some(crate::builtin_interfaces::rabin_karp_info_fields()),
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "BoyerMooreInfo".to_string(),
+        ExportInfo {
+            target: "BoyerMooreInfo".to_string(),
+            ty: Type::Named("BoyerMooreInfo".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::boyer_moore_info_fields()),
             behavior_info: None,
             type_alias_ty: None,
             enum_info: None,

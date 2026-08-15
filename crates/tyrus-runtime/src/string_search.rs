@@ -36,6 +36,16 @@ pub struct TyrusRabinKarpInfo {
     pub hash_collision_count: usize,
     pub text_verification_count: usize,
 }
+#[repr(C)]
+pub struct TyrusBoyerMooreInfo {
+    pub text: *mut c_char,
+    pub pattern: *mut c_char,
+    pub matches: TyrusArray,
+    pub comparison_count: usize,
+    pub shift_count: usize,
+    pub bad_character_table: TyrusArray,
+    pub applied_shifts: TyrusArray,
+}
 
 use crate::TyrusArray;
 
@@ -208,6 +218,55 @@ fn boyer_moore(text: &[u8], pattern: &[u8]) -> Vec<usize> {
         }
     }
     matches
+}
+
+fn boyer_moore_info(
+    text: &[u8],
+    pattern: &[u8],
+) -> (Vec<usize>, usize, Vec<(usize, usize)>, Vec<usize>) {
+    let mut last = [usize::MAX; 256];
+    for (index, &byte) in pattern.iter().enumerate() {
+        last[byte as usize] = index;
+    }
+    let table = last
+        .iter()
+        .enumerate()
+        .filter_map(|(byte, &index)| (index != usize::MAX).then_some((byte, index)))
+        .collect();
+    if pattern.is_empty() {
+        return ((0..=text.len()).collect(), 0, table, Vec::new());
+    }
+    if pattern.len() > text.len() {
+        return (Vec::new(), 0, table, Vec::new());
+    }
+    let mut matches = Vec::new();
+    let mut comparisons = 0;
+    let mut shifts = Vec::new();
+    let mut offset = 0;
+    while offset + pattern.len() <= text.len() {
+        let mut index = pattern.len();
+        while index > 0 {
+            comparisons += 1;
+            if pattern[index - 1] != text[offset + index - 1] {
+                break;
+            }
+            index -= 1;
+        }
+        let shift = if index == 0 {
+            matches.push(offset);
+            1
+        } else {
+            let bad = text[offset + index - 1];
+            match last[bad as usize] {
+                usize::MAX => index,
+                position if position < index - 1 => index - 1 - position,
+                _ => 1,
+            }
+        };
+        shifts.push(shift);
+        offset += shift;
+    }
+    (matches, comparisons, table, shifts)
 }
 
 fn aho_corasick(text: &[u8], patterns: &[Vec<u8>]) -> Vec<(usize, usize)> {
@@ -485,6 +544,51 @@ pub unsafe extern "C" fn tyrus_algorithm_boyer_moore(
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_boyer_moore_info(
+    text: *const c_char,
+    text_len: usize,
+    pattern: *const c_char,
+    pattern_len: usize,
+    output: *mut TyrusBoyerMooreInfo,
+) {
+    let (Some(text_bytes), Some(pattern_bytes), Some(output)) = (
+        bytes(text, text_len),
+        bytes(pattern, pattern_len),
+        output.as_mut(),
+    ) else {
+        return;
+    };
+    let (matches, comparisons, table, shifts) = boyer_moore_info(text_bytes, pattern_bytes);
+    let mut matches_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut table_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut shifts_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    write_usize_array(&mut matches_out, matches);
+    write_pair_array(&mut table_out, table);
+    write_usize_array(&mut shifts_out, shifts.clone());
+    *output = TyrusBoyerMooreInfo {
+        text: strdup(text),
+        pattern: strdup(pattern),
+        matches: matches_out,
+        comparison_count: comparisons,
+        shift_count: shifts.len(),
+        bad_character_table: table_out,
+        applied_shifts: shifts_out,
+    };
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_aho_corasick(
     text: *const c_char,
     text_len: usize,
@@ -547,6 +651,15 @@ mod tests {
             vec![(2, 0), (2, 1), (4, 0), (4, 1)]
         );
         assert_eq!(kmp_search(text, b""), vec![0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn boyer_moore_info_records_the_bad_character_search() {
+        let (matches, comparisons, table, shifts) = boyer_moore_info(b"ababa", b"aba");
+        assert_eq!(matches, vec![0, 2]);
+        assert_eq!(comparisons, 7);
+        assert_eq!(table, vec![(b'a' as usize, 2), (b'b' as usize, 1)]);
+        assert_eq!(shifts, vec![1, 1, 1]);
     }
 
     #[test]
