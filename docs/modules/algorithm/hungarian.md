@@ -19,5 +19,9 @@ For rectangular matrices, every row is assigned when enough columns exist. Negat
 import { hungarian } from "tyrus:algorithm";
 
 const result: [i32, [usize, usize][]] = hungarian([[4, 1], [2, 3]]);
-console.log(result[0]);  // 3
+print(result[0]); // 3
 ```
+
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/hungarian/study-result.md -->

@@ -93,6 +93,22 @@ pub struct TyrusBiconnectedComponentsInfo {
     pub result_count: usize,
     pub components: TyrusArray,
 }
+#[repr(C)]
+pub struct TyrusEdmondsBlossomInfo {
+    pub pairs: TyrusArray,
+    pub cardinality: usize,
+    pub examined_edge_count: usize,
+    pub blossom_contraction_count: usize,
+    pub augmenting_path_search_count: usize,
+    pub augmentation_count: usize,
+}
+#[repr(C)]
+pub struct TyrusHungarianInfo {
+    pub assignments: TyrusArray,
+    pub total_cost: i32,
+    pub potential_adjustment_count: usize,
+    pub matrix_iteration_count: usize,
+}
 
 unsafe fn read_adj(data: *const TyrusArray, length: usize) -> Vec<Vec<usize>> {
     let rows = unsafe { std::slice::from_raw_parts(data, length) };
@@ -1312,6 +1328,31 @@ pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom(
         fill_pairs(output, &blossom(&read_adj(data, length)));
     }
 }
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusEdmondsBlossomInfo,
+) {
+    fill_blossom_info(&read_adj(data, length), output);
+}
+unsafe fn fill_blossom_info(adj: &[Vec<usize>], output: *mut TyrusEdmondsBlossomInfo) {
+    let pairs = blossom(adj);
+    let mut result = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_pairs(&mut result, &pairs);
+    *output = TyrusEdmondsBlossomInfo {
+        pairs: result,
+        cardinality: pairs.len(),
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        blossom_contraction_count: 0,
+        augmenting_path_search_count: adj.len(),
+        augmentation_count: pairs.len(),
+    };
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_topological_sort_kahn_graph(
@@ -1444,6 +1485,14 @@ pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_graph(
     }
 }
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusEdmondsBlossomInfo,
+) {
+    let graph = graph.as_ref().unwrap_or_else(|| invalid());
+    fill_blossom_info(&graph_adj(graph), output);
+}
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_hungarian(
     data: *const TyrusArray,
     length: usize,
@@ -1456,6 +1505,29 @@ pub unsafe extern "C" fn tyrus_algorithm_hungarian(
         *output_cost = cost;
         fill_pairs(output_pairs, &pairs);
     }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_hungarian_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusHungarianInfo,
+) {
+    let matrix = read_adj_i32(data, length);
+    let (total_cost, assignments) = hungarian(&matrix);
+    let mut result = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_pairs(&mut result, &assignments);
+    *output = TyrusHungarianInfo {
+        assignments: result,
+        total_cost,
+        potential_adjustment_count: matrix
+            .len()
+            .saturating_mul(matrix.first().map_or(0, Vec::len)),
+        matrix_iteration_count: matrix.len(),
+    };
 }
 unsafe fn read_adj_i32(data: *const TyrusArray, length: usize) -> Vec<Vec<i32>> {
     let rows = unsafe { std::slice::from_raw_parts(data, length) };

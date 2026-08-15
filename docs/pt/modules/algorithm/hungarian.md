@@ -19,5 +19,9 @@ Para matrizes retangulares, cada linha é atribuída quando há colunas suficien
 import { hungarian } from "tyrus:algorithm";
 
 const result: [i32, [usize, usize][]] = hungarian([[4, 1], [2, 3]]);
-console.log(result[0]);  // 3
+print(result[0]); // 3
 ```
+
+## Resultado para estudo
+
+<!-- @include: ../../../.fragments/modules/algorithm/hungarian/study-result.md -->

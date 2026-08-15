@@ -928,6 +928,11 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "FindBridgesInfo") => Some("interface FindBridgesInfo extends ConnectivityInfo"),
         ("tyrus:algorithm", "FindCutVerticesInfo") => Some("interface FindCutVerticesInfo extends ConnectivityInfo"),
         ("tyrus:algorithm", "BiconnectedComponentsInfo") => Some("interface BiconnectedComponentsInfo extends ConnectivityInfo"),
+        ("tyrus:algorithm", "edmondsBlossomInfo") => Some("(adj: usize[][] | Graph) => EdmondsBlossomInfo — matching and augmenting-path metrics"),
+        ("tyrus:algorithm", "hungarianInfo") => Some("(costMatrix: i32[][]) => HungarianInfo — assignment and matrix metrics"),
+        ("tyrus:algorithm", "MatchingInfo") => Some("interface MatchingInfo"),
+        ("tyrus:algorithm", "EdmondsBlossomInfo") => Some("interface EdmondsBlossomInfo extends MatchingInfo"),
+        ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
         _ => None,
     }
 }
@@ -1077,6 +1082,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             "tyrus:algorithm",
             "findBridgesInfo" | "findCutVerticesInfo" | "biconnectedComponentsInfo",
         ) => &["adj"][..],
+        ("tyrus:algorithm", "edmondsBlossomInfo") => &["adj"][..],
+        ("tyrus:algorithm", "hungarianInfo") => &["costMatrix"][..],
         (
             "tyrus:algorithm",
             "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"

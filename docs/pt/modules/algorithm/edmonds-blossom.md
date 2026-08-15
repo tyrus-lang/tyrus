@@ -20,5 +20,9 @@ O resultado contém pares disjuntos de vértices emparelhados. A ordem dos pares
 import { edmondsBlossom } from "tyrus:algorithm";
 
 const matching: [usize, usize][] = edmondsBlossom([[1], [0], [3], [2]]);
-console.log(matching.length);  // 2
+print(matching.length); // 2
 ```
+
+## Resultado para estudo
+
+<!-- @include: ../../../.fragments/modules/algorithm/edmonds-blossom/study-result.md -->

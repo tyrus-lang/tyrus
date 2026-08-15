@@ -257,6 +257,8 @@ pub const FIND_BRIDGES_INFO_TARGET: &str = "__tyrus_algorithm_find_bridges_info"
 pub const FIND_CUT_VERTICES_INFO_TARGET: &str = "__tyrus_algorithm_find_cut_vertices_info";
 pub const BICONNECTED_COMPONENTS_INFO_TARGET: &str =
     "__tyrus_algorithm_biconnected_components_info";
+pub const EDMONDS_BLOSSOM_INFO_TARGET: &str = "__tyrus_algorithm_edmonds_blossom_info";
+pub const HUNGARIAN_INFO_TARGET: &str = "__tyrus_algorithm_hungarian_info";
 pub const FIND_BRIDGES_TARGET: &str = "__tyrus_algorithm_find_bridges";
 pub const FIND_CUT_VERTICES_TARGET: &str = "__tyrus_algorithm_find_cut_vertices";
 pub const BICONNECTED_COMPONENTS_TARGET: &str = "__tyrus_algorithm_biconnected_components";
@@ -2791,6 +2793,52 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, params, result) in [
+        (
+            "edmondsBlossomInfo",
+            EDMONDS_BLOSSOM_INFO_TARGET,
+            vec![path_input(unweighted_adjacency())],
+            "EdmondsBlossomInfo",
+        ),
+        (
+            "hungarianInfo",
+            HUNGARIAN_INFO_TARGET,
+            vec![capacity_matrix()],
+            "HungarianInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(target, params, Type::Named(result.to_string()), false),
+        );
+    }
+    for (name, fields) in [
+        (
+            "MatchingInfo",
+            crate::builtin_interfaces::matching_info_fields(),
+        ),
+        (
+            "EdmondsBlossomInfo",
+            crate::builtin_interfaces::edmonds_blossom_info_fields(),
+        ),
+        (
+            "HungarianInfo",
+            crate::builtin_interfaces::hungarian_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     for (name, target) in [
         ("mergeSort", MERGE_SORT_TARGET),
         ("quickSort", QUICK_SORT_TARGET),

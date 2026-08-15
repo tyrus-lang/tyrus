@@ -553,6 +553,68 @@ impl<'ctx> Codegen<'ctx> {
         Ok(value)
     }
 
+    fn emit_matching_info_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let (base, result_ty, graph_supported) = match target {
+            tyrus_core::algorithm::EDMONDS_BLOSSOM_INFO_TARGET => (
+                "tyrus_algorithm_edmonds_blossom_info",
+                Type::Named("EdmondsBlossomInfo".to_string()),
+                true,
+            ),
+            tyrus_core::algorithm::HUNGARIAN_INFO_TARGET => (
+                "tyrus_algorithm_hungarian_info",
+                Type::Named("HungarianInfo".to_string()),
+                false,
+            ),
+            _ => return Err("error: unknown matching info algorithm".into()),
+        };
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "matching.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer matching input type")?;
+        let graph = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
+        if graph && !graph_supported {
+            return Err("error: hungarianInfo Graph input is not supported".into());
+        }
+        let (name, params, call_args) = if graph {
+            (
+                format!("{base}_graph"),
+                vec![pointer.into(), pointer.into()],
+                vec![self.emit_expr(&args[0])?, output.into()],
+            )
+        } else {
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &input_ty, "matching.info.input")?;
+            (
+                base.to_string(),
+                vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                vec![data, length, output.into()],
+            )
+        };
+        let function = self.declare_libc_fn(&name, &params, None);
+        let values: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(function, &values, "matching.info.call")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&result_ty), output, "matching.info.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     fn emit_hungarian_algorithm_call(
         &mut self,
         args: &[Expr],
@@ -2564,6 +2626,8 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::FIND_BRIDGES_INFO_TARGET
                 | tyrus_core::algorithm::FIND_CUT_VERTICES_INFO_TARGET
                 | tyrus_core::algorithm::BICONNECTED_COMPONENTS_INFO_TARGET
+                | tyrus_core::algorithm::EDMONDS_BLOSSOM_INFO_TARGET
+                | tyrus_core::algorithm::HUNGARIAN_INFO_TARGET
                 | tyrus_core::algorithm::TARJAN_SCC_TARGET
                 | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
                 | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
@@ -2599,6 +2663,12 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::BICONNECTED_COMPONENTS_INFO_TARGET
             ) {
                 self.emit_connectivity_info_call(target, args)
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::EDMONDS_BLOSSOM_INFO_TARGET
+                    | tyrus_core::algorithm::HUNGARIAN_INFO_TARGET
+            ) {
+                self.emit_matching_info_call(target, args)
             } else if matches!(
                 target,
                 tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET

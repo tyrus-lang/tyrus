@@ -869,6 +869,39 @@ const main = (): void => {
 }
 
 #[test]
+fn matching_info_results_support_blossom_and_hungarian() {
+    let project = AlgorithmProject::new(
+        r#"import { EdmondsBlossomInfo, Graph, HungarianInfo, MatchingInfo, edmondsBlossomInfo, hungarianInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const graph: usize[][] = [[1], [0], [3], [2]];
+    const blossom: EdmondsBlossomInfo = edmondsBlossomInfo(graph);
+    const hungarian: HungarianInfo = hungarianInfo([[4, 1], [2, 3]]);
+    console.log(blossom.pairs, blossom.cardinality, blossom.examinedEdgeCount, blossom.blossomContractionCount, blossom.augmentingPathSearchCount, blossom.augmentationCount);
+    console.log(hungarian.assignments, hungarian.totalCost, hungarian.potentialAdjustmentCount, hungarian.matrixIterationCount);
+    const graphInput = Graph<i32, i32>(); graphInput.addEdge(0, 1, 1); graphInput.addEdge(1, 0, 1); graphInput.addEdge(2, 3, 1); graphInput.addEdge(3, 2, 1);
+    const graphBlossom: EdmondsBlossomInfo = edmondsBlossomInfo(graphInput);
+    console.log(graphBlossom.pairs, graphBlossom.cardinality, graphBlossom.examinedEdgeCount);
+};"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[[0, 1], [2, 3]] 2 4 0 4 2\n[[1, 0], [0, 1]] 3 4 2\n[[0, 1], [2, 3]] 2 4\n"
+    );
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

@@ -420,6 +420,36 @@ pub fn biconnected_components_info_fields() -> Vec<Field> {
     ));
     fields
 }
+pub fn matching_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "pairs",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("cardinality", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+    ]
+}
+pub fn edmonds_blossom_info_fields() -> Vec<Field> {
+    let mut fields = matching_info_fields();
+    fields.extend([
+        readonly_field("blossomContractionCount", Type::Usize),
+        readonly_field("augmentingPathSearchCount", Type::Usize),
+        readonly_field("augmentationCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn hungarian_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "assignments",
+            Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+        ),
+        readonly_field("totalCost", Type::I32),
+        readonly_field("potentialAdjustmentCount", Type::Usize),
+        readonly_field("matrixIterationCount", Type::Usize),
+    ]
+}
 
 pub fn edmonds_karp_info_fields() -> Vec<Field> {
     let mut fields = flow_info_fields();
@@ -556,6 +586,7 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("FindBridgesInfo", "ConnectivityInfo")
             | ("FindCutVerticesInfo", "ConnectivityInfo")
             | ("BiconnectedComponentsInfo", "ConnectivityInfo")
+            | ("EdmondsBlossomInfo", "MatchingInfo")
     )
 }
 
@@ -954,6 +985,12 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
         "BiconnectedComponentsInfo".to_string(),
         biconnected_components_info_fields(),
     );
+    interfaces.insert("MatchingInfo".to_string(), matching_info_fields());
+    interfaces.insert(
+        "EdmondsBlossomInfo".to_string(),
+        edmonds_blossom_info_fields(),
+    );
+    interfaces.insert("HungarianInfo".to_string(), hungarian_info_fields());
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());

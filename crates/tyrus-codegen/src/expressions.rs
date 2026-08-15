@@ -6569,6 +6569,8 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::FIND_BRIDGES_INFO_TARGET
                     | tyrus_core::algorithm::FIND_CUT_VERTICES_INFO_TARGET
                     | tyrus_core::algorithm::BICONNECTED_COMPONENTS_INFO_TARGET
+                    | tyrus_core::algorithm::EDMONDS_BLOSSOM_INFO_TARGET
+                    | tyrus_core::algorithm::HUNGARIAN_INFO_TARGET
                     | tyrus_core::algorithm::TARJAN_SCC_TARGET
                     | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
                     | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
@@ -12549,6 +12551,8 @@ impl<'ctx> Codegen<'ctx> {
             BICONNECTED_COMPONENTS_INFO_TARGET => {
                 Type::Named("BiconnectedComponentsInfo".to_string())
             }
+            EDMONDS_BLOSSOM_INFO_TARGET => Type::Named("EdmondsBlossomInfo".to_string()),
+            HUNGARIAN_INFO_TARGET => Type::Named("HungarianInfo".to_string()),
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,

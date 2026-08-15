@@ -19,5 +19,9 @@ En matrices rectangulares se asigna cada fila cuando hay suficientes columnas. S
 import { hungarian } from "tyrus:algorithm";
 
 const result: [i32, [usize, usize][]] = hungarian([[4, 1], [2, 3]]);
-console.log(result[0]);  // 3
+print(result[0]); // 3
 ```
+
+## Resultado para estudio
+
+<!-- @include: ../../../.fragments/modules/algorithm/hungarian/study-result.md -->
