@@ -69,6 +69,30 @@ pub struct TyrusHierholzerEulerianInfo {
     pub stack_pop_count: usize,
     pub joined_cycle_count: usize,
 }
+#[repr(C)]
+pub struct TyrusFindBridgesInfo {
+    pub examined_edge_count: usize,
+    pub discovery_indices: TyrusArray,
+    pub low_links: TyrusArray,
+    pub result_count: usize,
+    pub bridges: TyrusArray,
+}
+#[repr(C)]
+pub struct TyrusFindCutVerticesInfo {
+    pub examined_edge_count: usize,
+    pub discovery_indices: TyrusArray,
+    pub low_links: TyrusArray,
+    pub result_count: usize,
+    pub cut_vertices: TyrusArray,
+}
+#[repr(C)]
+pub struct TyrusBiconnectedComponentsInfo {
+    pub examined_edge_count: usize,
+    pub discovery_indices: TyrusArray,
+    pub low_links: TyrusArray,
+    pub result_count: usize,
+    pub components: TyrusArray,
+}
 
 unsafe fn read_adj(data: *const TyrusArray, length: usize) -> Vec<Vec<usize>> {
     let rows = unsafe { std::slice::from_raw_parts(data, length) };
@@ -433,7 +457,13 @@ fn fleury(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
 
 fn bridges_and_cuts(
     adj: &[Vec<usize>],
-) -> (Vec<(usize, usize)>, Vec<usize>, Vec<Vec<(usize, usize)>>) {
+) -> (
+    Vec<(usize, usize)>,
+    Vec<usize>,
+    Vec<Vec<(usize, usize)>>,
+    Vec<usize>,
+    Vec<usize>,
+) {
     validate(adj);
     let n = adj.len();
     let mut timer = 0;
@@ -524,14 +554,12 @@ fn bridges_and_cuts(
             }
         }
     }
-    (
-        bridges,
-        cuts.into_iter()
-            .enumerate()
-            .filter_map(|(u, yes)| yes.then_some(u))
-            .collect(),
-        components,
-    )
+    let cut_vertices = cuts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(u, yes)| yes.then_some(u))
+        .collect();
+    (bridges, cut_vertices, components, tin, low)
 }
 
 fn blossom(adj: &[Vec<usize>]) -> Vec<(usize, usize)> {
@@ -1156,6 +1184,124 @@ pub unsafe extern "C" fn tyrus_algorithm_biconnected_components(
         fill_nested_pairs(output, &bridges_and_cuts(&read_adj(data, length)).2);
     }
 }
+unsafe fn fill_connectivity_arrays(
+    discovery_indices: &mut TyrusArray,
+    low_links: &mut TyrusArray,
+    tin: &[usize],
+    low: &[usize],
+) {
+    fill_usize(discovery_indices, tin);
+    fill_usize(low_links, low);
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_bridges_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusFindBridgesInfo,
+) {
+    let adj = read_adj(data, length);
+    fill_find_bridges_info(&adj, output);
+}
+unsafe fn fill_find_bridges_info(adj: &[Vec<usize>], output: *mut TyrusFindBridgesInfo) {
+    let (bridges, _, _, tin, low) = bridges_and_cuts(adj);
+    let mut discovery_indices = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut low_links = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut result = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
+    fill_pairs(&mut result, &bridges);
+    *output = TyrusFindBridgesInfo {
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        discovery_indices,
+        low_links,
+        result_count: bridges.len(),
+        bridges: result,
+    };
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusFindCutVerticesInfo,
+) {
+    fill_find_cut_vertices_info(&read_adj(data, length), output);
+}
+unsafe fn fill_find_cut_vertices_info(adj: &[Vec<usize>], output: *mut TyrusFindCutVerticesInfo) {
+    let (_, cuts, _, tin, low) = bridges_and_cuts(adj);
+    let mut discovery_indices = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut low_links = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut result = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
+    fill_usize(&mut result, &cuts);
+    *output = TyrusFindCutVerticesInfo {
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        discovery_indices,
+        low_links,
+        result_count: cuts.len(),
+        cut_vertices: result,
+    };
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusBiconnectedComponentsInfo,
+) {
+    fill_biconnected_components_info(&read_adj(data, length), output);
+}
+unsafe fn fill_biconnected_components_info(
+    adj: &[Vec<usize>],
+    output: *mut TyrusBiconnectedComponentsInfo,
+) {
+    let (_, _, components, tin, low) = bridges_and_cuts(adj);
+    let mut discovery_indices = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut low_links = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut result = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_connectivity_arrays(&mut discovery_indices, &mut low_links, &tin, &low);
+    fill_nested_pairs(&mut result, &components);
+    *output = TyrusBiconnectedComponentsInfo {
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        discovery_indices,
+        low_links,
+        result_count: components.len(),
+        components: result,
+    };
+}
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom(
     data: *const TyrusArray,
@@ -1262,6 +1408,30 @@ pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_graph(
     unsafe {
         fill_nested_pairs(output, &bridges_and_cuts(&graph_adj(graph)).2);
     }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_bridges_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusFindBridgesInfo,
+) {
+    let graph = graph.as_ref().unwrap_or_else(|| invalid());
+    fill_find_bridges_info(&graph_adj(graph), output);
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_find_cut_vertices_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusFindCutVerticesInfo,
+) {
+    let graph = graph.as_ref().unwrap_or_else(|| invalid());
+    fill_find_cut_vertices_info(&graph_adj(graph), output);
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_biconnected_components_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusBiconnectedComponentsInfo,
+) {
+    let graph = graph.as_ref().unwrap_or_else(|| invalid());
+    fill_biconnected_components_info(&graph_adj(graph), output);
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_edmonds_blossom_graph(

@@ -253,6 +253,10 @@ pub const FLEURY_EULERIAN_TARGET: &str = "__tyrus_algorithm_fleury_eulerian";
 pub const HIERHOLZER_EULERIAN_TARGET: &str = "__tyrus_algorithm_hierholzer_eulerian";
 pub const FLEURY_EULERIAN_INFO_TARGET: &str = "__tyrus_algorithm_fleury_eulerian_info";
 pub const HIERHOLZER_EULERIAN_INFO_TARGET: &str = "__tyrus_algorithm_hierholzer_eulerian_info";
+pub const FIND_BRIDGES_INFO_TARGET: &str = "__tyrus_algorithm_find_bridges_info";
+pub const FIND_CUT_VERTICES_INFO_TARGET: &str = "__tyrus_algorithm_find_cut_vertices_info";
+pub const BICONNECTED_COMPONENTS_INFO_TARGET: &str =
+    "__tyrus_algorithm_biconnected_components_info";
 pub const FIND_BRIDGES_TARGET: &str = "__tyrus_algorithm_find_bridges";
 pub const FIND_CUT_VERTICES_TARGET: &str = "__tyrus_algorithm_find_cut_vertices";
 pub const BICONNECTED_COMPONENTS_TARGET: &str = "__tyrus_algorithm_biconnected_components";
@@ -2087,6 +2091,64 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             crate::builtin_interfaces::traversal_info_fields(),
         ),
         ("IddfsInfo", crate::builtin_interfaces::iddfs_info_fields()),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
+    for (name, target, result) in [
+        (
+            "findBridgesInfo",
+            FIND_BRIDGES_INFO_TARGET,
+            "FindBridgesInfo",
+        ),
+        (
+            "findCutVerticesInfo",
+            FIND_CUT_VERTICES_INFO_TARGET,
+            "FindCutVerticesInfo",
+        ),
+        (
+            "biconnectedComponentsInfo",
+            BICONNECTED_COMPONENTS_INFO_TARGET,
+            "BiconnectedComponentsInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![path_input(unweighted_adjacency())],
+                Type::Named(result.to_string()),
+                false,
+            ),
+        );
+    }
+    for (name, fields) in [
+        (
+            "ConnectivityInfo",
+            crate::builtin_interfaces::connectivity_info_fields(),
+        ),
+        (
+            "FindBridgesInfo",
+            crate::builtin_interfaces::find_bridges_info_fields(),
+        ),
+        (
+            "FindCutVerticesInfo",
+            crate::builtin_interfaces::find_cut_vertices_info_fields(),
+        ),
+        (
+            "BiconnectedComponentsInfo",
+            crate::builtin_interfaces::biconnected_components_info_fields(),
+        ),
     ] {
         builtins.insert(
             name.to_string(),

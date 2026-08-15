@@ -20,5 +20,11 @@ A lista deve conter entradas simétricas. Cada vértice aparece uma única vez.
 import { findCutVertices } from "tyrus:algorithm";
 
 const cuts: usize[] = findCutVertices([[1, 2], [0, 2, 3], [0, 1], [1]]);
-console.log(cuts.length);  // 1
+print(cuts.length); // 1
 ```
+
+## Resultado para estudo
+
+`findCutVerticesInfo` retorna `FindCutVerticesInfo`, com os vértices de corte copiados e métricas low-link compartilhadas.
+
+<!-- @include: ../../../.fragments/modules/algorithm/find-cut-vertices/study-result.md -->

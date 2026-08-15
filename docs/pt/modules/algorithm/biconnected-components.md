@@ -20,5 +20,11 @@ Cada array interno contém as arestas de um componente como pares de vértices. 
 import { biconnectedComponents } from "tyrus:algorithm";
 
 const components: [usize, usize][][] = biconnectedComponents([[1, 2], [0, 2, 3], [0, 1], [1]]);
-console.log(components.length);  // 2
+print(components.length); // 2
 ```
+
+## Resultado para estudo
+
+`biconnectedComponentsInfo` retorna `BiconnectedComponentsInfo`, com componentes copiados e métricas low-link compartilhadas.
+
+<!-- @include: ../../../.fragments/modules/algorithm/biconnected-components/study-result.md -->

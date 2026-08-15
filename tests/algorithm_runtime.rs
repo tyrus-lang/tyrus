@@ -836,6 +836,39 @@ const main = (): void => {
 }
 
 #[test]
+fn connectivity_info_results_support_arrays_and_graphs() {
+    let project = AlgorithmProject::new(
+        r#"import { BiconnectedComponentsInfo, ConnectivityInfo, FindBridgesInfo, FindCutVerticesInfo, Graph, biconnectedComponentsInfo, findBridgesInfo, findCutVerticesInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const adjacency: usize[][] = [[1, 2], [0, 2, 3], [0, 1], [1]];
+    const bridges: FindBridgesInfo = findBridgesInfo(adjacency);
+    const cuts: FindCutVerticesInfo = findCutVerticesInfo(adjacency);
+    const components: BiconnectedComponentsInfo = biconnectedComponentsInfo(adjacency);
+    console.log(bridges.bridges, bridges.examinedEdgeCount, bridges.discoveryIndices, bridges.lowLinks, bridges.resultCount);
+    console.log(cuts.cutVertices, cuts.examinedEdgeCount, cuts.discoveryIndices, cuts.lowLinks, cuts.resultCount);
+    console.log(components.components.length, components.examinedEdgeCount, components.discoveryIndices, components.lowLinks, components.resultCount);
+    const graph = Graph<i32, i32>();
+    graph.addEdge(0, 1, 1); graph.addEdge(1, 0, 1); graph.addEdge(1, 2, 1); graph.addEdge(2, 1, 1); graph.addEdge(2, 0, 1); graph.addEdge(0, 2, 1); graph.addEdge(1, 3, 1); graph.addEdge(3, 1, 1);
+    const graphBridges: FindBridgesInfo = findBridgesInfo(graph);
+    console.log(graphBridges.bridges, graphBridges.examinedEdgeCount, graphBridges.resultCount);
+};"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8(output.stdout).unwrap(), "[[1, 3]] 8 [0, 1, 2, 3] [0, 0, 0, 3] 1\n[1] 8 [0, 1, 2, 3] [0, 0, 0, 3] 1\n2 8 [0, 1, 2, 3] [0, 0, 0, 3] 2\n[[1, 3]] 8 1\n");
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

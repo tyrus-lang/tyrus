@@ -20,5 +20,11 @@ Each inner array contains the edges of one component as vertex pairs. Bridges fo
 import { biconnectedComponents } from "tyrus:algorithm";
 
 const components: [usize, usize][][] = biconnectedComponents([[1, 2], [0, 2, 3], [0, 1], [1]]);
-console.log(components.length);  // 2
+print(components.length); // 2
 ```
+
+## Study result
+
+`biconnectedComponentsInfo` returns `BiconnectedComponentsInfo`, with copied components and shared low-link metrics.
+
+<!-- @include: ../../.fragments/modules/algorithm/biconnected-components/study-result.md -->

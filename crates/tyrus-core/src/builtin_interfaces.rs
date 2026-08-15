@@ -385,6 +385,42 @@ pub fn hierholzer_eulerian_info_fields() -> Vec<Field> {
     fields
 }
 
+pub fn connectivity_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("discoveryIndices", Type::Array(Box::new(Type::Usize))),
+        readonly_field("lowLinks", Type::Array(Box::new(Type::Usize))),
+        readonly_field("resultCount", Type::Usize),
+    ]
+}
+pub fn find_bridges_info_fields() -> Vec<Field> {
+    let mut fields = connectivity_info_fields();
+    fields.push(readonly_field(
+        "bridges",
+        Type::Array(Box::new(Type::Tuple(vec![Type::Usize, Type::Usize]))),
+    ));
+    fields
+}
+pub fn find_cut_vertices_info_fields() -> Vec<Field> {
+    let mut fields = connectivity_info_fields();
+    fields.push(readonly_field(
+        "cutVertices",
+        Type::Array(Box::new(Type::Usize)),
+    ));
+    fields
+}
+pub fn biconnected_components_info_fields() -> Vec<Field> {
+    let mut fields = connectivity_info_fields();
+    fields.push(readonly_field(
+        "components",
+        Type::Array(Box::new(Type::Array(Box::new(Type::Tuple(vec![
+            Type::Usize,
+            Type::Usize,
+        ]))))),
+    ));
+    fields
+}
+
 pub fn edmonds_karp_info_fields() -> Vec<Field> {
     let mut fields = flow_info_fields();
     fields.extend([
@@ -517,6 +553,9 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("KosarajuSccInfo", "SccInfo")
             | ("FleuryEulerianInfo", "EulerianInfo")
             | ("HierholzerEulerianInfo", "EulerianInfo")
+            | ("FindBridgesInfo", "ConnectivityInfo")
+            | ("FindCutVerticesInfo", "ConnectivityInfo")
+            | ("BiconnectedComponentsInfo", "ConnectivityInfo")
     )
 }
 
@@ -904,6 +943,16 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert(
         "HierholzerEulerianInfo".to_string(),
         hierholzer_eulerian_info_fields(),
+    );
+    interfaces.insert("ConnectivityInfo".to_string(), connectivity_info_fields());
+    interfaces.insert("FindBridgesInfo".to_string(), find_bridges_info_fields());
+    interfaces.insert(
+        "FindCutVerticesInfo".to_string(),
+        find_cut_vertices_info_fields(),
+    );
+    interfaces.insert(
+        "BiconnectedComponentsInfo".to_string(),
+        biconnected_components_info_fields(),
     );
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());

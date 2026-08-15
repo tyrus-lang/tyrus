@@ -921,6 +921,13 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "SteinerTreeInfo") => Some("interface SteinerTreeInfo"),
         ("tyrus:algorithm", "SortInfo") => Some("interface SortInfo"),
         ("tyrus:algorithm", "BubbleSortInfo") => Some("interface BubbleSortInfo extends SortInfo"),
+        ("tyrus:algorithm", "findBridgesInfo") => Some("(adj: usize[][] | Graph) => FindBridgesInfo — bridge result and low-link metrics"),
+        ("tyrus:algorithm", "findCutVerticesInfo") => Some("(adj: usize[][] | Graph) => FindCutVerticesInfo — articulation result and low-link metrics"),
+        ("tyrus:algorithm", "biconnectedComponentsInfo") => Some("(adj: usize[][] | Graph) => BiconnectedComponentsInfo — component result and low-link metrics"),
+        ("tyrus:algorithm", "ConnectivityInfo") => Some("interface ConnectivityInfo"),
+        ("tyrus:algorithm", "FindBridgesInfo") => Some("interface FindBridgesInfo extends ConnectivityInfo"),
+        ("tyrus:algorithm", "FindCutVerticesInfo") => Some("interface FindCutVerticesInfo extends ConnectivityInfo"),
+        ("tyrus:algorithm", "BiconnectedComponentsInfo") => Some("interface BiconnectedComponentsInfo extends ConnectivityInfo"),
         _ => None,
     }
 }
@@ -1066,6 +1073,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         }
         ("tyrus:algorithm", "minCostMaxFlowInfo") => &["edges", "vertices", "source", "sink"][..],
         ("tyrus:algorithm", "fleuryEulerianInfo" | "hierholzerEulerianInfo") => &["adj"][..],
+        (
+            "tyrus:algorithm",
+            "findBridgesInfo" | "findCutVerticesInfo" | "biconnectedComponentsInfo",
+        ) => &["adj"][..],
         (
             "tyrus:algorithm",
             "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"

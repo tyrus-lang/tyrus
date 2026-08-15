@@ -20,5 +20,11 @@ The adjacency list is interpreted as undirected and should contain symmetric ent
 import { findCutVertices } from "tyrus:algorithm";
 
 const cuts: usize[] = findCutVertices([[1, 2], [0, 2, 3], [0, 1], [1]]);
-console.log(cuts.length);  // 1
+print(cuts.length); // 1
 ```
+
+## Study result
+
+`findCutVerticesInfo` returns `FindCutVerticesInfo`, with copied cut vertices and shared low-link metrics.
+
+<!-- @include: ../../.fragments/modules/algorithm/find-cut-vertices/study-result.md -->

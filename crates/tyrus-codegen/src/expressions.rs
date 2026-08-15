@@ -6566,6 +6566,9 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::algorithm::KOSARAJU_SCC_INFO_TARGET
                     | tyrus_core::algorithm::FLEURY_EULERIAN_INFO_TARGET
                     | tyrus_core::algorithm::HIERHOLZER_EULERIAN_INFO_TARGET
+                    | tyrus_core::algorithm::FIND_BRIDGES_INFO_TARGET
+                    | tyrus_core::algorithm::FIND_CUT_VERTICES_INFO_TARGET
+                    | tyrus_core::algorithm::BICONNECTED_COMPONENTS_INFO_TARGET
                     | tyrus_core::algorithm::TARJAN_SCC_TARGET
                     | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
                     | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
@@ -12541,6 +12544,11 @@ impl<'ctx> Codegen<'ctx> {
             KOSARAJU_SCC_INFO_TARGET => Type::Named("KosarajuSccInfo".to_string()),
             FLEURY_EULERIAN_INFO_TARGET => Type::Named("FleuryEulerianInfo".to_string()),
             HIERHOLZER_EULERIAN_INFO_TARGET => Type::Named("HierholzerEulerianInfo".to_string()),
+            FIND_BRIDGES_INFO_TARGET => Type::Named("FindBridgesInfo".to_string()),
+            FIND_CUT_VERTICES_INFO_TARGET => Type::Named("FindCutVerticesInfo".to_string()),
+            BICONNECTED_COMPONENTS_INFO_TARGET => {
+                Type::Named("BiconnectedComponentsInfo".to_string())
+            }
             BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
             SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
             SPARSE_TABLE_NEW_TARGET => Type::SparseTable,
