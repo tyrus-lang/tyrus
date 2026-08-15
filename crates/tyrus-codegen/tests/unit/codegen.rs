@@ -342,7 +342,7 @@ fn releases_every_owned_temporal_string_result() {
     assert!(ir.contains("declare void @tyrus_temporal_plain_month_day_from({ ptr, i64 }, ptr)"));
     assert!(ir.contains("declare void @tyrus_temporal_zoned_date_time_from({ ptr, i64 }, ptr)"));
     assert!(
-        ir.matches("call void @free(").count() >= 5,
+        ir.matches("call void @tyrus_string_release(").count() >= 5,
         "expected every owned temporal string to be released:\n{ir}"
     );
     let _ = std::fs::remove_dir_all(root);
@@ -459,7 +459,7 @@ fn emits_crypto_abi_for_bytes_aes_and_argon2_migration_checks() {
     assert!(ir.contains("crypto.argon2.hash.options.secret"));
     assert!(ir.contains("crypto.argon2.verify.options.secret"));
     assert!(ir.contains("async.payload.drop.copy.array.data"));
-    assert!(ir.contains("call void @free"));
+    assert!(ir.contains("call void @free("));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
@@ -557,7 +557,7 @@ fn releases_top_level_crypto_results_before_synthetic_main_returns() {
     compile(&program, "crypto_global", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.payload.drop.copy.array.data"));
-    assert!(ir.contains("call void @free"));
+    assert!(ir.contains("call void @free("));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
@@ -1335,8 +1335,8 @@ fn clones_the_string_element_of_a_returned_owned_tuple() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("@llvm.memcpy"),
-        "expected the tuple's string element to be cloned by length:\n{ir}"
+        ir.contains("@tyrus_string_share"),
+        "expected the tuple's string element to be given its own reference:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1387,8 +1387,8 @@ fn destructuring_a_direct_calls_owned_tuple_does_not_leave_a_dangling_pending_re
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("@llvm.memcpy"),
-        "expected the destructured string element to still be cloned:\n{ir}"
+        ir.contains("@tyrus_string_share"),
+        "expected the destructured string element to get its own reference:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
@@ -1472,7 +1472,7 @@ fn string_concatenation_registers_its_own_fresh_buffer_as_owned() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("call void @free("),
+        ir.contains("call void @tyrus_string_release("),
         "expected the concatenated buffer to be released at scope exit:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2123,15 +2123,15 @@ fn transfers_owned_awaited_bindings_and_assignments_into_the_async_frame() {
     assert!(ir.contains("async.await.binding.payload"));
     assert!(ir.contains("async.payload.drop.string"));
     assert!(
-        ir.contains("async.payload.drop.string") && ir.contains("str_release"),
+        ir.contains("async.payload.drop.string") && ir.contains("@tyrus_string_release"),
         "an async payload's string must be released through its ownership bit"
     );
     assert!(
-        ir.contains("async.payload.drop.string") && ir.contains("str_release"),
+        ir.contains("async.payload.drop.string") && ir.contains("@tyrus_string_release"),
         "an awaited binding's string must be released through its ownership bit"
     );
     assert!(
-        ir.contains("str_release"),
+        ir.contains("@tyrus_string_release"),
         "a captured string must be released through its ownership bit"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -2169,7 +2169,7 @@ fn replaces_repeated_owned_await_bindings_before_the_next_loop_iteration() {
     assert!(ir.contains("async.local.initialized"));
     assert!(ir.contains("async.local.drop"));
     assert!(ir.contains("async.payload.drop.string"));
-    assert!(ir.contains("str_release"));
+    assert!(ir.contains("@tyrus_string_release"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
@@ -3159,11 +3159,11 @@ fn clones_and_releases_owned_string_async_parameters() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.param.string.clone"));
     assert!(
-        ir.contains("async.drop.value") && ir.contains("str_release"),
+        ir.contains("async.drop.value") && ir.contains("@tyrus_string_release"),
         "an async string parameter must be released through its ownership bit"
     );
     assert!(
-        ir.contains("str_release"),
+        ir.contains("@tyrus_string_release"),
         "a captured string must be released through its ownership bit"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3291,11 +3291,11 @@ fn stores_and_releases_owned_const_string_locals_across_awaits() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("async.frame.local.message"));
     assert!(
-        ir.contains("async.drop.message") && ir.contains("str_release"),
+        ir.contains("async.drop.message") && ir.contains("@tyrus_string_release"),
         "an async string local must be released through its ownership bit"
     );
     assert!(
-        ir.contains("str_release"),
+        ir.contains("@tyrus_string_release"),
         "an async frame local's string must be released through its ownership bit"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3396,7 +3396,7 @@ fn accepts_const_string_local_from_owned_function_return() {
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(ir.contains("owned.return"));
     assert!(
-        ir.contains("str_release"),
+        ir.contains("@tyrus_string_release"),
         "an async frame local's string must be released through its ownership bit"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -3446,7 +3446,7 @@ fn stores_and_releases_owned_string_local_from_native_crypto_call_in_async_fn() 
     assert!(ir.contains("tyrus_crypto_jwt_sign"));
     assert!(ir.contains("async.frame.local.token"));
     assert!(
-        ir.contains("str_release"),
+        ir.contains("@tyrus_string_release"),
         "an async frame local's string must be released through its ownership bit"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -4742,7 +4742,7 @@ fn escaping_closure_clones_owned_captures_and_generates_a_destructor() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("@llvm.memcpy"),
+        ir.contains("@tyrus_string_share"),
         "an owned capture must be cloned into the environment, not aliased"
     );
     assert!(
@@ -5103,7 +5103,7 @@ fn emits_runtime_string_for_template_literal() {
     // Joined in one pass: the parts carry their lengths, so there is nothing
     // to measure and no format string to walk.
     assert!(ir.contains("@llvm.memcpy"));
-    assert!(ir.contains("@malloc"));
+    assert!(ir.contains("@tyrus_string_alloc"));
     for absent in ["@snprintf", "@calloc"] {
         assert!(
             !ir.contains(absent),
@@ -5398,7 +5398,7 @@ fn fs_read_file_sync_return_value_is_registered_as_owned() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     assert!(
-        ir.contains("call void @free("),
+        ir.contains("call void @tyrus_string_release("),
         "expected readFileSync's result to be released at scope exit:\n{ir}"
     );
     std::fs::remove_file(ir_path).unwrap();
@@ -7248,10 +7248,9 @@ fn validation_failure_releases_owned_temporaries_before_longjmp() {
         .filter(|block| block.starts_with("validation.collection.failure"))
         .collect::<Vec<_>>();
     assert!(
-        failure_blocks
-            .iter()
-            .any(|block| block.contains("call void @free("))
-            && ir.matches("call void @free(").count() >= 4,
+        failure_blocks.iter().any(|block| {
+            block.contains("call void @free(") || block.contains("call void @tyrus_string_release(")
+        }) && ir.matches("call void @tyrus_string_release(").count() >= 4,
         "object and parameter validation failures must release their owned temporaries:\n{ir}"
     );
     std::fs::remove_file(output.with_extension("ll")).unwrap();
@@ -8212,7 +8211,7 @@ fn env_startup_releases_owned_strings_used_only_for_validation() {
         .find("call { ptr, i64 } @tyrus_env_get_str")
         .expect("string getter");
     let release = ir[getter..]
-        .find("str_release")
+        .find("@tyrus_string_release")
         .expect("validation string release");
     assert!(release > 0);
 }
@@ -9933,7 +9932,7 @@ fn string_char_at_registers_its_result_as_owned() {
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
     assert!(
-        ir.contains("call void @free("),
+        ir.contains("call void @tyrus_string_release("),
         "expected charAt's result to be released at scope exit:\n{ir}"
     );
     let _ = std::fs::remove_file(output.with_extension("ll"));
@@ -9969,7 +9968,7 @@ fn string_concat_with_three_arguments_frees_every_intermediate_result() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    let free_calls = ir.matches("call void @free(").count();
+    let free_calls = ir.matches("call void @tyrus_string_release(").count();
     assert!(
         free_calls >= 3,
         "expected at least 3 frees (2 intermediates + final result), found {free_calls}:\n{ir}"
@@ -10009,7 +10008,8 @@ fn array_join_keys_and_entries_register_their_result_as_owned() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    let free_calls = ir.matches("call void @free(").count();
+    let free_calls = ir.matches("call void @free(").count()
+        + ir.matches("call void @tyrus_string_release(").count();
     assert!(
         free_calls >= 3,
         "expected join/keys/entries results to each be released at scope exit, found {free_calls} frees:\n{ir}"
@@ -10134,7 +10134,8 @@ fn array_pop_on_a_dynamically_built_array_still_frees_the_element_deeply() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    let free_calls = ir.matches("call void @free(").count();
+    let free_calls = ir.matches("call void @free(").count()
+        + ir.matches("call void @tyrus_string_release(").count();
     assert!(
         free_calls >= 2,
         "expected both the box and the popped element to be freed, found {free_calls}:\n{ir}"
@@ -10171,7 +10172,8 @@ fn mixed_array_literal_releases_the_buffer_and_only_the_owned_elements() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    let free_calls = ir.matches("call void @free(").count();
+    let free_calls = ir.matches("call void @free(").count()
+        + ir.matches("call void @tyrus_string_release(").count();
     assert!(
         free_calls >= 2,
         "expected both the buffer and the one owned element to be freed, found {free_calls}:\n{ir}"
@@ -10393,7 +10395,7 @@ fn helper_functions_do_not_free_module_globals() {
     );
     let helper = ir_fn_body(&ir, "helper");
     assert!(
-        !helper.contains("@free"),
+        !helper.contains("@tyrus_string_release"),
         "helper must not release module globals it does not own:\n{helper}"
     );
     assert!(
@@ -10401,7 +10403,10 @@ fn helper_functions_do_not_free_module_globals() {
         "helper should still print"
     );
     let main = ir_fn_body(&ir, "main");
-    assert!(main.contains("@free"), "main still owns module globals");
+    assert!(
+        main.contains("@tyrus_string_release"),
+        "main still owns module globals"
+    );
 }
 
 #[test]
@@ -10563,7 +10568,7 @@ fn a_concatenation_chain_allocates_once() {
         .nth(1)
         .expect("the entry function");
     let main = main.split("\n}\n").next().expect("the function body");
-    let allocations = main.matches("@malloc").count();
+    let allocations = main.matches("@tyrus_string_alloc").count();
     assert_eq!(
         allocations, 1,
         "a six-operator chain must allocate once, found {allocations} allocations:\n{main}"
@@ -10600,7 +10605,7 @@ fn a_two_operand_concatenation_is_unchanged() {
         .nth(1)
         .expect("the entry function");
     let main = main.split("\n}\n").next().expect("the function body");
-    assert_eq!(main.matches("@malloc").count(), 1);
+    assert_eq!(main.matches("@tyrus_string_alloc").count(), 1);
 
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);

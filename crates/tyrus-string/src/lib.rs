@@ -79,6 +79,7 @@
 
 use std::alloc::Layout;
 use std::ffi::{c_char, CString};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[cfg(kani)]
 mod kani_proofs;
@@ -175,14 +176,9 @@ impl TyrusString {
             // nothing to free anyway: hand back the borrowed empty value.
             return Self::from_static("");
         }
-        let layout = Self::buffer_layout(bytes.len());
-        // SAFETY: the layout is non-zero-sized, checked just above.
-        let buffer = unsafe { std::alloc::alloc(layout) };
-        if buffer.is_null() {
-            std::alloc::handle_alloc_error(layout);
-        }
-        // SAFETY: `buffer` is a fresh allocation of exactly `bytes.len()` bytes
-        // and cannot overlap the source.
+        let buffer = Self::alloc_buffer(bytes.len());
+        // SAFETY: `buffer` is a fresh allocation with room for exactly
+        // `bytes.len()` bytes after the header, and cannot overlap the source.
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, bytes.len()) };
         Some(Self {
             ptr: buffer,
@@ -210,18 +206,128 @@ impl TyrusString {
         if bytes == 0 {
             return;
         }
-        // SAFETY: an owned buffer came from `from_str_owned`, which allocated
-        // exactly this layout.
+        // SAFETY: ownership was checked, so the buffer carries a count.
+        let count = unsafe { self.reference_count() };
+        // `Release` so everything this thread did with the text happens before
+        // the reference goes away, and an `Acquire` fence on the last one so
+        // the thread that frees sees all of it. This is `Arc`'s arrangement,
+        // for `Arc`'s reason.
+        if count.fetch_sub(1, Ordering::Release) != 1 {
+            return;
+        }
+        std::sync::atomic::fence(Ordering::Acquire);
+        // SAFETY: the count reached zero, so this is the last reference, and
+        // the allocation began `HEADER` bytes before the text.
         unsafe {
-            std::alloc::dealloc(self.ptr as *mut u8, Self::buffer_layout(bytes));
+            std::alloc::dealloc(
+                self.ptr.sub(Self::HEADER) as *mut u8,
+                Self::buffer_layout(bytes),
+            );
         }
     }
 
     /// The layout every owned buffer is allocated and released with: exactly the
     /// text's bytes, aligned to one. Written once so the two sides cannot drift.
     #[inline]
+    /// The layout of the whole allocation: the reference count, then the text.
+    ///
+    /// The count lives *in the allocation* rather than in the value, and that
+    /// placement is the whole design. A fourth field would have put it in the
+    /// value and pushed the struct to twenty-four bytes, which is the System V
+    /// threshold — the same trade that killed the small-string optimization.
+    /// Here the value stays sixteen bytes and shares cost nothing to pass.
+    ///
+    /// [`HEADER`](Self::HEADER) bytes of it come before the text, so the count
+    /// of a live string is always at `ptr - HEADER`. That is exactly why a
+    /// *slice* cannot share: its pointer would sit somewhere inside the text,
+    /// at an offset the value has nowhere to record, and the count would no
+    /// longer be a fixed distance behind it.
     fn buffer_layout(bytes: usize) -> Layout {
-        Layout::from_size_align(bytes, 1).expect("a byte-aligned layout of a checked length")
+        Layout::from_size_align(Self::HEADER + bytes, Self::HEADER)
+            .expect("a header-aligned layout of a checked length")
+    }
+
+    /// Bytes reserved before the text for the reference count.
+    ///
+    /// Eight rather than four, so the text starts aligned and the arithmetic
+    /// linking a text pointer to its count is a single constant that the
+    /// generated code can share verbatim.
+    pub const HEADER: usize = 8;
+
+    /// The reference count belonging to an owned buffer.
+    ///
+    /// # Safety
+    ///
+    /// The value must own a heap buffer — a static or borrowed one has no
+    /// header, and reading eight bytes before a literal in `.rodata` is a read
+    /// of whatever the linker put there.
+    unsafe fn reference_count(&self) -> &AtomicU32 {
+        debug_assert!(self.is_owned(), "only an owned buffer carries a count");
+        // SAFETY: `from_str_owned` allocated `HEADER + len` and returned the
+        // pointer advanced past the header, so this lands on the count.
+        unsafe { &*self.ptr.sub(Self::HEADER).cast::<AtomicU32>() }
+    }
+
+    /// Allocates a buffer with its reference count, returning the text pointer.
+    ///
+    /// The one allocation site for owned text. The generated code reaches it
+    /// through `tyrus_string_alloc` rather than reproducing the layout, so the
+    /// header's size and the count's initial value are stated once.
+    pub fn alloc_buffer(bytes: usize) -> *mut u8 {
+        if bytes == 0 {
+            // Nothing to own, and a zero-sized allocation is undefined. The
+            // empty string is static everywhere else too.
+            return std::ptr::null_mut();
+        }
+        let layout = Self::buffer_layout(bytes);
+        // SAFETY: the layout is non-zero-sized, checked just above.
+        let allocation = unsafe { std::alloc::alloc(layout) };
+        if allocation.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        // SAFETY: the allocation is at least `HEADER` bytes and aligned for it.
+        unsafe { allocation.cast::<AtomicU32>().write(AtomicU32::new(1)) };
+        // SAFETY: the allocation has room for the header plus `bytes`.
+        unsafe { allocation.add(Self::HEADER) }
+    }
+
+    /// Another value over the same buffer, sharing rather than copying it.
+    ///
+    /// This is what replaced "a clone allocates and copies": strings are
+    /// immutable, so two values over one buffer can never disagree, and the
+    /// only reason a copy was ever needed is that two owners would have freed
+    /// it twice. A count answers that directly.
+    ///
+    /// A value that owns nothing has to be *copied*, not aliased, and the
+    /// reason is a distinction this representation deliberately does not draw.
+    /// A literal in `.rodata` is immortal and could be aliased safely; a borrow
+    /// of someone else's buffer cannot, because the caller asking to share is
+    /// asking for something it may keep after the source is gone. Both have the
+    /// ownership bit clear and nothing tells them apart, so the safe answer is
+    /// the one that is always right — which is also exactly what a clone cost
+    /// before, so nothing regressed to buy the owned case its increment.
+    pub fn share(&self) -> Self {
+        if !self.is_owned() {
+            // SAFETY: a non-owned value's buffer is live for this call, which
+            // is the contract every caller of the sharing path already meets.
+            let text = unsafe { self.as_str() };
+            return Self::from_str_owned(text).unwrap_or_else(Self::null);
+        }
+        // SAFETY: ownership was just checked.
+        let count = unsafe { self.reference_count() };
+        // `Relaxed` is enough to *add* a reference: the thread doing so already
+        // holds one, so the buffer cannot be freed underneath it, and no other
+        // memory is being published by the increment.
+        let previous = count.fetch_add(1, Ordering::Relaxed);
+        assert!(
+            previous < u32::MAX,
+            "reference count overflow on a shared string"
+        );
+        Self {
+            ptr: self.ptr,
+            bytes: self.bytes,
+            chars: self.chars,
+        }
     }
 
     /// Both length fields as the single word the C ABI packs them into.
@@ -249,20 +355,20 @@ impl TyrusString {
         Self::from_static(text).expect("a literal is far below the length limit")
     }
 
-    /// An owned copy of this string's text.
+    /// A value over this string's text that the caller may keep.
     ///
-    /// The replacement for `strdup`, which found the end at a NUL. This copies
-    /// exactly the byte length the value already carries — and does not recount
-    /// characters, because the count is copied along with the text.
+    /// This copied the bytes until the buffer started carrying a reference
+    /// count — it was the replacement for `strdup`, which found the end at a
+    /// NUL. Now it is [`share`](Self::share) under the name the runtime already
+    /// called it by: the promise was never "a private copy", it was "something
+    /// I may outlive the source with", and a counted reference keeps that
+    /// promise without moving any bytes.
     ///
     /// # Safety
     ///
     /// The buffer must still be live.
     pub unsafe fn clone_owned(&self) -> Option<Self> {
-        if self.is_null() {
-            return Some(Self::null());
-        }
-        Self::from_str_owned(unsafe { self.as_str() })
+        Some(self.share())
     }
 
     /// A view over Rust text, for handing a `&str` to a native function.
@@ -327,16 +433,16 @@ impl TyrusString {
         }
     }
 
-    /// A string over a heap buffer this value takes responsibility for freeing.
-    ///
-    /// # Safety
-    ///
-    /// `ptr` must be non-null and valid for reads of `bytes` bytes holding
-    /// valid UTF-8, and must be a live allocation nothing else will free.
-    /// Ownership moves into the return value.
-    pub unsafe fn from_owned(ptr: *mut u8, bytes: usize) -> Option<Self> {
-        Some(unsafe { Self::borrowed(ptr, bytes) }?.into_owned())
-    }
+    // `from_owned` used to live here: it took any live pointer and marked the
+    // value its owner. That became unsound the moment ownership started meaning
+    // "holds a reference" — the count sits `HEADER` bytes before the text, so a
+    // buffer that did not come from `from_str_owned` has no count there, and
+    // adopting one would read and later free memory that was never part of it.
+    //
+    // Owned buffers now have exactly one source on this side, which is what
+    // makes the header an invariant rather than a convention. The generated
+    // code has its own allocation site and reproduces the same layout; the test
+    // that compares the two is what keeps them honest.
 
     /// A string over a buffer owned by someone else, which this value will
     /// never free.
@@ -379,12 +485,9 @@ impl TyrusString {
         ))
     }
 
-    /// Marks the buffer as this value's to free. Consuming rather than mutating
-    /// in place, so the borrowed value cannot outlive the claim.
-    fn into_owned(mut self) -> Self {
-        self.bytes |= OWNED;
-        self
-    }
+    // `into_owned` went with `from_owned`: claiming ownership of a buffer is
+    // no longer a bit to set, it is a reference to hold, and the only way to
+    // hold one is to have allocated it.
 
     /// The number of characters, in constant time. This is what `length`
     /// returns, and reading it is the point of the whole representation.

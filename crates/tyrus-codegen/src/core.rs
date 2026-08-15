@@ -306,7 +306,6 @@ impl<'ctx> Codegen<'ctx> {
         owned_slot: PointerValue<'ctx>,
         error_slot: PointerValue<'ctx>,
     ) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let owned = self
             .builder
             .build_load(self.context.bool_type(), owned_slot, "catch.err.owned")
@@ -319,12 +318,17 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
 
         self.builder.position_at_end(free_bb);
+        // The whole value, not its pointer: a thrown message's allocation
+        // begins before its text, and how many references are left is recorded
+        // there. The bit loaded above still decides *whether* this catch owns
+        // what it caught — that question is genuinely dynamic here, since a
+        // catch site can be reached by several `throw`s, not all of them owned.
         let value = self
             .builder
-            .build_load(pointer, error_slot, "catch.err.value")
-            .unwrap();
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder.build_call(free, &[value.into()], "").unwrap();
+            .build_load(self.string_abi_type(), error_slot, "catch.err.value")
+            .unwrap()
+            .into_struct_value();
+        self.emit_string_release(value)?;
         self.builder.build_unconditional_branch(done_bb).unwrap();
 
         self.builder.position_at_end(done_bb);
@@ -862,7 +866,6 @@ impl<'ctx> Codegen<'ctx> {
         slot: PointerValue<'ctx>,
         bit_slot: PointerValue<'ctx>,
     ) {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let owned = self
             .builder
             .build_load(
@@ -882,13 +885,21 @@ impl<'ctx> Codegen<'ctx> {
             .build_conditional_branch(owned, release, next)
             .unwrap();
         self.builder.position_at_end(release);
+        // Loads the whole string rather than its pointer. The side-channel bit
+        // above says *whether* this binding owns what it holds; only the value
+        // knows how to give it up, since the allocation starts before the text
+        // and how many references remain is recorded there.
         let value = self
             .builder
-            .build_load(pointer, slot, &format!("mut.str.{name}.value"))
+            .build_load(
+                self.string_abi_type(),
+                slot,
+                &format!("mut.str.{name}.value"),
+            )
             .unwrap()
-            .into_pointer_value();
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
-        self.builder.build_call(free, &[value.into()], "").unwrap();
+            .into_struct_value();
+        self.emit_string_release(value)
+            .expect("releasing a rebound string is always emittable");
         self.builder.build_unconditional_branch(next).unwrap();
         self.builder.position_at_end(next);
     }
@@ -15099,13 +15110,20 @@ impl<'ctx> Codegen<'ctx> {
                 .build_conditional_branch(owned, release, next)
                 .unwrap();
             self.builder.position_at_end(release);
+            // The tracked bit says whether this frame owns the string; the
+            // value says how to give it up, which is no longer "free the
+            // pointer" now that the allocation starts before the text.
             let value = self
                 .builder
-                .build_load(pointer, slot, &format!("async.drop.{local_name}"))
+                .build_load(
+                    self.string_abi_type(),
+                    slot,
+                    &format!("async.drop.{local_name}"),
+                )
                 .unwrap()
-                .into_pointer_value();
-            let free = self.declare_libc_fn("free", &[pointer.into()], None);
-            self.builder.build_call(free, &[value.into()], "").unwrap();
+                .into_struct_value();
+            self.emit_string_release(value)
+                .expect("releasing a tracked frame local is always emittable");
             self.builder.build_unconditional_branch(next).unwrap();
             self.builder.position_at_end(next);
         }
@@ -15666,7 +15684,9 @@ impl<'ctx> Codegen<'ctx> {
             self.mark_async_frame_slot_initialized(slot, true);
         }
         self.store_var(binding, slot, resolved);
-        Ok(AsyncErrorCleanup::Message(owned_message))
+        Ok(AsyncErrorCleanup::Message(
+            owned_message.into_struct_value(),
+        ))
     }
 
     fn emit_async_error_cleanup(&mut self, cleanup: &AsyncErrorCleanup<'ctx>) {

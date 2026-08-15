@@ -237,52 +237,31 @@ impl<'ctx> Codegen<'ctx> {
         bytes: IntValue<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
+        // Not `malloc`: an owned buffer carries a reference count in front of
+        // its text, and the runtime is where that layout is defined. Emitting
+        // the header here would be a second definition of it, agreeing with the
+        // first by convention across a language boundary.
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let malloc =
-            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        let allocate = self.declare_libc_fn(
+            "tyrus_string_alloc",
+            &[self.usize_type().into()],
+            Some(pointer.into()),
+        );
         Ok(self
             .builder
-            .build_call(malloc, &[bytes.into()], name)
+            .build_call(allocate, &[bytes.into()], name)
             .map_err(|error| error.to_string())?
             .try_as_basic_value()
             .basic()
-            .ok_or("internal: `malloc` returned no value")?
+            .ok_or("internal: `tyrus_string_alloc` returned no value")?
             .into_pointer_value())
-    }
-
-    /// An owned copy of a string, for a value that has to outlive whatever it
-    /// was borrowed from — a parameter captured into an async frame, a message
-    /// stored on a promise.
-    ///
-    /// Copies exactly the byte length the value already carries, and **does not
-    /// recount characters**: the count is copied along with the text. The
-    /// ownership bit is set on the copy, which is what makes it the caller's to
-    /// release. This is what `strdup` did, minus the search for a terminator.
-    pub(super) fn emit_string_clone(
-        &self,
-        value: StructValue<'ctx>,
-        name: &str,
-    ) -> Result<StructValue<'ctx>, String> {
-        let bytes = self.string_byte_len(value)?;
-        let buffer = self.emit_string_buffer(bytes, name)?;
-        self.builder
-            .build_memcpy(buffer, 1, self.string_data_ptr(value)?, 1, bytes)
-            .map_err(|error| error.to_string())?;
-        // The lengths are rebuilt rather than copied from the source's packed
-        // word. Copying it was right while every string was a pointer and a
-        // length; it stopped being right when a value could carry its text
-        // inline, because the word then also carries the inline discriminant —
-        // and a clone that claims to be inline while pointing at a fresh heap
-        // buffer reads its own pointer as text.
-        self.build_owned_string(buffer, bytes, self.string_char_len(value)?, name)
     }
 
     /// Assembles an owned string from a buffer and the two lengths it holds.
     ///
     /// Every producer of a heap string goes through here, so the packed word is
     /// built in one place: byte length in the low half with the ownership bit,
-    /// character count in the high half, and the inline discriminant clear —
-    /// which it must be, because the text is behind the pointer.
+    /// character count in the high half.
     pub(super) fn build_owned_string(
         &self,
         buffer: PointerValue<'ctx>,
@@ -306,16 +285,37 @@ impl<'ctx> Codegen<'ctx> {
         self.build_string(buffer, packed, name)
     }
 
-    /// A fresh string holding `left` followed by `right`, for the `+` operator.
+    /// Another reference to a string, for a value that has to outlive whatever
+    /// it was read from.
     ///
-    /// Two `memcpy`s of lengths already known, into a buffer of exactly the
-    /// text's size, and a character count that is the sum of the two counts
-    /// rather than a fresh scan.
+    /// This allocated and copied until the buffer started carrying a reference
+    /// count. It no longer has to: a `string` is immutable, so two values over
+    /// one buffer can never disagree, and the copy only ever existed to keep
+    /// two owners from freeing it twice. Counting answers that directly, and a
+    /// clone of a two-kilobyte string went from a `malloc` and two thousand
+    /// bytes of copying to an increment.
     ///
-    /// What this replaces called `strlen` on **both** operands to learn sizes
-    /// the values now carry, allocated one byte more for a terminator, then
-    /// walked both buffers again through `strcpy` and `strcat` — four
-    /// traversals to copy two strings.
+    /// The name stayed `clone` because every caller means the same thing by it:
+    /// give me a value I may keep. What changed is the price.
+    pub(super) fn emit_string_clone(
+        &self,
+        value: StructValue<'ctx>,
+        name: &str,
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let share = self.declare_libc_fn(
+            "tyrus_string_share",
+            &[self.string_abi_type()],
+            Some(self.string_abi_type()),
+        );
+        Ok(self
+            .builder
+            .build_call(share, &[value.into()], name)
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: `tyrus_string_share` returned no value")?)
+    }
+
     /// One string from many, in a single allocation.
     ///
     /// `a + b + c + d` parses left-nested, so emitting it pairwise allocates an
@@ -488,21 +488,18 @@ impl<'ctx> Codegen<'ctx> {
     /// Expressed without a branch: a value that owns nothing yields a null
     /// pointer, and `free(NULL)` is defined to do nothing.
     pub(super) fn emit_string_release(&self, value: StructValue<'ctx>) -> Result<(), String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
-        let owned = self.string_is_owned(value)?;
-        let target = self
-            .builder
-            .build_select(
-                owned,
-                self.string_data_ptr(value)?,
-                pointer.const_null(),
-                "str_release",
-            )
-            .map_err(|error| error.to_string())?
-            .into_pointer_value();
-        let free = self.declare_libc_fn("free", &[pointer.into()], None);
+        // Hands the whole value to the runtime rather than freeing its pointer.
+        // The pointer is the *text*, and the allocation starts `HEADER` bytes
+        // before it, so `free` on it would free the middle of an allocation —
+        // and whether it should be freed at all is now a question for the
+        // reference count, not for the ownership bit alone.
+        //
+        // The bit still decides whether to call: a borrowed or static value has
+        // no count to touch, and skipping the call keeps the common case as
+        // cheap as it was.
+        let release = self.declare_libc_fn("tyrus_string_release", &[self.string_abi_type()], None);
         self.builder
-            .build_call(free, &[target.into()], "")
+            .build_call(release, &[value.into()], "")
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -640,33 +637,9 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    /// Whether this value is responsible for freeing its buffer.
-    ///
-    /// The single question every release path has to ask. Freeing a `.rodata`
-    /// literal is a crash rather than a leak, and this bit is what tells the two
-    /// apart instead of the guesswork the old representation forced.
-    pub(super) fn string_is_owned(
-        &self,
-        value: StructValue<'ctx>,
-    ) -> Result<IntValue<'ctx>, String> {
-        let packed = self.string_packed_lengths(value)?;
-        let bit = self
-            .builder
-            .build_and(
-                packed,
-                self.context.i64_type().const_int(OWNED, false),
-                "str_owned_bit",
-            )
-            .map_err(|error| error.to_string())?;
-        self.builder
-            .build_int_compare(
-                inkwell::IntPredicate::NE,
-                bit,
-                self.context.i64_type().const_zero(),
-                "str_is_owned",
-            )
-            .map_err(|error| error.to_string())
-    }
+    // `string_is_owned` went away with the release it served: whether a value
+    // owns what it holds is now the runtime's question to answer, since the
+    // answer decides a reference count and not just a `free`.
 
     /// The absent string a fallible native call reports failure with: a null
     /// pointer and no lengths, matching `TyrusString::null`.

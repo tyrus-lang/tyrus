@@ -1544,3 +1544,47 @@ mod tests {
         }
     }
 }
+
+/// Allocates a string buffer with its reference count, and hands back the text
+/// pointer.
+///
+/// The generated code calls this instead of `malloc`, so the layout of an owned
+/// buffer — the count, then the text — has exactly one definition. The two
+/// sides used to allocate independently, one through `std::alloc` and one
+/// through `malloc`, and agreeing on a header by convention across that gap is
+/// the kind of agreement that holds until it does not.
+///
+/// # Safety
+///
+/// The returned pointer is the *text*, with the count immediately before it.
+/// It must be released through [`tyrus_string_release`], never through `free`.
+#[no_mangle]
+pub extern "C" fn tyrus_string_alloc(bytes: usize) -> *mut u8 {
+    TyrusString::alloc_buffer(bytes)
+}
+
+/// Another reference to the same buffer, for a value that must outlive the one
+/// it was copied from.
+///
+/// This is what a clone became: strings are immutable, so two values over one
+/// buffer can never disagree, and the copy only ever existed to stop two owners
+/// from freeing it twice.
+#[no_mangle]
+pub extern "C" fn tyrus_string_share(value: TyrusString) -> TyrusString {
+    value.share()
+}
+
+/// Drops one reference, freeing the buffer when it was the last.
+///
+/// Replaces the `free` the generated code used to emit: the pointer it holds is
+/// the text, and the allocation starts before it, so freeing the pointer
+/// directly would free the middle of an allocation.
+///
+/// # Safety
+///
+/// The value must not have been released already, and nothing else may hold
+/// this same reference.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_release(value: TyrusString) {
+    unsafe { value.release() }
+}

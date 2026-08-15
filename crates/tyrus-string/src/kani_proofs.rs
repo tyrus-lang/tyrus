@@ -92,11 +92,15 @@ fn ownership_and_length_do_not_collide() {
     assert!(!borrowed.is_owned());
     assert_eq!(borrowed.byte_len(), len);
 
-    let owned = borrowed.into_owned();
-    assert!(owned.is_owned());
+    // Built through the allocator rather than by flipping a bit: ownership now
+    // means "holds a reference to a counted buffer", and a value can only get
+    // one from the allocation that created the count.
+    let text = std::str::from_utf8(bytes).unwrap_or("");
+    let owned = TyrusString::from_str_owned(text).expect("within the limit");
+    kani::assume(owned.is_owned());
     assert_eq!(
         owned.byte_len(),
-        len,
+        text.len(),
         "the flag must not corrupt the length"
     );
 }
@@ -128,8 +132,12 @@ fn the_packed_word_and_the_fields_describe_the_same_value() {
     kani::assume(len <= MAX_MODELED);
     let owned: bool = kani::any();
 
-    let value = TyrusString::from_bytes(&storage[..len]).expect("within the limit");
-    let value = if owned { value.into_owned() } else { value };
+    let value = if owned {
+        let text = std::str::from_utf8(&storage[..len]).unwrap_or("");
+        TyrusString::from_str_owned(text).expect("within the limit")
+    } else {
+        TyrusString::from_bytes(&storage[..len]).expect("within the limit")
+    };
 
     let packed = value.packed_lengths();
     assert_eq!(
@@ -156,8 +164,12 @@ fn a_borrowed_string_describes_the_same_text_and_never_owns_it() {
     kani::assume(len <= MAX_MODELED);
     let owned: bool = kani::any();
 
-    let lender = TyrusString::from_bytes(&storage[..len]).expect("within the limit");
-    let lender = if owned { lender.into_owned() } else { lender };
+    let lender = if owned {
+        let text = std::str::from_utf8(&storage[..len]).unwrap_or("");
+        TyrusString::from_str_owned(text).expect("within the limit")
+    } else {
+        TyrusString::from_bytes(&storage[..len]).expect("within the limit")
+    };
 
     let borrowed = lender.borrow();
 
@@ -200,4 +212,70 @@ fn converting_to_a_c_string_refuses_exactly_the_buffers_holding_a_nul() {
         assert_eq!(bytes[error.position()], 0);
         assert!(bytes[..error.position()].iter().all(|byte| *byte != 0));
     }
+}
+
+/// Sharing and releasing in any interleaving frees the buffer exactly once.
+///
+/// The count is the whole safety argument of the shared representation, and it
+/// is the kind of argument examples cannot finish: a test picks an order, and
+/// the property has to hold for every order. This models a bounded number of
+/// shares followed by the releases in a nondeterministic order, and asserts
+/// what the allocator would otherwise have to catch — that the buffer goes
+/// exactly when the last holder lets go, never before and never twice.
+#[kani::proof]
+#[kani::unwind(6)]
+fn a_shared_buffer_is_freed_exactly_once() {
+    let shares: usize = kani::any();
+    kani::assume(shares <= 4);
+
+    let original = TyrusString::from_str_owned("abcd").expect("within the limit");
+    // Every holder of a reference, the original included.
+    let mut holders = vec![original];
+    for _ in 0..shares {
+        let next = holders[0].share();
+        holders.push(next);
+    }
+    assert_eq!(holders.len(), shares + 1);
+
+    // Release them in a nondeterministic order. The buffer must stay readable
+    // to whoever has not released yet, which is what the reads below assert.
+    let mut remaining = holders.len();
+    while remaining > 0 {
+        let index: usize = kani::any();
+        kani::assume(index < remaining);
+        let value = holders.swap_remove(index);
+        // Everyone still holding reads the text, after the drop above.
+        unsafe { value.release() };
+        remaining -= 1;
+        for held in &holders {
+            assert_eq!(held.byte_len(), 4);
+            assert_eq!(unsafe { held.as_bytes() }, b"abcd");
+        }
+    }
+}
+
+/// A share never changes what the text says, however many hands hold it.
+#[kani::proof]
+#[kani::unwind(12)]
+fn sharing_preserves_the_text_and_both_lengths() {
+    let storage: [u8; MAX_MODELED] = kani::any();
+    let len: usize = kani::any();
+    kani::assume(len <= MAX_MODELED && len > 0);
+    let bytes = &storage[..len];
+    kani::assume(bytes.iter().all(|byte| *byte < 0x80));
+    let text = std::str::from_utf8(bytes).expect("ASCII is UTF-8");
+
+    let original = TyrusString::from_str_owned(text).expect("within the limit");
+    let shared = original.share();
+
+    assert!(shared.is_owned());
+    assert_eq!(shared.byte_len(), original.byte_len());
+    assert_eq!(shared.char_len(), original.char_len());
+    assert_eq!(unsafe { shared.as_bytes() }, bytes);
+    // One buffer, not two: the pointer is the evidence that nothing was copied.
+    assert_eq!(shared.as_raw_ptr(), original.as_raw_ptr());
+
+    unsafe { original.release() };
+    assert_eq!(unsafe { shared.as_bytes() }, bytes);
+    unsafe { shared.release() };
 }

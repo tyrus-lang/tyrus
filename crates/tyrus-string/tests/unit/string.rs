@@ -3,9 +3,7 @@ use super::*;
 /// Builds an owned value over a leaked buffer, so the pointer stays live for
 /// the test without the test having to model the free protocol.
 fn owned(text: &str) -> TyrusString {
-    let leaked: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
-    let len = leaked.len();
-    unsafe { TyrusString::from_owned(leaked.as_mut_ptr(), len) }.expect("within the length limit")
+    TyrusString::from_str_owned(text).expect("within the length limit")
 }
 
 /// The whole point: both lengths are read, not computed, and they answer
@@ -222,4 +220,88 @@ fn absence_is_null_and_is_not_the_empty_string() {
 
     let empty = TyrusString::from_static("").unwrap();
     assert!(!empty.is_null());
+}
+
+/// A shared value reads the same text as the original, and releasing one leaves
+/// the other intact. This is the whole promise of the reference count: the two
+/// are independent as far as their holders can tell, and share one allocation.
+#[test]
+fn sharing_a_string_reads_the_same_text_from_both() {
+    let original = owned("héllo, world");
+    let shared = original.share();
+
+    assert_eq!(unsafe { shared.as_str() }, "héllo, world");
+    assert_eq!(shared.byte_len(), original.byte_len());
+    assert_eq!(shared.char_len(), original.char_len());
+    assert!(
+        shared.is_owned(),
+        "a share of an owned buffer owns a reference"
+    );
+    assert_eq!(
+        shared.as_raw_ptr(),
+        original.as_raw_ptr(),
+        "sharing must not copy the text"
+    );
+
+    // Releasing one leaves the other readable — the count, not the release,
+    // decides when the buffer goes.
+    unsafe { original.release() };
+    assert_eq!(unsafe { shared.as_str() }, "héllo, world");
+    unsafe { shared.release() };
+}
+
+/// Sharing a value that owns nothing copies it, and the copy owns its buffer.
+///
+/// It would be safe to alias a literal — `.rodata` outlives everything — but a
+/// borrow of a local buffer would not, and the ownership bit is clear for both.
+/// Since nothing tells them apart, sharing takes the answer that is always
+/// right. The count is never touched for a value with no header, which is the
+/// other half of the same requirement: there is nothing eight bytes before a
+/// literal but whatever the linker put there.
+#[test]
+fn sharing_a_static_string_copies_it_rather_than_aliasing() {
+    let literal = TyrusString::literal("compiled in");
+    let shared = literal.share();
+
+    assert!(shared.is_owned(), "the copy owns what it may outlive");
+    assert_eq!(unsafe { shared.as_str() }, "compiled in");
+    assert_ne!(
+        shared.as_raw_ptr(),
+        literal.as_raw_ptr(),
+        "aliasing a buffer the value does not own is what this must not do"
+    );
+
+    unsafe { shared.release() };
+    assert_eq!(unsafe { literal.as_str() }, "compiled in");
+}
+
+/// A chain of shares survives being released in any order, which is what makes
+/// the count a count rather than a flag.
+#[test]
+fn many_shares_release_in_any_order() {
+    let original = owned("shared many times");
+    let a = original.share();
+    let b = original.share();
+    let c = a.share();
+
+    // Drop the original first: the buffer belongs to whoever is left.
+    unsafe { original.release() };
+    assert_eq!(unsafe { b.as_str() }, "shared many times");
+    unsafe { b.release() };
+    assert_eq!(unsafe { c.as_str() }, "shared many times");
+    unsafe { c.release() };
+    assert_eq!(unsafe { a.as_str() }, "shared many times");
+    unsafe { a.release() };
+}
+
+/// The empty string owns nothing, so sharing it is a copy and releasing it is
+/// a no-op — there is no zero-sized allocation to count references to.
+#[test]
+fn sharing_the_empty_string_allocates_nothing() {
+    let empty = owned("");
+    assert!(!empty.is_owned());
+    let shared = empty.share();
+    assert_eq!(unsafe { shared.as_str() }, "");
+    unsafe { shared.release() };
+    unsafe { empty.release() };
 }
