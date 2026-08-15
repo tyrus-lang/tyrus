@@ -768,6 +768,74 @@ const main = (): void => {
 }
 
 #[test]
+fn scc_info_results_expose_components_and_metrics() {
+    let project = AlgorithmProject::new(
+        r#"import { SccInfo, TarjanSccInfo, KosarajuSccInfo, tarjanSccInfo, kosarajuSccInfo } from "tyrus:algorithm";
+const main = (): void => { const graph: usize[][] = [[1], [2], [0, 3], [4], [3]]; const tarjan: TarjanSccInfo = tarjanSccInfo(graph); const kosaraju: KosarajuSccInfo = kosarajuSccInfo(graph); console.log(tarjan.componentCount, tarjan.examinedEdgeCount, tarjan.stackPushCount, tarjan.stackPopCount); console.log(kosaraju.componentCount, kosaraju.examinedEdgeCount, kosaraju.firstTraversalEdgeCount, kosaraju.secondTraversalEdgeCount); };
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "2 6 5 5\n2 6 6 6\n"
+    );
+}
+
+#[test]
+fn eulerian_info_results_support_arrays_and_graphs() {
+    let project = AlgorithmProject::new(
+        r#"import { EulerianInfo, FleuryEulerianInfo, HierholzerEulerianInfo, Graph, fleuryEulerianInfo, hierholzerEulerianInfo } from "tyrus:algorithm";
+const main = (): void => {
+    const adjacency: usize[][] = [[1, 2], [0, 2], [0, 1]];
+    const fleury: FleuryEulerianInfo = fleuryEulerianInfo(adjacency);
+    const hierholzer: HierholzerEulerianInfo = hierholzerEulerianInfo(adjacency);
+    console.log(fleury.path ?? [9usize], fleury.usedEdgeCount, fleury.examinedEdgeCount, fleury.isCircuit, fleury.bridgeCheckCount, fleury.avoidedBridgeChoiceCount);
+    console.log(hierholzer.path ?? [9usize], hierholzer.usedEdgeCount, hierholzer.examinedEdgeCount, hierholzer.isCircuit, hierholzer.stackPushCount, hierholzer.stackPopCount, hierholzer.joinedCycleCount);
+
+    const graph = Graph<i32, i32>();
+    graph.addEdge(0, 1, 1); graph.addEdge(1, 0, 1);
+    graph.addEdge(1, 2, 1); graph.addEdge(2, 1, 1);
+    graph.addEdge(2, 0, 1); graph.addEdge(0, 2, 1);
+    const graphFleury: FleuryEulerianInfo = fleuryEulerianInfo(graph);
+    const graphHierholzer: HierholzerEulerianInfo = hierholzerEulerianInfo(graph);
+    console.log(graphFleury.path ?? [9usize], graphFleury.usedEdgeCount, graphFleury.examinedEdgeCount, graphFleury.isCircuit, graphFleury.bridgeCheckCount, graphFleury.avoidedBridgeChoiceCount);
+    console.log(graphHierholzer.path ?? [9usize], graphHierholzer.usedEdgeCount, graphHierholzer.examinedEdgeCount, graphHierholzer.isCircuit, graphHierholzer.stackPushCount, graphHierholzer.stackPopCount, graphHierholzer.joinedCycleCount);
+    const bridgeGraph: usize[][] = [[3, 1, 2], [0, 2], [1, 0], [0]];
+    const bridgeChoice: FleuryEulerianInfo = fleuryEulerianInfo(bridgeGraph);
+    console.log(bridgeChoice.path ?? [9usize], bridgeChoice.usedEdgeCount, bridgeChoice.examinedEdgeCount, bridgeChoice.isCircuit, bridgeChoice.bridgeCheckCount, bridgeChoice.avoidedBridgeChoiceCount);
+};
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "[0, 1, 2, 0] 3 3 true 1 0\n[0, 2, 1, 0] 3 6 true 7 7 1\n[0, 1, 2, 0] 3 3 true 1 0\n[0, 2, 1, 0] 3 6 true 7 7 1\n[0, 1, 2, 0, 3] 4 5 false 2 1\n"
+    );
+}
+
+#[test]
 fn graph_structure_and_matching_algorithms_run_end_to_end() {
     let project = AlgorithmProject::new(
         r#"import { Graph, biconnectedComponents, dinic, edmondsBlossom, findBridges, findCutVertices, fleuryEulerian, hungarian, hierholzerEulerian, kosarajuScc, tarjanScc, topologicalSortDfs, topologicalSortKahn } from "tyrus:algorithm";

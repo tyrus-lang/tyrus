@@ -325,6 +325,66 @@ pub fn topological_sort_dfs_info_fields() -> Vec<Field> {
     fields
 }
 
+pub fn scc_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "components",
+            Type::Array(Box::new(Type::Array(Box::new(Type::Usize)))),
+        ),
+        readonly_field("componentCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("stackOperationCount", Type::Usize),
+    ]
+}
+pub fn tarjan_scc_info_fields() -> Vec<Field> {
+    let mut fields = scc_info_fields();
+    fields.extend([
+        readonly_field("discoveryIndices", Type::Array(Box::new(Type::Usize))),
+        readonly_field("lowLinks", Type::Array(Box::new(Type::Usize))),
+        readonly_field("stackPushCount", Type::Usize),
+        readonly_field("stackPopCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn kosaraju_scc_info_fields() -> Vec<Field> {
+    let mut fields = scc_info_fields();
+    fields.extend([
+        readonly_field("finishingOrder", Type::Array(Box::new(Type::Usize))),
+        readonly_field("firstTraversalEdgeCount", Type::Usize),
+        readonly_field("secondTraversalEdgeCount", Type::Usize),
+    ]);
+    fields
+}
+
+pub fn eulerian_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field(
+            "path",
+            Type::Optional(Box::new(Type::Array(Box::new(Type::Usize)))),
+        ),
+        readonly_field("usedEdgeCount", Type::Usize),
+        readonly_field("examinedEdgeCount", Type::Usize),
+        readonly_field("isCircuit", Type::Bool),
+    ]
+}
+pub fn fleury_eulerian_info_fields() -> Vec<Field> {
+    let mut fields = eulerian_info_fields();
+    fields.extend([
+        readonly_field("bridgeCheckCount", Type::Usize),
+        readonly_field("avoidedBridgeChoiceCount", Type::Usize),
+    ]);
+    fields
+}
+pub fn hierholzer_eulerian_info_fields() -> Vec<Field> {
+    let mut fields = eulerian_info_fields();
+    fields.extend([
+        readonly_field("stackPushCount", Type::Usize),
+        readonly_field("stackPopCount", Type::Usize),
+        readonly_field("joinedCycleCount", Type::Usize),
+    ]);
+    fields
+}
+
 pub fn edmonds_karp_info_fields() -> Vec<Field> {
     let mut fields = flow_info_fields();
     fields.extend([
@@ -453,6 +513,10 @@ pub fn interface_extends(interface: &str, base: &str) -> bool {
             | ("PushRelabelInfo", "FlowInfo")
             | ("TopologicalSortKahnInfo", "TopologicalSortInfo")
             | ("TopologicalSortDfsInfo", "TopologicalSortInfo")
+            | ("TarjanSccInfo", "SccInfo")
+            | ("KosarajuSccInfo", "SccInfo")
+            | ("FleuryEulerianInfo", "EulerianInfo")
+            | ("HierholzerEulerianInfo", "EulerianInfo")
     )
 }
 
@@ -828,6 +892,18 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert(
         "TopologicalSortDfsInfo".to_string(),
         topological_sort_dfs_info_fields(),
+    );
+    interfaces.insert("SccInfo".to_string(), scc_info_fields());
+    interfaces.insert("TarjanSccInfo".to_string(), tarjan_scc_info_fields());
+    interfaces.insert("KosarajuSccInfo".to_string(), kosaraju_scc_info_fields());
+    interfaces.insert("EulerianInfo".to_string(), eulerian_info_fields());
+    interfaces.insert(
+        "FleuryEulerianInfo".to_string(),
+        fleury_eulerian_info_fields(),
+    );
+    interfaces.insert(
+        "HierholzerEulerianInfo".to_string(),
+        hierholzer_eulerian_info_fields(),
     );
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());

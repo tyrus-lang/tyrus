@@ -1,9 +1,9 @@
 ---
-title: fleuryEulerian
+title: Fleury Eulerian
 description: "Travessia Euleriana de Fleury em tyrus:algorithm."
 ---
 
-# fleuryEulerian
+# Fleury Eulerian
 
 `fleuryEulerian(graph)` retorna um caminho que usa cada aresta exatamente uma vez, escolhendo arestas que não são pontes enquanto houver alternativas. Aceita uma lista não direcionada ou `Graph<N, W>` e retorna ausência quando o caminho não existe.
 
@@ -21,6 +21,12 @@ import { fleuryEulerian } from "tyrus:algorithm";
 
 const path: usize[]? = fleuryEulerian([[1, 2], [0, 2], [0, 1]]);
 if (path) {
-    console.log(path.length);  // 4
+    print(path.length); // 4
 }
 ```
+
+## Resultado para estudo
+
+`fleuryEulerianInfo` retorna o caminho junto com métricas de exame de arestas e escolhas de pontes. Importe explicitamente as interfaces base e especializada.
+
+<!-- @include: ../../../.fragments/modules/algorithm/fleury-eulerian/study-result.md -->

@@ -911,6 +911,11 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "PushRelabelInfo") => Some("interface PushRelabelInfo extends FlowInfo"),
         ("tyrus:algorithm", "MinCutInfo") => Some("interface MinCutInfo"),
         ("tyrus:algorithm", "MinCostMaxFlowInfo") => Some("interface MinCostMaxFlowInfo"),
+        ("tyrus:algorithm", "fleuryEulerianInfo") => Some("(adj: usize[][] | Graph) => FleuryEulerianInfo — Eulerian path and bridge-choice metrics"),
+        ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("(adj: usize[][] | Graph) => HierholzerEulerianInfo — Eulerian path and stack metrics"),
+        ("tyrus:algorithm", "EulerianInfo") => Some("interface EulerianInfo"),
+        ("tyrus:algorithm", "FleuryEulerianInfo") => Some("interface FleuryEulerianInfo extends EulerianInfo"),
+        ("tyrus:algorithm", "HierholzerEulerianInfo") => Some("interface HierholzerEulerianInfo extends EulerianInfo"),
         ("tyrus:algorithm", "PrimInfo") => Some("interface PrimInfo extends SpanningTreeInfo"),
         ("tyrus:algorithm", "BoruvkaInfo") => Some("interface BoruvkaInfo extends SpanningTreeInfo"),
         ("tyrus:algorithm", "SteinerTreeInfo") => Some("interface SteinerTreeInfo"),
@@ -1060,6 +1065,7 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             &["capacity", "source", "sink"][..]
         }
         ("tyrus:algorithm", "minCostMaxFlowInfo") => &["edges", "vertices", "source", "sink"][..],
+        ("tyrus:algorithm", "fleuryEulerianInfo" | "hierholzerEulerianInfo") => &["adj"][..],
         (
             "tyrus:algorithm",
             "ShortestPathInfo" | "DijkstraInfo" | "AStarInfo" | "BellmanFordInfo" | "SpfaInfo"
@@ -1075,7 +1081,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "ExponentialSearchInfo"
             | "SelectionInfo"
             | "TraversalInfo"
-            | "IddfsInfo",
+            | "IddfsInfo"
+            | "EulerianInfo"
+            | "FleuryEulerianInfo"
+            | "HierholzerEulerianInfo",
         ) => &[][..],
         _ => return None,
     };
@@ -1218,6 +1227,8 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "primInfo") => Some("const info: PrimInfo = primInfo([[[1, 2]], [[0, 2]]], 0);".to_string()),
         ("tyrus:algorithm", "boruvkaInfo") => Some("const info: BoruvkaInfo = boruvkaInfo([[0, 1, 2]], 2);".to_string()),
         ("tyrus:algorithm", "steinerTreeInfo") => Some("const info: SteinerTreeInfo = steinerTreeInfo([[0, 1, 2]], 2, [0, 1]);".to_string()),
+        ("tyrus:algorithm", "fleuryEulerianInfo") => Some("const info: FleuryEulerianInfo = fleuryEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
+        ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("const info: HierholzerEulerianInfo = hierholzerEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
         _ => None,
     }
 }
@@ -1758,6 +1769,11 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "PrimInfo"),
         ("tyrus:algorithm", "BoruvkaInfo"),
         ("tyrus:algorithm", "SteinerTreeInfo"),
+        ("tyrus:algorithm", "fleuryEulerianInfo"),
+        ("tyrus:algorithm", "hierholzerEulerianInfo"),
+        ("tyrus:algorithm", "EulerianInfo"),
+        ("tyrus:algorithm", "FleuryEulerianInfo"),
+        ("tyrus:algorithm", "HierholzerEulerianInfo"),
     ]
     .into_iter()
     .map(|(module, name)| {
@@ -1792,7 +1808,10 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 | "KruskalInfo"
                 | "PrimInfo"
                 | "BoruvkaInfo"
-                | "SteinerTreeInfo",
+                | "SteinerTreeInfo"
+                | "EulerianInfo"
+                | "FleuryEulerianInfo"
+                | "HierholzerEulerianInfo",
             ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias

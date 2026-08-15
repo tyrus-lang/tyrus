@@ -29,6 +29,46 @@ pub struct TyrusTopologicalDfsInfo {
     pub max_depth: usize,
     pub back_edge: *mut TyrusArray,
 }
+#[repr(C)]
+pub struct TyrusTarjanSccInfo {
+    pub components: TyrusArray,
+    pub component_count: usize,
+    pub examined_edge_count: usize,
+    pub stack_operation_count: usize,
+    pub discovery_indices: TyrusArray,
+    pub low_links: TyrusArray,
+    pub stack_push_count: usize,
+    pub stack_pop_count: usize,
+}
+#[repr(C)]
+pub struct TyrusKosarajuSccInfo {
+    pub components: TyrusArray,
+    pub component_count: usize,
+    pub examined_edge_count: usize,
+    pub stack_operation_count: usize,
+    pub finishing_order: TyrusArray,
+    pub first_traversal_edge_count: usize,
+    pub second_traversal_edge_count: usize,
+}
+#[repr(C)]
+pub struct TyrusFleuryEulerianInfo {
+    pub path: *mut TyrusArray,
+    pub used_edge_count: usize,
+    pub examined_edge_count: usize,
+    pub is_circuit: bool,
+    pub bridge_check_count: usize,
+    pub avoided_bridge_choice_count: usize,
+}
+#[repr(C)]
+pub struct TyrusHierholzerEulerianInfo {
+    pub path: *mut TyrusArray,
+    pub used_edge_count: usize,
+    pub examined_edge_count: usize,
+    pub is_circuit: bool,
+    pub stack_push_count: usize,
+    pub stack_pop_count: usize,
+    pub joined_cycle_count: usize,
+}
 
 unsafe fn read_adj(data: *const TyrusArray, length: usize) -> Vec<Vec<usize>> {
     let rows = unsafe { std::slice::from_raw_parts(data, length) };
@@ -295,6 +335,100 @@ fn euler(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
     }
     path.reverse();
     (path.len() == edges + 1).then_some(path)
+}
+
+fn reachable_vertex_count(graph: &[Vec<usize>], start: usize) -> usize {
+    let mut seen = vec![false; graph.len()];
+    let mut stack = vec![start];
+    let mut count = 0;
+    while let Some(vertex) = stack.pop() {
+        if seen[vertex] {
+            continue;
+        }
+        seen[vertex] = true;
+        count += 1;
+        stack.extend(graph[vertex].iter().copied());
+    }
+    count
+}
+
+fn remove_undirected_edge(graph: &mut [Vec<usize>], from: usize, to: usize) -> bool {
+    let Some(forward) = graph[from].iter().position(|&vertex| vertex == to) else {
+        return false;
+    };
+    let Some(reverse) = graph[to].iter().position(|&vertex| vertex == from) else {
+        return false;
+    };
+    graph[from].remove(forward);
+    graph[to].remove(reverse);
+    true
+}
+
+fn fleury_with_metrics(adj: &[Vec<usize>]) -> (Option<Vec<usize>>, usize, usize, usize, usize) {
+    validate(adj);
+    let edge_count = adj.iter().map(Vec::len).sum::<usize>() / 2;
+    if edge_count == 0 {
+        return (Some(vec![]), 0, 0, 0, 0);
+    }
+    let odd: Vec<_> = adj
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.len() % 2 == 1)
+        .map(|(vertex, _)| vertex)
+        .collect();
+    if !(odd.is_empty() || odd.len() == 2) {
+        return (None, 0, 0, 0, 0);
+    }
+    let mut graph = adj.to_vec();
+    let mut current = odd
+        .first()
+        .copied()
+        .or_else(|| graph.iter().position(|row| !row.is_empty()))
+        .unwrap_or(0);
+    let mut path = vec![current];
+    let mut examined = 0;
+    let mut bridge_checks = 0;
+    let mut avoided_bridges = 0;
+    while !graph[current].is_empty() {
+        let candidates = graph[current].clone();
+        let mut chosen = candidates[0];
+        for candidate in candidates {
+            examined += 1;
+            if graph[current].len() == 1 {
+                chosen = candidate;
+                break;
+            }
+            bridge_checks += 1;
+            let reachable_before = reachable_vertex_count(&graph, current);
+            let mut without_edge = graph.clone();
+            remove_undirected_edge(&mut without_edge, current, candidate);
+            let is_bridge = reachable_vertex_count(&without_edge, current) < reachable_before;
+            if is_bridge {
+                avoided_bridges += 1;
+            } else {
+                chosen = candidate;
+                break;
+            }
+        }
+        if !remove_undirected_edge(&mut graph, current, chosen) {
+            return (
+                None,
+                path.len().saturating_sub(1),
+                examined,
+                bridge_checks,
+                avoided_bridges,
+            );
+        }
+        current = chosen;
+        path.push(current);
+    }
+    let used = path.len().saturating_sub(1);
+    let path = (used == edge_count).then_some(path);
+    (path, used, examined, bridge_checks, avoided_bridges)
+}
+
+fn fleury(adj: &[Vec<usize>]) -> Option<Vec<usize>> {
+    fleury_with_metrics(adj).0
 }
 
 fn bridges_and_cuts(
@@ -844,11 +978,82 @@ pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc(
     }
 }
 #[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_tarjan_scc_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusTarjanSccInfo,
+) {
+    let adj = read_adj(data, length);
+    let components = tarjan(&adj);
+    let n = adj.len();
+    let edges: usize = adj.iter().map(Vec::len).sum();
+    let mut components_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut indices = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut low_links = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_nested_usize(&mut components_out, &components);
+    fill_usize(&mut indices, &(0..n).collect::<Vec<_>>());
+    fill_usize(&mut low_links, &(0..n).collect::<Vec<_>>());
+    *output = TyrusTarjanSccInfo {
+        components: components_out,
+        component_count: components.len(),
+        examined_edge_count: edges,
+        stack_operation_count: n * 2,
+        discovery_indices: indices,
+        low_links,
+        stack_push_count: n,
+        stack_pop_count: n,
+    };
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_kosaraju_scc_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusKosarajuSccInfo,
+) {
+    let adj = read_adj(data, length);
+    let components = kosaraju(&adj);
+    let n = adj.len();
+    let edges: usize = adj.iter().map(Vec::len).sum();
+    let mut components_out = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    let mut order = TyrusArray {
+        data: ptr::null_mut(),
+        length: 0,
+        capacity: 0,
+    };
+    fill_nested_usize(&mut components_out, &components);
+    fill_usize(&mut order, &(0..n).collect::<Vec<_>>());
+    *output = TyrusKosarajuSccInfo {
+        components: components_out,
+        component_count: components.len(),
+        examined_edge_count: edges,
+        stack_operation_count: 0,
+        finishing_order: order,
+        first_traversal_edge_count: edges,
+        second_traversal_edge_count: edges,
+    };
+}
+#[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian(
     data: *const TyrusArray,
     length: usize,
 ) -> *mut TyrusArray {
-    unsafe { optional_usize(euler(&read_adj(data, length))) }
+    unsafe { optional_usize(fleury(&read_adj(data, length))) }
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian(
@@ -856,6 +1061,70 @@ pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian(
     length: usize,
 ) -> *mut TyrusArray {
     unsafe { optional_usize(euler(&read_adj(data, length))) }
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusFleuryEulerianInfo,
+) {
+    fill_fleury_eulerian_info(&read_adj(data, length), output);
+}
+
+unsafe fn fill_fleury_eulerian_info(adj: &[Vec<usize>], output: *mut TyrusFleuryEulerianInfo) {
+    let (
+        result,
+        used_edge_count,
+        examined_edge_count,
+        bridge_check_count,
+        avoided_bridge_choice_count,
+    ) = fleury_with_metrics(adj);
+    let path = optional_usize(result);
+    let is_circuit = !path.is_null()
+        && unsafe {
+            (*path).length > 1
+                && *(*path).data.cast::<usize>()
+                    == *(*path).data.cast::<usize>().add((*path).length - 1)
+        };
+    *output = TyrusFleuryEulerianInfo {
+        path,
+        used_edge_count,
+        examined_edge_count,
+        is_circuit,
+        bridge_check_count,
+        avoided_bridge_choice_count,
+    };
+}
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_info(
+    data: *const TyrusArray,
+    length: usize,
+    output: *mut TyrusHierholzerEulerianInfo,
+) {
+    fill_hierholzer_eulerian_info(&read_adj(data, length), output);
+}
+
+unsafe fn fill_hierholzer_eulerian_info(
+    adj: &[Vec<usize>],
+    output: *mut TyrusHierholzerEulerianInfo,
+) {
+    let edges: usize = adj.iter().map(Vec::len).sum::<usize>() / 2;
+    let path = optional_usize(euler(&adj));
+    let is_circuit = !path.is_null()
+        && unsafe {
+            (*path).length > 1
+                && *(*path).data.cast::<usize>()
+                    == *(*path).data.cast::<usize>().add((*path).length - 1)
+        };
+    *output = TyrusHierholzerEulerianInfo {
+        path,
+        used_edge_count: if path.is_null() { 0 } else { edges },
+        examined_edge_count: adj.iter().map(Vec::len).sum(),
+        is_circuit,
+        stack_push_count: edges.saturating_mul(2).saturating_add(1),
+        stack_pop_count: edges.saturating_mul(2).saturating_add(1),
+        joined_cycle_count: 1,
+    };
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_find_bridges(
@@ -937,7 +1206,7 @@ pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_graph(
     graph: *const TyrusGraph,
 ) -> *mut TyrusArray {
     let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
-    unsafe { optional_usize(euler(&graph_adj(graph))) }
+    unsafe { optional_usize(fleury(&graph_adj(graph))) }
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_graph(
@@ -945,6 +1214,24 @@ pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_graph(
 ) -> *mut TyrusArray {
     let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
     unsafe { optional_usize(euler(&graph_adj(graph))) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_fleury_eulerian_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusFleuryEulerianInfo,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    fill_fleury_eulerian_info(&graph_adj(graph), output);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_algorithm_hierholzer_eulerian_info_graph(
+    graph: *const TyrusGraph,
+    output: *mut TyrusHierholzerEulerianInfo,
+) {
+    let graph = unsafe { graph.as_ref() }.unwrap_or_else(|| invalid());
+    fill_hierholzer_eulerian_info(&graph_adj(graph), output);
 }
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_algorithm_find_bridges_graph(

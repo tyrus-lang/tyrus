@@ -246,6 +246,115 @@ impl<'ctx> Codegen<'ctx> {
         Ok(result)
     }
 
+    fn emit_scc_info_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let (name, result_ty) = match target {
+            tyrus_core::algorithm::TARJAN_SCC_INFO_TARGET => (
+                "tyrus_algorithm_tarjan_scc_info",
+                Type::Named("TarjanSccInfo".to_string()),
+            ),
+            tyrus_core::algorithm::KOSARAJU_SCC_INFO_TARGET => (
+                "tyrus_algorithm_kosaraju_scc_info",
+                Type::Named("KosarajuSccInfo".to_string()),
+            ),
+            _ => return Err("error: unknown SCC info algorithm".into()),
+        };
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "scc.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer SCC input type")?;
+        if matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _)) {
+            return Err("error: SCC info Graph input is not implemented yet".into());
+        }
+        let (data, length) =
+            self.emit_path_array_argument(&args[0], &input_ty, "scc.info.input")?;
+        let function = self.declare_libc_fn(
+            name,
+            &[pointer.into(), self.usize_type().into(), pointer.into()],
+            None,
+        );
+        self.builder
+            .build_call(
+                function,
+                &[data.into(), length.into(), output.into()],
+                "scc.info.call",
+            )
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&result_ty), output, "scc.info.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
+    fn emit_euler_info_call(
+        &mut self,
+        target: &str,
+        args: &[Expr],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let (name, result_ty) = match target {
+            tyrus_core::algorithm::FLEURY_EULERIAN_INFO_TARGET => (
+                "tyrus_algorithm_fleury_eulerian_info",
+                Type::Named("FleuryEulerianInfo".to_string()),
+            ),
+            tyrus_core::algorithm::HIERHOLZER_EULERIAN_INFO_TARGET => (
+                "tyrus_algorithm_hierholzer_eulerian_info",
+                Type::Named("HierholzerEulerianInfo".to_string()),
+            ),
+            _ => return Err("error: unknown Eulerian info algorithm".into()),
+        };
+        let output = self
+            .builder
+            .build_alloca(self.llvm_type(&result_ty), "euler.info.output")
+            .map_err(|e| e.to_string())?;
+        self.builder
+            .build_store(output, self.llvm_type(&result_ty).const_zero())
+            .map_err(|e| e.to_string())?;
+        let input_ty = self
+            .expr_type_hint(&args[0])
+            .ok_or("error: cannot infer Eulerian input type")?;
+        let graph_input = matches!(transparent_codegen_type(&input_ty), Type::Graph(_, _));
+        let (name, params, call_args) = if graph_input {
+            (
+                format!("{name}_graph"),
+                vec![pointer.into(), pointer.into()],
+                vec![self.emit_expr(&args[0])?, output.into()],
+            )
+        } else {
+            let (data, length) =
+                self.emit_path_array_argument(&args[0], &input_ty, "euler.info.input")?;
+            (
+                name.to_string(),
+                vec![pointer.into(), self.usize_type().into(), pointer.into()],
+                vec![data, length, output.into()],
+            )
+        };
+        let function = self.declare_libc_fn(&name, &params, None);
+        let metadata: Vec<BasicMetadataValueEnum<'ctx>> =
+            call_args.into_iter().map(Into::into).collect();
+        self.builder
+            .build_call(function, &metadata, "euler.info.call")
+            .map_err(|e| e.to_string())?;
+        let result = self
+            .builder
+            .build_load(self.llvm_type(&result_ty), output, "euler.info.result")
+            .map_err(|e| e.to_string())?;
+        self.record_owned_native_result(result, result_ty);
+        Ok(result)
+    }
+
     fn emit_structure_algorithm_call(
         &mut self,
         target: &str,
@@ -2383,6 +2492,10 @@ impl<'ctx> Codegen<'ctx> {
                 | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
                 | tyrus_core::algorithm::TOPOLOGICAL_KAHN_INFO_TARGET
                 | tyrus_core::algorithm::TOPOLOGICAL_DFS_INFO_TARGET
+                | tyrus_core::algorithm::TARJAN_SCC_INFO_TARGET
+                | tyrus_core::algorithm::KOSARAJU_SCC_INFO_TARGET
+                | tyrus_core::algorithm::FLEURY_EULERIAN_INFO_TARGET
+                | tyrus_core::algorithm::HIERHOLZER_EULERIAN_INFO_TARGET
                 | tyrus_core::algorithm::TARJAN_SCC_TARGET
                 | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
                 | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
@@ -2399,6 +2512,18 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_topological_kahn_info_call(args)
             } else if target == tyrus_core::algorithm::TOPOLOGICAL_DFS_INFO_TARGET {
                 self.emit_topological_dfs_info_call(args)
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::TARJAN_SCC_INFO_TARGET
+                    | tyrus_core::algorithm::KOSARAJU_SCC_INFO_TARGET
+            ) {
+                self.emit_scc_info_call(target, args)
+            } else if matches!(
+                target,
+                tyrus_core::algorithm::FLEURY_EULERIAN_INFO_TARGET
+                    | tyrus_core::algorithm::HIERHOLZER_EULERIAN_INFO_TARGET
+            ) {
+                self.emit_euler_info_call(target, args)
             } else if matches!(
                 target,
                 tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET

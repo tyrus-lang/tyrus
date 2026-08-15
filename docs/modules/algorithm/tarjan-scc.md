@@ -22,3 +22,7 @@ import { tarjanScc } from "tyrus:algorithm";
 const components: usize[][] = tarjanScc([[1], [0]]);
 console.log(components.length);  // 1
 ```
+
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/tarjan-scc/study-result.md -->

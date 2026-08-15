@@ -247,8 +247,12 @@ pub const TOPOLOGICAL_KAHN_INFO_TARGET: &str = "__tyrus_algorithm_topological_so
 pub const TOPOLOGICAL_DFS_INFO_TARGET: &str = "__tyrus_algorithm_topological_sort_dfs_info";
 pub const TARJAN_SCC_TARGET: &str = "__tyrus_algorithm_tarjan_scc";
 pub const KOSARAJU_SCC_TARGET: &str = "__tyrus_algorithm_kosaraju_scc";
+pub const TARJAN_SCC_INFO_TARGET: &str = "__tyrus_algorithm_tarjan_scc_info";
+pub const KOSARAJU_SCC_INFO_TARGET: &str = "__tyrus_algorithm_kosaraju_scc_info";
 pub const FLEURY_EULERIAN_TARGET: &str = "__tyrus_algorithm_fleury_eulerian";
 pub const HIERHOLZER_EULERIAN_TARGET: &str = "__tyrus_algorithm_hierholzer_eulerian";
+pub const FLEURY_EULERIAN_INFO_TARGET: &str = "__tyrus_algorithm_fleury_eulerian_info";
+pub const HIERHOLZER_EULERIAN_INFO_TARGET: &str = "__tyrus_algorithm_hierholzer_eulerian_info";
 pub const FIND_BRIDGES_TARGET: &str = "__tyrus_algorithm_find_bridges";
 pub const FIND_CUT_VERTICES_TARGET: &str = "__tyrus_algorithm_find_cut_vertices";
 pub const BICONNECTED_COMPONENTS_TARGET: &str = "__tyrus_algorithm_biconnected_components";
@@ -2562,6 +2566,48 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, result) in [
+        ("tarjanSccInfo", TARJAN_SCC_INFO_TARGET, "TarjanSccInfo"),
+        (
+            "kosarajuSccInfo",
+            KOSARAJU_SCC_INFO_TARGET,
+            "KosarajuSccInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![path_input(unweighted_adjacency())],
+                Type::Named(result.to_string()),
+                false,
+            ),
+        );
+    }
+    for (name, fields) in [
+        ("SccInfo", crate::builtin_interfaces::scc_info_fields()),
+        (
+            "TarjanSccInfo",
+            crate::builtin_interfaces::tarjan_scc_info_fields(),
+        ),
+        (
+            "KosarajuSccInfo",
+            crate::builtin_interfaces::kosaraju_scc_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "kosarajuScc".to_string(),
         path_algorithm_export(
@@ -2589,6 +2635,55 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
             false,
         ),
     );
+    for (name, target, result) in [
+        (
+            "fleuryEulerianInfo",
+            FLEURY_EULERIAN_INFO_TARGET,
+            "FleuryEulerianInfo",
+        ),
+        (
+            "hierholzerEulerianInfo",
+            HIERHOLZER_EULERIAN_INFO_TARGET,
+            "HierholzerEulerianInfo",
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            path_algorithm_export(
+                target,
+                vec![path_input(unweighted_adjacency())],
+                Type::Named(result.to_string()),
+                false,
+            ),
+        );
+    }
+    for (name, fields) in [
+        (
+            "EulerianInfo",
+            crate::builtin_interfaces::eulerian_info_fields(),
+        ),
+        (
+            "FleuryEulerianInfo",
+            crate::builtin_interfaces::fleury_eulerian_info_fields(),
+        ),
+        (
+            "HierholzerEulerianInfo",
+            crate::builtin_interfaces::hierholzer_eulerian_info_fields(),
+        ),
+    ] {
+        builtins.insert(
+            name.to_string(),
+            ExportInfo {
+                target: name.to_string(),
+                ty: Type::Named(name.to_string()),
+                interface_fields: Some(fields),
+                behavior_info: None,
+                type_alias_ty: None,
+                enum_info: None,
+                throws: vec![],
+            },
+        );
+    }
     builtins.insert(
         "findBridges".to_string(),
         path_algorithm_export(
