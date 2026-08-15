@@ -68,10 +68,7 @@ impl<'ctx> Codegen<'ctx> {
                 let i64_type = self.context.i64_type();
 
                 let array_type = self.llvm_type(&Type::Array(Box::new(Type::Str)));
-                let out_slot = self
-                    .builder
-                    .build_alloca(array_type, "regex.exec_out")
-                    .unwrap();
+                let out_slot = self.entry_alloca(array_type, "regex.exec_out").unwrap();
 
                 let function = self.declare_libc_fn(
                     "tyrus_regex_exec",
@@ -178,8 +175,7 @@ impl<'ctx> Codegen<'ctx> {
                 let outer_array_type =
                     self.llvm_type(&Type::Array(Box::new(Type::Array(Box::new(Type::Str)))));
                 let out_slot = self
-                    .builder
-                    .build_alloca(outer_array_type, "regex.exec_all_out")
+                    .entry_alloca(outer_array_type, "regex.exec_all_out")
                     .unwrap();
 
                 let function = self.declare_libc_fn(
@@ -374,8 +370,7 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         let receiver_slot = self
-            .builder
-            .build_alloca(
+            .entry_alloca(
                 self.llvm_type(&receiver_type),
                 "optional.field.receiver.slot",
             )
@@ -533,8 +528,7 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         let receiver_slot = self
-            .builder
-            .build_alloca(self.llvm_type(&receiver_type), "optional.receiver.slot")
+            .entry_alloca(self.llvm_type(&receiver_type), "optional.receiver.slot")
             .unwrap();
         self.builder
             .build_store(receiver_slot, receiver_value)
@@ -1788,10 +1782,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let i64_type = self.context.i64_type();
         let element_llvm = self.llvm_type(element);
-        let index_slot = self
-            .builder
-            .build_alloca(i64_type, "array.print.idx")
-            .unwrap();
+        let index_slot = self.entry_alloca(i64_type, "array.print.idx").unwrap();
         self.builder
             .build_store(index_slot, i64_type.const_zero())
             .unwrap();
@@ -2181,7 +2172,7 @@ impl<'ctx> Codegen<'ctx> {
             return;
         };
         let bool_ty = self.context.bool_type();
-        let printed = self.builder.build_alloca(bool_ty, "obj.printed").unwrap();
+        let printed = self.entry_alloca(bool_ty, "obj.printed").unwrap();
         self.builder
             .build_store(printed, bool_ty.const_zero())
             .unwrap();
@@ -2618,15 +2609,9 @@ impl<'ctx> Codegen<'ctx> {
         let zero = i128_type.const_zero();
         let ten = i128_type.const_int(10, false);
         let buffer_type = i8_type.array_type(39);
-        let buffer = self
-            .builder
-            .build_alloca(buffer_type, "u128_digits")
-            .unwrap();
-        let index = self.builder.build_alloca(i32_type, "u128_index").unwrap();
-        let current = self
-            .builder
-            .build_alloca(i128_type, "u128_current")
-            .unwrap();
+        let buffer = self.entry_alloca(buffer_type, "u128_digits").unwrap();
+        let index = self.entry_alloca(i32_type, "u128_index").unwrap();
+        let current = self.entry_alloca(i128_type, "u128_current").unwrap();
         self.builder
             .build_store(index, i32_type.const_int(38, false))
             .unwrap();
@@ -2711,10 +2696,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_load(i32_type, index, "u128_first_index")
             .unwrap()
             .into_int_value();
-        let output_index = self
-            .builder
-            .build_alloca(i32_type, "u128_output_index")
-            .unwrap();
+        let output_index = self.entry_alloca(i32_type, "u128_output_index").unwrap();
         let start_index = self
             .builder
             .build_int_add(

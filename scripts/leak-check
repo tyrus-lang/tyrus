@@ -122,8 +122,17 @@ measure() {
     # `throw-across-scope` once silently stopped catching, and every byte count
     # here stayed green because nothing read the output. Cases print their
     # results in `value` / `assert: expected` pairs; any mismatch fails.
+    # `detect_stack_use_after_return` is on because the class of bug it catches
+    # is the one this corpus is structurally blind to. Memory spent on the stack
+    # is never leaked memory, so a value wrongly placed there — the exact hazard
+    # any "this does not escape, put it on the stack" optimization creates —
+    # passes every byte count here while corrupting whatever reuses the frame.
+    # The generated code is instrumented, not merely linked against the runtime,
+    # so the check applies to what the compiler emits and not only to the
+    # runtime it calls.
     local stdout
-    stdout="$(cd "${root}" && ASAN_OPTIONS=detect_leaks=0 ./target/leak-case 2>/dev/null)"
+    stdout="$(cd "${root}" &&
+        ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1 ./target/leak-case 2>/dev/null)"
     if ! printf '%s\n' "${stdout}" | awk '
         /^assert: / { if ($0 != "assert: " previous) { exit 1 } }
         { previous = $0 }
@@ -135,7 +144,8 @@ measure() {
     local report
     if [[ ${backend} == "asan" ]]; then
         report="$(cd "${root}" &&
-            ASAN_OPTIONS=detect_leaks=1:exitcode=0 ./target/leak-case 2>&1 >/dev/null)"
+            ASAN_OPTIONS=detect_leaks=1:exitcode=0:detect_stack_use_after_return=1 \
+                ./target/leak-case 2>&1 >/dev/null)"
     else
         report="$(cd "${root}" &&
             valgrind --leak-check=summary --error-exitcode=0 ./target/leak-case 2>&1 >/dev/null)"

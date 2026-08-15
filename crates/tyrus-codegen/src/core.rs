@@ -652,9 +652,12 @@ impl<'ctx> Codegen<'ctx> {
                 .get_insert_block()
                 .and_then(|block| block.get_parent())
             {
+                // At the top of the function, not here: this runs once per
+                // *value released*, so inside a loop it is a stack allocation
+                // per iteration. Two of these in a two-million-iteration loop
+                // is sixty-four megabytes against a thread's eight.
                 let slot = self
-                    .builder
-                    .build_alloca(self.llvm_type(ty), "native.cleanup.owned")
+                    .entry_alloca(self.llvm_type(ty), "native.cleanup.owned")
                     .unwrap();
                 self.builder.build_store(slot, value).unwrap();
                 self.emit_async_drop_value_in_place(function, slot, ty)
@@ -2459,6 +2462,46 @@ impl<'ctx> Codegen<'ctx> {
         self.context.i64_type()
     }
 
+    /// A stack slot, always placed at the top of the enclosing function.
+    ///
+    /// An `alloca` is a stack allocation *when it runs*, and the stack it takes
+    /// is not given back until the function returns. One emitted inside a loop
+    /// therefore allocates on every iteration — and a loop that runs two
+    /// hundred thousand times overflows the stack, crashing inside the
+    /// allocator with a backtrace that names neither the loop nor the `alloca`.
+    ///
+    /// LLVM only promotes allocas it finds in the entry block, so putting them
+    /// there is also what lets them become registers instead of memory. Both
+    /// reasons point the same way, which is why this exists rather than a rule
+    /// that every caller has to remember.
+    pub(super) fn entry_alloca<T: inkwell::types::BasicType<'ctx>>(
+        &self,
+        ty: T,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: a stack slot needs an enclosing function")?;
+        let entry = function
+            .get_first_basic_block()
+            .ok_or("internal: a function always has an entry block")?;
+        let restore = self.builder.get_insert_block();
+        match entry.get_first_instruction() {
+            Some(first) => self.builder.position_before(&first),
+            None => self.builder.position_at_end(entry),
+        }
+        let slot = self
+            .builder
+            .build_alloca(ty, name)
+            .map_err(|error| error.to_string())?;
+        if let Some(block) = restore {
+            self.builder.position_at_end(block);
+        }
+        Ok(slot)
+    }
+
     pub(super) fn heap_alloc(
         &self,
         ty: BasicTypeEnum<'ctx>,
@@ -2864,7 +2907,72 @@ impl<'ctx> Codegen<'ctx> {
             return function;
         }
 
-        self.module.add_function(name, function_type, None)
+        let function = self.module.add_function(name, function_type, None);
+        self.describe_allocator(name, function);
+        function
+    }
+
+    /// Tells LLVM that the string allocator is an allocator, and that the
+    /// release is its matching free.
+    ///
+    /// Emitting `malloc` directly used to give this away for free: LLVM knows
+    /// that function by name, so it could delete an allocation whose result is
+    /// never read and pair it with the `free` that followed. Routing both
+    /// through the runtime — which the reference count required, so the layout
+    /// of a buffer has one definition — turned them into opaque calls, and the
+    /// optimizer stopped being able to say anything about them. A loop whose
+    /// concatenation is dead went from 5,2 ms to 38,4 ms on that alone.
+    ///
+    /// These attributes give the information back. `allockind`/`alloc-family`
+    /// let LLVM pair the two, `allocsize` says the first argument is the size,
+    /// and `noalias` on the result is what makes a fresh buffer analysable at
+    /// all. Nothing here changes what the functions do; it describes what they
+    /// already did in terms the optimizer can act on.
+    fn describe_allocator(&self, name: &str, function: FunctionValue<'ctx>) {
+        use inkwell::attributes::AttributeLoc;
+        let string_attribute =
+            |key: &str, value: &str| self.context.create_string_attribute(key, value);
+        let enum_attribute = |key: &str| {
+            let id = inkwell::attributes::Attribute::get_named_enum_kind_id(key);
+            self.context.create_enum_attribute(id, 0)
+        };
+        match name {
+            "tyrus_string_alloc" => {
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    string_attribute("alloc-family", "tyrus_string"),
+                );
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    string_attribute("allockind", "alloc,uninitialized"),
+                );
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    self.context.create_enum_attribute(
+                        inkwell::attributes::Attribute::get_named_enum_kind_id("allocsize"),
+                        // One operand, encoded as LLVM stores it: the size
+                        // argument's index in the high half, no element count.
+                        (0u64 << 32) | 0xffff_ffff,
+                    ),
+                );
+                function.add_attribute(AttributeLoc::Return, enum_attribute("noalias"));
+                function.add_attribute(AttributeLoc::Function, enum_attribute("nounwind"));
+                function.add_attribute(AttributeLoc::Function, enum_attribute("willreturn"));
+            }
+            "tyrus_string_release_buffer" => {
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    string_attribute("alloc-family", "tyrus_string"),
+                );
+                function.add_attribute(
+                    AttributeLoc::Function,
+                    string_attribute("allockind", "free"),
+                );
+                function.add_attribute(AttributeLoc::Function, enum_attribute("nounwind"));
+                function.add_attribute(AttributeLoc::Function, enum_attribute("willreturn"));
+            }
+            _ => {}
+        }
     }
 
     // ── Entry point ───────────────────────────────────────────────────────────

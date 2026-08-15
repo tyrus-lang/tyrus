@@ -47,10 +47,10 @@ impl<'ctx> Codegen<'ctx> {
                         transparent_codegen_type(&resolved).clone()
                     {
                         let union_ty = self.union_llvm_type(&variants);
-                        self.builder.build_alloca(union_ty, name).unwrap()
+                        self.entry_alloca(union_ty, name).unwrap()
                     } else {
                         let llvm_ty = self.llvm_type(&resolved);
-                        let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                        let alloca = self.entry_alloca(llvm_ty, name).unwrap();
                         // An optional binding declared without an initializer
                         // starts empty (absent), represented as a null pointer,
                         // so a read observes absence instead of uninitialized
@@ -74,7 +74,7 @@ impl<'ctx> Codegen<'ctx> {
                     let alloca = self
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
-                        .unwrap_or_else(|| self.builder.build_alloca(union_ty, name).unwrap());
+                        .unwrap_or_else(|| self.entry_alloca(union_ty, name).unwrap());
                     let (val, concrete) = if self
                         .expr_type_hint(value)
                         .map(|hint| {
@@ -113,7 +113,7 @@ impl<'ctx> Codegen<'ctx> {
                     let alloca = self
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
-                        .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
+                        .unwrap_or_else(|| self.entry_alloca(llvm_ty, name).unwrap());
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
                     // A `let`-declared `string` may be reassigned later, and a
@@ -214,8 +214,7 @@ impl<'ctx> Codegen<'ctx> {
                             self.pending_owned_native_results.remove(index);
                             self.builder.build_store(alloca, val).unwrap();
                             let mode_slot = self
-                                .builder
-                                .build_alloca(self.context.i8_type(), &format!("{name}.array.mode"))
+                                .entry_alloca(self.context.i8_type(), &format!("{name}.array.mode"))
                                 .unwrap();
                             self.builder
                                 .build_store(
@@ -3094,7 +3093,7 @@ impl<'ctx> Codegen<'ctx> {
                 })?;
                 let resolved_ty = self.resolve_type(&subject_type);
                 let llvm_ty = self.llvm_type(&resolved_ty);
-                let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                let alloca = self.entry_alloca(llvm_ty, name).unwrap();
                 self.builder.build_store(alloca, subject).unwrap();
                 self.store_var(name, alloca, resolved_ty);
 

@@ -77,7 +77,6 @@
 //! `bytes` and the high half is `chars`. Both targets this language builds for
 //! are little-endian; a big-endian one would swap the halves.
 
-use std::alloc::Layout;
 use std::ffi::{c_char, CString};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -202,8 +201,7 @@ impl TyrusString {
         if !self.is_owned() {
             return;
         }
-        let bytes = self.byte_len();
-        if bytes == 0 {
+        if self.byte_len() == 0 {
             return;
         }
         // SAFETY: ownership was checked, so the buffer carries a count.
@@ -218,34 +216,13 @@ impl TyrusString {
         std::sync::atomic::fence(Ordering::Acquire);
         // SAFETY: the count reached zero, so this is the last reference, and
         // the allocation began `HEADER` bytes before the text.
-        unsafe {
-            std::alloc::dealloc(
-                self.ptr.sub(Self::HEADER) as *mut u8,
-                Self::buffer_layout(bytes),
-            );
-        }
+        unsafe { libc::free(self.ptr.sub(Self::HEADER) as *mut libc::c_void) };
     }
 
-    /// The layout every owned buffer is allocated and released with: exactly the
-    /// text's bytes, aligned to one. Written once so the two sides cannot drift.
-    #[inline]
-    /// The layout of the whole allocation: the reference count, then the text.
-    ///
-    /// The count lives *in the allocation* rather than in the value, and that
-    /// placement is the whole design. A fourth field would have put it in the
-    /// value and pushed the struct to twenty-four bytes, which is the System V
-    /// threshold — the same trade that killed the small-string optimization.
-    /// Here the value stays sixteen bytes and shares cost nothing to pass.
-    ///
-    /// [`HEADER`](Self::HEADER) bytes of it come before the text, so the count
-    /// of a live string is always at `ptr - HEADER`. That is exactly why a
-    /// *slice* cannot share: its pointer would sit somewhere inside the text,
-    /// at an offset the value has nowhere to record, and the count would no
-    /// longer be a fixed distance behind it.
-    fn buffer_layout(bytes: usize) -> Layout {
-        Layout::from_size_align(Self::HEADER + bytes, Self::HEADER)
-            .expect("a header-aligned layout of a checked length")
-    }
+    // `buffer_layout` went away with the last caller. The layout is stated
+    // once now, as `HEADER + bytes` at the allocation site, because freeing
+    // through `libc` needs no size — which is exactly what lets the release
+    // take a bare pointer.
 
     /// Bytes reserved before the text for the reference count.
     ///
@@ -279,16 +256,45 @@ impl TyrusString {
             // empty string is static everywhere else too.
             return std::ptr::null_mut();
         }
-        let layout = Self::buffer_layout(bytes);
-        // SAFETY: the layout is non-zero-sized, checked just above.
-        let allocation = unsafe { std::alloc::alloc(layout) };
+        // `libc::malloc` rather than `std::alloc::alloc`, because freeing
+        // through the latter requires handing back the same `Layout` — that is,
+        // knowing the length. Releasing from a bare pointer is what lets the
+        // generated code pass one, which is in turn what lets LLVM recognize
+        // the pair as an allocation and its free, and delete both when the
+        // buffer is never read. The alignment `malloc` guarantees already
+        // exceeds what the count needs.
+        let allocation = unsafe { libc::malloc(Self::HEADER + bytes) }.cast::<u8>();
         if allocation.is_null() {
-            std::alloc::handle_alloc_error(layout);
+            std::alloc::handle_alloc_error(
+                std::alloc::Layout::from_size_align(Self::HEADER + bytes, Self::HEADER)
+                    .expect("a header-aligned layout of a checked length"),
+            );
         }
         // SAFETY: the allocation is at least `HEADER` bytes and aligned for it.
         unsafe { allocation.cast::<AtomicU32>().write(AtomicU32::new(1)) };
         // SAFETY: the allocation has room for the header plus `bytes`.
         unsafe { allocation.add(Self::HEADER) }
+    }
+
+    /// Drops one reference to the buffer behind `text`, freeing it at zero.
+    ///
+    /// # Safety
+    ///
+    /// `text` must be a pointer returned by [`alloc_buffer`](Self::alloc_buffer)
+    /// that has not been released already, or null, which is a no-op.
+    pub unsafe fn release_buffer(text: *const u8) {
+        if text.is_null() {
+            return;
+        }
+        // SAFETY: the pointer came from `alloc_buffer`, so the count sits
+        // `HEADER` bytes behind it.
+        let count = unsafe { &*text.sub(Self::HEADER).cast::<AtomicU32>() };
+        if count.fetch_sub(1, Ordering::Release) != 1 {
+            return;
+        }
+        std::sync::atomic::fence(Ordering::Acquire);
+        // SAFETY: the count reached zero, so this is the last reference.
+        unsafe { libc::free(text.sub(Self::HEADER) as *mut libc::c_void) };
     }
 
     /// Another value over the same buffer, sharing rather than copying it.

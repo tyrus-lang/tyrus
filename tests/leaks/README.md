@@ -192,6 +192,16 @@ catching while every byte count stayed green. Cases therefore print their result
 as `value` / `assert: expected` pairs, and a mismatch fails the run before
 valgrind is consulted at all.
 
+## What this corpus cannot see
+
+Memory spent on the **stack** is never leaked memory. Every byte count here is about the heap, so a value wrongly placed on the stack — the exact hazard that any "this does not escape, allocate it on the stack" optimization creates — passes this corpus while corrupting whatever reuses the frame.
+
+That blindness stopped being theoretical: the `array-pushed-inside-a-loop` case crashed the program at two hundred thousand iterations while this corpus reported it clean, and correctly so. It was `alloca` inside a loop body, about thirty-two bytes an iteration against a thread's eight megabytes. Nothing leaked; the stack simply ran out.
+
+So the runs now set `detect_stack_use_after_return=1`. Two things make that meaningful rather than decorative: the generated code is *instrumented* by clang, not merely linked against the sanitizer runtime — 22 `__asan_stack_malloc` calls in a small program — and the detection was confirmed against a positive control, a C program returning the address of a local, which the sanitizer misses with the option off and reports with it on.
+
+It is still not a guarantee. A stack value that escapes is only caught when something actually reads it after the frame dies, and this corpus's cases have to be written to do that.
+
 ## Measurement traps
 
 Three ways a leak figure turned out to be an artefact. All three cost real time:

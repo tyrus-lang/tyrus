@@ -294,7 +294,48 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let malloc =
             self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer_type.into()));
-        let data = self
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .expect("an array literal is emitted inside a function");
+        let allocate_block = self.context.append_basic_block(function, "array.allocate");
+        let ready_block = self.context.append_basic_block(function, "array.ready");
+        // An empty literal asks for zero bytes, and `malloc(0)` is not a
+        // harmless way to get a pointer nobody will read. What it returns is
+        // implementation-defined, and mimalloc hands back a shared sentinel —
+        // so `[]` inside a loop produced the *same* pointer every iteration,
+        // and the first `push` reallocated it. The second iteration then
+        // reallocated a block that no longer belonged to it. The program
+        // survived that for a while and died around two hundred thousand
+        // iterations, inside the allocator, far from the array that caused it.
+        //
+        // A null pointer is the honest empty buffer: `realloc(NULL, n)` is
+        // defined to be `malloc(n)`, which is exactly what growing an empty
+        // array should do, and `free(NULL)` is a no-op.
+        let wants_bytes = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                allocation_size,
+                usize_type.const_zero(),
+                "array_wants_bytes",
+            )
+            .unwrap();
+        let empty_block = self
+            .builder
+            .get_insert_block()
+            .expect("the builder is positioned");
+        self.builder
+            .build_conditional_branch(wants_bytes, allocate_block, ready_block)
+            .unwrap();
+
+        // A branch rather than a select, because the point is not to *ignore*
+        // the pointer for an empty array — it is not to ask for one. Selecting
+        // over the result still calls `malloc(0)`, which allocates something
+        // (one byte, under AddressSanitizer) that nothing then frees.
+        self.builder.position_at_end(allocate_block);
+        let allocated = self
             .builder
             .build_call(malloc, &[allocation_size.into()], "array_data")
             .unwrap()
@@ -302,6 +343,17 @@ impl<'ctx> Codegen<'ctx> {
             .basic()
             .unwrap()
             .into_pointer_value();
+        self.builder
+            .build_unconditional_branch(ready_block)
+            .unwrap();
+
+        self.builder.position_at_end(ready_block);
+        let data_phi = self.builder.build_phi(pointer_type, "array_data").unwrap();
+        data_phi.add_incoming(&[
+            (&pointer_type.const_null(), empty_block),
+            (&allocated, allocate_block),
+        ]);
+        let data = data_phi.as_basic_value().into_pointer_value();
 
         // Ownership of each element moves into the array, so no element stays
         // a loose result the scope would release on its own.
@@ -492,8 +544,7 @@ impl<'ctx> Codegen<'ctx> {
             .const_int(elements.len() as u64, false);
         let tuple = self.emit_expr(expr)?.into_struct_value();
         let data = self
-            .builder
-            .build_alloca(self.llvm_type(&tuple_type), name)
+            .entry_alloca(self.llvm_type(&tuple_type), name)
             .unwrap();
         self.builder.build_store(data, tuple).unwrap();
         Ok(Some(TupleSlice {
@@ -527,8 +578,7 @@ impl<'ctx> Codegen<'ctx> {
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
         let output = self
-            .builder
-            .build_alloca(llvm_array_type, "tuple_to_array_output")
+            .entry_alloca(llvm_array_type, "tuple_to_array_output")
             .unwrap();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
@@ -867,8 +917,7 @@ impl<'ctx> Codegen<'ctx> {
         } else {
             let value = self.emit_expr(object)?;
             let slot = self
-                .builder
-                .build_alloca(llvm_array_type, "array_receiver")
+                .entry_alloca(llvm_array_type, "array_receiver")
                 .unwrap();
             self.builder.build_store(slot, value).unwrap();
             (slot, Some(value))
@@ -978,8 +1027,7 @@ impl<'ctx> Codegen<'ctx> {
 
         let value_pointer = |this: &mut Self, value: &Expr| -> Result<PointerValue<'ctx>, String> {
             let slot = this
-                .builder
-                .build_alloca(this.llvm_type(element), "array_method_value")
+                .entry_alloca(this.llvm_type(element), "array_method_value")
                 .unwrap();
             let value = this.emit_expr_as(value, element)?;
             this.builder.build_store(slot, value).unwrap();
@@ -1074,8 +1122,7 @@ impl<'ctx> Codegen<'ctx> {
                 };
                 let inserted_value = self.emit_array_literal(&args[2..], element)?;
                 let inserted_slot = self
-                    .builder
-                    .build_alloca(llvm_array_type, "array_splice_inserted")
+                    .entry_alloca(llvm_array_type, "array_splice_inserted")
                     .unwrap();
                 self.builder
                     .build_store(inserted_slot, inserted_value)
@@ -1090,8 +1137,7 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_pointer_value();
                 let output = self
-                    .builder
-                    .build_alloca(llvm_array_type, "array_splice_removed")
+                    .entry_alloca(llvm_array_type, "array_splice_removed")
                     .unwrap();
                 let owned_string = owns_string_elements;
                 let function = if owned_string {
@@ -1387,8 +1433,7 @@ impl<'ctx> Codegen<'ctx> {
             "keys" => {
                 let keys_array_type = self.llvm_type(&Type::Array(Box::new(Type::Usize)));
                 let output = self
-                    .builder
-                    .build_alloca(keys_array_type, "array_keys_out")
+                    .entry_alloca(keys_array_type, "array_keys_out")
                     .unwrap();
                 let function = self.declare_libc_fn(
                     "tyrus_array_keys",
@@ -1404,10 +1449,7 @@ impl<'ctx> Codegen<'ctx> {
             }
             "entries" => self.emit_array_entries(array_slot, llvm_array_type, element),
             "slice" | "concat" | "toReversed" | "with" | "values" => {
-                let output = self
-                    .builder
-                    .build_alloca(llvm_array_type, "array_output")
-                    .unwrap();
+                let output = self.entry_alloca(llvm_array_type, "array_output").unwrap();
                 // A raw byte copy only duplicates each `string` pointer, never
                 // the string it points to — the destination array still frees
                 // its own elements at scope exit, so an aliased pointer (or,
@@ -1418,8 +1460,7 @@ impl<'ctx> Codegen<'ctx> {
                 let result = if method == "concat" {
                     let right_value = self.emit_expr_as(&args[0], &array_type)?;
                     let right = self
-                        .builder
-                        .build_alloca(llvm_array_type, "array_concat_right")
+                        .entry_alloca(llvm_array_type, "array_concat_right")
                         .unwrap();
                     self.builder.build_store(right, right_value).unwrap();
                     let result = if owned_string {
@@ -1588,8 +1629,7 @@ impl<'ctx> Codegen<'ctx> {
                 self.emit_split_at_bounds_check(index, length)?;
                 let owned_string = matches!(transparent_codegen_type(element), Type::Str);
                 let left_output = self
-                    .builder
-                    .build_alloca(llvm_array_type, "array_split_left")
+                    .entry_alloca(llvm_array_type, "array_split_left")
                     .unwrap();
                 let left_result = self.emit_array_slice_into(
                     array_slot,
@@ -1601,8 +1641,7 @@ impl<'ctx> Codegen<'ctx> {
                 )?;
                 self.emit_abort_if_negative(left_result, method, "array.method")?;
                 let right_output = self
-                    .builder
-                    .build_alloca(llvm_array_type, "array_split_right")
+                    .entry_alloca(llvm_array_type, "array_split_right")
                     .unwrap();
                 let right_result = self.emit_array_slice_into(
                     array_slot,
@@ -1717,7 +1756,7 @@ impl<'ctx> Codegen<'ctx> {
             .get_insert_block()
             .and_then(|block| block.get_parent())
             .ok_or_else(|| "internal: entries loop outside a function".to_string())?;
-        let index_slot = self.builder.build_alloca(usize_type, "entries_i").unwrap();
+        let index_slot = self.entry_alloca(usize_type, "entries_i").unwrap();
         self.builder
             .build_store(index_slot, usize_type.const_zero())
             .unwrap();

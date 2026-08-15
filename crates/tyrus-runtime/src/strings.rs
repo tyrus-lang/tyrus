@@ -1574,6 +1574,24 @@ pub extern "C" fn tyrus_string_share(value: TyrusString) -> TyrusString {
     value.share()
 }
 
+/// Drops one reference to the buffer behind a text pointer.
+///
+/// The shape matters as much as the work. LLVM recognizes an allocator and its
+/// free by their *signatures* — a size in, a pointer out, and that same pointer
+/// back — and pairs them to delete both when nothing reads the buffer. Handing
+/// it the whole `string` instead hid the pointer inside a struct and the
+/// pairing stopped: a loop whose concatenation is never read went from 5,2 ms
+/// to 38,4 ms. Ownership is decided by the generated code before the call,
+/// which is where it was decided before the reference count existed anyway.
+///
+/// # Safety
+///
+/// `text` must come from [`tyrus_string_alloc`] and not have been released.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_release_buffer(text: *const u8) {
+    unsafe { TyrusString::release_buffer(text) }
+}
+
 /// Drops one reference, freeing the buffer when it was the last.
 ///
 /// Replaces the `free` the generated code used to emit: the pointer it holds is

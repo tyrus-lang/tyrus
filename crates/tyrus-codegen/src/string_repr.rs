@@ -237,10 +237,13 @@ impl<'ctx> Codegen<'ctx> {
         bytes: IntValue<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
-        // Not `malloc`: an owned buffer carries a reference count in front of
-        // its text, and the runtime is where that layout is defined. Emitting
-        // the header here would be a second definition of it, agreeing with the
-        // first by convention across a language boundary.
+        // Through the runtime, which is where the layout of an owned buffer is
+        // defined. Emitting `malloc` here instead was tried and reverted: LLVM
+        // does know that function by name, but knowing it was not enough to
+        // delete a dead allocation, because deleting the pair also requires the
+        // release to be a `free` it knows — and ours is a reference-count
+        // decrement. It bought 6% on a microbenchmark in exchange for a second
+        // definition of the header layout, which is not a trade worth making.
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let allocate = self.declare_libc_fn(
             "tyrus_string_alloc",
@@ -488,18 +491,29 @@ impl<'ctx> Codegen<'ctx> {
     /// Expressed without a branch: a value that owns nothing yields a null
     /// pointer, and `free(NULL)` is defined to do nothing.
     pub(super) fn emit_string_release(&self, value: StructValue<'ctx>) -> Result<(), String> {
-        // Hands the whole value to the runtime rather than freeing its pointer.
-        // The pointer is the *text*, and the allocation starts `HEADER` bytes
-        // before it, so `free` on it would free the middle of an allocation —
-        // and whether it should be freed at all is now a question for the
-        // reference count, not for the ownership bit alone.
+        // Passes the *pointer*, with the ownership bit deciding here whether
+        // there is anything to release. Handing over the whole value would be
+        // tidier — the runtime could ask both questions itself — and it is
+        // exactly what stopped LLVM from recognizing this as the allocator's
+        // free: the pointer it must pair with the allocation was buried in a
+        // struct. A dead concatenation cost 38,4 ms instead of 5,2 on that.
         //
-        // The bit still decides whether to call: a borrowed or static value has
-        // no count to touch, and skipping the call keeps the common case as
-        // cheap as it was.
-        let release = self.declare_libc_fn("tyrus_string_release", &[self.string_abi_type()], None);
+        // Releasing a null pointer is a no-op, which is what makes the select
+        // safe for a borrowed or static value.
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let target = self
+            .builder
+            .build_select(
+                self.string_is_owned(value)?,
+                self.string_data_ptr(value)?,
+                pointer.const_null(),
+                "str_release",
+            )
+            .map_err(|error| error.to_string())?
+            .into_pointer_value();
+        let release = self.declare_libc_fn("tyrus_string_release_buffer", &[pointer.into()], None);
         self.builder
-            .build_call(release, &[value.into()], "")
+            .build_call(release, &[target.into()], "")
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -637,9 +651,29 @@ impl<'ctx> Codegen<'ctx> {
             .map_err(|error| error.to_string())
     }
 
-    // `string_is_owned` went away with the release it served: whether a value
-    // owns what it holds is now the runtime's question to answer, since the
-    // answer decides a reference count and not just a `free`.
+    /// Whether the value owns the buffer it points at, from the ownership bit.
+    pub(super) fn string_is_owned(
+        &self,
+        value: StructValue<'ctx>,
+    ) -> Result<IntValue<'ctx>, String> {
+        let packed = self.string_packed_lengths(value)?;
+        let bit = self
+            .builder
+            .build_and(
+                packed,
+                self.context.i64_type().const_int(OWNED, false),
+                "str_owned_bit",
+            )
+            .map_err(|error| error.to_string())?;
+        self.builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                bit,
+                self.context.i64_type().const_zero(),
+                "str_is_owned",
+            )
+            .map_err(|error| error.to_string())
+    }
 
     /// The absent string a fallible native call reports failure with: a null
     /// pointer and no lengths, matching `TyrusString::null`.
