@@ -19108,10 +19108,30 @@ fn async_string_array(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
 }
 
+/// Serializes stdout redirection, because the redirection is process-wide.
+///
+/// The lock lives next to the mechanism rather than at the call sites. It used
+/// to live only in the REPL's test helper, which meant the guarantee held for
+/// as long as every caller remembered to ask for it — and a caller that forgot
+/// did not fail loudly, it produced a test that passes alone and fails under a
+/// parallel run, with output belonging to some other test mixed into its own.
+static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Run the closure while redirecting the process stdout to a pipe, then return
 /// everything the closure wrote to stdout. `run` is invoked once inside the
 /// redirected region; the closure must return normally.
+///
+/// # Concurrency
+///
+/// This replaces file descriptor 1 for the **whole process**, so anything else
+/// writing to stdout while it runs has its output captured here instead. Two
+/// concurrent captures are serialized by the lock above; a concurrent *printer*
+/// that is not capturing cannot be — the descriptor is shared state, and the
+/// only defence is not printing from another thread while this runs.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
+    let _serialized = STDOUT_CAPTURE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     unsafe {
         let mut fds: [i32; 2] = [-1, -1];
         if libc::pipe(fds.as_mut_ptr()) != 0 {

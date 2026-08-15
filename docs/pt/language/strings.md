@@ -219,6 +219,8 @@ Preenche o final da string com um caractere de preenchimento até atingir um com
 
 Concatena a string com uma ou mais strings.
 
+Guardar uma `string` além do valor de onde ela veio — colocá-la num array, capturá-la numa closure, armazená-la num campo — não copia mais o texto. As duas compartilham um buffer e cada uma segura uma referência a ele, o que é seguro justamente porque uma `string` é imutável: dois leitores de um buffer não têm como discordar.
+
 Uma cadeia de `+` custa uma alocação, não uma por operador: `a + b + c + d` mede todos os operandos primeiro — cada `string` carrega o próprio comprimento, então medir não lê nada — e só então preenche um único buffer.
 
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>

@@ -219,6 +219,8 @@ Pads the end of the string with a filler string to reach a target length.
 
 Concatenates the string with one or more strings.
 
+Keeping a `string` beyond the value it was read from — pushing it into an array, capturing it in a closure, storing it in a field — no longer copies the text. The two share one buffer and each holds a reference to it, which is sound precisely because a `string` is immutable: two readers of one buffer can never disagree.
+
 A chain of `+` costs one allocation, not one per operator: `a + b + c + d` measures every operand first — each `string` carries its own length, so measuring reads nothing — and then fills a single buffer.
 
 <SignatureBlock>@concat(...strings: string[]): string</SignatureBlock>
