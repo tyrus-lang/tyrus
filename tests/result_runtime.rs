@@ -99,3 +99,43 @@ function main(): void {
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "42\n7\n");
 }
+
+#[test]
+fn question_mark_propagates_a_result_with_an_allocated_error() {
+    let project = ResultProject::new(
+        r#"
+function loadNumber(ok: boolean): Result<i32, string> {
+    if (ok) { return 42; }
+    return Err("failed");
+}
+
+function propagate(ok: boolean): Result<i32, string> {
+    return loadNumber(ok)?;
+}
+
+function main(): void {
+    match (propagate(true)) {
+        value => { console.log(value); }
+        error => { console.log(error); }
+    }
+    match (propagate(false)) {
+        value => { console.log(value); }
+        error => { console.log(error); }
+    }
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = project.run();
+    assert!(
+        run.status.success(),
+        "run failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "42\nfailed\n");
+}

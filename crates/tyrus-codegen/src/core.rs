@@ -3694,9 +3694,6 @@ impl<'ctx> Codegen<'ctx> {
                     self.emit_stmt(stmt, fn_val)?;
                 }
 
-                // LLVM requires every basic block to have a terminator. An
-                // `if/else` whose branches both return still leaves an
-                // unreachable merge block behind.
                 if !self.current_block_terminated() {
                     self.emit_owned_closure_cleanups(None)?;
                     if name == "main" && matches!(ret_type, Type::Void) {
@@ -3710,6 +3707,7 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
 
+                self.pending_owned_native_results.clear();
                 self.pop_scope();
                 self.return_types.pop();
                 Ok(())
