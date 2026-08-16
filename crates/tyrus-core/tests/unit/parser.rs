@@ -2273,3 +2273,46 @@ fn a_parser_without_source_ranges_reports_no_span() {
         error.span
     );
 }
+
+/// Whether the input merely ran out is a fact about the parser's cursor, not
+/// about how a diagnostic is worded. The REPL reads this to tell a line it
+/// should keep prompting on from one it should report, and it used to read it
+/// out of the message text — so rewording `found EOF` silently turned every
+/// continuation prompt into an error. This test is the guard that makes the
+/// wording free to change again.
+#[test]
+fn running_out_of_input_is_reported_as_a_flag_not_as_wording() {
+    let incomplete = [
+        "const x = (",
+        "const main = (): void => {",
+        "const numbers: i32[] = [1, 2,",
+        "const y: ",
+    ];
+    for source in incomplete {
+        let error = Parser::from_source(source)
+            .expect("lexes")
+            .parse_program()
+            .expect_err("an incomplete prefix does not parse");
+        assert!(
+            error.at_end_of_input,
+            "`{source}` is an incomplete prefix, got: {}",
+            error.message
+        );
+    }
+
+    // A wrong token before the end is a real error, however unfinished the rest
+    // of the line looks. This is the half the REPL gets wrong if the flag is
+    // merely "did the parse fail near the end".
+    let genuine = ["console.log(numbers[1];", ")", "const z: = 2;"];
+    for source in genuine {
+        let error = Parser::from_source(source)
+            .expect("lexes")
+            .parse_program()
+            .expect_err("the source is deliberately malformed");
+        assert!(
+            !error.at_end_of_input,
+            "`{source}` trips on a token, not on the end, got: {}",
+            error.message
+        );
+    }
+}

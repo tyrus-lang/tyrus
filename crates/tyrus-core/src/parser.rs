@@ -20,6 +20,17 @@ pub struct ParseError {
     pub code: Option<&'static str>,
     pub span: Option<Range<usize>>,
     pub help: Vec<String>,
+    /// Whether the parse ran out of input rather than tripping on a wrong
+    /// token — an incomplete prefix that more text could still complete.
+    ///
+    /// This exists for the REPL, which must tell `let x = (` (keep prompting)
+    /// from `console.log(x];` (report now). It used to answer that by searching
+    /// the message for `found EOF`, so the wording of a diagnostic was load
+    /// bearing: rewording it turned every continuation prompt into an error.
+    /// The parser knows the answer structurally — it is whether the cursor sat
+    /// past the last token — so it states it here instead of encoding it in
+    /// prose that reads as free to edit.
+    pub at_end_of_input: bool,
 }
 
 impl ParseError {
@@ -30,6 +41,7 @@ impl ParseError {
             code: None,
             span: None,
             help: Vec::new(),
+            at_end_of_input: false,
         }
     }
 }
@@ -339,9 +351,16 @@ impl Parser {
                 code: None,
                 span,
                 help: Vec::new(),
+                at_end_of_input: self.at_end_of_input(),
             });
         }
         message
+    }
+
+    /// Whether the cursor has run past the last token, which is what "the input
+    /// is an incomplete prefix" means structurally.
+    fn at_end_of_input(&self) -> bool {
+        self.pos >= self.tokens.len()
     }
 
     /// The span of the token just consumed. A node that ends on the token the
@@ -462,6 +481,7 @@ impl Parser {
             code: Some("E0003"),
             span,
             help: vec![help],
+            at_end_of_input: false,
         });
         message
     }
@@ -498,6 +518,9 @@ impl Parser {
             code: Some("async-await-missing-expression"),
             span,
             help: vec!["write an expression after `await` or remove `await`".to_string()],
+            // A trailing `await` at the very end of a REPL line is an
+            // incomplete prefix, not a mistake: the next line may complete it.
+            at_end_of_input: self.at_end_of_input(),
         });
         message
     }
@@ -1121,14 +1144,22 @@ impl Parser {
                         // `E0003` is exempt: those are stashed with the span of
                         // the name they name, and carry a code the plain path
                         // never sets.
-                        match self.pending_error.take() {
+                        let mut error = match self.pending_error.take() {
                             Some(stashed)
                                 if stashed.code.is_some() || stashed.message == message =>
                             {
                                 stashed
                             }
                             _ => ParseError::new(message),
-                        }
+                        };
+                        // Answered here as well as in `stash_plain`, so the
+                        // flag is right for every error rather than only for
+                        // the helpers already moved onto `fail`. A helper that
+                        // returns a bare `String` still gets a truthful answer,
+                        // because the cursor is a fact about the parser, not
+                        // about which helper happened to fail.
+                        error.at_end_of_input |= self.at_end_of_input();
+                        error
                     })
                 })
                 .expect("failed to spawn the tyrus parser thread")

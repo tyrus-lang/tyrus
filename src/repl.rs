@@ -24,7 +24,7 @@ use tyrus_core::keywords::{
 };
 use tyrus_core::lexer::{lex_spanned, Token};
 use tyrus_core::module_loader;
-use tyrus_core::parser::Parser;
+use tyrus_core::parser::{ParseError, Parser};
 
 use crate::compile::ReplCompiler;
 use crate::repl_transform;
@@ -961,19 +961,13 @@ enum InputStatus {
 /// Whether a parse error happened because the input ran out mid-construct (an
 /// incomplete prefix) rather than because of a wrong token.
 ///
-/// This reads the parser's message rather than a flag on the error, which makes
-/// it fragile in a way worth stating: rewording an end-of-input message in the
-/// parser silently turns a continuation prompt into an error here. That is not
-/// hypothetical — renaming `found EOF` to `found end of file` did exactly that,
-/// and the REPL started rejecting every unclosed construct instead of waiting
-/// for the next line. Both spellings are matched for that reason; a new one
-/// must be added here too, or better, this should move to a flag the parser
-/// sets.
-fn eof_error(message: &str) -> bool {
-    message.contains("found EOF")
-        || message.contains("found end of file")
-        || message.contains("found None")
-        || message.contains(": None)")
+/// The parser answers this structurally, in `ParseError::at_end_of_input`. It
+/// used to be answered here by searching the message for `found EOF`, which
+/// made diagnostic wording load bearing without saying so anywhere: renaming
+/// that message to `found end of file` turned every continuation prompt in the
+/// REPL into an error, and only the test suite noticed.
+fn eof_error(error: &ParseError) -> bool {
+    error.at_end_of_input
 }
 
 /// Previews the accumulated input with the real parser, so a genuine parse
@@ -988,7 +982,7 @@ fn input_status(source: &str) -> InputStatus {
     let mut parser = parser;
     match parser.parse_program() {
         Ok(_) => InputStatus::Ready,
-        Err(error) if eof_error(&error.message) => InputStatus::Incomplete,
+        Err(error) if eof_error(&error) => InputStatus::Incomplete,
         Err(error) => InputStatus::Error(error.message),
     }
 }
@@ -2335,13 +2329,12 @@ mod tests {
 
     #[test]
     fn input_status_errors_on_stray_tokens() {
+        // The `;` arrives before the input runs out, so the parser trips on a
+        // token rather than on the end — `Error`, not `Incomplete`. Reaching
+        // `Error` at all is the assertion now: the classification moved into
+        // `ParseError::at_end_of_input`, so there is no message to re-inspect.
         match input_status("console.log(numbers[1];") {
-            InputStatus::Error(message) => {
-                assert!(
-                    !eof_error(&message),
-                    "a stray `;` must be a real error, got an end-of-input message: {message}"
-                );
-            }
+            InputStatus::Error(_) => {}
             other => panic!("expected Error, got {other:?}"),
         }
         assert!(matches!(input_status(")"), InputStatus::Error(_)));
