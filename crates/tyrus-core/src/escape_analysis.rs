@@ -81,7 +81,27 @@ pub fn analyze(program: &Program) -> ContainedArrays {
     for item in &program.items {
         match item {
             Item::FnDecl { body, .. } => analyze_body(body, &mut contained),
-            Item::Stmt(stmt) => analyze_body(std::slice::from_ref(stmt), &mut contained),
+            // A top-level declaration is never contained, and asking would give
+            // the wrong answer rather than no answer: `escapes` searches the
+            // body it is handed, and here that body is the single statement
+            // being judged. Every other mention of the name — the function that
+            // reads it, the one that returns it — lives in a *different* item,
+            // so the search would find nothing and conclude the array never
+            // leaves, when a global is exactly the thing that outlives every
+            // frame.
+            //
+            // This is a hole closed by reasoning, not one observed failing: the
+            // shape that looked like it was failing here turned out to be an
+            // unrelated bug, and no test caught the analysis itself giving a
+            // wrong answer. The guard stays because the reasoning holds on its
+            // own, and because being wrong in this direction costs a
+            // use-after-return.
+            //
+            // The recursion still descends, because a function in this language
+            // is a `const` bound to an arrow — `const main = (): void => {...}`
+            // is an `Item::Stmt`, and its body is where the optimization is
+            // actually worth something.
+            Item::Stmt(stmt) => analyze_nested_bodies(stmt, &mut contained),
             Item::InterfaceDecl { .. }
             | Item::BehaviorInterfaceDecl { .. }
             | Item::TypeAlias { .. }
@@ -107,15 +127,21 @@ fn analyze_body(body: &[Stmt], contained: &mut ContainedArrays) {
         }
     }
     for stmt in body {
-        for nested in nested_bodies(stmt) {
-            analyze_body(nested, contained);
-        }
-        // Blocks also hang off *expressions* in this AST — `if` is one, and so
-        // is a closure — so descending only through statements misses every
-        // declaration inside them. That was two of the holes the tests found.
-        for nested in expression_bodies(stmt) {
-            analyze_body(&nested, contained);
-        }
+        analyze_nested_bodies(stmt, contained);
+    }
+}
+
+/// Descends into every body hanging off `stmt` without judging `stmt` itself.
+///
+/// Blocks also hang off *expressions* in this AST — `if` is one, and so is a
+/// closure — so descending only through statements misses every declaration
+/// inside them. That was two of the holes the tests found.
+fn analyze_nested_bodies(stmt: &Stmt, contained: &mut ContainedArrays) {
+    for nested in nested_bodies(stmt) {
+        analyze_body(nested, contained);
+    }
+    for nested in expression_bodies(stmt) {
+        analyze_body(&nested, contained);
     }
 }
 

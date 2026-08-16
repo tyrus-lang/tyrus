@@ -2469,6 +2469,76 @@ mod tests {
     }
 
     #[test]
+    /// A contained array declared on one REPL line and read on the next.
+    ///
+    /// The escape analysis promotes an array literal to a stack slot when
+    /// nothing in the body it can see carries the array out of scope. A REPL
+    /// line is its own compilation unit, so "the body it can see" is one line —
+    /// and the binding has to outlive that line. If the promotion applies here,
+    /// the second line reads a frame that is already gone: a use-after-return
+    /// that no leak check can catch, because stack memory does not leak.
+    #[test]
+    fn repl_array_declared_on_one_line_survives_the_next() {
+        let _guard = crate::compile::acquire_jit_lock();
+        let mut session = ReplJitSession::new().unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut units: Vec<String> = Vec::new();
+
+        fn run_step(
+            session: &mut ReplJitSession,
+            dir: &tempfile::TempDir,
+            units: &mut Vec<String>,
+            code: &str,
+        ) -> Result<String, String> {
+            units.push(code.to_string());
+            let transform = repl_transform::transform_units(units, test_type_resolver(units));
+            let src = dir.path().join("src");
+            fs::create_dir_all(&src).unwrap();
+            let entry = src.join("main.tyr");
+            fs::write(&entry, &transform.source).unwrap();
+            let program =
+                module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
+            if transform.last_has_step {
+                let step_name = repl_transform::step_name(units.len());
+                session.add_and_run(&program, "__repl__", &step_name)
+            } else {
+                session.add_module(&program, "__repl__")?;
+                Ok(String::new())
+            }
+        }
+
+        assert_eq!(
+            run_step(
+                &mut session,
+                &dir,
+                &mut units,
+                r#"const numbers: i32[] = [11, 22, 33];"#
+            )
+            .unwrap(),
+            ""
+        );
+        assert_eq!(
+            run_step(
+                &mut session,
+                &dir,
+                &mut units,
+                r#"console.log(numbers[0]);"#
+            )
+            .unwrap(),
+            "11\n"
+        );
+        assert_eq!(
+            run_step(
+                &mut session,
+                &dir,
+                &mut units,
+                r#"console.log(numbers[0] + numbers[1] + numbers[2]);"#
+            )
+            .unwrap(),
+            "66\n"
+        );
+    }
+
     fn repl_template_string_globals_survive_steps() {
         let _guard = crate::compile::acquire_jit_lock();
         let mut session = ReplJitSession::new().unwrap();
