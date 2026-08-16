@@ -2468,7 +2468,6 @@ mod tests {
         );
     }
 
-    #[test]
     /// A contained array declared on one REPL line and read on the next.
     ///
     /// The escape analysis promotes an array literal to a stack slot when
@@ -2539,6 +2538,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn repl_template_string_globals_survive_steps() {
         let _guard = crate::compile::acquire_jit_lock();
         let mut session = ReplJitSession::new().unwrap();
