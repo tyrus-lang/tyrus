@@ -11803,7 +11803,7 @@ impl<'ctx> Codegen<'ctx> {
                             Type::F64
                         },
                     ))),
-                    "rotate" | "reverse" | "fill" | "copyWithin" => Some(Type::Array(element)),
+                    "rotate" => Some(Type::Array(element)),
                     _ => None,
                 };
                 result.map(|ty| {

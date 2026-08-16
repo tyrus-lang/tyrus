@@ -25,51 +25,13 @@ fn panic_message(message: String) -> ! {
     unsafe { tyrus_panic(message.as_ptr()) }
 }
 
-fn normalize_index(index: i64, length: i64) -> i64 {
-    if index < 0 {
-        (length + index).max(0)
-    } else {
-        index.min(length)
-    }
-}
-
-/// Every index in the language's string API counts characters, never bytes:
-/// `"héllo".length` is 5, and `"héllo".slice(0, 2)` is `"hé"`. The helpers below
-/// convert those character indices into the byte offsets `str` needs, so a
-/// multi-byte character is never split — slicing one used to panic outright
-/// (`byte index 2 is not a char boundary`) and every length was wrong by the
-/// number of continuation bytes in the text.
-fn char_count(text: &str) -> usize {
-    text.chars().count()
-}
-
-/// Byte offset where character `index` starts, or the end of the text when
-/// `index` is past the last character.
-fn char_byte_offset(text: &str, index: usize) -> usize {
-    text.char_indices()
-        .nth(index)
-        .map(|(offset, _)| offset)
-        .unwrap_or(text.len())
-}
-
-/// Resolve a possibly negative character index against the character count,
-/// clamped to `0..=count`, the way the array methods resolve theirs.
-fn normalize_char_index(index: i64, count: usize) -> usize {
-    let count = count as i64;
-    let resolved = if index < 0 {
-        (count + index).max(0)
-    } else {
-        index.min(count)
-    };
-    resolved as usize
-}
-
-/// Character index of the character starting at byte offset `offset` — the
-/// inverse of [`char_byte_offset`], for reporting a search result back to the
-/// program in the units it uses.
-fn char_index_at_byte(text: &str, offset: usize) -> i64 {
-    char_count(&text[..offset.min(text.len())]) as i64
-}
+// Every index in the language's string API counts characters, never bytes:
+// `"héllo".length` is 5, and `"héllo".slice(0, 2)` is `"hé"`. The conversion to
+// the byte offsets `str` needs lives in `tyrus-validators`, next to the
+// `char_count` that `.length` and `@minLength` already share, so the two sides
+// cannot drift — and so the property can carry a Kani proof, which a crate
+// pulling in tokio and axum could not.
+use tyrus_validators::{char_byte_offset, char_count, char_index_at_byte, normalize_char_index};
 
 fn clamp_byte_index(index: i64, len: usize) -> usize {
     if index < 0 {

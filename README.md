@@ -891,6 +891,8 @@ The editor renders the inferred type as an inlay hint (`: i32`) after the bindin
 
 tyrus strings are UTF-8. Quoted strings support common escapes such as `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, Unicode code point escapes (`\u{1F600}`), and JavaScript-style Unicode escapes (`\u00E9`, including surrogate pairs such as `\uD83D\uDE00`).
 
+Every index in the string API counts characters, never bytes: `"h\u00E9llo".length` is 5, `"h\u00E9llo".charAt(1)` is `"\u00E9"`, and `"h\u00E9llo".slice(0, 2)` is `"h\u00E9"`. A character that takes more than one byte to encode is never split.
+
 ```typescript
 const acute: string = "\u00E9";
 const smile: string = "\uD83D\uDE00";
