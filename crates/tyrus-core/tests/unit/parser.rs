@@ -2182,3 +2182,94 @@ fn object_destructure_never_discards_even_a_field_bound_to_underscore() {
     assert_eq!(bindings[0].name, "_");
     assert!(!bindings[0].discarded);
 }
+
+/// A plain parse error is anchored on the token it tripped on, for the paths
+/// that go through `fail` — `expect` and the expression parser, which between
+/// them produce the great majority of real parse errors.
+#[test]
+fn a_plain_parse_error_is_anchored_on_the_token_that_failed() {
+    let cases = [
+        ("const x: i32 = ;\n", ";"),
+        ("const main = (): void => { if (x > 0 { } };\n", "{"),
+        ("const z: = 2;\n", "="),
+    ];
+    for (source, offending) in cases {
+        let error = Parser::from_source(source)
+            .expect("lexes")
+            .parse_program()
+            .expect_err("the source is deliberately malformed");
+        let span = error
+            .span
+            .clone()
+            .unwrap_or_else(|| panic!("no span for: {source}"));
+        assert_eq!(
+            &source[span.clone()],
+            offending,
+            "the caret must land on `{offending}` in: {source}"
+        );
+    }
+}
+
+/// The property that matters more than coverage: a caret must never contradict
+/// the message above it. Anchoring centrally on wherever the parser stopped was
+/// tried and broke exactly this — `found Colon` with the caret under the `2`,
+/// because a speculative branch had moved past the colon. A helper not yet
+/// moved onto `fail` must therefore report *no* span rather than a wrong one,
+/// and this case is here to keep that failure mode from coming back.
+#[test]
+fn a_span_that_would_contradict_its_message_is_not_published() {
+    let source = "const p = { a: 1, : 2 };\n";
+    let error = Parser::from_source(source)
+        .expect("lexes")
+        .parse_program()
+        .expect_err("the source is deliberately malformed");
+    assert!(
+        error.message.contains("Colon"),
+        "unexpected message: {}",
+        error.message
+    );
+    if let Some(span) = error.span.clone() {
+        assert_eq!(
+            &source[span], ":",
+            "a published caret must point at the token the message names"
+        );
+    }
+}
+
+/// A message names the token the reader can see, not the parser's `Option`
+/// wrapper around it. `Some(Semicolon)` told the reader about this file's
+/// internals; `end of file` at least says what `None` meant.
+#[test]
+fn an_unexpected_token_reads_without_the_option_wrapper() {
+    let error = Parser::from_source("const x: i32 = ;\n")
+        .expect("lexes")
+        .parse_program()
+        .expect_err("the source is deliberately malformed");
+    assert_eq!(error.message, "Expected an expression, found Semicolon");
+
+    let at_end = Parser::from_source("const main = (): void => { console.log(1\n")
+        .expect("lexes")
+        .parse_program()
+        .expect_err("the source is deliberately malformed");
+    assert!(
+        at_end.message.contains("EOF") || at_end.message.contains("end of file"),
+        "a failure at end of input must say so: {}",
+        at_end.message
+    );
+}
+
+/// A parser built without source text has no ranges to anchor on, and must
+/// report no span rather than a caret at byte zero — a confident pointer at
+/// the wrong place is worse than none.
+#[test]
+fn a_parser_without_source_ranges_reports_no_span() {
+    let tokens = crate::lexer::lex("const x: i32 = ;\n").expect("lexes");
+    let error = Parser::new(tokens)
+        .parse_program()
+        .expect_err("the source is deliberately malformed");
+    assert!(
+        error.span.is_none(),
+        "dummy ranges must not become a caret: {:?}",
+        error.span
+    );
+}

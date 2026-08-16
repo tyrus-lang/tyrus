@@ -960,8 +960,20 @@ enum InputStatus {
 
 /// Whether a parse error happened because the input ran out mid-construct (an
 /// incomplete prefix) rather than because of a wrong token.
+///
+/// This reads the parser's message rather than a flag on the error, which makes
+/// it fragile in a way worth stating: rewording an end-of-input message in the
+/// parser silently turns a continuation prompt into an error here. That is not
+/// hypothetical — renaming `found EOF` to `found end of file` did exactly that,
+/// and the REPL started rejecting every unclosed construct instead of waiting
+/// for the next line. Both spellings are matched for that reason; a new one
+/// must be added here too, or better, this should move to a flag the parser
+/// sets.
 fn eof_error(message: &str) -> bool {
-    message.contains("found EOF") || message.contains("found None") || message.contains(": None)")
+    message.contains("found EOF")
+        || message.contains("found end of file")
+        || message.contains("found None")
+        || message.contains(": None)")
 }
 
 /// Previews the accumulated input with the real parser, so a genuine parse
@@ -2326,8 +2338,8 @@ mod tests {
         match input_status("console.log(numbers[1];") {
             InputStatus::Error(message) => {
                 assert!(
-                    !message.contains("found EOF"),
-                    "a stray `;` must be a real error, got an EOF-style message: {message}"
+                    !eof_error(&message),
+                    "a stray `;` must be a real error, got an end-of-input message: {message}"
                 );
             }
             other => panic!("expected Error, got {other:?}"),

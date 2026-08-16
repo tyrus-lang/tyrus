@@ -52,6 +52,21 @@ impl std::fmt::Display for ParseError {
     }
 }
 
+/// How the token a parse error tripped on reads in the message.
+///
+/// The call sites all held an `Option<Token>` and formatted it with `{:?}`, so
+/// the reader was shown `Some(Semicolon)` — the parser's own `Option` wrapper,
+/// and the variant name behind it. The wrapper says nothing to anyone outside
+/// this file, and `None` printed as `None` rather than saying what it means.
+/// The variant name stays: it is the closest thing to a lexeme available here,
+/// and the code frame under the message shows the real text anyway.
+fn found<T: std::fmt::Debug>(token: &Option<T>) -> String {
+    match token {
+        Some(token) => format!("{token:?}"),
+        None => "end of file".to_string(),
+    }
+}
+
 /// A saved parser position used to backtrack speculative parses. It captures
 /// `pending_error` alongside `pos` so a reserved-keyword diagnostic stashed
 /// inside an abandoned branch does not leak into a later, unrelated error.
@@ -268,6 +283,67 @@ impl Parser {
             .map_or(Span::DUMMY, Span::from)
     }
 
+    /// The range of the token the parser is sitting on, or `None` when there is
+    /// nothing real to point at.
+    ///
+    /// `None` covers end of input and a parser built by [`Parser::new`], whose
+    /// ranges are all dummy: a caret at byte zero is worse than no caret,
+    /// because it points confidently at the wrong place.
+    fn failure_span(&self) -> Option<Range<usize>> {
+        let range = self.token_ranges.get(self.pos)?;
+        (!Span::from(range.clone()).is_dummy()).then(|| range.clone())
+    }
+
+    /// Records a plain parse error together with the token it tripped on, and
+    /// returns the message so the caller can keep returning `Err(String)`.
+    ///
+    /// The span has to be taken *here*, where the error is born, and not later
+    /// where it surfaces. Anchoring centrally on wherever the parser happened
+    /// to stop was tried first and produced a caret that disagreed with its own
+    /// message: `const p = { a: 1, : 2 };` reported `found Colon` with the
+    /// caret under the `2`, because a speculative branch had already moved past
+    /// the colon by the time the error reached the top. A caret that contradicts
+    /// the sentence above it is worse than no caret — the reader trusts the
+    /// caret.
+    ///
+    /// Stashing in `pending_error` also gets backtracking right for free: a
+    /// `Mark` restores this field, so an error from a branch the parser
+    /// abandoned cannot survive to describe a later, unrelated failure.
+    /// The *first* error of a failing parse wins, which is what keeps the span
+    /// and the message describing the same token. The `String` that reaches the
+    /// top is the one propagated by `?` from the innermost failure; a later
+    /// `fail` on the way out would overwrite the span while leaving that message
+    /// untouched, and the caret would then point somewhere the sentence never
+    /// mentioned. Errors from branches the parser abandons do not linger here:
+    /// a `Mark` restores this field on rollback.
+    fn fail(&mut self, message: String) -> String {
+        let span = self.failure_span();
+        self.stash_plain(message, span)
+    }
+
+    /// [`Parser::fail`] for a helper that matched on `advance()` rather than
+    /// `peek()`: the offending token is already consumed, so the anchor is the
+    /// token behind the cursor, not the one under it. Getting this wrong is not
+    /// cosmetic — it moves the caret one token to the right of what the message
+    /// names.
+    fn fail_consumed(&mut self, message: String) -> String {
+        let span = self.previous_span();
+        let span = (!span.is_dummy()).then(|| span.to_range());
+        self.stash_plain(message, span)
+    }
+
+    fn stash_plain(&mut self, message: String, span: Option<Range<usize>>) -> String {
+        if self.pending_error.is_none() {
+            self.pending_error = Some(ParseError {
+                message: message.clone(),
+                code: None,
+                span,
+                help: Vec::new(),
+            });
+        }
+        message
+    }
+
     /// The span of the token just consumed. A node that ends on the token the
     /// parser has already moved past closes its span here.
     #[allow(dead_code)]
@@ -347,7 +423,11 @@ impl Parser {
             }
             other => {
                 self.advance();
-                Err(format!("Expected {} name, found {other:?}", kind.label()))
+                Err(format!(
+                    "Expected {} name, found {}",
+                    kind.label(),
+                    found(&other)
+                ))
             }
         }
     }
@@ -576,8 +656,14 @@ impl Parser {
                 self.advance();
                 Ok(())
             }
-            Some(t) => Err(format!("Expected {expected:?}, found {t:?}")),
-            None => Err(format!("Expected {expected:?}, found EOF")),
+            Some(t) => {
+                let message = format!("Expected {expected:?}, found {t:?}");
+                Err(self.fail(message))
+            }
+            None => {
+                let message = format!("Expected {expected:?}, found end of file");
+                Err(self.fail(message))
+            }
         }
     }
 
@@ -620,7 +706,8 @@ impl Parser {
                 Some(Token::Ident(variable)) => variable.clone(),
                 other => {
                     return Err(format!(
-                        "expected an inference variable name after `infer`, found {other:?}"
+                        "expected an inference variable name after `infer`, found {}",
+                        found(&other)
                     ))
                 }
             };
@@ -768,7 +855,7 @@ impl Parser {
                 self.tokens[self.pos] = Token::Shr;
                 Ok(())
             }
-            other => Err(format!("Expected `>`, found {other:?}")),
+            other => Err(format!("Expected `>`, found {}", found(&other))),
         }
     }
 
@@ -821,7 +908,7 @@ impl Parser {
             }
             let field_name = match self.advance() {
                 Some(Token::Ident(name)) => name.clone(),
-                other => return Err(format!("Expected field name, found {other:?}")),
+                other => return Err(format!("Expected field name, found {}", found(&other))),
             };
             let optional = if matches!(self.peek(), Some(Token::Question)) {
                 self.advance();
@@ -861,7 +948,8 @@ impl Parser {
                 Some(Token::In) => "in".to_string(),
                 other => {
                     return Err(format!(
-                        "Expected validator name after `@`, found {other:?}"
+                        "Expected validator name after `@`, found {}",
+                        found(&other)
                     ))
                 }
             };
@@ -985,8 +1073,14 @@ impl Parser {
                     Ok(Type::Named(name))
                 }
             }
-            Some(t) => Err(format!("Expected type, found {t:?}")),
-            None => Err("Expected type, found EOF".to_string()),
+            Some(t) => {
+                let message = format!("Expected type, found {t:?}");
+                Err(self.fail_consumed(message))
+            }
+            None => {
+                let message = "Expected type, found end of file".to_string();
+                Err(self.fail(message))
+            }
         }
     }
 
@@ -1008,12 +1102,33 @@ impl Parser {
                 .stack_size(PARSER_STACK_SIZE)
                 .spawn_scoped(scope, move || {
                     self.parse_program_inner().map_err(|message| {
-                        // Prefer a structured diagnostic stashed by a binding
-                        // helper (for example `E0003` for a reserved keyword)
-                        // over the plain message.
-                        self.pending_error
-                            .take()
-                            .unwrap_or_else(|| ParseError::new(message))
+                        // Prefer the diagnostic stashed where the error was
+                        // born — `E0003` from a binding helper, or a plain one
+                        // anchored by `fail`.
+                        //
+                        // A plain stash is only used when its message is the
+                        // one that actually propagated. That check is what
+                        // makes the caret trustworthy: a speculative branch can
+                        // stash an error, fail, and be rolled back by a path
+                        // that does not restore this field, leaving a span from
+                        // one failure attached to the message of another. The
+                        // symptom was `Expected type, found Eq` with the caret
+                        // under the `2` of `const z: = 2;`. When they disagree
+                        // the span is dropped rather than published, because a
+                        // caret pointing at a token the sentence never mentions
+                        // is worse than no caret at all.
+                        //
+                        // `E0003` is exempt: those are stashed with the span of
+                        // the name they name, and carry a code the plain path
+                        // never sets.
+                        match self.pending_error.take() {
+                            Some(stashed)
+                                if stashed.code.is_some() || stashed.message == message =>
+                            {
+                                stashed
+                            }
+                            _ => ParseError::new(message),
+                        }
                     })
                 })
                 .expect("failed to spawn the tyrus parser thread")
@@ -1051,7 +1166,8 @@ impl Parser {
                     Some(Token::Ident(name)) if name == "test" => true,
                     other => {
                         return Err(format!(
-                            "Expected `@test` before a top-level declaration, found {other:?}"
+                            "Expected `@test` before a top-level declaration, found {}",
+                            found(&other)
                         ))
                     }
                 }
@@ -1089,7 +1205,9 @@ impl Parser {
                 {
                     let local = match self.advance() {
                         Some(Token::Ident(name)) => name.clone(),
-                        other => return Err(format!("Expected exported name, found {other:?}")),
+                        other => {
+                            return Err(format!("Expected exported name, found {}", found(&other)))
+                        }
                     };
                     self.skip_semicolon();
                     exports.push(ExportDecl::Named {
@@ -1275,7 +1393,9 @@ impl Parser {
                     let imported = match self.advance() {
                         Some(Token::Ident(name)) => name.clone(),
                         Some(Token::Default) => DEFAULT_EXPORT.to_string(),
-                        other => return Err(format!("Expected imported name, found {other:?}")),
+                        other => {
+                            return Err(format!("Expected imported name, found {}", found(&other)))
+                        }
                     };
                     let local = if matches!(self.peek(), Some(Token::As)) {
                         self.advance();
@@ -1311,7 +1431,8 @@ impl Parser {
             }
             other => {
                 return Err(format!(
-                    "Expected `{{`, an identifier or `*` after `import`, found {other:?}"
+                    "Expected `{{`, an identifier or `*` after `import`, found {}",
+                    found(&other)
                 ))
             }
         }
@@ -1328,7 +1449,7 @@ impl Parser {
         self.expect(&Token::From)?;
         let source = match self.advance() {
             Some(Token::StringLit(source)) => source.clone(),
-            other => return Err(format!("Expected module string, found {other:?}")),
+            other => return Err(format!("Expected module string, found {}", found(&other))),
         };
         self.skip_semicolon();
         Ok(source)
@@ -1345,7 +1466,9 @@ impl Parser {
                 self.expect(&Token::From)?;
                 let source = match self.advance() {
                     Some(Token::StringLit(source)) => source.clone(),
-                    other => return Err(format!("Expected module string, found {other:?}")),
+                    other => {
+                        return Err(format!("Expected module string, found {}", found(&other)))
+                    }
                 };
                 self.skip_semicolon();
                 Ok(Some(vec![ExportDecl::All {
@@ -1362,14 +1485,21 @@ impl Parser {
                         Some(Token::Ident(name)) => name.clone(),
                         // Only meaningful as `export { default as x } from "./m"`.
                         Some(Token::Default) => DEFAULT_EXPORT.to_string(),
-                        other => return Err(format!("Expected exported name, found {other:?}")),
+                        other => {
+                            return Err(format!("Expected exported name, found {}", found(&other)))
+                        }
                     };
                     let exported = if matches!(self.peek(), Some(Token::As)) {
                         self.advance();
                         match self.advance() {
                             Some(Token::Ident(name)) => name.clone(),
                             Some(Token::Default) => DEFAULT_EXPORT.to_string(),
-                            other => return Err(format!("Expected export alias, found {other:?}")),
+                            other => {
+                                return Err(format!(
+                                    "Expected export alias, found {}",
+                                    found(&other)
+                                ))
+                            }
                         }
                     } else {
                         local.clone()
@@ -1387,7 +1517,9 @@ impl Parser {
                     self.advance();
                     match self.advance() {
                         Some(Token::StringLit(source)) => Some(source.clone()),
-                        other => return Err(format!("Expected module string, found {other:?}")),
+                        other => {
+                            return Err(format!("Expected module string, found {}", found(&other)))
+                        }
                     }
                 } else {
                     None
@@ -1597,7 +1729,7 @@ impl Parser {
                 }
                 let field_name = match self.advance() {
                     Some(Token::Ident(name)) => name.clone(),
-                    other => return Err(format!("Expected field name, found {other:?}")),
+                    other => return Err(format!("Expected field name, found {}", found(&other))),
                 };
                 let optional = if matches!(self.peek(), Some(Token::Question)) {
                     self.advance();
@@ -2620,7 +2752,12 @@ impl Parser {
             };
             let name = match self.advance() {
                 Some(Token::Ident(s)) => s.clone(),
-                other => return Err(format!("Expected identifier after &, found {other:?}")),
+                other => {
+                    return Err(format!(
+                        "Expected identifier after &, found {}",
+                        found(&other)
+                    ))
+                }
             };
             return Ok(ExprKind::Borrow { mutable, name }.spanned(self.finish_span(__start)));
         }
@@ -2635,7 +2772,8 @@ impl Parser {
             Some(Token::Ident(name)) => name.clone(),
             other => {
                 return Err(format!(
-                    "Expected constructor name after new, found {other:?}"
+                    "Expected constructor name after new, found {}",
+                    found(&other)
                 ))
             }
         };
@@ -2771,7 +2909,9 @@ impl Parser {
                         Some(token) if keyword_as_name(token).is_some() => {
                             keyword_as_name(token).unwrap().to_string()
                         }
-                        other => return Err(format!("Expected method name, found {other:?}")),
+                        other => {
+                            return Err(format!("Expected method name, found {}", found(&other)))
+                        }
                     };
                     let method_span = self.finish_span(method_start);
                     let type_args = if matches!(self.peek(), Some(Token::Lt)) {
@@ -2816,7 +2956,10 @@ impl Parser {
                             keyword_as_name(token).unwrap().to_string()
                         }
                         other => {
-                            return Err(format!("Expected member name after ?., found {other:?}"))
+                            return Err(format!(
+                                "Expected member name after ?., found {}",
+                                found(&other)
+                            ))
                         }
                     };
                     let type_args = if matches!(self.peek(), Some(Token::Lt)) {
@@ -3073,7 +3216,12 @@ impl Parser {
                             Some(token) if keyword_as_name(token).is_some() => {
                                 keyword_as_name(token).unwrap().to_string()
                             }
-                            other => return Err(format!("Expected object field, found {other:?}")),
+                            other => {
+                                return Err(format!(
+                                    "Expected object field, found {}",
+                                    found(&other)
+                                ))
+                            }
                         };
                         // Shorthand (`{ name }`, sugar for `{ name: name }`): a
                         // field with no `:` is only legal when the name is a
@@ -3114,7 +3262,9 @@ impl Parser {
                         Some(token) if keyword_as_name(token).is_some() => {
                             keyword_as_name(token).unwrap().to_string()
                         }
-                        other => return Err(format!("Expected object field, found {other:?}")),
+                        other => {
+                            return Err(format!("Expected object field, found {}", found(&other)))
+                        }
                     };
                     // Shorthand (`{ name }`, sugar for `{ name: name }`): only
                     // legal for a plain identifier field name, same reasoning
@@ -3319,7 +3469,10 @@ impl Parser {
                 .spanned(self.finish_span(__start)))
             }
 
-            other => Err(format!("Unexpected token in expression: {other:?}")),
+            other => {
+                let message = format!("Expected an expression, found {}", found(&other));
+                Err(self.fail(message))
+            }
         }
     }
 
@@ -3993,7 +4146,7 @@ impl Parser {
             Some(Token::True) => Ok(ExprKind::BoolLit(true).spanned(self.finish_span(__start))),
             Some(Token::False) => Ok(ExprKind::BoolLit(false).spanned(self.finish_span(__start))),
             Some(Token::Null) => Ok(ExprKind::Null.spanned(self.finish_span(__start))),
-            other => Err(format!("Expected literal, found {other:?}")),
+            other => Err(format!("Expected literal, found {}", found(&other))),
         }
     }
 
@@ -4024,7 +4177,10 @@ impl Parser {
                         self.reject_reserved_name(&name, span)?;
                         Ok(MatchPattern::Binding(name))
                     }
-                    other => Err(format!("Expected identifier after mut, found {other:?}")),
+                    other => Err(format!(
+                        "Expected identifier after mut, found {}",
+                        found(&other)
+                    )),
                 }
             }
             Some(Token::Ident(s)) => {
@@ -4042,7 +4198,8 @@ impl Parser {
                         Some(Token::Ident(s)) => s.clone(),
                         other => {
                             return Err(format!(
-                                "Expected identifier in object pattern, found {other:?}"
+                                "Expected identifier in object pattern, found {}",
+                                found(&other)
                             ))
                         }
                     };
