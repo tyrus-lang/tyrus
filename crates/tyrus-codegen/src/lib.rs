@@ -186,6 +186,23 @@ pub struct Codegen<'ctx> {
     string_array_ownership: Vec<HashMap<String, PointerValue<'ctx>>>,
     /// Destructor emitted together with the most recent closure expression.
     pending_closure_drop_fn: Option<FunctionValue<'ctx>>,
+    /// The array declarations whose buffers never leave their scope, from
+    /// `tyrus_core::escape_analysis`.
+    contained_arrays: tyrus_core::escape_analysis::ContainedArrays,
+    /// Set just before emitting the initializer of a contained declaration, and
+    /// taken by the array literal that follows.
+    ///
+    /// The literal emitter is reached from four places and none of them knows
+    /// which declaration it is initializing, so the answer travels this way
+    /// rather than through four signatures — the same arrangement
+    /// `pending_closure_drop_fn` above already uses.
+    stack_array_pending: bool,
+    /// What the array literal just emitted actually did, as opposed to what it
+    /// was asked to do. The declaration reads this to decide whether to claim
+    /// the buffer, and the two questions are not the same: the literal refuses
+    /// the stack for shapes the analysis never sees, and a declaration that
+    /// skipped the claim for a buffer that ended up on the heap would leak it.
+    array_literal_on_stack: bool,
     /// Declared functions.
     fns: HashMap<String, FunctionValue<'ctx>>,
     fn_signatures: HashMap<String, (Vec<Type>, Type)>,

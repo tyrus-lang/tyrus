@@ -226,14 +226,99 @@ impl<'ctx> Codegen<'ctx> {
             .then_some(inferred)
     }
 
+    /// The heap buffer behind an array literal, or a null pointer when the
+    /// literal is empty.
+    ///
+    /// An empty literal asks for zero bytes, and `malloc(0)` is not a harmless
+    /// way to get a pointer nobody will read. What it returns is
+    /// implementation-defined, and mimalloc hands back a shared sentinel — so
+    /// `[]` inside a loop produced the *same* pointer every iteration, and the
+    /// first `push` reallocated it. The second iteration then reallocated a
+    /// block that no longer belonged to it. The program survived that for a
+    /// while and died around two hundred thousand iterations, inside the
+    /// allocator, far from the array that caused it.
+    ///
+    /// A null pointer is the honest empty buffer: `realloc(NULL, n)` is defined
+    /// to be `malloc(n)`, which is exactly what growing an empty array should
+    /// do, and `free(NULL)` is a no-op.
+    fn emit_array_buffer(
+        &mut self,
+        element_size: IntValue<'ctx>,
+        length: IntValue<'ctx>,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let usize_type = self.usize_type();
+        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let allocation_size = self
+            .builder
+            .build_int_mul(element_size, length, "array_allocation_size")
+            .map_err(|error| error.to_string())?;
+        let malloc =
+            self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer_type.into()));
+
+        let function = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .ok_or("internal: an array literal is emitted inside a function")?;
+        let allocate_block = self.context.append_basic_block(function, "array.allocate");
+        let ready_block = self.context.append_basic_block(function, "array.ready");
+
+        let wants_bytes = self
+            .builder
+            .build_int_compare(
+                inkwell::IntPredicate::NE,
+                allocation_size,
+                usize_type.const_zero(),
+                "array_wants_bytes",
+            )
+            .map_err(|error| error.to_string())?;
+        let empty_block = self
+            .builder
+            .get_insert_block()
+            .ok_or("internal: the builder is positioned")?;
+        self.builder
+            .build_conditional_branch(wants_bytes, allocate_block, ready_block)
+            .map_err(|error| error.to_string())?;
+
+        // A branch rather than a select, because the point is not to *ignore*
+        // the pointer for an empty array — it is not to ask for one. Selecting
+        // over the result still calls `malloc(0)`, which allocates something
+        // (one byte, under AddressSanitizer) that nothing then frees.
+        self.builder.position_at_end(allocate_block);
+        let allocated = self
+            .builder
+            .build_call(malloc, &[allocation_size.into()], "array_data")
+            .map_err(|error| error.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .ok_or("internal: `malloc` returns a pointer")?
+            .into_pointer_value();
+        self.builder
+            .build_unconditional_branch(ready_block)
+            .map_err(|error| error.to_string())?;
+
+        self.builder.position_at_end(ready_block);
+        let data_phi = self
+            .builder
+            .build_phi(pointer_type, "array_data")
+            .map_err(|error| error.to_string())?;
+        data_phi.add_incoming(&[
+            (&pointer_type.const_null(), empty_block),
+            (&allocated, allocate_block),
+        ]);
+        Ok(data_phi.as_basic_value().into_pointer_value())
+    }
+
     pub(super) fn emit_array_literal(
         &mut self,
         values: &[Expr],
         element: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
+        // Taken here, whatever happens next: a flag left set would be read by
+        // an unrelated literal further on.
+        let contained = std::mem::take(&mut self.stack_array_pending);
         let element_type = self.llvm_type(element);
         let usize_type = self.usize_type();
-        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let element_size = element_type
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
@@ -288,72 +373,31 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
-        let allocation_size = self
-            .builder
-            .build_int_mul(element_size, length, "array_allocation_size")
-            .unwrap();
-        let malloc =
-            self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer_type.into()));
-        let function = self
-            .builder
-            .get_insert_block()
-            .and_then(|block| block.get_parent())
-            .expect("an array literal is emitted inside a function");
-        let allocate_block = self.context.append_basic_block(function, "array.allocate");
-        let ready_block = self.context.append_basic_block(function, "array.ready");
-        // An empty literal asks for zero bytes, and `malloc(0)` is not a
-        // harmless way to get a pointer nobody will read. What it returns is
-        // implementation-defined, and mimalloc hands back a shared sentinel —
-        // so `[]` inside a loop produced the *same* pointer every iteration,
-        // and the first `push` reallocated it. The second iteration then
-        // reallocated a block that no longer belonged to it. The program
-        // survived that for a while and died around two hundred thousand
-        // iterations, inside the allocator, far from the array that caused it.
+        // A contained array of known length needs no heap at all: the slot is
+        // reserved once at the top of the function, and the scope that ends
+        // takes it back by returning. This is the whole optimization — the
+        // analysis behind it is deliberately narrow, because a value wrongly
+        // put here outlives its frame and nothing on the heap side would ever
+        // notice.
         //
-        // A null pointer is the honest empty buffer: `realloc(NULL, n)` is
-        // defined to be `malloc(n)`, which is exactly what growing an empty
-        // array should do, and `free(NULL)` is a no-op.
-        let wants_bytes = self
-            .builder
-            .build_int_compare(
-                inkwell::IntPredicate::NE,
-                allocation_size,
-                usize_type.const_zero(),
-                "array_wants_bytes",
-            )
-            .unwrap();
-        let empty_block = self
-            .builder
-            .get_insert_block()
-            .expect("the builder is positioned");
-        self.builder
-            .build_conditional_branch(wants_bytes, allocate_block, ready_block)
-            .unwrap();
+        // Two conditions are re-checked here rather than trusted from the
+        // analysis, because this is the last place that can see them and the
+        // cost of being wrong is a use-after-return. A spread makes the length
+        // a run-time value, and a stack slot has to be sized now. And a
+        // non-`Copy` element is an allocation of its own: releasing it is the
+        // job of a plan that also releases the buffer, so those arrays stay on
+        // the heap where that plan works.
+        let all_fixed = fixed_count as usize == values.len();
+        let on_stack = contained && all_fixed && element.is_copy();
 
-        // A branch rather than a select, because the point is not to *ignore*
-        // the pointer for an empty array — it is not to ask for one. Selecting
-        // over the result still calls `malloc(0)`, which allocates something
-        // (one byte, under AddressSanitizer) that nothing then frees.
-        self.builder.position_at_end(allocate_block);
-        let allocated = self
-            .builder
-            .build_call(malloc, &[allocation_size.into()], "array_data")
-            .unwrap()
-            .try_as_basic_value()
-            .basic()
-            .unwrap()
-            .into_pointer_value();
-        self.builder
-            .build_unconditional_branch(ready_block)
-            .unwrap();
-
-        self.builder.position_at_end(ready_block);
-        let data_phi = self.builder.build_phi(pointer_type, "array_data").unwrap();
-        data_phi.add_incoming(&[
-            (&pointer_type.const_null(), empty_block),
-            (&allocated, allocate_block),
-        ]);
-        let data = data_phi.as_basic_value().into_pointer_value();
+        let data = if on_stack {
+            self.entry_alloca(
+                element_type.array_type(fixed_count as u32),
+                "array_data_stack",
+            )?
+        } else {
+            self.emit_array_buffer(element_size, length)?
+        };
 
         // Ownership of each element moves into the array, so no element stays
         // a loose result the scope would release on its own.
@@ -474,7 +518,18 @@ impl<'ctx> Codegen<'ctx> {
             .build_insert_value(array, length, 2, "array_capacity_field")
             .unwrap()
             .into_struct_value();
-        if claims_elements || claims_buffer || claims_mixed_elements {
+        // A contained array's buffer lives on the stack, so nothing releases
+        // it — but only when no *element* needs releasing. An owned element
+        // still has to be freed, and the plan that frees it also frees the
+        // buffer, so those arrays stay on the heap where that plan works.
+        //
+        // This is the release path that survived the first attempt at wiring
+        // the stack allocation up, and it is the one that crashed it: a `Copy`
+        // element makes `claims_buffer` true, so an `i32[]` registered a
+        // `Buffer` plan and the scope handed the stack slot to `free`. It is in
+        // this same function, a hundred lines below the allocation — not in the
+        // binding, which was the first guess and was wrong.
+        if !on_stack && (claims_elements || claims_buffer || claims_mixed_elements) {
             let plan = if claims_elements {
                 crate::ReleasePlan::Deep
             } else if claims_mixed_elements {
@@ -488,6 +543,9 @@ impl<'ctx> Codegen<'ctx> {
                 plan,
             );
         }
+        // Set last, so a nested literal cannot answer for the one that
+        // encloses it: the outermost `emit_array_literal` finishes last.
+        self.array_literal_on_stack = on_stack;
         Ok(array.into())
     }
 

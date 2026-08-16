@@ -66,6 +66,9 @@ impl<'ctx> Codegen<'ctx> {
             mutable_string_ownership: vec![HashMap::new()],
             string_array_ownership: vec![HashMap::new()],
             pending_closure_drop_fn: None,
+            contained_arrays: tyrus_core::escape_analysis::ContainedArrays::default(),
+            stack_array_pending: false,
+            array_literal_on_stack: false,
             fns: HashMap::new(),
             fn_signatures: HashMap::new(),
             extension_methods: Vec::new(),
@@ -2999,6 +3002,10 @@ impl<'ctx> Codegen<'ctx> {
             &std::collections::HashMap::new(),
         );
         let program = &program;
+        // Asked once for the whole program, before anything is emitted: the
+        // question is about a declaration's whole function, which the
+        // statement-at-a-time emitter below never sees.
+        self.contained_arrays = tyrus_core::escape_analysis::analyze(program);
         for item in &program.items {
             if let Item::BehaviorInterfaceDecl { name, targets, .. } = item {
                 self.behavior_targets.insert(name.clone(), targets.clone());

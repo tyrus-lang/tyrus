@@ -33,6 +33,7 @@ pub mod crypto;
 pub mod definite_assignment;
 pub mod doc_comments;
 pub mod env;
+pub mod escape_analysis;
 pub mod figlet;
 pub mod http_config;
 pub mod keywords;

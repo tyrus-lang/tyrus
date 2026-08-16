@@ -36,6 +36,13 @@ impl<'ctx> Codegen<'ctx> {
                 ty,
                 value,
             } => {
+                // The analysis answered for this declaration before anything
+                // was emitted; the flag carries the answer to the array literal
+                // that is about to be built for it.
+                self.stack_array_pending = self.contained_arrays.contains(stmt.span);
+                // Cleared here rather than trusted: a stale `true` from an
+                // earlier declaration would suppress a claim this one needs.
+                self.array_literal_on_stack = false;
                 let Some(value) = value else {
                     // Deferred initialization (`let x: T;`): reserve the slot and
                     // register the variable; the first assignment stores into it
@@ -292,8 +299,16 @@ impl<'ctx> Codegen<'ctx> {
                         self.transfer_owned_native_result(name, val);
                         self.transfer_conditionally_owned_result(name, val);
                     }
+                    // A literal of `Copy` elements owns its buffer by
+                    // construction, whatever plan the literal itself recorded —
+                    // unless the buffer is not an allocation at all. This claim
+                    // is what freed a stack slot and crashed the first attempt
+                    // at the contained-array optimization: the literal declined
+                    // to register a plan, and this line claimed the binding
+                    // anyway, by syntax and type.
                     if matches!(value.kind(), ExprKind::ArrayLit(_))
                         && matches!(transparent_codegen_type(&ty), Type::Array(element) if element.is_copy())
+                        && !self.array_literal_on_stack
                     {
                         self.mark_owned_synchronous_value(name);
                     }
