@@ -37,6 +37,8 @@ Use literal strings for small closed text domains. Use `enum` when the domain ne
 
 <!-- @include: ../.fragments/language/strings/length.md -->
 
+Every index in the string API counts characters, never bytes: `"héllo".length` is 5, `"héllo".charAt(1)` is `"é"`, and `"héllo".slice(0, 2)` is `"hé"`. A character that takes more than one byte to encode is never split.
+
 ## Methods
 
 | Category | Methods |

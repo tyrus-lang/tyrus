@@ -1883,19 +1883,30 @@ impl<'ctx> Codegen<'ctx> {
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Str) && field == "length"
                 {
+                    // Characters, not bytes: `"héllo".length` is 5. `strlen`
+                    // answered 6 here, and disagreed with every other index in
+                    // the string API, which counts characters.
                     let s = self.emit_expr(object)?.into_pointer_value();
                     let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
+                    let i64_type = self.context.i64_type();
                     let usize_type = self.usize_type();
-                    let strlen =
-                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(usize_type.into()));
+                    let string_len = self.declare_libc_fn(
+                        "tyrus_string_len",
+                        &[ptr_type.into()],
+                        Some(i64_type.into()),
+                    );
                     let length = self
                         .builder
-                        .build_call(strlen, &[s.into()], "string_length")
+                        .build_call(string_len, &[s.into()], "string_length")
                         .unwrap()
                         .try_as_basic_value()
                         .basic()
                         .unwrap()
                         .into_int_value();
+                    let length = self
+                        .builder
+                        .build_int_cast(length, usize_type, "string_length_usize")
+                        .unwrap();
                     return Ok(length.into());
                 }
                 if matches!(transparent_codegen_type(&object_type), Type::Regex) {
@@ -11718,7 +11729,40 @@ impl<'ctx> Codegen<'ctx> {
                             Type::Array(inner) => Some(Type::Array(inner)),
                             _ => None,
                         }),
-                    "filter" | "sort" | "toSorted" => Some(Type::Array(element)),
+                    "filter" | "sort" | "toSorted" | "unique" | "uniqueBy" => {
+                        Some(Type::Array(element))
+                    }
+                    // These mirror `TypeChecker`'s own return types for the
+                    // functional methods (`type_checker/functional_arrays.rs`).
+                    // Leaving them out did not fail loudly: the hint fell back to
+                    // `Type::Unknown`, and `console.log` of such a call printed
+                    // nothing at all, since the printer dispatches on the hint.
+                    "partition" => Some(Type::Tuple(vec![
+                        Type::Array(element.clone()),
+                        Type::Array(element),
+                    ])),
+                    "windows" => Some(Type::Array(Box::new(Type::Array(element)))),
+                    "scan" => self
+                        .codegen_expr_type(args.first()?)
+                        .map(|accumulator| Type::Array(Box::new(accumulator))),
+                    "groupBy" => self
+                        .infer_callback_return_type(args.first()?, &[(*element).clone()])
+                        .map(|key| Type::Map(Box::new(key), Box::new(Type::Array(element)))),
+                    "cartesianProduct" => {
+                        match transparent_codegen_type(&self.expr_type_hint(args.first()?)?) {
+                            Type::Array(other) => Some(Type::Array(Box::new(Type::Tuple(vec![
+                                (*element).clone(),
+                                (**other).clone(),
+                            ])))),
+                            _ => None,
+                        }
+                    }
+                    "transpose" => match transparent_codegen_type(element.as_ref()) {
+                        Type::Array(inner) => {
+                            Some(Type::Array(Box::new(Type::Array(inner.clone()))))
+                        }
+                        _ => None,
+                    },
                     "some" | "every" => Some(Type::Bool),
                     "find" | "findLast" => Some(Type::Optional(element)),
                     "findIndex" | "findLastIndex" => Some(Type::I64),
@@ -11750,6 +11794,16 @@ impl<'ctx> Codegen<'ctx> {
                         *element,
                     ])))),
                     "join" => Some(Type::Str),
+                    "first" | "last" => Some(Type::Optional(element)),
+                    "sum" | "product" => Some(*element),
+                    "avg" => Some(Type::Optional(Box::new(
+                        if matches!(transparent_codegen_type(element.as_ref()), Type::F128) {
+                            Type::F128
+                        } else {
+                            Type::F64
+                        },
+                    ))),
+                    "rotate" | "reverse" | "fill" | "copyWithin" => Some(Type::Array(element)),
                     _ => None,
                 };
                 result.map(|ty| {

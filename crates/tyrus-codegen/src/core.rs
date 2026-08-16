@@ -15877,6 +15877,17 @@ impl<'ctx> Codegen<'ctx> {
         Ok(())
     }
 
+    /// A `void(dst, src)` function that deep-clones one element of `element`
+    /// type. Generated once per type and reused; reads its source fully before
+    /// writing, so `dst == src` is a supported way to give a shallow copy an
+    /// allocation of its own.
+    pub(super) fn emit_array_element_clone(
+        &mut self,
+        element: &Type,
+    ) -> Result<FunctionValue<'ctx>, String> {
+        self.emit_async_array_element_clone(element)
+    }
+
     fn emit_async_array_element_clone(
         &mut self,
         element: &Type,

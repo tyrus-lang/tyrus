@@ -136,6 +136,41 @@ pub unsafe extern "C" fn tyrus_array_clone_owned(
     0
 }
 
+/// Give every element of `array` an allocation of its own, replacing it with a
+/// deep clone of itself.
+///
+/// The byte-copying array methods — `slice`, `concat`, `toReversed`, `with`,
+/// `values` — duplicate each element's bytes. For an element that owns memory,
+/// an inner array or a struct holding a `string`, that copies the pointer and
+/// not what it points at, so the source and the copy end up sharing one
+/// allocation and both free it. Running this over the copy breaks the sharing.
+///
+/// `clone_element` is generated per element type and reads its source fully
+/// before writing, so passing the same slot as source and destination is what
+/// it is meant for here.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_own_elements(
+    array: *mut TyrusArray,
+    element_size: usize,
+    clone_element: TyrusArrayCloneElement,
+) -> i32 {
+    let (Some(array), Some(clone_element)) = (array.as_mut(), clone_element) else {
+        return -1;
+    };
+    if element_size == 0 || validate_array(array, element_size).is_err() {
+        return -1;
+    }
+    for index in 0..array.length {
+        let slot = array
+            .data
+            .cast::<u8>()
+            .add(index * element_size)
+            .cast::<c_void>();
+        clone_element(slot, slot);
+    }
+    0
+}
+
 /// Drop every owned element and release an array buffer without freeing the array struct itself.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_drop_owned_contents(

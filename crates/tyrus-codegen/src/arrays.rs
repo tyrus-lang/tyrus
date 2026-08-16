@@ -1507,6 +1507,37 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap()
                     .into_int_value();
                 self.emit_abort_if_negative(result, method, "array.method")?;
+                // The helpers above copy bytes. For an element that owns memory
+                // — an inner array, a struct holding a `string` — that copies
+                // the pointer and leaves both arrays sharing one allocation,
+                // which each of them frees at scope exit. `string` elements have
+                // their own duplicating helpers (`owned_string` above); every
+                // other owning element is given its own copy here.
+                if !owned_string && !self.resolve_type(element).is_copy() {
+                    let clone_element = self.emit_array_element_clone(element)?;
+                    let own_elements = self.declare_libc_fn(
+                        "tyrus_array_own_elements",
+                        &[pointer.into(), self.usize_type().into(), pointer.into()],
+                        Some(i32_type.into()),
+                    );
+                    let status = self
+                        .builder
+                        .build_call(
+                            own_elements,
+                            &[
+                                output.into(),
+                                element_size.into(),
+                                clone_element.as_global_value().as_pointer_value().into(),
+                            ],
+                            "array_own_elements",
+                        )
+                        .unwrap()
+                        .try_as_basic_value()
+                        .basic()
+                        .unwrap()
+                        .into_int_value();
+                    self.emit_abort_if_negative(status, method, "array.method")?;
+                }
                 if method == "toReversed" {
                     let reverse = self.declare_libc_fn(
                         "tyrus_array_reverse",

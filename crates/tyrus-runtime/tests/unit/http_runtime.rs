@@ -96,7 +96,11 @@ unsafe extern "C" fn echo_request_parts_handler(
         "{{\"params\":{params},\"query\":{query},\"headers\":{headers},\"cookies\":{cookies}}}"
     );
     (*response).status = 200;
+    // Generated handlers build the body themselves and hand ownership to the
+    // runtime, which frees it once the response is serialized. This fixture
+    // stands in for one, so it follows the same contract.
     (*response).body = CString::new(body).unwrap().into_raw();
+    tyrus_http_own_response_body((*response).body);
     ptr::null_mut()
 }
 

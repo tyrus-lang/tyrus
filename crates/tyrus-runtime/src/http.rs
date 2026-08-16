@@ -1,6 +1,77 @@
 //! Native HTTP routing, handler dispatch, and server lifecycle.
 
 use super::*;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+/// Response bodies the runtime is responsible for freeing.
+///
+/// `HttpResponse.body` is a bare `*const c_char` with no ownership bit, and the
+/// three kinds of pointer that reach it cannot be told apart by looking: a
+/// string literal living in `.rodata`, a `string` the tyrus program owns and
+/// frees itself, or a fresh allocation made only to carry this response. So
+/// [`finalize_response`] cannot free what it finds there, and until this table
+/// existed it freed nothing — every JSON body built for a reply was lost, once
+/// per request.
+///
+/// Whoever allocates a body for a response records it here, and
+/// [`finalize_response`] reclaims it after copying the bytes out. A body that
+/// was never registered is left exactly as before: untouched.
+static OWNED_RESPONSE_BODIES: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
+
+fn own_response_body(body: *const c_char) {
+    if body.is_null() {
+        return;
+    }
+    if let Ok(mut owned) = OWNED_RESPONSE_BODIES.lock() {
+        owned.insert(body as usize);
+    }
+}
+
+/// Free `body` if the runtime allocated it, and forget it either way.
+fn release_response_body(body: *const c_char) {
+    if body.is_null() {
+        return;
+    }
+    let owned = OWNED_RESPONSE_BODIES
+        .lock()
+        .map(|mut owned| owned.remove(&(body as usize)))
+        .unwrap_or(false);
+    if owned {
+        unsafe { drop(CString::from_raw(body.cast_mut())) };
+    }
+}
+
+/// Hand a freshly allocated response body to the runtime, which frees it once
+/// the response has been serialized.
+///
+/// Generated code calls this right after storing a body it built itself (the
+/// JSON of a `reply.send(...)` payload, say). A body the program did not
+/// allocate for this response — a literal, or a `string` it still owns — must
+/// never be passed here.
+///
+/// # Safety
+///
+/// `body` must be null or a pointer returned by `CString::into_raw`, not yet
+/// freed and not registered twice.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_http_own_response_body(body: *const c_char) {
+    own_response_body(body);
+}
+
+/// Point `response.body` at a fresh allocation the runtime owns, reclaiming
+/// whatever it owned there before. A handler that first replies and then fails
+/// would otherwise strand the first body: nothing else remembers that pointer
+/// once the field is overwritten.
+unsafe fn set_owned_response_body(response: &mut HttpResponse, body: String) {
+    release_response_body(response.body);
+    let body = CString::new(body)
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+        .cast_const();
+    own_response_body(body);
+    response.body = body;
+}
 
 fn empty_json_object() -> String {
     "{}".to_string()
@@ -235,15 +306,18 @@ async fn invoke(
 /// Serializes a handler/preHandler-filled [`HttpResponse`] into the outgoing HTTP
 /// response, validating the status and appending any `set-cookie` metadata.
 fn finalize_response(response: HttpResponse) -> Response<Body> {
-    let body = match text(response.body) {
+    let body = text(response.body);
+    // The bytes are copied out above, so the allocation can go back now — on
+    // the invalid-body path too, which returns before using `body`.
+    release_response_body(response.body);
+    let body = match body {
         Ok(body) => body,
         Err(_) => return internal_server_error_response("handler returned an invalid body"),
     };
     let cookies = text(response.cookies).unwrap_or_default();
-    // Unlike `response.body`, which codegen and native handlers may also
-    // point at static memory, `response.cookies` is only ever produced by
-    // `append_cookie` (`into_raw`) or left null — always safe to reclaim
-    // once its content has been copied out above.
+    // `response.cookies` needs no ownership table: it is only ever produced by
+    // `append_cookie` (`into_raw`) or left null — always safe to reclaim once
+    // its content has been copied out above.
     if !response.cookies.is_null() {
         unsafe { drop(CString::from_raw(response.cookies.cast_mut())) };
     }
@@ -475,10 +549,7 @@ pub unsafe extern "C" fn tyrus_http_set_validation_error(
         "{{\"error\":\"validation\",\"issues\":[],\"message\":{escaped},\"statusCode\":{status}}}"
     );
     response.status = status;
-    response.body = CString::new(body)
-        .map(CString::into_raw)
-        .unwrap_or(ptr::null_mut())
-        .cast_const();
+    set_owned_response_body(response, body);
 }
 
 #[no_mangle]
@@ -528,10 +599,7 @@ pub unsafe extern "C" fn tyrus_http_reply_error(
     };
     let body = http_error_json(status, &error, &message);
     response.status = status;
-    response.body = CString::new(body)
-        .map(CString::into_raw)
-        .unwrap_or(ptr::null_mut())
-        .cast_const();
+    set_owned_response_body(response, body);
     0
 }
 

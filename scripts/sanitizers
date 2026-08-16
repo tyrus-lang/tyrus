@@ -101,6 +101,20 @@ sanitizer_cargo=(
     --target "${target}"
 )
 
+# `build.rs` force-links the object files of `libtyrus_runtime.a` so the
+# in-process JIT can resolve `tyrus_*` symbols by name, and it aborts when that
+# staticlib is missing. Cargo only produces it when something asks for the
+# staticlib crate type explicitly; nothing in the test commands below does, so a
+# sanitizer target directory that has never seen one fails the build outright:
+#
+#   tyrus-runtime staticlib is required for JIT symbol resolution
+#
+# Build it first, with the same toolchain, flags and target as the run — the
+# objects end up linked into instrumented binaries, so they have to be
+# instrumented too.
+echo "==> Building the runtime staticlib for JIT symbol resolution"
+cargo "+${toolchain}" build -Zbuild-std --target "${target}" --package tyrus-runtime
+
 if [[ $# -eq 0 ]]; then
     RUST_TEST_THREADS=1 "${sanitizer_cargo[@]}" --package tyrus --bin tyrus
 

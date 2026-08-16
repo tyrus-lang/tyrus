@@ -37,6 +37,8 @@ Use strings literais para pequenos domínios textuais fechados. Use `enum` quand
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
+Todo índice da API de strings conta caracteres, nunca bytes: `"héllo".length` é 5, `"héllo".charAt(1)` é `"é"` e `"héllo".slice(0, 2)` é `"hé"`. Um caractere que precisa de mais de um byte para ser codificado nunca é partido ao meio.
+
 ## Métodos
 
 | Categoria | Métodos |

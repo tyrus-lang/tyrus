@@ -37,6 +37,8 @@ Usa literales de cadena para dominios textuales cerrados pequeños. Usa `enum` c
 
 <!-- @include: ../../.fragments/language/strings/length.md -->
 
+Todo índice de la API de cadenas cuenta caracteres, nunca bytes: `"héllo".length` es 5, `"héllo".charAt(1)` es `"é"` y `"héllo".slice(0, 2)` es `"hé"`. Un carácter que necesita más de un byte para codificarse nunca se parte por la mitad.
+
 ## Métodos de cadena
 
 | Categoría | Métodos |

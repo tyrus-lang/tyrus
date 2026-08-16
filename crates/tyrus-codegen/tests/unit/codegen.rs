@@ -7040,6 +7040,10 @@ fn emits_http_schema_wrapper_validation_and_json_calls() {
     assert!(ir.contains("@tyrus_json_builder_add_string"));
     assert!(ir.contains("@tyrus_json_builder_add_decimal"));
     assert!(ir.contains("@tyrus_http_set_validation_error"));
+    // The JSON body is allocated for this response and stored into a field
+    // that carries no ownership, so codegen has to hand it to the runtime or
+    // it leaks once per request.
+    assert!(ir.contains("@tyrus_http_own_response_body"));
     std::fs::remove_file(ir_path).unwrap();
 }
 
@@ -7510,7 +7514,9 @@ fn emits_native_string_methods() {
     let ir_path = output.with_extension("ll");
     let ir = std::fs::read_to_string(&ir_path).unwrap();
     for symbol in [
-        "@strlen",
+        // `.length` counts characters, so it goes through the runtime rather
+        // than `strlen`, which would answer in bytes.
+        "tyrus_string_len",
         "tyrus_string_char_at",
         "tyrus_string_char_code_at",
         "tyrus_string_includes",

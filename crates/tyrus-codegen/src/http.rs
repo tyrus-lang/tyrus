@@ -1602,6 +1602,16 @@ impl<'ctx> Codegen<'ctx> {
         self.builder
             .build_call(free, &[builder.into()], "http.json.builder.free")
             .map_err(|error| error.to_string())?;
+        // This JSON exists only to be the response body, and the pointer is
+        // about to be stored into an `HttpResponse` field that carries no
+        // ownership of its own. Tell the runtime it may reclaim it once the
+        // response has been serialized, or it never would: the field may just
+        // as well hold a literal or a `string` the program still owns.
+        let own_body =
+            self.declare_libc_fn("tyrus_http_own_response_body", &[pointer.into()], None);
+        self.builder
+            .build_call(own_body, &[body.into()], "http.json.body.own")
+            .map_err(|error| error.to_string())?;
         let null = pointer.const_null();
         let valid_body = self
             .builder

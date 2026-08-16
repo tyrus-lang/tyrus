@@ -33,6 +33,44 @@ fn normalize_index(index: i64, length: i64) -> i64 {
     }
 }
 
+/// Every index in the language's string API counts characters, never bytes:
+/// `"héllo".length` is 5, and `"héllo".slice(0, 2)` is `"hé"`. The helpers below
+/// convert those character indices into the byte offsets `str` needs, so a
+/// multi-byte character is never split — slicing one used to panic outright
+/// (`byte index 2 is not a char boundary`) and every length was wrong by the
+/// number of continuation bytes in the text.
+fn char_count(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// Byte offset where character `index` starts, or the end of the text when
+/// `index` is past the last character.
+fn char_byte_offset(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map(|(offset, _)| offset)
+        .unwrap_or(text.len())
+}
+
+/// Resolve a possibly negative character index against the character count,
+/// clamped to `0..=count`, the way the array methods resolve theirs.
+fn normalize_char_index(index: i64, count: usize) -> usize {
+    let count = count as i64;
+    let resolved = if index < 0 {
+        (count + index).max(0)
+    } else {
+        index.min(count)
+    };
+    resolved as usize
+}
+
+/// Character index of the character starting at byte offset `offset` — the
+/// inverse of [`char_byte_offset`], for reporting a search result back to the
+/// program in the units it uses.
+fn char_index_at_byte(text: &str, offset: usize) -> i64 {
+    char_count(&text[..offset.min(text.len())]) as i64
+}
+
 fn clamp_byte_index(index: i64, len: usize) -> usize {
     if index < 0 {
         0
@@ -292,11 +330,12 @@ pub unsafe extern "C" fn tyrus_string_char_at(s: *const c_char, index: i64) -> *
     if text.is_empty() {
         return alloc_string("");
     }
-    let index = normalize_index(index, text.len() as i64) as usize;
-    if index >= text.len() {
+    let count = char_count(&text);
+    let index = normalize_char_index(index, count);
+    if index >= count {
         return alloc_string("");
     }
-    let ch = text[index..].chars().next().unwrap_or('\0');
+    let ch = text.chars().nth(index).unwrap_or('\0');
     alloc_string(&ch.to_string())
 }
 
@@ -308,11 +347,12 @@ pub unsafe extern "C" fn tyrus_string_char_code_at(s: *const c_char, index: i64)
     if text.is_empty() {
         return -1;
     }
-    let index = normalize_index(index, text.len() as i64) as usize;
-    if index >= text.len() {
+    let count = char_count(&text);
+    let index = normalize_char_index(index, count);
+    if index >= count {
         return -1;
     }
-    text[index..].chars().next().map(|c| c as i32).unwrap_or(-1)
+    text.chars().nth(index).map(|c| c as i32).unwrap_or(-1)
 }
 
 #[no_mangle]
@@ -818,16 +858,18 @@ pub unsafe extern "C" fn tyrus_string_index_of(
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return -1;
     };
+    let count = char_count(&text);
     if search.is_empty() {
-        return clamp_byte_index(from_index, text.len()) as i64;
+        return clamp_byte_index(from_index, count) as i64;
     }
     let from = from_index.max(0) as usize;
-    if from >= text.len() {
+    if from >= count {
         return -1;
     }
+    let from = char_byte_offset(&text, from);
     text[from..]
         .find(&search)
-        .map(|i| (i + from) as i64)
+        .map(|offset| char_index_at_byte(&text, offset + from))
         .unwrap_or(-1)
 }
 
@@ -840,21 +882,25 @@ pub unsafe extern "C" fn tyrus_string_last_index_of(
     let (Ok(text), Ok(search)) = (text(s), text(search)) else {
         return -1;
     };
+    let count = char_count(&text);
     if search.is_empty() {
-        return clamp_byte_index(from_index, text.len()) as i64;
+        return clamp_byte_index(from_index, count) as i64;
     }
-    let len = text.len();
-    let from = if from_index < 0 || from_index as usize >= len {
-        len
+    // `from_index` is the last character position the match may *start* at, so
+    // the search window ends `search` bytes after it.
+    let from = if from_index < 0 || from_index as usize >= count {
+        text.len()
     } else {
-        (from_index as usize)
-            .min(len - search.len())
-            .saturating_add(search.len())
+        char_byte_offset(&text, from_index as usize).saturating_add(search.len())
     };
+    let from = from.min(text.len());
     if from < search.len() {
         return -1;
     }
-    text[..from].rfind(&search).map(|i| i as i64).unwrap_or(-1)
+    text[..from]
+        .rfind(&search)
+        .map(|offset| char_index_at_byte(&text, offset))
+        .unwrap_or(-1)
 }
 
 #[no_mangle]
@@ -862,16 +908,14 @@ pub unsafe extern "C" fn tyrus_string_slice(s: *const c_char, start: i64, end: i
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let len = text.len() as i64;
-    let start = normalize_index(start, len) as usize;
-    let end = if end < 0 {
-        (len + end).max(0) as usize
-    } else {
-        (end as usize).min(text.len())
-    };
-    if start >= end || start >= text.len() {
+    let count = char_count(&text);
+    let start = normalize_char_index(start, count);
+    let end = normalize_char_index(end, count);
+    if start >= end || start >= count {
         return alloc_string("");
     }
+    let start = char_byte_offset(&text, start);
+    let end = char_byte_offset(&text, end);
     alloc_string(&text[start..end])
 }
 
@@ -884,21 +928,23 @@ pub unsafe extern "C" fn tyrus_string_substring(
     let Ok(text) = text(s) else {
         return std::ptr::null_mut();
     };
-    let len = text.len() as i64;
-    let start = start.max(0).min(len) as usize;
+    let count = char_count(&text);
+    let start = start.max(0).min(count as i64) as usize;
     let end = if end < 0 {
         0
     } else {
-        (end as usize).min(text.len())
+        (end as usize).min(count)
     };
     let (start, end) = if start > end {
         (end, start)
     } else {
         (start, end)
     };
-    if start >= text.len() || start >= end {
+    if start >= count || start >= end {
         return alloc_string("");
     }
+    let start = char_byte_offset(&text, start);
+    let end = char_byte_offset(&text, end);
     alloc_string(&text[start..end])
 }
 
@@ -976,12 +1022,14 @@ pub unsafe extern "C" fn tyrus_string_pad_start(
         return std::ptr::null_mut();
     };
     let target = target_length.max(0) as usize;
-    if text.len() >= target || pad.is_empty() {
+    let count = char_count(&text);
+    if count >= target || pad.is_empty() {
         return alloc_string(&text);
     }
-    let needed = target - text.len();
-    let padding = pad.repeat(needed / pad.len() + 1);
-    alloc_string(&format!("{}{text}", &padding[..needed]))
+    let needed = target - count;
+    let padding = pad.repeat(needed / char_count(&pad) + 1);
+    let padding = &padding[..char_byte_offset(&padding, needed)];
+    alloc_string(&format!("{padding}{text}"))
 }
 
 #[no_mangle]
@@ -994,12 +1042,14 @@ pub unsafe extern "C" fn tyrus_string_pad_end(
         return std::ptr::null_mut();
     };
     let target = target_length.max(0) as usize;
-    if text.len() >= target || pad.is_empty() {
+    let count = char_count(&text);
+    if count >= target || pad.is_empty() {
         return alloc_string(&text);
     }
-    let needed = target - text.len();
-    let padding = pad.repeat(needed / pad.len() + 1);
-    alloc_string(&format!("{text}{}", &padding[..needed]))
+    let needed = target - count;
+    let padding = pad.repeat(needed / char_count(&pad) + 1);
+    let padding = &padding[..char_byte_offset(&padding, needed)];
+    alloc_string(&format!("{text}{padding}"))
 }
 
 #[no_mangle]
@@ -1169,6 +1219,60 @@ mod tests {
             std::alloc::dealloc(
                 out.data,
                 std::alloc::Layout::from_size_align(size, 1).unwrap(),
+            );
+        }
+    }
+
+    /// Every index in the string API counts characters. Byte indices used to
+    /// leak through: `"héllo".length` answered 6, and slicing across a
+    /// multi-byte character panicked instead of returning the characters.
+    #[test]
+    fn string_indices_count_characters_not_bytes() {
+        let accented = cstr("héllo");
+        let launch = cstr("a🚀b");
+        unsafe {
+            assert_eq!(tyrus_string_len(accented.as_ptr()), 5);
+            assert_eq!(tyrus_string_len(launch.as_ptr()), 3);
+
+            assert_eq!(owned(tyrus_string_char_at(accented.as_ptr(), 1)), "é");
+            assert_eq!(owned(tyrus_string_char_at(launch.as_ptr(), 1)), "🚀");
+            assert_eq!(owned(tyrus_string_char_at(accented.as_ptr(), -1)), "o");
+            assert_eq!(tyrus_string_char_code_at(launch.as_ptr(), 1), '🚀' as i32);
+
+            // The slice that used to panic on a char boundary.
+            assert_eq!(owned(tyrus_string_slice(accented.as_ptr(), 0, 2)), "hé");
+            assert_eq!(owned(tyrus_string_slice(launch.as_ptr(), 1, 2)), "🚀");
+            assert_eq!(owned(tyrus_string_slice(accented.as_ptr(), -2, 5)), "lo");
+            assert_eq!(owned(tyrus_string_substring(accented.as_ptr(), 1, 3)), "él");
+
+            let l = cstr("l");
+            assert_eq!(tyrus_string_index_of(accented.as_ptr(), l.as_ptr(), 0), 2);
+            assert_eq!(
+                tyrus_string_last_index_of(accented.as_ptr(), l.as_ptr(), 4),
+                3
+            );
+            let b = cstr("b");
+            assert_eq!(tyrus_string_index_of(launch.as_ptr(), b.as_ptr(), 0), 2);
+
+            // Padding counts characters on both sides: the target width and the
+            // pad text.
+            let dot = cstr(".");
+            assert_eq!(
+                owned(tyrus_string_pad_start(accented.as_ptr(), 7, dot.as_ptr())),
+                "..héllo"
+            );
+            assert_eq!(
+                owned(tyrus_string_pad_end(launch.as_ptr(), 5, dot.as_ptr())),
+                "a🚀b.."
+            );
+            let rocket = cstr("🚀");
+            assert_eq!(
+                owned(tyrus_string_pad_start(
+                    accented.as_ptr(),
+                    7,
+                    rocket.as_ptr()
+                )),
+                "🚀🚀héllo"
             );
         }
     }
