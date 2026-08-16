@@ -1243,8 +1243,8 @@ impl Session {
             .as_mut()
             .ok_or("internal: incremental JIT session is missing")?;
         if transform.last_has_step {
-            let step_name = repl_transform::step_name(self.units.len());
-            repl.add_and_run(&program, "__repl__", &step_name)
+            let step_symbol = repl_transform::step_symbol(self.units.len());
+            repl.add_and_run(&program, "__repl__", &step_symbol)
         } else {
             repl.add_module(&program, "__repl__")?;
             Ok(String::new())
@@ -2372,8 +2372,8 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 // A declaration-only unit contributes no output, matching
                 // `Session::compile_incremental`.
@@ -2491,8 +2491,8 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 session.add_module(&program, "__repl__")?;
                 Ok(String::new())
@@ -2566,8 +2566,8 @@ mod tests {
             let program =
                 module_loader::load_program(&entry, None).map_err(|e| format!("error: {e}"))?;
             if transform.last_has_step {
-                let step_name = repl_transform::step_name(units.len());
-                session.add_and_run(&program, "__repl__", &step_name)
+                let step_symbol = repl_transform::step_symbol(units.len());
+                session.add_and_run(&program, "__repl__", &step_symbol)
             } else {
                 session.add_module(&program, "__repl__")?;
                 Ok(String::new())

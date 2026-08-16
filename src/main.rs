@@ -966,11 +966,7 @@ fn inject_test_harness(program: &mut tyrus_core::ast::Program) {
     for test in &program.tests {
         // Display the original test name, stripping the module-unique prefix
         // (`__tyrus_module_<id>_`) the loader adds.
-        let display = test
-            .strip_prefix("__tyrus_module_")
-            .and_then(|rest| rest.split_once('_'))
-            .map(|(_, name)| name)
-            .unwrap_or(test.as_str());
+        let display = tyrus_core::module_loader::original_global_name(test);
         source.push_str(&format!(
             "    try {{\n        {test}();\n        console.log(\"ok\", \"{display}\");\n    }} catch (__tyrus_error: string) {{\n        console.log(\"FAIL\", \"{display}\", __tyrus_error);\n        __tyrus_failed += 1;\n    }}\n"
         ));

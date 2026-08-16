@@ -2362,9 +2362,10 @@ impl ModuleLoader<'_> {
                 ));
             }
             let target = if is_entry {
-                name.to_string()
+                debug_assert_eq!(module_id, ENTRY_MODULE_ID);
+                entry_symbol(name)
             } else {
-                format!("__tyrus_module_{module_id}_{name}")
+                module_symbol(module_id, name)
             };
             local_declarations.push((name.to_string(), target.clone(), item));
             symbols.insert(name.to_string(), target);
@@ -2598,15 +2599,43 @@ fn item_interface_fields(item: &Item) -> Option<Vec<Field>> {
     }
 }
 
+/// Module id of the entry file. `resolve_module` numbers modules in the order
+/// it visits them and the entry is always visited first, before any of its
+/// imports, so its declarations are prefixed with a fixed, predictable id.
+pub const ENTRY_MODULE_ID: usize = 0;
+
+/// The emitted symbol for a top-level declaration of module `module_id`.
+///
+/// Every user declaration is prefixed. Two modules may declare the same name,
+/// but more importantly an unprefixed name would be emitted into the object
+/// file verbatim: a user function called `read`, `write` or `malloc` would then
+/// take precedence over the libc symbol of that name for the whole process —
+/// the tyrus runtime included — and silently hijack it.
+pub(crate) fn module_symbol(module_id: usize, name: &str) -> String {
+    format!("__tyrus_module_{module_id}_{name}")
+}
+
+/// The emitted symbol for a top-level declaration of the entry file.
+///
+/// `main` is the one name that must survive unmangled: it is the entry point
+/// the linker looks for. Everything else is prefixed like any other module.
+pub fn entry_symbol(name: &str) -> String {
+    if name == "main" {
+        name.to_string()
+    } else {
+        module_symbol(ENTRY_MODULE_ID, name)
+    }
+}
+
 /// The user-visible name behind a global symbol, undoing the module-unique
 /// prefix (`__tyrus_module_<id>_`) [`rename_global`] applies to every
-/// non-entry top-level declaration.
+/// top-level declaration.
 ///
 /// Needed wherever a renamed symbol is also the name a user writes in source.
 /// A behavior binding is the case that motivates it: `interface A at T { f; }`
 /// stores one string that plays both roles — the symbol to call and the method
-/// name in `value.f()` — and renaming makes them diverge. Entry-file symbols
-/// are never prefixed, so this is a no-op for them.
+/// name in `value.f()` — and renaming makes them diverge. `main` is never
+/// prefixed, so this is a no-op for it.
 pub fn original_global_name(symbol: &str) -> &str {
     symbol
         .strip_prefix("__tyrus_module_")
@@ -3061,6 +3090,10 @@ impl Renamer {
             } => {
                 self.rename_expr(expr);
                 for case in cases {
+                    // A case label is an ordinary expression, not a pattern:
+                    // `case await next():` may call a renamed global just like
+                    // the case body does.
+                    self.rename_expr(&mut case.value);
                     for stmt in &mut case.body {
                         self.rename_stmt(stmt);
                     }

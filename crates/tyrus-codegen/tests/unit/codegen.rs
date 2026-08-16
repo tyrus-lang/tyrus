@@ -313,8 +313,8 @@ fn emits_behavior_methods_and_shorthand_bindings() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("__tyrus_at_UserMethods_isAdult_0"));
-    assert!(ir.contains("@ageText"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_UserMethods_isAdult_0"));
+    assert!(ir.contains("@__tyrus_module_0_ageText"));
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn comptime_calls_are_materialized_and_runtime_uses_keep_the_function() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert_eq!(ir.matches("@double(").count(), 2, "{ir}");
+    assert_eq!(ir.matches("@__tyrus_module_0_double(").count(), 2, "{ir}");
     assert!(ir.contains("i32 42"), "{ir}");
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -402,7 +402,7 @@ fn structured_comptime_result_reaches_codegen_as_an_ordinary_literal() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert_eq!(ir.matches("@build(").count(), 1, "{ir}");
+    assert_eq!(ir.matches("@__tyrus_module_0_build(").count(), 1, "{ir}");
     assert!(ir.contains("i32 20") && ir.contains("i32 22"), "{ir}");
     std::fs::remove_dir_all(root).unwrap();
 }
@@ -860,10 +860,10 @@ fn emits_inherited_behavior_methods_for_every_effective_target() {
     )
     .unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("__tyrus_at_AccountRules_isAdult_0"));
-    assert!(ir.contains("__tyrus_at_PremiumAccountRules_hasPriority_0"));
-    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_0"));
-    assert!(ir.contains("__tyrus_at_NumericRules_isPositive_1"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_AccountRules_isAdult_0"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_PremiumAccountRules_hasPriority_0"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_NumericRules_isPositive_0"));
+    assert!(ir.contains("__tyrus_at___tyrus_module_0_NumericRules_isPositive_1"));
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -1276,7 +1276,7 @@ fn automatically_drops_digest_streams_stored_across_async_suspension() {
     let output = std::env::temp_dir().join(format!("tyrus-async-digest-{}", std::process::id()));
     compile(&program, "async_digest", output.to_str().unwrap(), false).unwrap();
     let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
-    assert!(ir.contains("__tyrus_async_drop_hashWithStream"));
+    assert!(ir.contains("__tyrus_async_drop___tyrus_module_0_hashWithStream"));
     assert!(ir.contains("async.payload.drop.digest.stream"));
     assert!(ir.contains("call void @tyrus_crypto_digest_stream_free"));
     let _ = std::fs::remove_file(output.with_extension("ll"));
