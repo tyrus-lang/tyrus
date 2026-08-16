@@ -1573,3 +1573,48 @@ fn original_global_name_undoes_only_a_real_module_prefix() {
     );
     assert_eq!(original_global_name("__tyrus_module_"), "__tyrus_module_");
 }
+
+/// A parse error that knows where it happened must reach the terminal with a
+/// code frame, exactly like a type error in the same file. This was a real
+/// regression in experience: the parser stashed `E0003`, the range of the name
+/// and a rename suggestion, and all three were discarded by formatting the
+/// error as a plain message — so a reserved keyword reported no position while
+/// a type error two lines below reported `file:line:column` with a `^^^`.
+#[test]
+fn a_parse_error_with_a_span_is_rendered_as_a_code_frame() {
+    let source = "const render = (out: string): string => out;\n";
+    let error = Parser::from_source(source)
+        .expect("lexes")
+        .parse_program()
+        .expect_err("`out` is reserved and must not parse");
+    let rendered = render_parse_error(Path::new("main.tyr"), source, &error);
+
+    assert!(
+        rendered.starts_with("error[E0003]:"),
+        "the parser's own code must survive rendering, got: {rendered}"
+    );
+    assert!(
+        rendered.contains("main.tyr:1:17"),
+        "the frame must point at `out`, got: {rendered}"
+    );
+    assert!(
+        rendered.contains("^^^"),
+        "the caret must underline the offending name, got: {rendered}"
+    );
+    assert!(
+        rendered.contains("help: rename `out`"),
+        "the help must survive and name the identifier, got: {rendered}"
+    );
+}
+
+/// The fallback stays: a parser error with no span still reports, in the old
+/// shape, rather than losing the message or claiming a position it never had.
+#[test]
+fn a_parse_error_without_a_span_keeps_the_plain_message() {
+    let error = ParseError::new("Unexpected token in expression: Some(Semicolon)");
+    let rendered = render_parse_error(Path::new("main.tyr"), "const x: i32 = ;\n", &error);
+    assert_eq!(
+        rendered,
+        "error[parse] in `main.tyr`: Unexpected token in expression: Some(Semicolon)"
+    );
+}

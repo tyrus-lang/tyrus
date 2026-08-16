@@ -1,13 +1,40 @@
 use crate::analysis::{
-    analyze_with_context, render_diagnostic, AnalyzeContext, DiagnosticSeverity,
+    analyze_with_context, render_diagnostic, AnalysisDiagnostic, AnalyzeContext, DiagnosticSeverity,
 };
 use crate::ast::*;
 use crate::env::EnvSchema;
-use crate::parser::Parser;
+use crate::parser::{ParseError, Parser};
 use crate::span::Span;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// A parse error rendered the way every other diagnostic is: code frame,
+/// `^^^^` under the offending token, and `help:` when the parser had one.
+///
+/// The structured half of a `ParseError` — its code, its span and its help —
+/// was being discarded here by formatting the error as a plain message. The
+/// parser had all three: a reserved keyword stashes `E0003`, the range of the
+/// name and a concrete rename suggestion. What reached the terminal was one
+/// unanchored line, while a type error two lines below in the same file
+/// reported `file:line:column` with a frame.
+fn render_parse_error(path: &Path, source: &str, error: &ParseError) -> String {
+    let Some(range) = error.span.clone() else {
+        return format!("error[parse] in `{}`: {}", path.display(), error.message);
+    };
+    render_diagnostic(
+        path,
+        source,
+        &AnalysisDiagnostic {
+            code: error.code.unwrap_or("parse").to_string(),
+            range,
+            severity: DiagnosticSeverity::Error,
+            message: error.message.clone(),
+            related: Vec::new(),
+            help: error.help.clone(),
+        },
+    )
+}
 
 fn fs_builtins() -> HashMap<String, ExportInfo> {
     HashMap::from([
@@ -2224,7 +2251,7 @@ impl ModuleLoader<'_> {
         let program = Parser::from_source(&source)
             .map_err(|_| format!("error[lex] in `{}`: invalid token", path.display()))?
             .parse_program()
-            .map_err(|error| format!("error[parse] in `{}`: {error}", path.display()))?;
+            .map_err(|error| render_parse_error(path, &source, &error))?;
 
         let module_id = self.next_module_id;
         self.next_module_id += 1;
