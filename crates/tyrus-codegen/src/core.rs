@@ -6051,7 +6051,7 @@ impl<'ctx> Codegen<'ctx> {
                 for statement in catch_body {
                     if matches!(
                         statement.kind(),
-                        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+                        StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue
                     ) {
                         self.emit_async_error_cleanup(&error_cleanup);
                     }
@@ -8943,7 +8943,7 @@ impl<'ctx> Codegen<'ctx> {
                             entry,
                             throw_entry,
                             throw_storage: completion.throw_storage.clone(),
-                            break_target: self.break_targets.last().copied(),
+                            break_target: self.break_targets.last().cloned(),
                             continue_target: self
                                 .loop_stack
                                 .last()
@@ -10563,6 +10563,7 @@ impl<'ctx> Codegen<'ctx> {
                                         finally_depth,
                                         validation_depth: self.validation_cleanup_scopes.len(),
                                         scope_depth: self.owned_native_vars.len(),
+                                        value_slot: None,
                                     }
                                 }),
                                 continue_target: loop_targets
@@ -11372,7 +11373,7 @@ impl<'ctx> Codegen<'ctx> {
                         entry,
                         throw_entry: None,
                         throw_storage: throw_storage.clone(),
-                        break_target: self.break_targets.last().copied(),
+                        break_target: self.break_targets.last().cloned(),
                         continue_target: self
                             .loop_stack
                             .last()
@@ -17154,7 +17155,8 @@ fn validate_codegen_stmt(stmt: &Stmt) -> Result<(), String> {
             validate_codegen_expr(object)?;
             validate_codegen_expr(value)?;
         }
-        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Return(None) | StmtKind::Break(None) | StmtKind::Continue => {}
+        StmtKind::Break(Some(value)) => validate_codegen_expr(value)?,
         StmtKind::While { cond, body } => {
             validate_codegen_expr(cond)?;
             validate_codegen_stmts(body)?;
@@ -17405,6 +17407,7 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_stmts(else_block)?;
             }
         }
+        ExprKind::Loop { body } => validate_codegen_stmts(body)?,
         ExprKind::In { key, object } => {
             validate_codegen_expr(key)?;
             validate_codegen_expr(object)?;
@@ -17667,6 +17670,9 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
             }
         }
         ExprKind::If { cond, .. } => assign_async_expression_ids(cond, outer_index, next),
+        // A `loop` body is a nested async block when it awaits; with no await
+        // it has nothing to assign ids to. Either way nothing to do here.
+        ExprKind::Loop { .. } => {}
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
@@ -17762,7 +17768,7 @@ fn collect_nested_async_statements<'a>(statement: &'a Stmt, statements: &mut Vec
         | StmtKind::IndexAssign { .. }
         | StmtKind::FieldAssign { .. }
         | StmtKind::Return(_)
-        | StmtKind::Break
+        | StmtKind::Break(_)
         | StmtKind::Continue
         | StmtKind::Throw(_) => {}
     }

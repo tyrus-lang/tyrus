@@ -1322,8 +1322,11 @@ impl<'a> NodeSpanCollector<'a> {
                 self.seek(|token| matches!(token, Token::Return));
             }
 
-            StmtKind::Break => {
+            StmtKind::Break(value) => {
                 self.seek(|token| matches!(token, Token::Break));
+                if let Some(value) = value {
+                    self.expression(value);
+                }
             }
 
             StmtKind::Continue => {
@@ -1772,6 +1775,12 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
+            ExprKind::Loop { body } => {
+                self.seek(|token| matches!(token, Token::Loop));
+                for statement in body {
+                    self.statement(statement);
+                }
+            }
             ExprKind::In { key, object } => {
                 self.expression(key);
                 self.seek(|token| matches!(token, Token::In));
@@ -1913,6 +1922,11 @@ impl<'a> NodeSpanCollector<'a> {
                     }
                 }
             }
+            ExprKind::Loop { body } => {
+                for statement in body {
+                    self.synthetic_statement(statement, range);
+                }
+            }
             ExprKind::ArrowFn { body, .. } => {
                 for statement in body {
                     self.synthetic_statement(statement, range);
@@ -1961,7 +1975,12 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(value, range);
             }
             StmtKind::Return(None) => {}
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.synthetic_expression(value, range);
+                }
+            }
+            StmtKind::Continue => {}
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
@@ -3452,7 +3471,7 @@ fn fallback_diagnostic_range(message: &str, tokens: &[SpannedToken]) -> Range<us
             .find(|token| {
                 matches!(
                     token.token,
-                    Token::If | Token::While | Token::For | Token::Do
+                    Token::If | Token::While | Token::Loop | Token::For | Token::Do
                 )
             })
             .map(|token| token.token.clone())
@@ -4248,7 +4267,12 @@ fn collect_statement(
             collect_expr(value, prototypes, interfaces);
         }
         StmtKind::Return(None) => {}
-        StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                collect_expr(value, prototypes, interfaces);
+            }
+        }
+        StmtKind::Continue => {}
         StmtKind::ArrayDestructure {
             bindings, value, ..
         }
@@ -4465,6 +4489,7 @@ fn collect_expr(
                 collect_statements(block, prototypes, interfaces);
             }
         }
+        ExprKind::Loop { body } => collect_statements(body, prototypes, interfaces),
         ExprKind::In { key, object } => {
             collect_expr(key, prototypes, interfaces);
             collect_expr(object, prototypes, interfaces);

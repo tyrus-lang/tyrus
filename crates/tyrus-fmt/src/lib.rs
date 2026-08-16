@@ -259,7 +259,12 @@ fn collect_stmt_names(stmt: &Stmt, used: &mut BTreeSet<String>) {
             collect_expr_names(value, used);
         }
         StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => collect_expr_names(expr, used),
-        StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Return(None) | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                collect_expr_names(value, used);
+            }
+        }
         StmtKind::While { cond, body } => {
             collect_expr_names(cond, used);
             collect_stmt_list_names(body, used);
@@ -512,6 +517,7 @@ fn collect_expr_names(expr: &Expr, used: &mut BTreeSet<String>) {
                 collect_stmt_list_names(else_block, used);
             }
         }
+        ExprKind::Loop { body } => collect_stmt_list_names(body, used),
         ExprKind::TemplateLit(parts) => {
             for part in parts {
                 if let TemplatePart::Expr(expr, _) = part {

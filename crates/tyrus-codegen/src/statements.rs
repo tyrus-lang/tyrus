@@ -1000,12 +1000,31 @@ impl<'ctx> Codegen<'ctx> {
                 Ok(())
             }
 
-            StmtKind::Break => {
+            StmtKind::Break(value) => {
                 let target = self
                     .break_targets
                     .last()
-                    .copied()
+                    .cloned()
                     .ok_or("internal: break outside loop or switch")?;
+                if let Some(value_expr) = value {
+                    let (slot, expected) = target
+                        .value_slot
+                        .ok_or("internal: break with a value outside a loop expression")?;
+                    if self.async_owned_value_supported(&expected) {
+                        // The slot outlives the loop body scope, so the value
+                        // stored into it must be an independent owned copy:
+                        // release the source right here instead of letting the
+                        // break's owned-value cleanup sweep a pointer that the
+                        // slot now also holds.
+                        let emitted = self.emit_expr_as(&value_expr, &expected)?;
+                        self.emit_async_clone_value_into(slot, emitted, &expected)?;
+                        self.emit_async_cleanup_source_expression(emitted, &expected, &value_expr)?;
+                    } else {
+                        let emitted = self.emit_expr_as(&value_expr, &expected)?;
+                        self.builder.build_store(slot, emitted).unwrap();
+                        self.transfer_owned_native_return(emitted);
+                    }
+                }
                 if self
                     .async_catch_cleanup_scopes
                     .last()
@@ -2934,6 +2953,103 @@ impl<'ctx> Codegen<'ctx> {
         Ok(self.context.i32_type().const_int(0, false).into())
     }
 
+    /// Emits a `loop` expression. A value-less `loop` is `while true` with
+    /// `cond_bb` looping straight back to the body. A value-producing `loop`
+    /// allocates a slot (zeroed) that every `break value` stores into; the
+    /// break's owned-value cleanup unwinds only the body scope, so the slot's
+    /// payload — owned independently of the body — survives to be loaded here
+    /// after the loop.
+    pub(super) fn emit_loop_expr(
+        &mut self,
+        expr: &Expr,
+        body: &[Stmt],
+    ) -> Result<BasicValueEnum<'ctx>, String> {
+        let current_fn = self
+            .builder
+            .get_insert_block()
+            .and_then(|b| b.get_parent())
+            .ok_or("internal: loop expression outside function")?;
+
+        let cond_bb = self.context.append_basic_block(current_fn, "loop.cond");
+        let body_bb = self.context.append_basic_block(current_fn, "loop.body");
+        let end_bb = self.context.append_basic_block(current_fn, "loop.end");
+
+        let value_type = self.expr_type_hint(expr).map(|ty| self.resolve_type(&ty));
+        // Reserved in the entry block, not here. An `alloca` runs every time
+        // control reaches it and its memory is only reclaimed when the function
+        // returns, so a `loop` expression inside an enclosing loop was claiming
+        // a fresh slot per iteration: `const v: i32 = loop { break i; };` under
+        // a three-million-iteration `for` exhausted the stack and died of
+        // SIGSEGV. The store that zeroes the slot stays in the flow, because
+        // each execution of the loop must start from a clean value.
+        let slot = value_type
+            .map(|ty| -> Result<_, String> {
+                let slot = self.entry_block_alloca(self.llvm_type(&ty), "loop.value")?;
+                self.builder
+                    .build_store(slot, self.llvm_type(&ty).const_zero())
+                    .map_err(|error| error.to_string())?;
+                Ok((slot, ty))
+            })
+            .transpose()?;
+
+        self.builder.build_unconditional_branch(cond_bb).unwrap();
+        self.builder.position_at_end(cond_bb);
+        self.builder.build_unconditional_branch(body_bb).unwrap();
+
+        self.builder.position_at_end(body_bb);
+        self.push_scope();
+        if let Some((slot, ty)) = &slot {
+            self.push_value_loop_control(cond_bb, end_bb, *slot, ty.clone());
+        } else {
+            self.push_loop_control(cond_bb, end_bb);
+        }
+        for stmt in body {
+            if self.current_block_terminated() {
+                break;
+            }
+            self.emit_stmt(stmt, current_fn)?;
+        }
+        self.pop_loop_control();
+        self.pop_scope();
+        if !self.current_block_terminated() {
+            self.builder.build_unconditional_branch(cond_bb).unwrap();
+        }
+
+        self.builder.position_at_end(end_bb);
+        match slot {
+            Some((slot, ty)) => {
+                let value = self
+                    .builder
+                    .build_load(self.llvm_type(&ty), slot, "loop.value.load")
+                    .map_err(|error| error.to_string())?;
+                // The loaded value is an allocation nobody owns yet, and saying
+                // so here is what keeps it from leaking. `break <value>` stores
+                // an independent *clone* into the slot and releases the source
+                // (see `StmtKind::Break`), precisely so the payload outlives the
+                // body scope — but the registration that would later free it
+                // died with that scope. Whatever binding takes this value now
+                // claims it through the ordinary pending/transfer machinery.
+                //
+                // Without this, `const text: string = loop { break
+                // "value".toUpperCase(); };` leaked its buffer every iteration,
+                // while the same call bound directly leaked nothing: the trip
+                // through the loop's slot was the whole difference.
+                //
+                // `Deep` is the plan the clone earns: it copies every allocable
+                // part, so every allocable part is this value's to release.
+                if self.async_owned_value_supported(&ty) {
+                    self.record_owned_native_result_with(
+                        value,
+                        ty.clone(),
+                        crate::ReleasePlan::Deep,
+                    );
+                }
+                Ok(value)
+            }
+            None => Ok(self.context.i32_type().const_int(0, false).into()),
+        }
+    }
+
     fn emit_string_switch(
         &mut self,
         expr: &Expr,
@@ -4009,6 +4125,37 @@ impl<'ctx> Codegen<'ctx> {
         );
     }
 
+    /// Loop-control push for a `loop` expression: the break target carries the
+    /// slot `break value` stores into, outliving the body scope, so the value
+    /// survives the body's owned-value cleanup.
+    pub(super) fn push_value_loop_control(
+        &mut self,
+        continue_block: BasicBlock<'ctx>,
+        break_block: BasicBlock<'ctx>,
+        value_slot: PointerValue<'ctx>,
+        value_type: Type,
+    ) {
+        let body_scope = self
+            .owned_native_vars
+            .len()
+            .checked_sub(1)
+            .expect("internal: loop control pushed without a body scope");
+        self.loop_stack
+            .push((continue_block, break_block, body_scope));
+        let finally_depth = self.finally_scopes.len();
+        self.break_targets.push(BreakTarget {
+            block: break_block,
+            finally_depth,
+            validation_depth: self.validation_cleanup_scopes.len(),
+            scope_depth: body_scope,
+            value_slot: Some((value_slot, value_type)),
+        });
+        self.break_targets
+            .last_mut()
+            .expect("internal: loop break target was not pushed")
+            .finally_depth = finally_depth;
+    }
+
     pub(super) fn push_loop_control_with_finally_depth(
         &mut self,
         continue_block: BasicBlock<'ctx>,
@@ -4052,6 +4199,7 @@ impl<'ctx> Codegen<'ctx> {
             finally_depth: self.finally_scopes.len(),
             validation_depth: self.validation_cleanup_scopes.len(),
             scope_depth,
+            value_slot: None,
         });
     }
 
@@ -4392,7 +4540,10 @@ impl<'ctx> Codegen<'ctx> {
             if !transfers_binding
                 && matches!(
                     stmt.kind(),
-                    StmtKind::Return(_) | StmtKind::Throw(_) | StmtKind::Break | StmtKind::Continue
+                    StmtKind::Return(_)
+                        | StmtKind::Throw(_)
+                        | StmtKind::Break(_)
+                        | StmtKind::Continue
                 )
             {
                 if matches!(catch_type, Type::Str) {

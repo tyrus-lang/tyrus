@@ -1095,7 +1095,19 @@ impl<'a> Analyzer<'a> {
                     );
                 }
             }
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.validate_expr(
+                        value,
+                        &locals.clone(),
+                        entity_eligible,
+                        const_eligible,
+                        diagnostics,
+                        enclosing,
+                    );
+                }
+            }
+            StmtKind::Continue => {}
         }
     }
 
@@ -1376,7 +1388,12 @@ impl EntityScanner<'_> {
                 }
             }
             StmtKind::Expr(expr) => self.expr(expr),
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            StmtKind::Continue => {}
         }
     }
 
@@ -2145,6 +2162,11 @@ fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
                 }
             }
         }
+        ExprKind::Loop { body } => {
+            for statement in body {
+                visit_stmt_exprs(statement, visitor);
+            }
+        }
         ExprKind::ArrowFn { body, .. } => {
             for statement in body {
                 visit_stmt_exprs(statement, visitor);
@@ -2275,7 +2297,12 @@ fn visit_stmt_exprs(statement: &Stmt, visitor: &mut impl FnMut(&Expr)) {
                 }
             }
         }
-        StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                visitor(value);
+            }
+        }
+        StmtKind::Continue => {}
     }
 }
 
@@ -2332,7 +2359,7 @@ mod tests {
 
     #[test]
     fn rejects_transitive_effects_dynamic_values_and_arrow_cycles() {
-        let source = "function runtime(): i32 { return 1; } comptime function helper(): i32 { return runtime(); } comptime function entry(): i32 { return helper(); } comptime const loop = (): i32 => loop(); let dynamic: i32 = 1; const a = comptime(entry()); const b = comptime(dynamic);";
+        let source = "function runtime(): i32 { return 1; } comptime function helper(): i32 { return runtime(); } comptime function entry(): i32 { return helper(); } comptime const infinite = (): i32 => infinite(); let dynamic: i32 = 1; const a = comptime(entry()); const b = comptime(dynamic);";
         let facts = facts(source);
         assert!(facts
             .diagnostics

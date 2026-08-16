@@ -286,7 +286,7 @@ fn specialize_extension_receiver(params: &[Param], target: &Type) -> Vec<Param> 
     params
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct BreakTarget<'ctx> {
     block: BasicBlock<'ctx>,
     finally_depth: usize,
@@ -295,6 +295,10 @@ struct BreakTarget<'ctx> {
     /// owned by the scopes it jumps out of, down to this depth and no further:
     /// the loop's own bindings, a `for` counter among them, outlive the jump.
     scope_depth: usize,
+    /// Where a `break value` stores its payload before leaving the loop — set
+    /// only by `loop` expressions. A plain `loop`/`while`/`for`/`switch`
+    /// target carries `None`.
+    value_slot: Option<(PointerValue<'ctx>, Type)>,
 }
 
 #[derive(Clone)]

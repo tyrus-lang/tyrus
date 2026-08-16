@@ -29,6 +29,12 @@ La condición es un `boolean`, o un `T?` usado como test de presencia: un opcion
 
 `do...while` ejecuta el cuerpo al menos una vez.
 
+## loop
+
+<!-- @include: ../../.fragments/language/control-flow/loop.md -->
+
+`loop` repite su cuerpo para siempre hasta un `break`. A diferencia de `while`, nunca evalúa una condición, así que es la forma natural para bucles que salen a mitad del cuerpo. Cuando todo `break` del cuerpo lleva un valor, el `loop` es una expresión: se evalúa al valor pasado al `break` que lo termina, por lo que `loop { break 42; }` tiene tipo `i32`. `continue` salta a la siguiente repetición. Un `break` con valor solo se permite dentro de una expresión `loop` (`E0571`); `break` sin valor funciona como en cualquier otro bucle.
+
 ## for clásico
 
 <!-- @include: ../../.fragments/language/control-flow/classic-for-loop.md -->

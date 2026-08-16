@@ -2659,11 +2659,11 @@ fn recursive_async_try_preserves_return_rejection_and_finally_completion() {
 
 async function select(shouldFail: boolean): Promise<i32> {
     let cleanupCount: i32 = 0;
-    let loop: i32 = 0;
-    while (loop < 1) {
-        loop += 1;
+    let round: i32 = 0;
+    while (round < 1) {
+        round += 1;
         try {
-            if (loop === 1) {
+            if (round === 1) {
                 await step(shouldFail);
                 return 7;
             }

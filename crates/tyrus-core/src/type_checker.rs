@@ -16,7 +16,9 @@ use crate::validators::{
     validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
 };
 use regex::Regex;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 mod count;
 mod functional_arrays;
@@ -239,10 +241,16 @@ struct Symbol {
 
 /// A construct that a `break`/`continue` could refer to. Loops are valid targets
 /// for both, `switch` is a valid `break` target, and `match` accepts neither.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum ControlContext {
     Loop,
     Switch,
+    /// A `loop` expression body, which accepts `break <value>` to produce the
+    /// loop's value. The slot accumulates the unified type of every value
+    /// break in the body; `None` means no value break has been seen yet.
+    LoopExpr {
+        value_type: Rc<RefCell<Option<Type>>>,
+    },
     /// A non-breakable branch, named for diagnostics.
     Branch(&'static str),
 }
@@ -3149,11 +3157,13 @@ impl TypeChecker {
                             returns.push(ValueType::Known(Type::Void));
                         }
                     }
-                    (
-                        Some(Type::Result { success, error }),
-                        Some(expr),
-                    ) => {
-                        if let ExprKind::FnCall { callee, args, type_args } = expr.kind() {
+                    (Some(Type::Result { success, error }), Some(expr)) => {
+                        if let ExprKind::FnCall {
+                            callee,
+                            args,
+                            type_args,
+                        } = expr.kind()
+                        {
                             if matches!(callee.as_str(), "Ok" | "Err") {
                                 if !type_args.is_empty() || args.len() != 1 {
                                     self.error(
@@ -3164,14 +3174,20 @@ impl TypeChecker {
                                     return;
                                 }
                                 let actual = self.check_expr(&args[0]);
-                                let target = if callee == "Ok" { success.as_ref() } else { error.as_ref() };
+                                let target = if callee == "Ok" {
+                                    success.as_ref()
+                                } else {
+                                    error.as_ref()
+                                };
                                 let actual_ty = value_type_to_type(&actual);
                                 let exact = actual_ty.as_ref().is_some_and(|ty| {
                                     ty == target
-                                        || matches!((&actual, target),
+                                        || matches!(
+                                            (&actual, target),
                                             (ValueType::IntegerLiteral, Type::I32)
                                                 | (ValueType::NegativeIntegerLiteral, Type::I32)
-                                                | (ValueType::FloatLiteral, Type::F64))
+                                                | (ValueType::FloatLiteral, Type::F64)
+                                        )
                                 });
                                 if !exact && !matches!(actual, ValueType::Error) {
                                     self.error(
@@ -3198,17 +3214,21 @@ impl TypeChecker {
                         }
                         let success_match = actual_ty.as_ref().is_some_and(|ty| {
                             ty == success.as_ref()
-                                || matches!((&actual, success.as_ref()),
+                                || matches!(
+                                    (&actual, success.as_ref()),
                                     (ValueType::IntegerLiteral, Type::I32)
                                         | (ValueType::NegativeIntegerLiteral, Type::I32)
-                                        | (ValueType::FloatLiteral, Type::F64))
+                                        | (ValueType::FloatLiteral, Type::F64)
+                                )
                         });
                         let error_match = actual_ty.as_ref().is_some_and(|ty| {
                             ty == error.as_ref()
-                                || matches!((&actual, error.as_ref()),
+                                || matches!(
+                                    (&actual, error.as_ref()),
                                     (ValueType::IntegerLiteral, Type::I32)
                                         | (ValueType::NegativeIntegerLiteral, Type::I32)
-                                        | (ValueType::FloatLiteral, Type::F64))
+                                        | (ValueType::FloatLiteral, Type::F64)
+                                )
                         });
                         if success_match && error_match {
                             self.error_on_declaration_with_help(
@@ -3223,7 +3243,10 @@ impl TypeChecker {
                                     "mark this return as error with `Err(...)`".to_string(),
                                 ],
                             );
-                        } else if !success_match && !error_match && !matches!(actual, ValueType::Error) {
+                        } else if !success_match
+                            && !error_match
+                            && !matches!(actual, ValueType::Error)
+                        {
                             self.error(
                                 "E0308",
                                 format!(
@@ -3241,12 +3264,7 @@ impl TypeChecker {
                         // to it (e.g. `return false` to a `false` literal member of
                         // a union), matching how variable annotations coerce.
                         let actual = self.check_expr_as(expr, &expected);
-                        let code = if self
-                            .async_function_stack
-                            .last()
-                            .copied()
-                            .unwrap_or(false)
-                        {
+                        let code = if self.async_function_stack.last().copied().unwrap_or(false) {
                             "async-return-type-mismatch"
                         } else {
                             "E0308"
@@ -3262,10 +3280,7 @@ impl TypeChecker {
                         };
                         let assignable = self.is_assignable(&expected, &actual)
                             || direct_promise_payload.is_some_and(|payload| {
-                                self.is_assignable(
-                                    &expected,
-                                    &ValueType::Known(payload.clone()),
-                                )
+                                self.is_assignable(&expected, &ValueType::Known(payload.clone()))
                             });
                         if code == "async-return-type-mismatch" && !assignable {
                             let expected_subject = expected.to_string();
@@ -3289,11 +3304,8 @@ impl TypeChecker {
                         // optional yields the absent value — tyrus has no `null`
                         // literal, so this is how absence is produced explicitly.
                         if !matches!(transparent_type(&expected), Type::Optional(_)) {
-                            let is_async = self
-                                .async_function_stack
-                                .last()
-                                .copied()
-                                .unwrap_or(false);
+                            let is_async =
+                                self.async_function_stack.last().copied().unwrap_or(false);
                             let code = if is_async {
                                 "async-return-type-mismatch"
                             } else {
@@ -3307,43 +3319,88 @@ impl TypeChecker {
                                 format!("expected return value of type `{expected}`")
                             };
                             let expected_subject = expected.to_string();
-                            self.error(code, message, is_async.then_some(expected_subject.as_str()));
+                            self.error(
+                                code,
+                                message,
+                                is_async.then_some(expected_subject.as_str()),
+                            );
                         }
                     }
                 }
             }
-            StmtKind::Break => match self.control_stack.last() {
-                Some(ControlContext::Loop | ControlContext::Switch) => {}
-                // A `break` under a non-breakable branch would otherwise target
-                // an outer loop or switch, which is too surprising to accept.
-                Some(ControlContext::Branch(kind))
-                    if self
-                        .control_stack
-                        .iter()
-                        .any(|context| {
-                            matches!(context, ControlContext::Loop | ControlContext::Switch)
+            StmtKind::Break(value) => {
+                let value_type = value.as_ref().map(|value| self.check_expr(value));
+                match self.control_stack.last() {
+                    Some(ControlContext::LoopExpr { value_type: slot }) => {
+                        if let Some((value_expr, value_ty)) =
+                            value.as_ref().zip(value_type.as_ref())
+                        {
+                            let slot = slot.clone();
+                            let slot_ty = slot.borrow().clone();
+                            match slot_ty {
+                                Some(expected) => {
+                                    self.require_assignable(
+                                        &expected,
+                                        value_ty,
+                                        "break value",
+                                        "E0308",
+                                    );
+                                }
+                                None => {
+                                    // Resolve literal breaks the way an inferred
+                                    // binding does (`break 10` widens to `i64`),
+                                    // so the loop's value type is concrete.
+                                    if let Some(ty) = infer_binding_type(value_expr, value_ty) {
+                                        *slot.borrow_mut() = Some(ty);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Some(ControlContext::Loop | ControlContext::Switch) => {
+                        if value.is_some() {
+                            self.error(
+                                "E0571",
+                                "`break` with a value can only be used inside a `loop` expression"
+                                    .to_string(),
+                                Some("break"),
+                            );
+                        }
+                    }
+                    // A `break` under a non-breakable branch would otherwise target
+                    // an outer loop or switch, which is too surprising to accept.
+                    Some(ControlContext::Branch(kind))
+                        if self.control_stack.iter().any(|context| {
+                            matches!(
+                                context,
+                                ControlContext::Loop
+                                    | ControlContext::LoopExpr { .. }
+                                    | ControlContext::Switch
+                            )
                         }) =>
-                {
-                    self.error(
-                        "E0269",
-                        format!(
-                            "`break` inside a `{kind}` arm would exit the enclosing control structure, not the `{kind}`"
-                        ),
+                    {
+                        self.error(
+                            "E0269",
+                            format!(
+                                "`break` inside a `{kind}` arm would exit the enclosing control structure, not the `{kind}`"
+                            ),
+                            Some("break"),
+                        )
+                    }
+                    _ => self.error(
+                        "E0268",
+                        "`break` outside a loop or switch".to_string(),
                         Some("break"),
-                    )
+                    ),
                 }
-                _ => self.error(
-                    "E0268",
-                    "`break` outside a loop or switch".to_string(),
-                    Some("break"),
-                ),
-            },
+            }
             StmtKind::Continue => {
-                if !self
-                    .control_stack
-                    .iter()
-                    .any(|context| matches!(context, ControlContext::Loop))
-                {
+                if !self.control_stack.iter().any(|context| {
+                    matches!(
+                        context,
+                        ControlContext::Loop | ControlContext::LoopExpr { .. }
+                    )
+                }) {
                     self.error(
                         "E0268",
                         "`continue` outside a loop".to_string(),
@@ -3424,12 +3481,10 @@ impl TypeChecker {
                     ValueType::Known(Type::Array(element)) => Some(element.as_ref().clone()),
                     // A tuple iterates its fixed positions, so only a uniform one
                     // has a single element to bind.
-                    ValueType::Known(Type::Tuple(elements)) => {
-                        match tuple_sequence(elements) {
-                            TupleSequence::Uniform { element } => Some(element),
-                            TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
-                        }
-                    }
+                    ValueType::Known(Type::Tuple(elements)) => match tuple_sequence(elements) {
+                        TupleSequence::Uniform { element } => Some(element),
+                        TupleSequence::Mixed { .. } | TupleSequence::Empty => None,
+                    },
                     // Iterating a deeply readonly array or tuple yields readonly
                     // elements, keeping `readonly` transitive through `for...of`.
                     ValueType::Known(Type::Readonly(inner)) => match inner.as_ref() {
@@ -3526,11 +3581,15 @@ impl TypeChecker {
                 // A logical expression statement (`cond && effect();`) runs the
                 // right side for its short-circuit side effect, so — unlike the
                 // expression form — the right operand need not be boolean.
-                if let Expr { kind: ExprKind::BinOp {
-                    op: op @ (BinOp::And | BinOp::Or),
-                    left,
-                    right,
-                }, .. } = expr
+                if let Expr {
+                    kind:
+                        ExprKind::BinOp {
+                            op: op @ (BinOp::And | BinOp::Or),
+                            left,
+                            right,
+                        },
+                    ..
+                } = expr
                 {
                     let left_ty = self.check_expr(left);
                     if !is_optional_value(&left_ty) {
@@ -3602,7 +3661,11 @@ impl TypeChecker {
                 if let Some(expected) = self.try_catch_type.last().cloned() {
                     self.require_assignable(&expected, &actual, "throw", "E0308");
                 } else if let ValueType::Known(actual) = &actual {
-                    if !self.current_throws.last().is_some_and(|types| types.contains(actual)) {
+                    if !self
+                        .current_throws
+                        .last()
+                        .is_some_and(|types| types.contains(actual))
+                    {
                         self.error(
                             "unhandled-throw",
                             format!("thrown error `{actual}` must be caught or declared with `throws {actual}`"),
@@ -5099,6 +5162,24 @@ impl TypeChecker {
                     );
                 }
                 ValueType::Known(Type::Void)
+            }
+            ExprKind::Loop { body } => {
+                self.invalidate_loop_mutations(body);
+                let value_type = Rc::new(RefCell::new(None));
+                self.control_stack.push(ControlContext::LoopExpr {
+                    value_type: value_type.clone(),
+                });
+                self.branch_depth += 1;
+                self.check_block(body);
+                self.branch_depth -= 1;
+                self.control_stack.pop();
+                let loop_type = value_type.borrow().clone();
+                match loop_type {
+                    Some(ty) => ValueType::Known(ty),
+                    // A loop with no `break` never exits (infinite), and a loop
+                    // whose breaks carry no value yields nothing: both are void.
+                    None => ValueType::Known(Type::Void),
+                }
             }
             ExprKind::TypeAssert { value, ty } => {
                 let source = self.check_expr(value);
@@ -12028,7 +12109,8 @@ fn first_await_in_statement(statement: &Stmt) -> Option<Span> {
                 })
             })
             .or_else(|| default.as_deref().and_then(first_await_in_block)),
-        StmtKind::Break | StmtKind::Continue => None,
+        StmtKind::Break(value) => value.as_ref().and_then(first_await_in_expr),
+        StmtKind::Continue => None,
     }
 }
 
@@ -12110,6 +12192,7 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         } => first_await_in_expr(cond)
             .or_else(|| first_await_in_block(then_block))
             .or_else(|| else_block.as_deref().and_then(first_await_in_block)),
+        ExprKind::Loop { body } => first_await_in_block(body),
         ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
@@ -12197,7 +12280,8 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
             .or_else(|| args.iter().find_map(first_await_dependency_in_expr)),
         ExprKind::FnCall { args, .. } => args.iter().find_map(first_await_dependency_in_expr),
         ExprKind::If { cond, .. } => first_await_dependency_in_expr(cond),
-        ExprKind::ArrowFn { .. }
+        ExprKind::Loop { .. }
+        | ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -12913,7 +12997,7 @@ fn http_reply_send_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize {
                     .unwrap_or(0)
         }
         StmtKind::Return(None)
-        | StmtKind::Break
+        | StmtKind::Break(_)
         | StmtKind::Continue
         | StmtKind::VarDecl { .. }
         | StmtKind::ArrayDestructure { .. }
@@ -13005,7 +13089,7 @@ fn http_reply_status_count_in_stmt(statement: &Stmt, reply_name: &str) -> usize 
                     .unwrap_or(0)
         }
         StmtKind::Return(None)
-        | StmtKind::Break
+        | StmtKind::Break(_)
         | StmtKind::Continue
         | StmtKind::VarDecl { .. }
         | StmtKind::ArrayDestructure { .. }
@@ -14764,13 +14848,17 @@ fn walk_stmt_mutations(statement: &Stmt, names: &mut HashSet<String>) {
             ..
         }
         | Stmt {
-            kind: StmtKind::Break,
-            ..
-        }
-        | Stmt {
             kind: StmtKind::Continue,
             ..
         } => {}
+        Stmt {
+            kind: StmtKind::Break(value),
+            ..
+        } => {
+            if let Some(value) = value {
+                walk_expr_mutations(value, names);
+            }
+        }
     }
 }
 
@@ -14891,6 +14979,7 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
                 walk_block_mutations(else_block, names);
             }
         }
+        ExprKind::Loop { body } => walk_block_mutations(body, names),
         ExprKind::In { key, object } => {
             walk_expr_mutations(key, names);
             walk_expr_mutations(object, names);
@@ -15389,6 +15478,15 @@ fn stmt_always_returns(statement: &Stmt) -> bool {
         StmtKind::While { cond, body } => {
             matches!(cond.kind(), ExprKind::BoolLit(true)) && !block_has_loop_break(body)
         }
+        // `loop` is the same divergence written without the condition, and has
+        // to be read the same way here. Missing this arm made `loop { return
+        // x; }` fail E0310 while the `while (true)` spelling of the very same
+        // function compiled — a difference the language does not otherwise
+        // admit, since `loop` is specified as equivalent to `while (true)`.
+        StmtKind::Expr(Expr {
+            kind: ExprKind::Loop { body },
+            ..
+        }) => !block_has_loop_break(body),
         // Catching an error and returning a fallback is the idiom this language
         // asks for — a decorated call has to be handled — so a `try` whose body
         // and handler both return does return on every path. A `finally` that
@@ -15439,7 +15537,7 @@ fn block_has_loop_break(body: &[Stmt]) -> bool {
 
 fn stmt_has_loop_break(statement: &Stmt) -> bool {
     match statement.kind() {
-        StmtKind::Break => true,
+        StmtKind::Break(_) => true,
         StmtKind::Expr(Expr {
             kind:
                 ExprKind::If {

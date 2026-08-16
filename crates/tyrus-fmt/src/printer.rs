@@ -1123,7 +1123,14 @@ impl Printer {
                 }
                 self.push(";");
             }
-            StmtKind::Break => self.push("break;"),
+            StmtKind::Break(value) => {
+                self.push("break");
+                if let Some(value) = value {
+                    self.push(" ");
+                    self.print_expr(value);
+                }
+                self.push(";");
+            }
             StmtKind::Continue => self.push("continue;"),
             StmtKind::While { cond, body } => {
                 self.push("while (");
@@ -1878,6 +1885,13 @@ impl Printer {
                     self.newline();
                     self.push("}");
                 }
+            }
+            ExprKind::Loop { body } => {
+                self.push("loop");
+                self.open_block();
+                self.print_body(body);
+                self.newline();
+                self.push("}");
             }
         }
     }
@@ -2660,7 +2674,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
             end,
             inclusive,
         } => expr_inline_len(start) + expr_inline_len(end) + if *inclusive { 3 } else { 2 },
-        ExprKind::ArrowFn { .. } | ExprKind::If { .. } => 30,
+        ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => 30,
     }
 }
 

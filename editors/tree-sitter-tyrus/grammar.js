@@ -361,7 +361,7 @@ module.exports = grammar({
     match_array_pattern: $ => seq('[', commaSep($._match_pattern), optional(','), ']'),
 
     return_statement: $ => prec.right(seq('return', optional($._expression), optional(';'))),
-    break_statement: _ => seq('break', optional(';')),
+    break_statement: $ => prec.right(seq('break', optional(field('value', $._expression)), optional(';'))),
     continue_statement: _ => seq('continue', optional(';')),
     throw_statement: $ => seq('throw', $._expression, optional(';')),
 
@@ -473,6 +473,7 @@ module.exports = grammar({
         $.as_expression,
         $.await_expression,
         $.comptime_expression,
+        $.loop_expression,
         $.unary_postfix_expression,
         $.primary_expression,
       ),
@@ -480,6 +481,8 @@ module.exports = grammar({
     borrow_expression: $ => prec.right(PREC.unary, seq('&', optional('mut'), $._expression)),
 
     comptime_expression: $ => seq('comptime', '(', field('value', $._expression), ')'),
+
+    loop_expression: $ => seq('loop', field('body', $.block)),
 
     primary_expression: $ =>
       choice(

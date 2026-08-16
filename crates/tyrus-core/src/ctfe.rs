@@ -350,7 +350,7 @@ struct GlobalDef<'a> {
 enum Flow {
     Next,
     Return(ConstValue),
-    Break,
+    Break(Option<ConstValue>),
     Continue,
 }
 
@@ -528,7 +528,7 @@ impl<'a> Evaluator<'a> {
             } => match self.eval_if(cond, then_block, else_block.as_deref())? {
                 Flow::Next => ConstValue::Void,
                 Flow::Return(value) => value,
-                Flow::Break | Flow::Continue => {
+                Flow::Break(_) | Flow::Continue => {
                     return Err(self.error(
                         UNSUPPORTED_VALUE,
                         "loop transfer cannot escape an expression block during comptime evaluation",
@@ -536,6 +536,19 @@ impl<'a> Evaluator<'a> {
                         "keep `break` and `continue` inside an enclosing loop",
                     ));
                 }
+            },
+            ExprKind::Loop { body } => match self.eval_loop(body)? {
+                Flow::Return(value) => value,
+                Flow::Break(Some(value)) => value,
+                Flow::Break(None) | Flow::Continue => {
+                    return Err(self.error(
+                        UNSUPPORTED_VALUE,
+                        "a `loop` expression without a `break` value cannot produce a comptime value",
+                        expr.span,
+                        "exit the loop with `break <value>`",
+                    ));
+                }
+                Flow::Next => unreachable!("`eval_loop` only exits through `break` or `return`"),
             },
             ExprKind::TemplateLit(parts) => self.eval_template(parts, expr.span)?,
             ExprKind::ArrayLit(values) => self.eval_array(values, expr.span)?,
@@ -1265,7 +1278,7 @@ impl<'a> Evaluator<'a> {
                         self.coerce(value, function.ret_type, function.declaration_span)
                     }
                     Flow::Next if matches!(function.ret_type, Type::Void) => Ok(ConstValue::Void),
-                    Flow::Break | Flow::Continue => Err(self.error(
+                    Flow::Break(_) | Flow::Continue => Err(self.error(
                         UNSUPPORTED_VALUE,
                         format!(
                             "comptime function `{callee}` completed with an invalid loop transfer"
@@ -1391,11 +1404,25 @@ impl<'a> Evaluator<'a> {
                     },
                 ..
             }) => self.eval_if(cond, then_block, else_block.as_deref()),
+            StmtKind::Expr(Expr {
+                kind: ExprKind::Loop { body },
+                ..
+            }) => match self.eval_loop(body)? {
+                Flow::Break(_) => Ok(Flow::Next),
+                Flow::Next => unreachable!("`eval_loop` only exits through `break` or `return`"),
+                returned @ Flow::Return(_) => Ok(returned),
+                Flow::Continue => unreachable!("`continue` is consumed by `eval_loop`"),
+            },
             StmtKind::Expr(value) => {
                 self.eval_expr(value)?;
                 Ok(Flow::Next)
             }
-            StmtKind::Break => Ok(Flow::Break),
+            StmtKind::Break(value) => Ok(Flow::Break(
+                value
+                    .as_ref()
+                    .map(|value| self.eval_expr(value))
+                    .transpose()?,
+            )),
             StmtKind::Continue => Ok(Flow::Continue),
             StmtKind::While { cond, body } => self.eval_while(cond, body),
             StmtKind::DoWhile { body, cond } => self.eval_do_while(body, cond),
@@ -1446,7 +1473,7 @@ impl<'a> Evaluator<'a> {
         while self.eval_expr(cond)?.as_bool(self, cond.span)? {
             match self.eval_block(body, true)? {
                 Flow::Next | Flow::Continue => {}
-                Flow::Break => return Ok(Flow::Next),
+                Flow::Break(_) => return Ok(Flow::Next),
                 returned @ Flow::Return(_) => return Ok(returned),
             }
         }
@@ -1457,11 +1484,21 @@ impl<'a> Evaluator<'a> {
         loop {
             match self.eval_block(body, true)? {
                 Flow::Next | Flow::Continue => {}
-                Flow::Break => return Ok(Flow::Next),
+                Flow::Break(_) => return Ok(Flow::Next),
                 returned @ Flow::Return(_) => return Ok(returned),
             }
             if !self.eval_expr(cond)?.as_bool(self, cond.span)? {
                 return Ok(Flow::Next);
+            }
+        }
+    }
+
+    fn eval_loop(&mut self, body: &[Stmt]) -> Result<Flow, EvalError> {
+        loop {
+            match self.eval_block(body, true)? {
+                Flow::Next | Flow::Continue => {}
+                Flow::Break(value) => return Ok(Flow::Break(value)),
+                returned @ Flow::Return(_) => return Ok(returned),
             }
         }
     }
@@ -1486,7 +1523,7 @@ impl<'a> Evaluator<'a> {
             while self.eval_expr(cond)?.as_bool(self, cond.span)? {
                 match self.eval_block(body, true)? {
                     Flow::Next | Flow::Continue => {}
-                    Flow::Break => return Ok(Flow::Next),
+                    Flow::Break(_) => return Ok(Flow::Next),
                     returned @ Flow::Return(_) => return Ok(returned),
                 }
                 if !matches!(self.eval_stmt(update)?, Flow::Next) {
@@ -1539,7 +1576,7 @@ impl<'a> Evaluator<'a> {
             self.scopes.pop();
             match flow? {
                 Flow::Next | Flow::Continue => {}
-                Flow::Break => return Ok(Flow::Next),
+                Flow::Break(_) => return Ok(Flow::Next),
                 returned @ Flow::Return(_) => return Ok(returned),
             }
         }
@@ -1562,7 +1599,7 @@ impl<'a> Evaluator<'a> {
             self.scopes.pop();
             match flow? {
                 Flow::Next | Flow::Continue => {}
-                Flow::Break => return Ok(Flow::Next),
+                Flow::Break(_) => return Ok(Flow::Next),
                 returned @ Flow::Return(_) => return Ok(returned),
             }
         }
@@ -1600,7 +1637,7 @@ impl<'a> Evaluator<'a> {
             };
             match self.eval_block(body, true)? {
                 Flow::Next => {}
-                Flow::Break => return Ok(Flow::Next),
+                Flow::Break(_) => return Ok(Flow::Next),
                 transfer => return Ok(transfer),
             }
         }
@@ -2479,6 +2516,7 @@ fn collect_expr_wrappers<'a>(expr: &'a Expr, wrappers: &mut Vec<(Span, &'a Expr)
             }
         }
         ExprKind::ArrowFn { body, .. } => collect_stmt_wrappers(body, wrappers),
+        ExprKind::Loop { body } => collect_stmt_wrappers(body, wrappers),
         _ => {}
     }
 }
@@ -2607,7 +2645,12 @@ fn rewrite_statement(statement: &mut Stmt, values: &HashMap<Span, &ConstValue>) 
                 rewrite_statements(body, values);
             }
         }
-        StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                rewrite_expr(value, values);
+            }
+        }
+        StmtKind::Continue => {}
     }
 }
 
@@ -2637,6 +2680,9 @@ fn rewrite_expr(expr: &mut Expr, values: &HashMap<Span, &ConstValue>) {
         if let Some(block) = else_block {
             rewrite_statements(block, values);
         }
+    }
+    if let ExprKind::Loop { body } = &mut expr.kind {
+        rewrite_statements(body, values);
     }
 }
 
@@ -2744,7 +2790,8 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
             }
         }
         ExprKind::If { cond, .. } => visitor(cond),
-        ExprKind::ArrowFn { .. }
+        ExprKind::Loop { .. }
+        | ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -2864,7 +2911,8 @@ fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(&mut Expr))
             }
         }
         ExprKind::If { cond, .. } => visitor(cond),
-        ExprKind::ArrowFn { .. }
+        ExprKind::Loop { .. }
+        | ExprKind::ArrowFn { .. }
         | ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -2990,7 +3038,12 @@ fn visit_stmt_expressions<'a>(statement: &'a Stmt, visitor: &mut impl FnMut(&'a 
                 }
             }
         }
-        StmtKind::Break | StmtKind::Continue => {}
+        StmtKind::Break(value) => {
+            if let Some(value) = value {
+                visitor(value);
+            }
+        }
+        StmtKind::Continue => {}
     }
 }
 
@@ -3272,6 +3325,28 @@ mod tests {
             result.evaluations[0].value,
             ConstValue::Int {
                 value: 29,
+                ty: Type::I32
+            }
+        );
+    }
+
+    #[test]
+    fn evaluates_loop_statements_and_break_values() {
+        let source = "comptime function loopStatement(): i32 { let attempts: i32 = 0; loop { attempts++; if (attempts > 2) { break; } } return attempts; } comptime function loopValue(): i32 { let total: i32 = 0; for (let i: i32 = 0; i < 3; i++) { total += i; if (total > 5) { break; } } const matched: i32 = loop { break total; }; const named: i32 = loop { if (matched === 0) { break 1; } break matched + 1; }; return named; } const first: i32 = comptime(loopStatement()); const second: i32 = comptime(loopValue());";
+        let result = evaluated(source);
+        assert!(result.diagnostics.is_empty(), "{:#?}", result.diagnostics);
+        assert_eq!(result.evaluations.len(), 2);
+        assert_eq!(
+            result.evaluations[0].value,
+            ConstValue::Int {
+                value: 3,
+                ty: Type::I32
+            }
+        );
+        assert_eq!(
+            result.evaluations[1].value,
+            ConstValue::Int {
+                value: 4,
                 ty: Type::I32
             }
         );

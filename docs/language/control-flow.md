@@ -29,6 +29,12 @@ The condition is a `boolean`, or a `T?` used as a presence test: an optional is 
 
 `do...while` runs the body at least once.
 
+## loop
+
+<!-- @include: ../.fragments/language/control-flow/loop.md -->
+
+`loop` repeats its body forever until a `break`. Unlike `while`, it never evaluates a condition, so it is the natural form for loops that exit mid-body. When every `break` in the body carries a value, the `loop` is an expression: it evaluates to the value passed to the `break` that exits it, so `loop { break 42; }` has type `i32`. `continue` skips to the next repetition. A `break` with a value is only allowed inside a `loop` expression (`E0571`); `break` without a value always works as in any other loop.
+
 ## Classic for
 
 <!-- @include: ../.fragments/language/control-flow/classic-for-loop.md -->

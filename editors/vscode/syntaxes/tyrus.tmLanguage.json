@@ -257,7 +257,7 @@
         {
           "comment": "A reserved word used as an object-literal property key (e.g. `default:`) is a property, not a keyword.",
           "name": "variable.other.property.tyr",
-          "match": "\\b(?:const|let|if|else|return|while|for|of|in|break|continue|do|switch|throw|throws|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
+          "match": "\\b(?:const|let|if|else|return|while|loop|for|of|in|break|continue|do|switch|throw|throws|try|catch|finally|function|async|typeof|case|default|match|when|import|export|interface|enum|type|from|as|extends|null|i32|i64|i128|isize|u32|u64|u128|usize|f32|f64|f128|boolean|string|void|unknown|never|readonly|new|true|false)\\b(?=\\s*:)"
         }
       ]
     },
@@ -306,7 +306,7 @@
       "patterns": [
         { "name": "storage.type.tyr", "match": "\\b(?:const|let)\\b" },
         { "name": "keyword.control.conditional.tyr", "match": "\\b(?:if|else)\\b" },
-        { "name": "keyword.control.loop.tyr", "match": "\\b(?:while|for|of|do|in|return|break|continue)\\b" },
+        { "name": "keyword.control.loop.tyr", "match": "\\b(?:while|loop|for|of|do|in|return|break|continue)\\b" },
         { "name": "keyword.control.switch.tyr", "match": "\\b(?:switch|case|default)\\b" },
         { "name": "keyword.control.exception.tyr", "match": "\\b(?:throw|throws|try|catch|finally)\\b" },
         { "name": "keyword.control.match.tyr", "match": "\\b(?:match|when)\\b" },

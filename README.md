@@ -854,7 +854,7 @@ const class = 1;
 //    ^^^^^ error[E0003]: `class` is reserved for future use in tyrus and cannot be used as an identifier
 ```
 
-Three groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
+Three groups are reserved. The first is the keywords already in the language (`const`, `let`, `if`, `else`, `for`, `while`, `loop`, `function`, `interface`, `type`, `enum`, `import`, `export`, `match`, `and`, `or`, `not`, the primitive type names such as `i32`/`f64`/`boolean`/`string`, and so on). The second is a set of words reserved for future language features, so that adopting them later never breaks existing code:
 
 `abstract`, `asserts`, `await`, `class`, `constructor`, `debugger`, `declare`, `delete`, `get`, `implements`, `infer`, `instanceof`, `intrinsic`, `is`, `keyof`, `module`, `namespace`, `out`, `override`, `package`, `private`, `protected`, `public`, `require`, `satisfies`, `set`, `static`, `super`, `this`, `unique`, `var`, `with`, `yield`.
 
@@ -3144,6 +3144,12 @@ for (let j: i32 = 0; j < 10; j += 1) {
 
     console.log(j);
 }
+
+// loop (infinite until a break; a break with a value makes it an expression)
+const found: i32 = loop {
+    break 42;
+};
+console.log(found);
 
 // do … while
 // (pending)

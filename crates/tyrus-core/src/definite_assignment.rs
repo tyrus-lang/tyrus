@@ -200,7 +200,13 @@ impl Analyzer {
                 self.reads(value, assigned, out);
                 true
             }
-            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => true,
+            StmtKind::Return(None) | StmtKind::Continue => true,
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.reads(value, assigned, out);
+                }
+                true
+            }
             StmtKind::Expr(Expr {
                 kind:
                     ExprKind::If {
@@ -210,6 +216,21 @@ impl Analyzer {
                     },
                 ..
             }) => self.branch_if(cond, then_block, else_block.as_deref(), assigned, out),
+            StmtKind::Expr(Expr {
+                kind: ExprKind::Loop { body },
+                ..
+            }) => {
+                // The body may never end (or exit by `break`), so assignments made
+                // inside it are not guaranteed to persist; but an infinite loop
+                // without any break diverges, like `return`.
+                let mut body_state = assigned.clone();
+                let diverged = self.block(&refs(body), &mut body_state, out);
+                if diverged && !loop_has_break(body) {
+                    true
+                } else {
+                    false
+                }
+            }
             StmtKind::Expr(value) => {
                 self.reads(value, assigned, out);
                 false
@@ -418,7 +439,7 @@ impl Analyzer {
         match expr.kind() {
             ExprKind::Ident(name) => self.read_name(name, assigned, out),
             ExprKind::Borrow { name, .. } => self.read_name(name, assigned, out),
-            ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {}
+            ExprKind::ArrowFn { .. } | ExprKind::If { .. } | ExprKind::Loop { .. } => {}
             ExprKind::Not(inner)
             | ExprKind::Neg(inner)
             | ExprKind::BitNot(inner)
@@ -555,7 +576,7 @@ fn refs(body: &[Stmt]) -> Vec<&Stmt> {
 fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
     for statement in body {
         let outcome = match statement.kind() {
-            StmtKind::Break => Some(true),
+            StmtKind::Break(_) => Some(true),
             StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => Some(false),
             StmtKind::Expr(Expr {
                 kind:
@@ -597,6 +618,69 @@ fn switch_clause_exit(body: &[Stmt]) -> Option<bool> {
         }
     }
     None
+}
+
+/// Whether any `break` in `body` exits the enclosing `loop` rather than a
+/// nested construct. Breaks inside an inner loop, switch, match, or nested
+/// `loop` expression belong to that construct and are ignored.
+fn loop_has_break(body: &[Stmt]) -> bool {
+    for statement in body {
+        match statement.kind() {
+            StmtKind::Break(_) => return true,
+            StmtKind::Expr(Expr {
+                kind:
+                    ExprKind::If {
+                        then_block,
+                        else_block,
+                        ..
+                    },
+                ..
+            }) => {
+                if loop_has_break(then_block)
+                    || else_block
+                        .as_ref()
+                        .is_some_and(|block| loop_has_break(block))
+                {
+                    return true;
+                }
+            }
+            StmtKind::TryCatch {
+                try_body,
+                catch_body,
+                finally_body,
+                ..
+            } => {
+                if loop_has_break(try_body)
+                    || loop_has_break(catch_body)
+                    || finally_body
+                        .as_ref()
+                        .is_some_and(|block| loop_has_break(block))
+                {
+                    return true;
+                }
+            }
+            // Nested loops, switches, matches, and nested `loop` expressions
+            // intercept their own breaks; the rest cannot hold one for us.
+            StmtKind::While { .. }
+            | StmtKind::DoWhile { .. }
+            | StmtKind::For { .. }
+            | StmtKind::ForOf { .. }
+            | StmtKind::ForIn { .. }
+            | StmtKind::Switch { .. }
+            | StmtKind::Match { .. }
+            | StmtKind::Expr(_)
+            | StmtKind::Continue
+            | StmtKind::Return(_)
+            | StmtKind::Throw(_)
+            | StmtKind::VarDecl { .. }
+            | StmtKind::ArrayDestructure { .. }
+            | StmtKind::ObjectDestructure { .. }
+            | StmtKind::Assign { .. }
+            | StmtKind::IndexAssign { .. }
+            | StmtKind::FieldAssign { .. } => {}
+        }
+    }
+    false
 }
 
 /// Collect names that appear as assignment targets in a block (used to exclude
@@ -679,6 +763,10 @@ fn for_each_closure_body(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
                         .for_each(|stmt| for_each_closure_body(stmt, visit));
                 }
             }
+            ExprKind::Loop { body } => {
+                body.iter()
+                    .for_each(|stmt| for_each_closure_body(stmt, visit));
+            }
             ExprKind::In { key, object } => {
                 in_expr(key, visit);
                 in_expr(object, visit);
@@ -710,6 +798,7 @@ fn for_each_expr(statement: &Stmt, visit: &mut dyn FnMut(&Expr)) {
         | StmtKind::Return(Some(v))
         | StmtKind::Throw(v)
         | StmtKind::Expr(v)
+        | StmtKind::Break(Some(v))
         | StmtKind::ArrayDestructure { value: v, .. }
         | StmtKind::ObjectDestructure { value: v, .. } => visit(v),
         StmtKind::IndexAssign { index, value, .. } => {
@@ -732,6 +821,10 @@ fn for_each_child_block(statement: &Stmt, visit: &mut dyn FnMut(&[Stmt])) {
         | StmtKind::DoWhile { body, .. }
         | StmtKind::ForOf { body, .. }
         | StmtKind::ForIn { body, .. } => visit(body),
+        StmtKind::Expr(Expr {
+            kind: ExprKind::Loop { body },
+            ..
+        }) => visit(body),
         StmtKind::For {
             init, update, body, ..
         } => {

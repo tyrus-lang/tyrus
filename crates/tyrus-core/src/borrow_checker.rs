@@ -494,7 +494,7 @@ impl BorrowChecker {
             ExprKind::Try(inner) => {
                 self.collect_reference_origins(inner, origins);
             }
-            ExprKind::If { .. } | ExprKind::ArrowFn { .. } => {}
+            ExprKind::If { .. } | ExprKind::Loop { .. } | ExprKind::ArrowFn { .. } => {}
             ExprKind::IntLit(_)
             | ExprKind::UIntLit(_)
             | ExprKind::FloatLit(_)
@@ -938,7 +938,8 @@ impl BorrowChecker {
                 }
             }
 
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(None) | StmtKind::Continue => {}
+            StmtKind::Break(Some(value)) => self.check_expr_read(value),
 
             StmtKind::While { cond, body } => {
                 self.check_expr_read(cond);
@@ -1519,6 +1520,14 @@ impl BorrowChecker {
                 self.refresh_persistent_borrows();
             }
 
+            ExprKind::Loop { body } => {
+                self.push_scope();
+                for stmt in body {
+                    self.check_stmt(stmt);
+                }
+                self.pop_scope();
+            }
+
             ExprKind::ArrowFn {
                 is_async,
                 params,
@@ -1757,7 +1766,9 @@ fn is_sync_array_method(method: &str) -> bool {
 fn switch_clause_falls_through(body: &[Stmt]) -> bool {
     for statement in body {
         let exits = match statement.kind() {
-            StmtKind::Break | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => true,
+            StmtKind::Break(_) | StmtKind::Continue | StmtKind::Return(_) | StmtKind::Throw(_) => {
+                true
+            }
             StmtKind::Expr(Expr {
                 kind:
                     ExprKind::If {
@@ -1913,6 +1924,7 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     stmt_refs(block, names);
                 }
             }
+            ExprKind::Loop { body } => stmt_refs(body, names),
             ExprKind::In { key, object } => {
                 expr_refs(key, names);
                 expr_refs(object, names);
@@ -1981,7 +1993,12 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                     expr_refs(object, names);
                     stmt_refs(body, names);
                 }
-                StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+                StmtKind::Return(None) | StmtKind::Continue => {}
+                StmtKind::Break(value) => {
+                    if let Some(value) = value {
+                        expr_refs(value, names);
+                    }
+                }
                 StmtKind::ArrayDestructure {
                     bindings, value, ..
                 }

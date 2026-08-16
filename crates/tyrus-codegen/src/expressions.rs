@@ -6647,6 +6647,11 @@ impl<'ctx> Codegen<'ctx> {
             } => self.emit_if_expr(cond, then_block, else_block.as_deref()),
 
             Expr {
+                kind: ExprKind::Loop { body },
+                ..
+            } => self.emit_loop_expr(expr, body),
+
+            Expr {
                 kind:
                     ExprKind::ArrowFn {
                         is_async,
@@ -11820,6 +11825,7 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::Null | ExprKind::None | ExprKind::ArrowFn { .. } | ExprKind::If { .. } => {
                 None
             }
+            ExprKind::Loop { body } => self.loop_value_type_hint(body),
             ExprKind::Neg(inner) | ExprKind::BitNot(inner) => self.expr_type_hint(inner),
             ExprKind::PrefixIncr(inner)
             | ExprKind::PostfixIncr(inner)
@@ -11854,6 +11860,62 @@ impl<'ctx> Codegen<'ctx> {
             }
             ExprKind::ChainedComparison { .. } => Some(Type::Bool),
         }
+    }
+
+    /// The type a `loop` expression produces: the first `break value`'s type at
+    /// the loop's own break level, or `None` when the loop is value-less. The
+    /// type checker has already rejected mixed value/value-less breaks, so the
+    /// first one found decides. Nested loops, switches and arrow functions own
+    /// their breaks, so they are not descended into.
+    fn loop_value_type_hint(&self, body: &[Stmt]) -> Option<Type> {
+        for statement in body {
+            match statement.kind() {
+                StmtKind::Break(Some(value)) => {
+                    let ty = self.expr_type_hint(value);
+                    if ty.is_some() {
+                        return ty;
+                    }
+                }
+                StmtKind::Break(None) | StmtKind::Continue => return None,
+                StmtKind::Expr(expression) => match expression.kind() {
+                    ExprKind::If {
+                        cond: _,
+                        then_block,
+                        else_block,
+                    } => {
+                        if let Some(ty) = self.loop_value_type_hint(then_block) {
+                            return Some(ty);
+                        }
+                        if let Some(else_block) = else_block {
+                            if let Some(ty) = self.loop_value_type_hint(else_block) {
+                                return Some(ty);
+                            }
+                        }
+                    }
+                    _ => {}
+                },
+                StmtKind::TryCatch {
+                    try_body,
+                    catch_body,
+                    finally_body,
+                    ..
+                } => {
+                    if let Some(ty) = self.loop_value_type_hint(try_body) {
+                        return Some(ty);
+                    }
+                    if let Some(ty) = self.loop_value_type_hint(catch_body) {
+                        return Some(ty);
+                    }
+                    if let Some(finally_body) = finally_body {
+                        if let Some(ty) = self.loop_value_type_hint(finally_body) {
+                            return Some(ty);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
     }
 
     /// Infer the declared type of a `const`/`let` initializer written without an

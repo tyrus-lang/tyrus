@@ -52,6 +52,7 @@
   "in"
   "interface"
   "let"
+  "loop"
   "match"
   "new"
   "not"

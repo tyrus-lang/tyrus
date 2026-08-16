@@ -426,6 +426,7 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
+        ExprKind::Loop { body } => body.iter().any(stmt_contains_outer_topic),
         ExprKind::StrLit(_)
         | ExprKind::RegexLit { .. }
         | ExprKind::IntLit(_)
@@ -468,6 +469,7 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
             contains_outer_topic(object) || contains_outer_topic(value)
         }
         StmtKind::Return(value) => value.as_ref().is_some_and(contains_outer_topic),
+        StmtKind::Break(value) => value.as_ref().is_some_and(contains_outer_topic),
         StmtKind::While { cond, body } | StmtKind::DoWhile { body, cond } => {
             contains_outer_topic(cond) || body.iter().any(stmt_contains_outer_topic)
         }
@@ -514,7 +516,7 @@ fn stmt_contains_outer_topic(stmt: &Stmt) -> bool {
                     .as_ref()
                     .is_some_and(|block| block.iter().any(stmt_contains_outer_topic))
         }
-        StmtKind::Break | StmtKind::Continue => false,
+        StmtKind::Continue => false,
     }
 }
 
@@ -1002,6 +1004,13 @@ pub enum ExprKind {
         else_block: Option<Vec<Stmt>>,
     },
 
+    /// `loop { body }` — an infinite loop that evaluates to the value carried by
+    /// `break expr;` when one appears, as in Rust. A `loop` without any
+    /// value-carrying `break` is a `void` (never-ending or plain-`break`) loop.
+    Loop {
+        body: Vec<Stmt>,
+    },
+
     /// "key" in obj  — property existence / union narrowing
     In {
         key: Box<Expr>,
@@ -1151,8 +1160,9 @@ pub enum StmtKind {
     /// return expr;
     Return(Option<Expr>),
 
-    /// break;
-    Break,
+    /// break;  — or `break expr;` in a `loop`, which makes the loop evaluate to
+    /// the value carried by the break (as in Rust).
+    Break(Option<Expr>),
 
     /// continue;
     Continue,
@@ -1881,6 +1891,7 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
                 collect_block_identifiers(block, names);
             }
         }
+        ExprKind::Loop { body } => collect_block_identifiers(body, names),
         ExprKind::In { key, object } => {
             collect_expr_identifiers(key, names);
             collect_expr_identifiers(object, names);
@@ -1951,7 +1962,12 @@ fn collect_block_identifiers(body: &[Stmt], names: &mut std::collections::HashSe
                 collect_block_identifiers(body, names);
             }
             StmtKind::Return(None) => {}
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    collect_expr_identifiers(value, names);
+                }
+            }
+            StmtKind::Continue => {}
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }

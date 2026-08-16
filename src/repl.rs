@@ -308,6 +308,7 @@ fn token_style(
         | Token::Else
         | Token::Return
         | Token::While
+        | Token::Loop
         | Token::For
         | Token::Of
         | Token::In

@@ -374,7 +374,7 @@ impl<'ctx> Codegen<'ctx> {
     /// call however deep inside a loop the caller is. Only for slots whose
     /// lifetime does not span an iteration boundary: every iteration reuses the
     /// same memory.
-    fn entry_block_alloca(
+    pub(super) fn entry_block_alloca(
         &self,
         ty: BasicTypeEnum<'ctx>,
         name: &str,

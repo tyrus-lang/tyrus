@@ -161,6 +161,7 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::Else => "else",
         Token::Return => "return",
         Token::While => "while",
+        Token::Loop => "loop",
         Token::For => "for",
         Token::Of => "of",
         Token::In => "in",
@@ -1889,8 +1890,18 @@ impl Parser {
         match self.peek() {
             Some(Token::Break) => {
                 self.advance();
+                // `break expr;` carries the value a `loop` evaluates to. The
+                // expression is optional: `break;` alone is the plain exit.
+                let value = if matches!(
+                    self.peek(),
+                    None | Some(Token::Semicolon) | Some(Token::RBrace) | Some(Token::RParen)
+                ) {
+                    None
+                } else {
+                    Some(self.parse_expr()?)
+                };
                 self.skip_semicolon();
-                Ok(StmtKind::Break.spanned(self.finish_span(__stmt_start)))
+                Ok(StmtKind::Break(value).spanned(self.finish_span(__stmt_start)))
             }
 
             Some(Token::Continue) => {
@@ -3419,6 +3430,12 @@ impl Parser {
                     else_block,
                 }
                 .spanned(self.finish_span(__start)))
+            }
+
+            Some(Token::Loop) => {
+                self.advance();
+                let body = self.parse_block()?;
+                Ok(ExprKind::Loop { body }.spanned(self.finish_span(__start)))
             }
 
             other => Err(format!("Unexpected token in expression: {other:?}")),

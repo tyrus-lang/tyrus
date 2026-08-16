@@ -2807,6 +2807,75 @@ fn print_cr_rejects_a_non_printable_argument() {
 }
 
 #[test]
+fn loop_expression_with_break_value_typechecks() {
+    let source = r#"
+        const search = (limit: i32): i32 => {
+            let index: i32 = 0;
+            const found: i32 = loop {
+                index += 1;
+                if (index === limit) { break index; }
+                continue;
+            };
+            return found;
+        };
+        const main = (): void => {
+            console.log(search(3));
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn loop_statement_form_has_void_type() {
+    let source = r#"
+        const main = (): void => {
+            let counter: i32 = 0;
+            loop {
+                counter += 1;
+                if (counter > 3) { break; }
+            }
+            console.log(counter);
+        };
+    "#;
+    assert_eq!(diagnostics(source), Vec::<CheckDiagnostic>::new());
+}
+
+#[test]
+fn loop_without_break_value_cannot_be_used_as_a_value() {
+    let source = r#"
+        const main = (): void => {
+            const result: i32 = loop { break; };
+        };
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
+fn break_with_a_value_is_rejected_outside_a_loop_expression() {
+    for source in [
+        "const f = (): i32 => { let i: i32 = 0; while (i < 3) { i += 1; break 1; } return i; };",
+        "const f = (): i32 => { for (let i: i32 = 0; i < 3; i++) { break 1; } return 0; };",
+        "const f = (): i32 => { switch (1) { case 1: break 2; default: break; } return 0; };",
+    ] {
+        assert_error(source, "E0571");
+    }
+}
+
+#[test]
+fn loop_break_values_must_agree_on_type() {
+    let source = r#"
+        const main = (): void => {
+            const result = loop {
+                if (true) { break 42; }
+                break "text";
+            };
+            console.log(result);
+        };
+    "#;
+    assert_error(source, "E0308");
+}
+
+#[test]
 fn print_console_and_assert_cannot_be_redeclared() {
     // `console`, `print`, `printRaw`, `printCR`, `assert`, `assertEqual` and
     // `assertThrows` are ambient builtins, not language keywords -- but a

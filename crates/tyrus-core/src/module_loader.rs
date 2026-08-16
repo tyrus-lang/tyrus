@@ -3024,7 +3024,12 @@ impl Renamer {
             }
             StmtKind::Return(Some(expr)) | StmtKind::Expr(expr) => self.rename_expr(expr),
             StmtKind::Return(None) => {}
-            StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Break(value) => {
+                if let Some(value) = value {
+                    self.rename_expr(value);
+                }
+            }
+            StmtKind::Continue => {}
             StmtKind::ArrayDestructure {
                 bindings, value, ..
             }
@@ -3327,6 +3332,11 @@ impl Renamer {
                     self.rename_stmts(block);
                     self.pop_scope();
                 }
+            }
+            ExprKind::Loop { body } => {
+                self.push_scope();
+                self.rename_stmts(body);
+                self.pop_scope();
             }
             ExprKind::In { key, object } => {
                 self.rename_expr(key);

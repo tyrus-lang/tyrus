@@ -357,6 +357,9 @@ pub enum Token {
     #[token("while")]
     While,
 
+    #[token("loop")]
+    Loop,
+
     #[token("for")]
     For,
 

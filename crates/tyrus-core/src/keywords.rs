@@ -76,6 +76,7 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "interface",
     "isize",
     "let",
+    "loop",
     "match",
     "never",
     "new",
