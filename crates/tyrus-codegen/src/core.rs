@@ -18997,10 +18997,27 @@ fn async_string_array(ty: &Type) -> bool {
     matches!(transparent_codegen_type(ty), Type::Array(element) if matches!(transparent_codegen_type(element), Type::Str))
 }
 
+/// Serializes the redirection below. File descriptor 1 belongs to the whole
+/// process, so two threads capturing at once interleave their `dup2` calls: the
+/// second one points fd 1 at its own pipe, and when it restores the descriptor
+/// the first capture is left reading a pipe nothing ever wrote to. The caller
+/// cannot own this — any caller anywhere in the process would have to agree on
+/// the same lock — so the function that hijacks the descriptor owns it.
+static STDOUT_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Run the closure while redirecting the process stdout to a pipe, then return
 /// everything the closure wrote to stdout. `run` is invoked once inside the
 /// redirected region; the closure must return normally.
+///
+/// Concurrent calls are serialized: each one holds the whole process's stdout
+/// for the duration of `run`.
 pub(crate) fn capture_stdout<F: FnOnce()>(run: F) -> Result<String, String> {
+    // A panic inside `run` leaves the descriptor restored by the code below
+    // only on the normal path, so a poisoned lock says nothing useful about
+    // this capture's own state — recover it rather than propagating.
+    let _guard = STDOUT_CAPTURE_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     unsafe {
         let mut fds: [i32; 2] = [-1, -1];
         if libc::pipe(fds.as_mut_ptr()) != 0 {

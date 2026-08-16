@@ -11296,3 +11296,51 @@ fn materializes_f128_literals_from_their_source_text() {
     let _ = std::fs::remove_file(output.with_extension("ll"));
     let _ = std::fs::remove_file(output);
 }
+
+#[test]
+fn concurrent_stdout_captures_do_not_steal_each_others_output() {
+    // File descriptor 1 belongs to the process, not to the caller. Without
+    // serialization inside `capture_stdout`, one thread's `dup2` restores the
+    // descriptor while another is still capturing, and that other thread reads
+    // a pipe nothing ever wrote to — the REPL and JIT tests saw this as a step
+    // that produced no output at all.
+    let threads = (0..8)
+        .map(|id| {
+            std::thread::spawn(move || {
+                let marker = format!("capture-{id}\n");
+                let captured = crate::core::capture_stdout(|| {
+                    // Hold the redirection long enough for the other threads to
+                    // reach their own `dup2`. Without the sleep the window is
+                    // too narrow to collide reliably, and the test would pass
+                    // against the very bug it exists to catch.
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    unsafe {
+                        libc::write(1, marker.as_ptr().cast(), marker.len());
+                    }
+                })
+                .expect("capture must succeed");
+                // The test harness writes its own progress lines to the same
+                // descriptor, so a capture legitimately picks up unrelated
+                // text. What must never happen is a marker crossing over: each
+                // capture keeps its own write and sees no other thread's.
+                assert!(
+                    captured.contains(&marker),
+                    "thread {id} lost its own output, got {captured:?}"
+                );
+                for other in 0..8 {
+                    if other == id {
+                        continue;
+                    }
+                    let stolen = format!("capture-{other}\n");
+                    assert!(
+                        !captured.contains(&stolen),
+                        "thread {id} captured thread {other}'s output"
+                    );
+                }
+            })
+        })
+        .collect::<Vec<_>>();
+    for thread in threads {
+        thread.join().expect("capture thread must not panic");
+    }
+}

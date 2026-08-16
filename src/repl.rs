@@ -1987,6 +1987,9 @@ mod tests {
 
     #[test]
     fn delete_removes_saved_session_file() {
+        // A `Session` evaluates through the shared JIT engine, which is not
+        // thread-safe: take the same lock every other test that runs code takes.
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2003,6 +2006,7 @@ mod tests {
 
     #[test]
     fn restore_without_merge_resets_before_loading() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2020,6 +2024,7 @@ mod tests {
 
     #[test]
     fn restore_merge_rejects_conflicting_names_without_changing_the_session() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2037,6 +2042,7 @@ mod tests {
 
     #[test]
     fn restore_merge_loads_without_conflict() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         session.sessions_dir = dir.path().to_path_buf();
@@ -2053,6 +2059,7 @@ mod tests {
 
     #[test]
     fn load_file_replays_each_statement_as_a_separate_unit() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("file.tyr");
@@ -2075,6 +2082,7 @@ mod tests {
 
     #[test]
     fn load_file_rolls_back_on_invalid_code() {
+        let _guard = crate::compile::acquire_jit_lock();
         let mut session = Session::new();
         session.eval("let x: i32 = 1;").unwrap();
         let buffer_before = session.buffer.clone();

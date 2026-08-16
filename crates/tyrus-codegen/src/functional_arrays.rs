@@ -370,6 +370,29 @@ impl<'ctx> Codegen<'ctx> {
         (slot, array_type)
     }
 
+    /// An `alloca` in the current function's entry block, so it runs once per
+    /// call however deep inside a loop the caller is. Only for slots whose
+    /// lifetime does not span an iteration boundary: every iteration reuses the
+    /// same memory.
+    fn entry_block_alloca(
+        &self,
+        ty: BasicTypeEnum<'ctx>,
+        name: &str,
+    ) -> Result<PointerValue<'ctx>, String> {
+        let entry = self
+            .builder
+            .get_insert_block()
+            .and_then(|block| block.get_parent())
+            .and_then(|function| function.get_first_basic_block())
+            .ok_or("internal: entry-block alloca outside a function")?;
+        let builder = self.context.create_builder();
+        match entry.get_first_instruction() {
+            Some(first) => builder.position_before(&first),
+            None => builder.position_at_end(entry),
+        }
+        builder.build_alloca(ty, name).map_err(|e| e.to_string())
+    }
+
     fn push_array_value(
         &mut self,
         array: PointerValue<'ctx>,
@@ -392,13 +415,15 @@ impl<'ctx> Codegen<'ctx> {
                 .unwrap();
             return Ok(());
         }
-        let value_slot = self
-            .builder
-            .build_alloca(
-                self.llvm_type(element_type),
-                "functional_array_output_value",
-            )
-            .unwrap();
+        // Every functional method calls this from inside its own loop, and an
+        // `alloca` there runs once per element: the stack grew with the input
+        // and a long enough array overflowed it. The scratch slot is only alive
+        // across the `tyrus_array_push` call below, so one slot in the entry
+        // block serves every iteration.
+        let value_slot = self.entry_block_alloca(
+            self.llvm_type(element_type),
+            "functional_array_output_value",
+        )?;
         self.builder.build_store(value_slot, value).unwrap();
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let i64_type = self.context.i64_type();
@@ -768,50 +793,77 @@ impl<'ctx> Codegen<'ctx> {
             )
             .unwrap();
         self.reserve_array(output, count, &output_element)?;
+        // One slot reused by every iteration. An `alloca` inside the loop body
+        // runs once per window, so the stack grew with the input instead of
+        // staying flat. Nothing reads the slot before the slice below fills it:
+        // `tyrus_array_slice` overwrites the whole `TyrusArray` and allocates
+        // the window's buffer itself. Reserving capacity here first was both
+        // unsound — `tyrus_array_reserve` reads `data`/`capacity`, and a fresh
+        // `alloca` holds whatever the stack left behind, so it called `realloc`
+        // on a garbage pointer — and a leak, since the slice replaced the
+        // buffer it had just allocated.
+        let window_type = self.llvm_type(&output_element);
+        let window = self
+            .builder
+            .build_alloca(window_type, "windows_window")
+            .unwrap();
         self.emit_forward_loop(count, "array.windows", |this, index| {
             let end = this
                 .builder
                 .build_int_add(index, size, "windows_end")
                 .unwrap();
-            let window_type = this.llvm_type(&output_element);
-            let window = this
-                .builder
-                .build_alloca(window_type, "windows_window")
-                .unwrap();
-            this.reserve_array(window, size, &view.element_type)?;
             let pointer = this.context.ptr_type(inkwell::AddressSpace::default());
             let i64_type = this.context.i64_type();
             let i32_type = this.context.i32_type();
-            let slice_name = if matches!(transparent_codegen_type(&view.element_type), Type::Str) {
-                "tyrus_array_slice_owned_strings"
-            } else {
-                "tyrus_array_slice"
-            };
-            let slice = this.declare_libc_fn(
-                slice_name,
-                &[
-                    pointer.into(),
-                    i64_type.into(),
-                    i64_type.into(),
-                    i64_type.into(),
-                    pointer.into(),
-                ],
-                Some(i32_type.into()),
-            );
+            // The two slice helpers do not take the same arguments:
+            // `tyrus_array_slice_owned_strings` knows its element size (it
+            // duplicates each string) and so has no `element_size` parameter.
+            // Declaring both with the byte-copy signature made a `string[]`
+            // receiver pass `element_size` where the callee reads `output`,
+            // and the copy landed on address 8.
+            let owned_strings = matches!(transparent_codegen_type(&view.element_type), Type::Str);
             let element_size = this.llvm_type(&view.element_type).size_of().unwrap();
-            let status = this
-                .builder
-                .build_call(
-                    slice,
+            let (slice, arguments) = if owned_strings {
+                let slice = this.declare_libc_fn(
+                    "tyrus_array_slice_owned_strings",
                     &[
+                        pointer.into(),
+                        i64_type.into(),
+                        i64_type.into(),
+                        pointer.into(),
+                    ],
+                    Some(i32_type.into()),
+                );
+                (
+                    slice,
+                    vec![view.slot.into(), index.into(), end.into(), window.into()],
+                )
+            } else {
+                let slice = this.declare_libc_fn(
+                    "tyrus_array_slice",
+                    &[
+                        pointer.into(),
+                        i64_type.into(),
+                        i64_type.into(),
+                        i64_type.into(),
+                        pointer.into(),
+                    ],
+                    Some(i32_type.into()),
+                );
+                (
+                    slice,
+                    vec![
                         view.slot.into(),
                         index.into(),
                         end.into(),
                         element_size.into(),
                         window.into(),
                     ],
-                    "windows_slice",
                 )
+            };
+            let status = this
+                .builder
+                .build_call(slice, &arguments, "windows_slice")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
