@@ -1,17 +1,28 @@
-fn find_staticlib() -> Option<std::path::PathBuf> {
-    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").ok()?);
+/// The profile directories the staticlib could be in, in search order.
+///
+/// The cross-compiled directory comes first. Searching only the host one is how
+/// this went wrong once: `scripts/sanitizers` passes `--target`, found no
+/// staticlib there, silently skipped the whole extraction, and left the JIT with
+/// no runtime symbols to resolve — every call became a call to address zero. It
+/// looked green for as long as a stale host-path staticlib from an earlier build
+/// happened to be lying around to be found.
+fn staticlib_roots() -> Vec<std::path::PathBuf> {
+    let Ok(out_dir) = std::env::var("OUT_DIR") else {
+        return Vec::new();
+    };
+    let out_dir = std::path::PathBuf::from(out_dir);
     // `OUT_DIR` is `<profile>/build/<pkg>-<hash>/out`, so the profile directory
     // is three levels up. A build script always runs on the host, so under an
     // explicit `--target` this is the *host* profile directory while the
     // artifacts the link needs live beside it under the target triple.
-    let profile_dir = out_dir.parent()?.parent()?.parent()?;
+    let Some(profile_dir) = out_dir
+        .parent()
+        .and_then(|p| p.parent())
+        .and_then(|p| p.parent())
+    else {
+        return Vec::new();
+    };
 
-    // The cross-compiled directory comes first. Searching only the host one is
-    // how this went wrong: `scripts/sanitizers` passes `--target`, found no
-    // staticlib there, silently skipped the whole extraction, and left the JIT
-    // with no runtime symbols to resolve — every call became a call to address
-    // zero. It looked green for as long as a stale host-path staticlib from an
-    // earlier build happened to be lying around to be found.
     let mut roots = Vec::new();
     if let Ok(triple) = std::env::var("TARGET") {
         if let (Some(root), Some(profile)) = (profile_dir.parent(), profile_dir.file_name()) {
@@ -19,8 +30,13 @@ fn find_staticlib() -> Option<std::path::PathBuf> {
         }
     }
     roots.push(profile_dir.to_path_buf());
+    roots
+}
 
-    roots.into_iter().find_map(|root| staticlib_in(&root))
+fn find_staticlib() -> Option<std::path::PathBuf> {
+    staticlib_roots()
+        .into_iter()
+        .find_map(|root| staticlib_in(&root))
 }
 
 /// The canonical staticlib in `root`, or the newest hashed one Cargo left in
@@ -111,6 +127,29 @@ fn main() {
             );
         }
     } else {
+        // Watch the places the staticlib *would* be, so that the run which
+        // finally produces it re-runs this script.
+        //
+        // Without this, not finding the staticlib is a state the build gets
+        // stuck in. `cargo check` does not build a staticlib, but it does run
+        // this script and record its output; the next `cargo test` sees a
+        // fingerprint that is still fresh — the runtime sources have not
+        // changed — reuses that output, and links a test binary with no runtime
+        // objects at all. Every `tyrus_*` symbol then resolves to null and the
+        // first JIT-compiled call jumps to address zero. That is how the whole
+        // `--bin tyrus` suite came to die of SIGSEGV in `jit_basic_expression`
+        // after a routine `cargo check --workspace --all-targets`, and why it
+        // came back to life after an unrelated edit happened to touch this file.
+        //
+        // Cargo accepts `rerun-if-changed` for a path that does not exist yet
+        // and re-runs when it appears, which is exactly the event that matters.
+        for root in staticlib_roots() {
+            println!(
+                "cargo:rerun-if-changed={}",
+                root.join("libtyrus_runtime.a").display()
+            );
+            println!("cargo:rerun-if-changed={}", root.join("deps").display());
+        }
         // Loudly, because the failure this produces is silent and distant: with
         // no objects linked, the JIT resolves every `tyrus_*` symbol to null
         // and the first generated call jumps to address zero, in a test whose
