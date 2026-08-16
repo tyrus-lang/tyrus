@@ -319,3 +319,54 @@ function main(): void {
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert!(stderr.contains("E0310"), "expected E0310, got:\n{stderr}");
 }
+
+/// A binding declared inside a hot loop must not consume stack per iteration.
+///
+/// `alloca` runs every time control reaches it and its memory comes back only
+/// when the function returns, so a slot reserved in a loop body grew the frame
+/// once per iteration: a million-iteration `for` with a single `const` in it
+/// died of SIGSEGV, having exhausted the stack. Both spellings are covered
+/// because the `loop` expression reserved a slot of its own on top of the
+/// binding's, and each had to move to the entry block independently.
+///
+/// A million iterations is the point the old code died at; the assertion is
+/// that the program finishes and prints the right sum, not how fast.
+#[test]
+fn a_binding_in_a_hot_loop_does_not_grow_the_stack() {
+    let project = LoopProject::new(
+        r#"function main(): void {
+    let plain: i64 = 0;
+    for (let i: i32 = 0; i < 1000000; i += 1) {
+        const value: i32 = i;
+        plain += value as i64;
+    }
+    console.log(plain);
+
+    let fromLoop: i64 = 0;
+    for (let i: i32 = 0; i < 1000000; i += 1) {
+        const value: i32 = loop {
+            break i;
+        };
+        fromLoop += value as i64;
+    }
+    console.log(fromLoop);
+}
+"#,
+    );
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed (a stack overflow shows up here as a signal):\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "499999500000\n499999500000\n"
+    );
+}

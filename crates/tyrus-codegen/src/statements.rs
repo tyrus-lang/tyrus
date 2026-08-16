@@ -47,10 +47,10 @@ impl<'ctx> Codegen<'ctx> {
                         transparent_codegen_type(&resolved).clone()
                     {
                         let union_ty = self.union_llvm_type(&variants);
-                        self.builder.build_alloca(union_ty, name).unwrap()
+                        self.entry_block_alloca(union_ty.into(), name)?
                     } else {
                         let llvm_ty = self.llvm_type(&resolved);
-                        let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                        let alloca = self.entry_block_alloca(llvm_ty, name)?;
                         // An optional binding declared without an initializer
                         // starts empty (absent), represented as a null pointer,
                         // so a read observes absence instead of uninitialized
@@ -74,7 +74,7 @@ impl<'ctx> Codegen<'ctx> {
                     let alloca = self
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
-                        .unwrap_or_else(|| self.builder.build_alloca(union_ty, name).unwrap());
+                        .map_or_else(|| self.entry_block_alloca(union_ty.into(), name), Ok)?;
                     let (val, concrete) = if self
                         .expr_type_hint(value)
                         .map(|hint| {
@@ -113,7 +113,7 @@ impl<'ctx> Codegen<'ctx> {
                     let alloca = self
                         .async_frame_slot(name)
                         .map(|(slot, _)| slot)
-                        .unwrap_or_else(|| self.builder.build_alloca(llvm_ty, name).unwrap());
+                        .map_or_else(|| self.entry_block_alloca(llvm_ty, name), Ok)?;
                     self.clear_async_frame_local_before_store(fn_val, name, alloca, &ty)?;
                     let val = self.emit_expr_as(value, &ty)?;
                     // A `let`-declared `string` may be reassigned later, and a
@@ -3244,7 +3244,7 @@ impl<'ctx> Codegen<'ctx> {
                         _ => (resolved_subject_ty.clone(), subject),
                     };
                 let llvm_ty = self.llvm_type(&resolved_ty);
-                let alloca = self.builder.build_alloca(llvm_ty, name).unwrap();
+                let alloca = self.entry_block_alloca(llvm_ty, name)?;
                 self.builder.build_store(alloca, bound_value).unwrap();
                 self.store_var(name, alloca, resolved_ty);
 

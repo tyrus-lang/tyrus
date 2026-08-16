@@ -23,7 +23,11 @@
 # Usage:
 #   scripts/leak-check           # whole corpus
 #   scripts/leak-check clean     # only the categories that must stay fixed
+#   scripts/leak-check known     # only the categories still open
 #   scripts/leak-check clean NAME # only one fixed category
+#
+# An unknown scope or a case name that matches nothing is an error, not an
+# empty run: see the validation below for why that distinction matters here.
 
 set -uo pipefail
 
@@ -96,6 +100,36 @@ scope="${1:-all}"
 filter="${2:-}"
 failures=()
 
+# An unrecognised argument used to be accepted in silence, and the cost of that
+# is specific: this script's whole job is to answer "did memory stay clean?",
+# and a typo made it answer "yes" without measuring anything. `leak-check
+# --fast` — a flag this script does not have — landed in `scope`, matched
+# neither branch below, ran zero cases and exited 0. So did any misspelled case
+# name. Nothing in the output said so; it read exactly like a clean run.
+#
+# A validation gate that can be skipped by accident is worse than no gate,
+# because it is trusted.
+case "${scope}" in
+all | clean | known) ;;
+*)
+    echo "error: unknown scope \`${scope}\`; expected \`all\`, \`clean\` or \`known\`." >&2
+    echo "usage: scripts/leak-check [all|clean|known] [CASE_NAME]" >&2
+    exit 2
+    ;;
+esac
+
+if [[ -n ${filter} ]]; then
+    matches=0
+    for candidate in tests/leaks/clean/*.tyr tests/leaks/known/*.tyr; do
+        [[ -e ${candidate} ]] || continue
+        [[ "$(basename "${candidate}" .tyr)" == "${filter}" ]] && matches=1
+    done
+    if [[ ${matches} -eq 0 ]]; then
+        echo "error: no leak case named \`${filter}\` in tests/leaks/{clean,known}/." >&2
+        exit 2
+    fi
+fi
+
 if [[ ${scope} == "all" || ${scope} == "clean" ]]; then
     echo "==> Categories that must stay fixed"
     for source in tests/leaks/clean/*.tyr; do
@@ -121,7 +155,7 @@ if [[ ${scope} == "all" || ${scope} == "clean" ]]; then
     done
 fi
 
-if [[ ${scope} == "all" ]]; then
+if [[ ${scope} == "all" || ${scope} == "known" ]]; then
     echo "==> Categories still open"
     for source in tests/leaks/known/*.tyr; do
         [[ -e ${source} ]] || continue
