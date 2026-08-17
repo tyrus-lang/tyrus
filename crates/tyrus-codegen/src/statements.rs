@@ -63,6 +63,30 @@ impl<'ctx> Codegen<'ctx> {
                                 .const_null();
                             self.builder.build_store(alloca, null).unwrap();
                         }
+                        // A `Map`/`Set` binding is built empty right here, for
+                        // the same reason the optional above starts absent: the
+                        // annotation already says everything the empty value
+                        // needs. `let scores: Map<string, i32>;` names the key
+                        // and the value, so `= Map<string, i32>()` after it only
+                        // repeats the annotation — and repeating it is the kind
+                        // of ceremony that reads as required rather than chosen.
+                        //
+                        // The collection owns a native hash table, so it is
+                        // registered as owned exactly as the explicit
+                        // constructor's result is; scope exit releases it.
+                        match transparent_codegen_type(&resolved).clone() {
+                            Type::Map(key, value) => {
+                                let map = self.emit_new_map(&key, &value, None)?;
+                                self.builder.build_store(alloca, map).unwrap();
+                                self.mark_owned_synchronous_value(name);
+                            }
+                            Type::Set(element) => {
+                                let set = self.emit_new_set(&element, None)?;
+                                self.builder.build_store(alloca, set).unwrap();
+                                self.mark_owned_synchronous_value(name);
+                            }
+                            _ => {}
+                        }
                         alloca
                     };
                     self.store_var(name, alloca, resolved);

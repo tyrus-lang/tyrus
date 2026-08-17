@@ -2688,12 +2688,6 @@ fn rewrite_expr(expr: &mut Expr, values: &HashMap<Span, &ConstValue>) {
 
 fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
     match expr.kind() {
-        ExprKind::NewRegex { pattern, flags } => {
-            visitor(pattern);
-            if let Some(flags) = flags {
-                visitor(flags);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 visitor(initial);
@@ -2809,12 +2803,6 @@ fn visit_expr_children<'a>(expr: &'a Expr, visitor: &mut impl FnMut(&'a Expr)) {
 
 fn visit_expr_children_mut(expr: &mut Expr, visitor: &mut impl FnMut(&mut Expr)) {
     match &mut expr.kind {
-        ExprKind::NewRegex { pattern, flags } => {
-            visitor(pattern);
-            if let Some(flags) = flags {
-                visitor(flags);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 visitor(initial);

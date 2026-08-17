@@ -17351,12 +17351,6 @@ fn validate_codegen_expr(expr: &Expr) -> Result<(), String> {
                 validate_codegen_expr(arg)?;
             }
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            validate_codegen_expr(pattern)?;
-            if let Some(flags) = flags {
-                validate_codegen_expr(flags)?;
-            }
-        }
         ExprKind::NewSet { ty, initial } => {
             if let Some(ty) = ty {
                 validate_codegen_type(ty)?;
@@ -17569,12 +17563,6 @@ fn assign_async_expression_ids(expression: &mut Expr, outer_index: usize, next: 
     );
     match &mut expression.kind {
         ExprKind::Await(dependency) => assign_async_expression_ids(dependency, outer_index, next),
-        ExprKind::NewRegex { pattern, flags } => {
-            assign_async_expression_ids(pattern, outer_index, next);
-            if let Some(flags) = flags {
-                assign_async_expression_ids(flags, outer_index, next);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 assign_async_expression_ids(initial, outer_index, next);

@@ -31,6 +31,21 @@ fn is_optional(ty: &Type) -> bool {
     }
 }
 
+/// A collection whose declared type already says how to build an empty one.
+///
+/// `let scores: Map<string, i32>;` is a complete declaration: the type names
+/// the key and value, so there is exactly one thing an empty map of it can be,
+/// and writing `= Map<string, i32>()` after it only repeats what the annotation
+/// just said. The binding starts empty and readable, the same way an optional
+/// one starts absent.
+fn is_empty_constructible_collection(ty: &Type) -> bool {
+    match ty {
+        Type::Map(_, _) | Type::Set(_) => true,
+        Type::Readonly(inner) => is_empty_constructible_collection(inner),
+        _ => false,
+    }
+}
+
 /// Check every function body (and the top level) and return one diagnostic per
 /// deferred variable that may be read before assignment.
 pub fn check(program: &Program) -> Vec<CheckDiagnostic> {
@@ -152,10 +167,13 @@ impl Analyzer {
                         assigned.insert(name.clone());
                         self.ever_assigned.insert(name.clone());
                     }
-                    None if is_optional(ty) => {
+                    None if is_optional(ty) || is_empty_constructible_collection(ty) => {
                         // An optional binding without an initializer is empty,
                         // which is a valid, readable state (tyrus has no `null`
                         // literal), so it is not a deferred use-before-assign.
+                        // A `Map`/`Set` binding is the same idea: the annotation
+                        // fully determines the empty value, which codegen builds
+                        // at the declaration.
                         assigned.insert(name.clone());
                         self.ever_assigned.insert(name.clone());
                     }
@@ -507,12 +525,6 @@ impl Analyzer {
             | ExprKind::OptionalMethodCall { object, args, .. } => {
                 self.reads(object, assigned, out);
                 args.iter().for_each(|arg| self.reads(arg, assigned, out));
-            }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.reads(pattern, assigned, out);
-                if let Some(flags) = flags {
-                    self.reads(flags, assigned, out);
-                }
             }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {

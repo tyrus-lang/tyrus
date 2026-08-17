@@ -14,12 +14,6 @@ pub fn collect_await_expressions<'a>(expression: &'a Expr, awaits: &mut Vec<&'a 
             collect_await_expressions(dependency, awaits);
             awaits.push(expression);
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_await_expressions(pattern, awaits);
-            if let Some(flags) = flags {
-                collect_await_expressions(flags, awaits);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 collect_await_expressions(initial, awaits);
@@ -136,11 +130,6 @@ pub fn async_expression_children(expression: &Expr) -> Vec<&Expr> {
     match expression.kind() {
         ExprKind::Await(dependency) => vec![dependency],
         ExprKind::Try(inner) => vec![inner],
-        ExprKind::NewRegex { pattern, flags } => {
-            let mut children = vec![pattern.as_ref()];
-            children.extend(flags.as_deref());
-            children
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().into_iter().collect()
         }
@@ -274,8 +263,6 @@ pub fn async_prefix_requires_storage(expression: &Expr) -> bool {
 pub fn first_await_expression(expression: &Expr) -> Option<&Expr> {
     match expression.kind() {
         ExprKind::Await(_) => Some(expression),
-        ExprKind::NewRegex { pattern, flags } => first_await_expression(pattern)
-            .or_else(|| flags.as_deref().and_then(first_await_expression)),
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().and_then(first_await_expression)
         }

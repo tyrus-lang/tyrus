@@ -1277,12 +1277,6 @@ fn normalize_expr(expr: &mut Expr, defs: &GenericDefs, diags: &mut Vec<ResolveDi
             normalize_expr(start, defs, diags);
             normalize_expr(end, defs, diags);
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            normalize_expr(pattern, defs, diags);
-            if let Some(flags) = flags {
-                normalize_expr(flags, defs, diags);
-            }
-        }
         ExprKind::NewSet { ty, initial } => {
             if let Some(ty) = ty {
                 resolve_in_place(ty, defs, diags);

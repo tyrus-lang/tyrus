@@ -3266,12 +3266,6 @@ impl Renamer {
                     self.rename_expr(arg);
                 }
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.rename_expr(pattern);
-                if let Some(flags) = flags {
-                    self.rename_expr(flags);
-                }
-            }
             ExprKind::NewSet { ty, initial } => {
                 if let Some(ty) = ty {
                     self.rename_type(ty);

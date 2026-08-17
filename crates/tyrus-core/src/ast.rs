@@ -316,17 +316,6 @@ pub fn expr_display(expr: &Expr) -> String {
         ExprKind::RegexLit { pattern, flags } => {
             format!("/{}/{}", pattern.replace('/', "\\/"), flags)
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            if let Some(flags) = flags {
-                format!(
-                    "new Regex({}, {})",
-                    expr_display(pattern),
-                    expr_display(flags)
-                )
-            } else {
-                format!("new Regex({})", expr_display(pattern))
-            }
-        }
         ExprKind::IntLit(n) => n.to_string(),
         ExprKind::UIntLit(n) => n.to_string(),
         ExprKind::FloatLit(n) => n.text().to_string(),
@@ -351,9 +340,6 @@ pub fn contains_outer_topic(expr: &Expr) -> bool {
     match expr.kind() {
         ExprKind::Topic => true,
         ExprKind::Pipeline { .. } => false,
-        ExprKind::NewRegex { pattern, flags } => {
-            contains_outer_topic(pattern) || flags.as_deref().is_some_and(contains_outer_topic)
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().is_some_and(contains_outer_topic)
         }
@@ -817,10 +803,6 @@ pub enum ExprKind {
     RegexLit {
         pattern: String,
         flags: String,
-    },
-    NewRegex {
-        pattern: Box<Expr>,
-        flags: Option<Box<Expr>>,
     },
     /// `Set<T>()` or `Set([...])`.
     NewSet {
@@ -1866,12 +1848,6 @@ fn collect_expr_identifiers(expr: &Expr, names: &mut std::collections::HashSet<S
             collect_expr_identifiers(object, names);
             for arg in args {
                 collect_expr_identifiers(arg, names);
-            }
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_expr_identifiers(pattern, names);
-            if let Some(flags) = flags {
-                collect_expr_identifiers(flags, names);
             }
         }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {

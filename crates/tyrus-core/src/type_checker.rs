@@ -15,7 +15,6 @@ use crate::validators::{
     regex_runtime_pattern_with_context, validate_decorator, validate_decorator_set,
     validate_literal_value, validator_display, ValidatorDiagnosticSeverity,
 };
-use regex::Regex;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -4528,10 +4527,6 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Regex)
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.check_new_regex(pattern, flags.as_deref());
-                ValueType::Known(Type::Regex)
-            }
             ExprKind::NewSet { ty, initial } => self.check_new_set(ty.as_ref(), initial.as_deref()),
             ExprKind::NewMap {
                 key,
@@ -5411,68 +5406,6 @@ impl TypeChecker {
             self.check_expr_as(init, &Type::Array(Box::new(entry)));
         }
         ValueType::Known(Type::Map(Box::new(key.clone()), Box::new(value.clone())))
-    }
-
-    fn check_new_regex(&mut self, pattern: &Expr, flags: Option<&Expr>) {
-        let pattern_ty = self.check_expr(pattern);
-        if !self.is_assignable(&Type::Str, &pattern_ty) {
-            self.error(
-                "E0308",
-                format!(
-                    "type mismatch for `new Regex` pattern: expected `string`, found `{}`",
-                    pattern_ty.display()
-                ),
-                expression_subject(pattern),
-            );
-        }
-
-        let flag_literal = if let Some(flags) = flags {
-            let flags_ty = self.check_expr(flags);
-            if !self.is_assignable(&Type::Str, &flags_ty) {
-                self.error(
-                    "E0308",
-                    format!(
-                        "type mismatch for `new Regex` flags: expected `string`, found `{}`",
-                        flags_ty.display()
-                    ),
-                    expression_subject(flags),
-                );
-            }
-            match flags.kind() {
-                ExprKind::StrLit(value) => Some(value.as_str()),
-                _ => None,
-            }
-        } else {
-            Some("")
-        };
-
-        let Some(flags) = flag_literal else {
-            return;
-        };
-        let pattern_literal = match pattern.kind() {
-            ExprKind::StrLit(value) => Some(value.as_str()),
-            _ => None,
-        };
-        let Some(pattern_literal) = pattern_literal else {
-            if let Err(message) = regex_runtime_pattern_with_context("", flags, "Regex") {
-                self.error("E0309", message, None);
-            }
-            return;
-        };
-        match regex_runtime_pattern_with_context(pattern_literal, flags, "Regex") {
-            Ok(compiled_pattern) => {
-                if let Err(error) = Regex::new(&compiled_pattern) {
-                    self.error(
-                        "E0309",
-                        format!(
-                            "`Regex` pattern is invalid: {error}. Look-around assertions and backreferences are not supported"
-                        ),
-                        expression_subject(pattern),
-                    );
-                }
-            }
-            Err(message) => self.error("E0309", message, None),
-        }
     }
 
     fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
@@ -12124,9 +12057,6 @@ fn first_await_in_expr(expression: &Expr) -> Option<Span> {
         ExprKind::CallValue { callee, args, .. } => {
             first_await_in_expr(callee).or_else(|| args.iter().find_map(first_await_in_expr))
         }
-        ExprKind::NewRegex { pattern, flags } => {
-            first_await_in_expr(pattern).or_else(|| flags.as_deref().and_then(first_await_in_expr))
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().and_then(first_await_in_expr)
         }
@@ -12214,8 +12144,6 @@ fn first_await_dependency_in_expr(expression: &Expr) -> Option<&Expr> {
         ExprKind::Await(dependency) => Some(dependency),
         ExprKind::CallValue { callee, args, .. } => first_await_dependency_in_expr(callee)
             .or_else(|| args.iter().find_map(first_await_dependency_in_expr)),
-        ExprKind::NewRegex { pattern, flags } => first_await_dependency_in_expr(pattern)
-            .or_else(|| flags.as_deref().and_then(first_await_dependency_in_expr)),
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             initial.as_deref().and_then(first_await_dependency_in_expr)
         }
@@ -14955,12 +14883,6 @@ fn walk_expr_mutations(expr: &Expr, names: &mut HashSet<String>) {
         }
         ExprKind::FnCall { args, .. } => {
             args.iter().for_each(|arg| walk_expr_mutations(arg, names))
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            walk_expr_mutations(pattern, names);
-            if let Some(flags) = flags {
-                walk_expr_mutations(flags, names);
-            }
         }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {

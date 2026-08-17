@@ -453,12 +453,6 @@ impl BorrowChecker {
                     self.collect_reference_origins(arg, origins);
                 }
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.collect_reference_origins(pattern, origins);
-                if let Some(flags) = flags {
-                    self.collect_reference_origins(flags, origins);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.collect_reference_origins(initial, origins);
@@ -1351,12 +1345,6 @@ impl BorrowChecker {
                 }
             }
 
-            ExprKind::NewRegex { pattern, flags } => {
-                self.check_expr_read(pattern);
-                if let Some(flags) = flags {
-                    self.check_expr_read(flags);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 if let Some(initial) = initial {
                     self.check_expr_read(initial);
@@ -1898,12 +1886,6 @@ pub(crate) fn closure_capture_names(params: &[Param], body: &[Stmt]) -> HashSet<
                 expr_refs(object, names);
                 for arg in args {
                     expr_refs(arg, names);
-                }
-            }
-            ExprKind::NewRegex { pattern, flags } => {
-                expr_refs(pattern, names);
-                if let Some(flags) = flags {
-                    expr_refs(flags, names);
                 }
             }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {

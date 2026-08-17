@@ -1473,17 +1473,6 @@ impl EntityScanner<'_> {
                 message: "references are not materializable comptime values".to_string(),
                 span: expr.span,
             }),
-            ExprKind::NewRegex { .. }
-            | ExprKind::RegexLit { .. }
-            | ExprKind::NewSet { .. }
-            | ExprKind::NewMap { .. } => {
-                visit_expr_children(expr, &mut |child| self.expr(child));
-                self.violations.push(Violation {
-                    code: UNSUPPORTED_VALUE,
-                    message: "this value kind is not supported by comptime evaluation".to_string(),
-                    span: expr.span,
-                });
-            }
             ExprKind::ArrowFn { body, .. } => {
                 self.statements(body);
                 self.violations.push(Violation {
@@ -1770,7 +1759,6 @@ impl ExpressionValidator<'_, '_> {
                 Some("produce an owned materializable value instead of a reference".to_string()),
             ),
             ExprKind::RegexLit { .. }
-            | ExprKind::NewRegex { .. }
             | ExprKind::NewSet { .. }
             | ExprKind::NewMap { .. }
             | ExprKind::ArrowFn { .. } => {
@@ -2046,12 +2034,6 @@ fn collect_identifiers(expr: &Expr, names: &mut BTreeSet<String>) {
 
 fn visit_expr_children(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
     match expr.kind() {
-        ExprKind::NewRegex { pattern, flags } => {
-            visitor(pattern);
-            if let Some(flags) = flags {
-                visitor(flags);
-            }
-        }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
             if let Some(initial) = initial {
                 visitor(initial);

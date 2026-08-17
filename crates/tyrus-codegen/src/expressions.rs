@@ -2017,39 +2017,6 @@ impl<'ctx> Codegen<'ctx> {
             }
 
             Expr {
-                kind: ExprKind::NewRegex { pattern, flags },
-                ..
-            } => {
-                let pattern = self.emit_expr(pattern)?.into_pointer_value();
-                let flags = if let Some(flags) = flags {
-                    self.emit_expr(flags)?.into_pointer_value()
-                } else {
-                    self.builder
-                        .build_global_string_ptr("", "regex_empty_flags")
-                        .unwrap()
-                        .as_pointer_value()
-                };
-                let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-                let function = self.declare_libc_fn(
-                    "tyrus_regex_new",
-                    &[ptr_type.into(), ptr_type.into()],
-                    Some(ptr_type.into()),
-                );
-                let result = self
-                    .builder
-                    .build_call(function, &[pattern.into(), flags.into()], "regex_new")
-                    .unwrap()
-                    .try_as_basic_value()
-                    .basic()
-                    .unwrap()
-                    .into_pointer_value();
-                // `tyrus_regex_new` builds a fresh `/pattern/flags` string
-                // every call — nothing claimed it.
-                self.record_owned_native_result(result.into(), Type::Regex);
-                Ok(result.into())
-            }
-
-            Expr {
                 kind: ExprKind::NewSet { ty, initial },
                 ..
             } => {
@@ -11136,7 +11103,6 @@ impl<'ctx> Codegen<'ctx> {
             ExprKind::DecimalLit(_) => Some(Type::Decimal),
             ExprKind::StrLit(_) | ExprKind::TemplateLit(_) => Some(Type::Str),
             ExprKind::RegexLit { .. } => Some(Type::Regex),
-            ExprKind::NewRegex { .. } => Some(Type::Regex),
             ExprKind::NewSet { ty, initial } => {
                 let element = ty
                     .clone()

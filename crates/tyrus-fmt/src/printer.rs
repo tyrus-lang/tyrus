@@ -1529,15 +1529,6 @@ impl Printer {
                 self.push("/");
                 self.push(flags);
             }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.push("new RegExp(");
-                self.print_expr(pattern);
-                if let Some(flags) = flags {
-                    self.push(", ");
-                    self.print_expr(flags);
-                }
-                self.push(")");
-            }
             ExprKind::NewSet { ty, initial } => {
                 self.push("Set");
                 if let Some(ty) = ty {
@@ -2499,13 +2490,6 @@ fn expr_inline_len(expr: &Expr) -> usize {
     match expr.kind() {
         ExprKind::StrLit(s) => s.len() + 2,
         ExprKind::RegexLit { pattern, flags } => pattern.len() + flags.len() + 2,
-        ExprKind::NewRegex { pattern, flags } => {
-            let flags_len = flags
-                .as_ref()
-                .map(|flags| 2 + expr_inline_len(flags))
-                .unwrap_or_default();
-            "new RegExp(".len() + expr_inline_len(pattern) + flags_len + 1
-        }
         ExprKind::NewSet { ty, initial } => {
             let type_len = ty.as_ref().map(|ty| 2 + type_inline_len(ty)).unwrap_or(0);
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);

@@ -1503,14 +1503,6 @@ impl<'a> NodeSpanCollector<'a> {
             }
             // Unreachable: `new Regex(...)` no longer parses. The arm stays
             // only because the AST variant does; see the note on
-            // `ExprKind::NewRegex`.
-            ExprKind::NewRegex { pattern, flags } => {
-                start = self.last_start();
-                self.expression(pattern);
-                if let Some(flags) = flags {
-                    self.expression(flags);
-                }
-            }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
                 self.seek(
                     |token| matches!(token, Token::Ident(name) if name == "Set" || name == "Map"),
@@ -1898,12 +1890,6 @@ impl<'a> NodeSpanCollector<'a> {
                 self.synthetic_expression(callee, range);
                 for arg in args {
                     self.synthetic_expression(arg, range);
-                }
-            }
-            ExprKind::NewRegex { pattern, flags } => {
-                self.synthetic_expression(pattern, range);
-                if let Some(flags) = flags {
-                    self.synthetic_expression(flags, range);
                 }
             }
             ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
@@ -4404,12 +4390,6 @@ fn collect_expr(
         ExprKind::FnCall { args, .. } => {
             for arg in args {
                 collect_expr(arg, prototypes, interfaces);
-            }
-        }
-        ExprKind::NewRegex { pattern, flags } => {
-            collect_expr(pattern, prototypes, interfaces);
-            if let Some(flags) = flags {
-                collect_expr(flags, prototypes, interfaces);
             }
         }
         ExprKind::NewSet { initial, .. } | ExprKind::NewMap { initial, .. } => {
