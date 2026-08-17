@@ -7,20 +7,49 @@ use std::ptr;
 
 // ── format string processor ─────────────────────────────────────────────────
 
+/// Trait for writing formatted bytes — implemented by stdout/stderr targets and
+/// by a memory buffer for `snprintf`/`sprintf`.
+trait ByteSink {
+    unsafe fn write_slice(&mut self, bytes: &[u8]);
+}
+
 #[derive(Clone, Copy)]
 enum OutputTarget {
     Stdout,
     Stderr,
 }
 
-unsafe fn write_bytes(target: OutputTarget, bytes: &[u8]) {
-    match target {
-        OutputTarget::Stdout => crate::output::write_stdout(bytes),
-        OutputTarget::Stderr => crate::output::write_stderr(bytes),
+impl ByteSink for OutputTarget {
+    #[inline]
+    unsafe fn write_slice(&mut self, bytes: &[u8]) {
+        match self {
+            OutputTarget::Stdout => crate::output::write_stdout(bytes),
+            OutputTarget::Stderr => crate::output::write_stderr(bytes),
+        }
     }
 }
 
-unsafe fn write_i64_to(target: OutputTarget, mut val: i64) -> i32 {
+/// Writer that appends to a fixed-size memory buffer, tracking bytes written.
+struct BufWriter {
+    ptr: *mut u8,
+    capacity: usize,
+    pos: usize,
+}
+
+impl ByteSink for BufWriter {
+    #[inline]
+    unsafe fn write_slice(&mut self, bytes: &[u8]) {
+        let remaining = self.capacity.saturating_sub(self.pos);
+        let copy_len = bytes.len().min(remaining);
+        if copy_len > 0 {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr.add(self.pos), copy_len);
+        }
+        self.pos += bytes.len();
+    }
+}
+
+/// Write an i64 as a decimal string to any sink. Returns bytes written.
+unsafe fn emit_i64(sink: &mut impl ByteSink, mut val: i64) -> i32 {
     let mut buf = [0u8; 24];
     let mut pos = 24;
     let negative = val < 0;
@@ -43,11 +72,12 @@ unsafe fn write_i64_to(target: OutputTarget, mut val: i64) -> i32 {
         buf[pos] = b'-';
     }
     let len = 24 - pos;
-    write_bytes(target, &buf[pos..24]);
+    sink.write_slice(&buf[pos..24]);
     len as i32
 }
 
-unsafe fn write_u64_to(target: OutputTarget, mut val: u64) -> i32 {
+/// Write a u64 as a decimal string to any sink. Returns bytes written.
+unsafe fn emit_u64(sink: &mut impl ByteSink, mut val: u64) -> i32 {
     let mut buf = [0u8; 24];
     let mut pos = 24;
     if val == 0 {
@@ -61,17 +91,18 @@ unsafe fn write_u64_to(target: OutputTarget, mut val: u64) -> i32 {
         }
     }
     let len = 24 - pos;
-    write_bytes(target, &buf[pos..24]);
+    sink.write_slice(&buf[pos..24]);
     len as i32
 }
 
-/// Core printf-style formatter. Processes %s, %d, %u, %lld, %llu.
+/// Core printf-style formatter. Processes %s, %d, %u, %lld, %llu, %%.
 /// Returns number of bytes written.
 ///
 /// # Safety
-/// `format` must be a valid NUL-terminated C string.
-unsafe fn format_printf(
-    target: OutputTarget,
+/// `format` must be a valid NUL-terminated C string; `varargs` must point to
+/// the stack-passed variadic arguments matching the format specifiers.
+unsafe fn format_into(
+    sink: &mut impl ByteSink,
     format: *const c_char,
     varargs: *const c_void,
 ) -> i32 {
@@ -91,22 +122,18 @@ unsafe fn format_printf(
             let spec = *format.add(i) as u8;
             match spec {
                 b's' => {
-                    let ptr = *(arg_ptr as *const *const c_char);
+                    let s_ptr = *(arg_ptr as *const *const c_char);
                     arg_ptr = arg_ptr.add(4);
-                    if ptr.is_null() {
-                        let null_str = b"(null)";
-                        write_bytes(target, null_str);
-                        written += null_str.len() as i32;
+                    if s_ptr.is_null() {
+                        sink.write_slice(b"(null)");
+                        written += 7;
                     } else {
                         let mut slen = 0;
-                        while *ptr.add(slen) != 0 {
+                        while *s_ptr.add(slen) != 0 {
                             slen += 1;
                         }
                         if slen > 0 {
-                            write_bytes(
-                                target,
-                                core::slice::from_raw_parts(ptr as *const u8, slen),
-                            );
+                            sink.write_slice(core::slice::from_raw_parts(s_ptr as *const u8, slen));
                         }
                         written += slen as i32;
                     }
@@ -114,12 +141,12 @@ unsafe fn format_printf(
                 b'd' | b'i' => {
                     let val = *(arg_ptr as *const i32);
                     arg_ptr = arg_ptr.add(4);
-                    written += write_i64_to(target, val as i64);
+                    written += emit_i64(sink, val as i64);
                 }
                 b'u' => {
                     let val = *(arg_ptr as *const u32);
                     arg_ptr = arg_ptr.add(4);
-                    written += write_u64_to(target, val as u64);
+                    written += emit_u64(sink, val as u64);
                 }
                 b'l' => {
                     i += 1;
@@ -129,45 +156,41 @@ unsafe fn format_printf(
                         let spec3 = *format.add(i) as u8;
                         match spec3 {
                             b'd' | b'i' => {
-                                let ptr = arg_ptr as *const i64;
-                                let val = ptr.read_unaligned();
+                                let val = (arg_ptr as *const i64).read_unaligned();
                                 arg_ptr = arg_ptr.add(8);
-                                written += write_i64_to(target, val);
+                                written += emit_i64(sink, val);
                             }
                             b'u' => {
-                                let ptr = arg_ptr as *const u64;
-                                let val = ptr.read_unaligned();
+                                let val = (arg_ptr as *const u64).read_unaligned();
                                 arg_ptr = arg_ptr.add(8);
-                                written += write_u64_to(target, val);
+                                written += emit_u64(sink, val);
                             }
                             _ => {
-                                write_bytes(target, b"%ll");
+                                sink.write_slice(b"%ll");
                                 written += 3;
                             }
                         }
                     } else {
-                        write_bytes(target, b"%");
+                        sink.write_slice(b"%");
                         written += 1;
-                        let tmp = [spec2];
-                        write_bytes(target, &tmp);
+                        sink.write_slice(core::slice::from_ref(&spec2));
                         written += 1;
                     }
                 }
                 b'%' => {
-                    write_bytes(target, b"%");
+                    sink.write_slice(b"%");
                     written += 1;
                 }
                 _ => {
-                    write_bytes(target, b"%");
+                    sink.write_slice(b"%");
                     written += 1;
-                    let tmp = [spec];
-                    write_bytes(target, &tmp);
+                    sink.write_slice(core::slice::from_ref(&spec));
                     written += 1;
                 }
             }
         } else {
             let start = i;
-            while i < usize::MAX {
+            loop {
                 let c = *format.add(i) as u8;
                 if c == 0 || c == b'%' {
                     break;
@@ -175,7 +198,7 @@ unsafe fn format_printf(
                 i += 1;
             }
             let slice = core::slice::from_raw_parts(format.add(start) as *const u8, i - start);
-            write_bytes(target, slice);
+            sink.write_slice(slice);
             written += (i - start) as i32;
             continue;
         }
@@ -194,7 +217,8 @@ unsafe fn format_printf(
 /// `format` must be a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn printf(format: *const c_char, varargs: *const c_void) -> i32 {
-    format_printf(OutputTarget::Stdout, format, varargs)
+    let mut sink = OutputTarget::Stdout;
+    format_into(&mut sink, format, varargs)
 }
 
 /// Minimal fprintf for WASM sandbox.
@@ -208,7 +232,8 @@ pub unsafe extern "C" fn fprintf(
     format: *const c_char,
     varargs: *const c_void,
 ) -> i32 {
-    format_printf(OutputTarget::Stdout, format, varargs)
+    let mut sink = OutputTarget::Stdout;
+    format_into(&mut sink, format, varargs)
 }
 
 /// Minimal dprintf for WASM sandbox.
@@ -219,16 +244,16 @@ pub unsafe extern "C" fn fprintf(
 /// `format` must be a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const c_void) -> i32 {
-    let target = if fd == 2 {
+    let mut sink = if fd == 2 {
         OutputTarget::Stderr
     } else {
         OutputTarget::Stdout
     };
-    format_printf(target, format, varargs)
+    format_into(&mut sink, format, varargs)
 }
 
 /// Minimal sprintf for WASM sandbox.
-/// Accepts hidden varargs pointer to match LLVM lowering.
+/// Writes formatted output to `buf`. Processes format specifiers like printf.
 ///
 /// # Safety
 /// `buf` must be writable, `format` must be valid.
@@ -236,44 +261,55 @@ pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const
 pub unsafe extern "C" fn sprintf(
     buf: *mut c_char,
     format: *const c_char,
-    _varargs: *const c_void,
+    varargs: *const c_void,
 ) -> i32 {
-    if !buf.is_null() && !format.is_null() {
-        let mut len = 0;
-        while *format.add(len) != 0 {
-            *buf.add(len) = *format.add(len);
-            len += 1;
-        }
-        *buf.add(len) = 0;
-        len as i32
-    } else {
-        0
+    if buf.is_null() {
+        return 0;
     }
+    let mut sink = BufWriter {
+        ptr: buf as *mut u8,
+        capacity: usize::MAX,
+        pos: 0,
+    };
+    let written = format_into(&mut sink, format, varargs);
+    *buf.add(sink.pos) = 0;
+    written
 }
 
 /// Minimal snprintf for WASM sandbox.
-/// Accepts hidden varargs pointer to match LLVM lowering.
+/// LLVM declares `snprintf(ptr, i64, ptr, ...)` — size is i64 on wasm32.
+/// When buf is null or size is 0, returns the number of bytes that would
+/// have been written (measurement mode used by template strings).
 ///
 /// # Safety
-/// `buf` must be writable with `size` bytes, `format` must be valid.
+/// `format` must be a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn snprintf(
     buf: *mut c_char,
-    size: usize,
+    size: i64,
     format: *const c_char,
-    _varargs: *const c_void,
+    varargs: *const c_void,
 ) -> i32 {
-    if !buf.is_null() && !format.is_null() && size > 0 {
-        let mut len = 0;
-        while *format.add(len) != 0 && len + 1 < size {
-            *buf.add(len) = *format.add(len);
-            len += 1;
-        }
-        *buf.add(len) = 0;
-        len as i32
-    } else {
-        0
+    let cap = size.max(0) as usize;
+    if format.is_null() {
+        return 0;
     }
+    if buf.is_null() || cap == 0 {
+        let mut sink = BufWriter {
+            ptr: buf as *mut u8,
+            capacity: 0,
+            pos: 0,
+        };
+        return format_into(&mut sink, format, varargs);
+    }
+    let mut sink = BufWriter {
+        ptr: buf as *mut u8,
+        capacity: cap.saturating_sub(1),
+        pos: 0,
+    };
+    let written = format_into(&mut sink, format, varargs);
+    *buf.add(sink.pos.min(cap - 1)) = 0;
+    written
 }
 
 /// Minimal puts for WASM sandbox.
@@ -306,13 +342,15 @@ pub unsafe extern "C" fn putchar(c: i32) -> i32 {
 }
 
 /// Minimal malloc for WASM sandbox (delegates to dlmalloc via std::alloc).
+/// LLVM declares `(i64) -> ptr` on wasm32.
 ///
 /// # Safety
 /// `size` must be a valid allocation size.
 #[no_mangle]
-pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
+pub unsafe extern "C" fn malloc(size: i64) -> *mut c_void {
     use std::alloc::{alloc, Layout};
-    let layout = Layout::from_size_align_unchecked(size.max(1), 1);
+    let s = size.max(0) as usize;
+    let layout = Layout::from_size_align_unchecked(s.max(1), 1);
     alloc(layout).cast()
 }
 
@@ -346,13 +384,14 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 }
 
 /// Minimal calloc for WASM sandbox.
+/// LLVM declares `(i64, i64) -> ptr` — both args are i64 on wasm32.
 ///
 /// # Safety
 /// `nmemb` and `size` must be valid.
 #[no_mangle]
-pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
+pub unsafe extern "C" fn calloc(nmemb: i64, size: i64) -> *mut c_void {
     use std::alloc::{alloc_zeroed, Layout};
-    let total = nmemb.saturating_mul(size);
+    let total = (nmemb.max(0) as u64).saturating_mul(size.max(0) as u64) as usize;
     let layout = Layout::from_size_align_unchecked(total.max(1), 1);
     alloc_zeroed(layout).cast()
 }
@@ -370,7 +409,7 @@ pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
     while *s.add(len) != 0 {
         len += 1;
     }
-    let buf = malloc(len + 1);
+    let buf = malloc((len + 1) as i64);
     if buf.is_null() {
         return ptr::null_mut();
     }

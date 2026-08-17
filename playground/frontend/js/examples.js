@@ -2,27 +2,27 @@ var TyrusExamples = (function () {
     var examples = [
         {
             name: 'Hello World',
-            code: 'function main(): void {\n    print("Hello, Tyrus!");\n}'
+            code: 'const main = (): void => {\n    print("Hello, Tyrus!");\n}\n'
         },
         {
             name: 'Fibonacci',
-            code: 'function fibonacci(n: i32): i32 {\n    if n <= 1 { return n; }\n    return fibonacci(n - 1) + fibonacci(n - 2);\n}\n\nfunction main(): void {\n    print(fibonacci(10));\n}'
+            code: 'function fibonacci(n: i32): i32 {\n    if (n <= 1) { return n; }\n    return fibonacci(n - 1) + fibonacci(n - 2);\n}\n\nconst main = (): void => {\n    print(`fibonacci(10) = ${fibonacci(10)}`);\n}\n'
         },
         {
-            name: 'Match with Option',
-            code: 'function main(): void {\n    let x = Some(42);\n    match x {\n        Some(v) => print("Value: {}", v),\n        None => print("No value")\n    }\n}'
+            name: 'Match',
+            code: 'const main = (): void => {\n    let status: i32 = 200;\n    match (status) {\n        (200) => { print("Status: OK") }\n        (404) => { print("Status: Not Found") }\n        _ => { print(`Status: Other (${status})`) }\n    }\n}\n'
         },
         {
             name: 'Loops',
-            code: 'function main(): void {\n    for i in 0..5 {\n        print("Iteration: {}", i);\n    }\n\n    let mut count = 0;\n    while count < 3 {\n        print("Count: {}", count);\n        count++;\n    }\n}'
+            code: 'const main = (): void => {\n    for (const i of 0..5) {\n        print(`Iteration ${i}`);\n    }\n\n    let count = 0;\n    while (count < 3) {\n        print(`Count ${count}`);\n        count++;\n    }\n}\n'
         },
         {
             name: 'Const and Immutability',
-            code: 'const MAX_SIZE: i32 = 100;\n\nfunction main(): void {\n    let x = 42;\n    print("x = {}", x);\n\n    const y = 100;\n    print("y = {}", y);\n    print("MAX_SIZE = {}", MAX_SIZE);\n}'
+            code: 'const MAX_SIZE: i32 = 100;\n\nconst main = (): void => {\n    let x = 42;\n    print(`x = ${x}`);\n\n    const y = 100;\n    print(`y = ${y}`);\n    print(`MAX_SIZE = ${MAX_SIZE}`);\n}\n'
         },
         {
-            name: 'Enums',
-            code: 'import { OsPlatform } from "tyrus:os";\n\nfunction main(): void {\n    let platform = OsPlatform.Linux;\n    match platform {\n        OsPlatform.Linux => print("Running on Linux"),\n        OsPlatform.MacOS => print("Running on macOS"),\n        OsPlatform.Windows => print("Running on Windows"),\n        _ => print("Unknown platform")\n    }\n}'
+            name: 'Arrays',
+            code: 'const main = (): void => {\n    let numbers: i32[] = [10, 20, 30];\n    for (const n of numbers) {\n        print(n);\n    }\n    print("Length:", numbers.length);\n}\n'
         }
     ];
 
