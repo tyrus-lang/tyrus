@@ -86,7 +86,7 @@ const main = (): void => {
 
     let b: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {
-        const m = new Map<string, i32>();
+        const m = Map<string, i32>();
         m.set("k", 1);
         const m2: Map<string, i32> = identity<Map<string, i32>>(m);
         b += m2.size;

@@ -1263,7 +1263,7 @@ fn async_borrow_across_await_diagnostic_exposes_related_await() {
 
 #[test]
 fn async_closure_capture_diagnostic_exposes_precise_reference_and_declaration() {
-    let source = "function setup(): void {\nconst values: Set<i32> = new Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
+    let source = "function setup(): void {\nconst values: Set<i32> = Set<i32>();\nconst calculate = async (): Promise<i32> => values.size;\nconsole.log(values.size);\n}\n";
     let analysis = analyze(source);
     let diagnostic = analysis
         .diagnostics

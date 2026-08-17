@@ -27,9 +27,9 @@ const main = (): void => {
         const account: Account = { owner: owner, label: label };
         total += account.owner.length;
 
-        const seen = new Set<string>();
+        const seen = Set<string>();
         seen.add(label);
-        const counts = new Map<string, i32>();
+        const counts = Map<string, i32>();
         counts.set(label, 1);
         total += seen.size + counts.size;
     }

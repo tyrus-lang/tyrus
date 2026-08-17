@@ -214,7 +214,6 @@ pub(crate) fn keyword_as_name(token: &Token) -> Option<&'static str> {
         Token::TyUnknown => "unknown",
         Token::TyNever => "never",
         Token::Readonly => "readonly",
-        Token::New => "new",
         Token::True => "true",
         Token::False => "false",
         Token::And => "and",
@@ -436,7 +435,6 @@ impl Parser {
                 | Token::Plus
                 | Token::Tilde
                 | Token::Await
-                | Token::New
                 | Token::Ampersand
                 | Token::StringLit(_)
                 | Token::RegexLit(_)
@@ -2658,8 +2656,17 @@ impl Parser {
             return Ok(ExprKind::Await(Box::new(expr)).spanned(self.finish_span(__start)));
         }
 
-        if matches!(self.peek(), Some(Token::New)) {
-            return self.parse_new_expression();
+        // `Set(...)` and `Map(...)` are built-in constructors, written as plain
+        // calls. They used to require `new`, which was the only thing keeping
+        // that keyword alive: `new` exists in tyrus solely as a word reserved
+        // for a future feature, and a reserved word that one built-in still
+        // depends on is not reserved. The type arguments are what distinguishes
+        // a construction from an ordinary call here, so both spellings —
+        // `Set<i32>()` and `Set([1, 2])` — route through the same parse.
+        if matches!(self.peek(), Some(Token::Ident(name)) if name == "Set" || name == "Map")
+            && matches!(self.peek2(), Some(Token::Lt | Token::LParen))
+        {
+            return self.parse_collection_constructor();
         }
 
         // &mut name  or  &name
@@ -2681,16 +2688,11 @@ impl Parser {
         self.parse_postfix()
     }
 
-    fn parse_new_expression(&mut self) -> Result<Expr, String> {
+    fn parse_collection_constructor(&mut self) -> Result<Expr, String> {
         let __start = self.start_span();
-        self.expect(&Token::New)?;
         let constructor = match self.advance() {
             Some(Token::Ident(name)) => name.clone(),
-            other => {
-                return Err(format!(
-                    "Expected constructor name after new, found {other:?}"
-                ))
-            }
+            other => return Err(format!("Expected `Set` or `Map`, found {other:?}")),
         };
         match constructor.as_str() {
             "Set" => {
@@ -2700,7 +2702,7 @@ impl Parser {
                     Vec::new()
                 };
                 if type_args.len() > 1 {
-                    return Err("new Set expects at most one type argument".to_string());
+                    return Err("`Set` expects at most one type argument".to_string());
                 }
                 let initial = self.parse_new_collection_arg("Set")?;
                 Ok(ExprKind::NewSet {
@@ -2716,7 +2718,7 @@ impl Parser {
                     Vec::new()
                 };
                 if type_args.len() == 1 || type_args.len() > 2 {
-                    return Err("new Map expects two type arguments `<K, V>`".to_string());
+                    return Err("`Map` expects two type arguments `<K, V>`".to_string());
                 }
                 let initial = self.parse_new_collection_arg("Map")?;
                 let mut type_args = type_args.into_iter();
@@ -2727,11 +2729,13 @@ impl Parser {
                 }
                 .spanned(self.finish_span(__start)))
             }
-            other => Err(format!("unsupported constructor `new {other}`")),
+            other => Err(format!(
+                "internal: `{other}` is not a collection constructor"
+            )),
         }
     }
 
-    /// Parses the optional single array argument of `new Set(...)` / `new
+    /// Parses the optional single array argument of `Set(...)` / `new
     /// Map(...)`, returning the initializer expression when present.
     fn parse_new_collection_arg(&mut self, name: &str) -> Result<Option<Box<Expr>>, String> {
         self.expect(&Token::LParen)?;

@@ -1108,7 +1108,7 @@ fn accepts_owned_string_arrays_and_nested_objects_as_async_payloads() {
 fn reports_async_closure_captures_before_codegen() {
     let source = r#"
         function setup(): void {
-            const values: Set<i32> = new Set<i32>();
+            const values: Set<i32> = Set<i32>();
             const calculate = async (): Promise<i32> => values.size;
             console.log(values.size);
         }

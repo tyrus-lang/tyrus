@@ -32,7 +32,7 @@
 // (not a dangling alias into a buffer freed out from under it) by reading it
 // back after the call.
 const main = (): void => {
-    const shared = new Map<string, i32>();
+    const shared = Map<string, i32>();
     shared.set("a", 1);
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {

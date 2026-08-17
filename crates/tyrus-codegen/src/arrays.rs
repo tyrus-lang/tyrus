@@ -193,7 +193,7 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
-    /// The element type of `new Set(initial)` inferred from an array-literal
+    /// The element type of `Set(initial)` inferred from an array-literal
     /// initializer (used when no explicit `<T>` is given).
     pub(super) fn new_set_element_type(&self, initial: Option<&Expr>) -> Option<Type> {
         match initial {

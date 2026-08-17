@@ -2073,7 +2073,7 @@ impl<'ctx> Codegen<'ctx> {
                 ..
             } => {
                 let (Some(key), Some(value)) = (key, value) else {
-                    return Err("error: `new Map` requires key and value types".to_string());
+                    return Err("error: `Map` requires key and value types".to_string());
                 };
                 let map = self.emit_new_map(key, value, initial.as_deref())?;
                 self.record_owned_native_result(

@@ -822,12 +822,12 @@ pub enum ExprKind {
         pattern: Box<Expr>,
         flags: Option<Box<Expr>>,
     },
-    /// `new Set<T>()` or `new Set([...])`.
+    /// `Set<T>()` or `Set([...])`.
     NewSet {
         ty: Option<Type>,
         initial: Option<Box<Expr>>,
     },
-    /// `new Map<K, V>()` or `new Map([[k, v], ...])`.
+    /// `Map<K, V>()` or `Map([[k, v], ...])`.
     NewMap {
         key: Option<Type>,
         value: Option<Type>,

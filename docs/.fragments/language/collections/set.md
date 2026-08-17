@@ -1,5 +1,5 @@
 ```tyrus
-const uniqueTags: Set<string> = new Set(["rust", "native", "rust"]);
+const uniqueTags: Set<string> = Set(["rust", "native", "rust"]);
 uniqueTags.add("fast");                      // Set { "rust", "native", "fast" }
 const hasNative: boolean = uniqueTags.has("native"); // true
 uniqueTags.delete("fast");                   // Set { "rust", "native" }

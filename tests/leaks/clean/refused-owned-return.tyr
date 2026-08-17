@@ -44,13 +44,13 @@ const conditional = (flag: boolean, source: Map<string, i32>): Map<string, i32> 
     if (flag) {
         return source;
     }
-    const fresh = new Map<string, i32>();
+    const fresh = Map<string, i32>();
     fresh.set("b", 2);
     return fresh;
 };
 
 const main = (): void => {
-    const shared = new Map<string, i32>();
+    const shared = Map<string, i32>();
     shared.set("a", 1);
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {

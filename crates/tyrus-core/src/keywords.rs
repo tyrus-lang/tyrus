@@ -79,7 +79,6 @@ pub const ACTIVE_KEYWORDS: &[&str] = &[
     "loop",
     "match",
     "never",
-    "new",
     "not",
     "null",
     "of",
@@ -144,6 +143,7 @@ pub const RESERVED_FUTURE: &[&str] = &[
     "keyof",
     "module",
     "namespace",
+    "new",
     "out",
     "override",
     "package",
@@ -178,6 +178,8 @@ pub const RESERVED_FUTURE: &[&str] = &[
 /// a user declaring `printCR` today and having it collide with the builtin
 /// once its emission lands.
 pub const AMBIENT_BUILTINS: &[&str] = &[
+    "Map",
+    "Set",
     "assert",
     "assertEqual",
     "assertThrows",

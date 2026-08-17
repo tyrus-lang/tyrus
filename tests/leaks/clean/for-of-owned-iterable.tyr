@@ -12,8 +12,8 @@
 // where `stock` is a `Record<string, T>`.
 //
 // A second, independent leak in the same area: a `Record<string, T>`
-// literal (`{ apples: 3 }`, as opposed to `new Map()`) was never registered
-// as owned at all, anywhere — `new Map()`'s own dispatch site claims itself,
+// literal (`{ apples: 3 }`, as opposed to `Map()`) was never registered
+// as owned at all, anywhere — `Map()`'s own dispatch site claims itself,
 // but the object-literal-syntax path building the identical native hash
 // table never did. `m[k]`/`stock["key"]` (`IndexAccess` on a map) shared the
 // exact gap `.get()` already had closed: boxing a fresh `V?` that nothing

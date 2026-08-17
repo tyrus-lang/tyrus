@@ -5357,7 +5357,7 @@ fn emits_lazy_map_get_or_insert_control_flow() {
             return 42;
         };
         const main = (): void => {
-            let values: Map<string, i32> = new Map<string, i32>();
+            let values: Map<string, i32> = Map<string, i32>();
             const first = values.getOrInsert("answer", fallback());
             const second = values.getOrInsert("answer", fallback());
             console.log(first, second);
@@ -5559,14 +5559,14 @@ fn emits_conversions_array_methods_and_process_exit() {
 fn emits_runtime_calls_for_set_and_map_collections() {
     let source = r#"
         const main = (): void => {
-            let s: Set<i32> = new Set<i32>();
+            let s: Set<i32> = Set<i32>();
             s.add(1);
             console.log(s.has(1));
             console.log(s.size);
             for (const v of s) {
                 console.log(v);
             }
-            let m: Map<i32, string> = new Map<i32, string>();
+            let m: Map<i32, string> = Map<i32, string>();
             m.set(7, "seven");
             console.log(m.get(7) ?? "none");
             const entries: [i32, string][] = m.entries();

@@ -524,11 +524,11 @@ fn rejects_semantically_invalid_programs() {
         ("const xs: i32[] = [1, 2, 3]; console.log(\"x\" in xs);", "E0308"),
         ("const r = 0..10; console.log(\"x\" in r);", "E0308"),
         (
-            "const s = new Set<string>([\"a\"]); console.log(1 in s);",
+            "const s = Set<string>([\"a\"]); console.log(1 in s);",
             "E0308",
         ),
         (
-            "const m = new Map<string, i32>(); console.log(1 in m);",
+            "const m = Map<string, i32>(); console.log(1 in m);",
             "E0308",
         ),
         // `in`: right side must be an object/array/Range/Map/Set when the left
@@ -808,7 +808,7 @@ fn rejects_wrong_map_value_type() {
 #[test]
 fn rejects_wrong_map_get_or_insert_value_type() {
     let codes = error_codes(
-        "const run = (): void => { let m: Map<string, i32> = new Map<string, i32>(); const v = m.getOrInsert(\"key\", \"oops\"); console.log(v); };",
+        "const run = (): void => { let m: Map<string, i32> = Map<string, i32>(); const v = m.getOrInsert(\"key\", \"oops\"); console.log(v); };",
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
@@ -833,7 +833,7 @@ fn rejects_unknown_map_method() {
 #[test]
 fn rejects_wrong_set_element_type() {
     let codes = error_codes(
-        "const run = (): void => { let s: Set<i32> = new Set<i32>(); s.add(\"x\"); console.log(s.size); };",
+        "const run = (): void => { let s: Set<i32> = Set<i32>(); s.add(\"x\"); console.log(s.size); };",
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }
@@ -841,7 +841,7 @@ fn rejects_wrong_set_element_type() {
 #[test]
 fn rejects_unknown_set_method() {
     let codes = error_codes(
-        "const run = (): void => { let s: Set<i32> = new Set<i32>(); console.log(s.clear()); };",
+        "const run = (): void => { let s: Set<i32> = Set<i32>(); console.log(s.clear()); };",
     );
     assert!(codes.contains(&"E0599"), "got {codes:?}");
 }
@@ -849,7 +849,7 @@ fn rejects_unknown_set_method() {
 #[test]
 fn rejects_wrong_map_key_type() {
     let codes = error_codes(
-        "const run = (): void => { let m: Map<string, i32> = new Map<string, i32>(); m.set(1, 2); console.log(m.size); };",
+        "const run = (): void => { let m: Map<string, i32> = Map<string, i32>(); m.set(1, 2); console.log(m.size); };",
     );
     assert!(codes.contains(&"E0308"), "got {codes:?}");
 }

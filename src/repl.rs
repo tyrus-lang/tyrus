@@ -341,7 +341,6 @@ fn token_style(
         | Token::Type
         | Token::Typeof
         | Token::Await
-        | Token::New
         | Token::Extends
         | Token::Readonly => Style::new().fg(KEYWORD_COLOR),
         // Operators, including the `and`/`or`/`not` word operators

@@ -23,7 +23,7 @@
 (type_identifier) @type
 
 ((identifier) @keyword
-  (#any-of? @keyword "abstract" "asserts" "class" "constructor" "debugger" "declare" "delete" "get" "implements" "infer" "instanceof" "intrinsic" "is" "keyof" "module" "namespace" "out" "override" "package" "private" "protected" "public" "require" "satisfies" "set" "static" "super" "this" "unique" "var" "when" "with" "yield"))
+  (#any-of? @keyword "abstract" "asserts" "class" "constructor" "debugger" "declare" "delete" "get" "implements" "infer" "instanceof" "intrinsic" "is" "keyof" "module" "namespace" "new" "out" "override" "package" "private" "protected" "public" "require" "satisfies" "set" "static" "super" "this" "unique" "var" "when" "with" "yield"))
 
 [
   "and"
@@ -54,7 +54,6 @@
   "let"
   "loop"
   "match"
-  "new"
   "not"
   "of"
   "or"

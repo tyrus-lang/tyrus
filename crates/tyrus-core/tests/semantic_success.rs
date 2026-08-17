@@ -1659,7 +1659,7 @@ fn accepts_map_get_or_insert_with_a_mutable_value_reference() {
         r#"
             type Counters = Map<string, i32>;
             const run = (): void => {
-                let counters: Counters = new Map<string, i32>();
+                let counters: Counters = Map<string, i32>();
                 let counter = counters.getOrInsert("visits", 0);
                 counter += 1;
                 console.log(counter);
@@ -1773,18 +1773,18 @@ fn accepts_set_and_map_collections() {
             type ScoreMap = Map<string, i32>;
             type NameMap = Map<i32, string>;
             const run = (): void => {
-                let seen: IntSet = new Set<i32>();
+                let seen: IntSet = Set<i32>();
                 seen.add(1);
                 seen.add(1);
                 console.log(seen.size);
                 console.log(seen.has(1));
                 console.log(seen.delete(1));
-                const tags: StringSet = new Set(["a", "b"]);
+                const tags: StringSet = Set(["a", "b"]);
                 for (const tag of tags) {
                     console.log(tag);
                 }
 
-                let scores: ScoreMap = new Map<string, i32>();
+                let scores: ScoreMap = Map<string, i32>();
                 scores.set("ada", 10);
                 const ada: i32? = scores.get("ada");
                 console.log(scores.size);
@@ -1802,7 +1802,7 @@ fn accepts_set_and_map_collections() {
                     console.log(ada);
                 }
 
-                let byId: NameMap = new Map<i32, string>();
+                let byId: NameMap = Map<i32, string>();
                 byId.set(7, "seven");
                 console.log(byId.get(7) ?? "none");
             };
@@ -2083,7 +2083,7 @@ fn accepts_for_of_with_destructuring() {
                 for (const { x, y } of points) {
                     console.log(x * y);
                 }
-                const scores = new Map<string, i32>();
+                const scores = Map<string, i32>();
                 scores.set("ada", 1);
                 for (const [name, score] of scores.entries()) {
                     console.log(name, score);
@@ -2401,10 +2401,10 @@ fn accepts_membership_checks_over_array_range_map_set_and_object() {
                 const r = 0..10;
                 console.log(r.contains(5));
 
-                const names = new Set<string>(["a", "b"]);
+                const names = Set<string>(["a", "b"]);
                 console.log("a" in names);
 
-                const scores = new Map<string, i32>();
+                const scores = Map<string, i32>();
                 console.log("alice" in scores);
 
                 const point: Point = { x: 1, y: 2 };

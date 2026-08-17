@@ -105,7 +105,7 @@ impl<'ctx> Codegen<'ctx> {
                 .as_pointer_value();
             self.emit_map_store(handle, key_ptr.into(), &Type::Str, value, value_ty)?;
         }
-        // Unlike `new Map()`, whose own dispatch site already claims it, a
+        // Unlike `Map()`, whose own dispatch site already claims it, a
         // `Record<string, T>` literal (`{ apples: 3 }`) built through this
         // function was never registered as owned anywhere — it owns a native
         // hash table exactly the same way, released the same way at scope
@@ -117,7 +117,7 @@ impl<'ctx> Codegen<'ctx> {
         Ok(handle.into())
     }
 
-    /// `new Map<K, V>()` / `new Map([[k, v], ...])`.
+    /// `Map<K, V>()` / `Map([[k, v], ...])`.
     pub(super) fn emit_new_map(
         &mut self,
         key_ty: &Type,
@@ -532,7 +532,7 @@ impl<'ctx> Codegen<'ctx> {
 
     // ── Set ────────────────────────────────────────────────────────────────────
 
-    /// `new Set<T>()` / `new Set([...])`.
+    /// `Set<T>()` / `Set([...])`.
     pub(super) fn emit_new_set(
         &mut self,
         element_ty: &Type,

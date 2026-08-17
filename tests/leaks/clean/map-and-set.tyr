@@ -2,9 +2,9 @@
 const main = (): void => {
     let total: usize = 0;
     for (let i: i32 = 0; i < 200; i += 1) {
-        const scores = new Map<string, i32>();
+        const scores = Map<string, i32>();
         scores.set("a", 1);
-        const seen = new Set<i32>();
+        const seen = Set<i32>();
         seen.add(1);
         total += scores.size + seen.size;
     }

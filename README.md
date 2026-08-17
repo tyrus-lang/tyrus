@@ -1893,14 +1893,14 @@ for (const item of stock.keys()) {
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `new Set<T>()` / `new Set([...])` | Create an empty set or one seeded from an array (duplicates dropped). | `Set<T>` |
+| `Set<T>()` / `Set([...])` | Create an empty set or one seeded from an array (duplicates dropped). | `Set<T>` |
 | `s.add(v)` | Add a value (ignored if already present). | `Set<T>` |
 | `s.has(v)` / `s.delete(v)` | Test or remove membership. | `boolean` |
 | `s.size` | Number of elements. | `usize` |
 | `s.values()` | The elements, in insertion order. | `T[]` |
 
 ```typescript
-let seen: Set<i32> = new Set([1, 2, 2, 3]);
+let seen: Set<i32> = Set([1, 2, 2, 3]);
 seen.add(4);
 console.log(seen.size);       // 4
 console.log(seen.has(2));     // true
@@ -1913,7 +1913,7 @@ for (const value of seen) {
 
 | Operation | What it does | Result |
 |-----------|--------------|--------|
-| `new Map<K, V>()` / `new Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
+| `Map<K, V>()` / `Map([[k, v], ...])` | Create an empty map or one seeded from entry pairs. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
 | `m.get(k)` | Read a value. | `V?` (`None` when absent) |
 | `m.getOrInsert(k, v)` | Return a mutable reference to the value, inserting `v` only when the key is absent. The fallback is lazy. | `&mut V` |
@@ -1922,7 +1922,7 @@ for (const value of seen) {
 | `m.keys()` / `m.values()` / `m.entries()` | Keys, values, or `[key, value]` pairs, in insertion order. | `K[]` / `V[]` / `[K, V][]` |
 
 ```typescript
-let scores: Map<string, i32> = new Map<string, i32>();
+let scores: Map<string, i32> = Map<string, i32>();
 scores.set("ada", 10);
 scores.set("linus", 20);
 
@@ -1935,7 +1935,7 @@ for (const entry of scores) {
 }
 
 // Keys are not limited to strings.
-let byId: Map<i32, string> = new Map<i32, string>();
+let byId: Map<i32, string> = Map<i32, string>();
 byId.set(7, "seven");
 console.log(byId.get(7) ?? "missing");
 

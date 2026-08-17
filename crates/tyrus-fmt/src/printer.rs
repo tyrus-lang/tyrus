@@ -1539,7 +1539,7 @@ impl Printer {
                 self.push(")");
             }
             ExprKind::NewSet { ty, initial } => {
-                self.push("new Set");
+                self.push("Set");
                 if let Some(ty) = ty {
                     self.push("<");
                     self.print_type(ty);
@@ -1556,7 +1556,7 @@ impl Printer {
                 value,
                 initial,
             } => {
-                self.push("new Map");
+                self.push("Map");
                 if let (Some(key), Some(value)) = (key, value) {
                     self.push("<");
                     self.print_type(key);
@@ -2509,7 +2509,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
         ExprKind::NewSet { ty, initial } => {
             let type_len = ty.as_ref().map(|ty| 2 + type_inline_len(ty)).unwrap_or(0);
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
-            "new Set()".len() + type_len + inner
+            "Set()".len() + type_len + inner
         }
         ExprKind::NewMap {
             key,
@@ -2521,7 +2521,7 @@ fn expr_inline_len(expr: &Expr) -> usize {
                 _ => 0,
             };
             let inner = initial.as_deref().map(expr_inline_len).unwrap_or(0);
-            "new Map()".len() + type_len + inner
+            "Map()".len() + type_len + inner
         }
         ExprKind::TemplateLit(parts) => {
             let inner: usize = parts

@@ -61,7 +61,7 @@ const main = (): void => {
     }
 
     for (let i: i32 = 0; i < 200; i += 1) {
-        const kept: Map<string, i32> = new Map<string, i32>();
+        const kept: Map<string, i32> = Map<string, i32>();
         kept.set("a", 1);
         total += kept.size;
         continue;

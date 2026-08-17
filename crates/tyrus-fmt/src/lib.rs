@@ -1256,12 +1256,12 @@ mod utility_type_fmt_tests {
     #[test]
     fn formats_set_and_map_collections() {
         let out = fmt(
-            "type Ids = Set<i32>;\ntype Scores = Map<string, i32>;\nconst run = (): void => {\nlet s: Ids = new Set<i32>([1, 2]);\nlet m: Scores = new Map<string, i32>();\nconsole.log(s.size);\nconsole.log(m.size);\n};\n",
+            "type Ids = Set<i32>;\ntype Scores = Map<string, i32>;\nconst run = (): void => {\nlet s: Ids = Set<i32>([1, 2]);\nlet m: Scores = Map<string, i32>();\nconsole.log(s.size);\nconsole.log(m.size);\n};\n",
         );
         assert!(out.contains("type Ids = Set<i32>"));
         assert!(out.contains("type Scores = Map<string, i32>"));
-        assert!(out.contains("new Set<i32>([1, 2])"));
-        assert!(out.contains("new Map<string, i32>()"));
+        assert!(out.contains("Set<i32>([1, 2])"));
+        assert!(out.contains("Map<string, i32>()"));
         assert_eq!(out, fmt(&out), "formatter must be idempotent");
     }
 

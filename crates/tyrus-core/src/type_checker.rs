@@ -5333,7 +5333,7 @@ impl TypeChecker {
         ValueType::Known(Type::Bool)
     }
 
-    /// Type-checks `new Set<T>()` / `new Set([...])`. The element type comes from
+    /// Type-checks `Set<T>()` / `Set([...])`. The element type comes from
     /// the type argument or is inferred from an array initializer.
     fn check_new_set(&mut self, ty: Option<&Type>, initial: Option<&Expr>) -> ValueType {
         let element = match (ty, initial) {
@@ -5348,7 +5348,7 @@ impl TypeChecker {
                 _ => {
                     self.error(
                         "E0282",
-                        "`new Set(...)` initializer must be an array literal".to_string(),
+                        "`Set(...)` initializer must be an array literal".to_string(),
                         None,
                     );
                     None
@@ -5359,7 +5359,7 @@ impl TypeChecker {
         let Some(element) = element else {
             self.error(
                 "E0282",
-                "cannot infer `Set` element type; add a type argument like `new Set<i32>()`"
+                "cannot infer `Set` element type; add a type argument like `Set<i32>()`"
                     .to_string(),
                 None,
             );
@@ -5378,7 +5378,7 @@ impl TypeChecker {
         ValueType::Known(Type::Set(Box::new(element)))
     }
 
-    /// Type-checks `new Map<K, V>()` / `new Map([[k, v], ...])`. Both type
+    /// Type-checks `Map<K, V>()` / `Map([[k, v], ...])`. Both type
     /// arguments are required (they are not inferred from the initializer).
     fn check_new_map(
         &mut self,
@@ -5389,7 +5389,7 @@ impl TypeChecker {
         let (Some(key), Some(value)) = (key, value) else {
             self.error(
                 "E0282",
-                "cannot infer `Map` types; add type arguments like `new Map<string, i32>()`"
+                "cannot infer `Map` types; add type arguments like `Map<string, i32>()`"
                     .to_string(),
                 None,
             );
