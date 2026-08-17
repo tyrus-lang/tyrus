@@ -2039,14 +2039,14 @@ impl<'ctx> Codegen<'ctx> {
                     },
                 ..
             } => {
-                let (Some(key), Some(value)) = (key, value) else {
-                    return Err("error: `Map` requires key and value types".to_string());
+                let (key, value) = match (key, value) {
+                    (Some(key), Some(value)) => (key.clone(), value.clone()),
+                    _ => self
+                        .new_map_entry_types(initial.as_deref())
+                        .ok_or_else(|| "error: cannot infer Map types".to_string())?,
                 };
-                let map = self.emit_new_map(key, value, initial.as_deref())?;
-                self.record_owned_native_result(
-                    map,
-                    Type::Map(Box::new(key.clone()), Box::new(value.clone())),
-                );
+                let map = self.emit_new_map(&key, &value, initial.as_deref())?;
+                self.record_owned_native_result(map, Type::Map(Box::new(key), Box::new(value)));
                 Ok(map)
             }
 
@@ -7119,6 +7119,32 @@ impl<'ctx> Codegen<'ctx> {
         if &resolved_expected != expected {
             return self.emit_expr_as(expr, &resolved_expected);
         }
+        // `Set()`/`Map()` written without type arguments take them from the
+        // annotation, which is the only place they exist. The type checker has
+        // already accepted the pairing; without this the constructor would
+        // reach `emit_expr` with nothing to build from.
+        match (transparent_codegen_type(expected), expr.kind()) {
+            (Type::Set(element), ExprKind::NewSet { ty: None, initial }) => {
+                let element = element.as_ref().clone();
+                let set = self.emit_new_set(&element, initial.as_deref())?;
+                self.record_owned_native_result(set, Type::Set(Box::new(element)));
+                return Ok(set);
+            }
+            (
+                Type::Map(key, value),
+                ExprKind::NewMap {
+                    key: None,
+                    value: None,
+                    initial,
+                },
+            ) => {
+                let (key, value) = (key.as_ref().clone(), value.as_ref().clone());
+                let map = self.emit_new_map(&key, &value, initial.as_deref())?;
+                self.record_owned_native_result(map, Type::Map(Box::new(key), Box::new(value)));
+                return Ok(map);
+            }
+            _ => {}
+        }
         // A tuple filling an array is copied into storage the array owns: the
         // tuple lives in a stack slot, and an array outlives the scope it was
         // built in. Borrowing the slot here would leave a dangling buffer.
@@ -11109,8 +11135,16 @@ impl<'ctx> Codegen<'ctx> {
                     .or_else(|| self.new_set_element_type(initial.as_deref()))?;
                 Some(Type::Set(Box::new(element)))
             }
-            ExprKind::NewMap { key, value, .. } => {
-                Some(Type::Map(Box::new(key.clone()?), Box::new(value.clone()?)))
+            ExprKind::NewMap {
+                key,
+                value,
+                initial,
+            } => {
+                let (key, value) = match (key, value) {
+                    (Some(key), Some(value)) => (key.clone(), value.clone()),
+                    _ => self.new_map_entry_types(initial.as_deref())?,
+                };
+                Some(Type::Map(Box::new(key), Box::new(value)))
             }
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),

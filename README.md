@@ -1894,7 +1894,7 @@ for (const item of stock.keys()) {
 | Operation | What it does | Result |
 |-----------|--------------|--------|
 | `let s: Set<T>;` | Declare an empty set — the annotation is the construction, so no initializer is needed. | `Set<T>` |
-| `Set<T>()` / `Set([...])` | Create an empty set, or one seeded from an array (duplicates dropped). | `Set<T>` |
+| `Set<T>()` / `Set([...])` | Create an empty set, or one seeded from an array (duplicates dropped). The type argument may be omitted whenever the annotation or the elements supply the type. | `Set<T>` |
 | `s.add(v)` | Add a value (ignored if already present). | `Set<T>` |
 | `s.has(v)` / `s.delete(v)` | Test or remove membership. | `boolean` |
 | `s.size` | Number of elements. | `usize` |
@@ -1915,7 +1915,7 @@ for (const value of seen) {
 | Operation | What it does | Result |
 |-----------|--------------|--------|
 | `let m: Map<K, V>;` | Declare an empty map — the annotation is the construction, so no initializer is needed. | `Map<K, V>` |
-| `Map<K, V>()` / `Map<K, V>([[k, v], ...])` | Create an empty map, or one seeded from entry pairs. | `Map<K, V>` |
+| `Map<K, V>()` / `Map([[k, v], ...])` | Create an empty map, or one seeded from entry pairs. The type arguments may be omitted whenever the annotation or the entries supply the types. | `Map<K, V>` |
 | `m.set(k, v)` | Insert or overwrite an entry. | `Map<K, V>` |
 | `m.get(k)` | Read a value. | `V?` (`None` when absent) |
 | `m.getOrInsert(k, v)` | Return a mutable reference to the value, inserting `v` only when the key is absent. The fallback is lazy. | `&mut V` |
@@ -1924,7 +1924,7 @@ for (const value of seen) {
 | `m.keys()` / `m.values()` / `m.entries()` | Keys, values, or `[key, value]` pairs, in insertion order. | `K[]` / `V[]` / `[K, V][]` |
 
 ```typescript
-let scores: Map<string, i32> = Map<string, i32>();
+let scores: Map<string, i32> = Map();
 scores.set("ada", 10);
 scores.set("linus", 20);
 

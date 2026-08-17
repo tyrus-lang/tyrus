@@ -2642,3 +2642,34 @@ fn accepts_math_advanced_function_imports_and_usage() {
         "#,
     );
 }
+
+/// `Map` and `Set` take their types from whatever names them: the type
+/// arguments, the type the context expects, or — for `Map`, as for `Set`
+/// already — the entries of the initializer. Writing `Map<string, i32>` beside
+/// entries that already read `string` and `i32` says the same thing twice.
+#[test]
+fn accepts_maps_and_sets_that_take_their_types_from_the_context_or_the_entries() {
+    assert_well_typed(
+        r#"
+            type Counters = Map<string, i32>;
+            type Rates = Map<string, f64>;
+            type Marks = Set<f64>;
+            const main = (): void => {
+                const inferred = Map([["ada", 1], ["grace", 2]]);
+                console.log(inferred.size);
+
+                const annotated: Counters = Map([["ada", 1]]);
+                console.log(annotated.size);
+
+                const widened: Rates = Map([["half", 1]]);
+                console.log(widened.size);
+
+                const empty: Counters = Map();
+                console.log(empty.size);
+
+                const marks: Marks = Set([1, 2]);
+                console.log(marks.size);
+            };
+        "#,
+    );
+}

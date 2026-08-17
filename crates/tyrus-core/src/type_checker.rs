@@ -4204,7 +4204,7 @@ impl TypeChecker {
                 expr.span,
             )
         } else {
-            self.check_expr_inner(expr)
+            self.check_expr_inner(expr, expected)
         };
         if let (
             Expr {
@@ -4404,14 +4404,19 @@ impl TypeChecker {
         ValueType::Known(function)
     }
 
-    fn check_expr_inner(&mut self, expr: &Expr) -> ValueType {
+    fn check_expr_inner(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
         self.span_stack.push(expr.span);
-        let result = self.check_expr_kind(expr);
+        let result = self.check_expr_kind(expr, expected);
         self.span_stack.pop();
         result
     }
 
-    fn check_expr_kind(&mut self, expr: &Expr) -> ValueType {
+    /// `expected` is the type the surrounding context requires, when it has
+    /// one — the annotation on a binding, a parameter type, a return type. It
+    /// is only consulted by the arms that cannot type themselves without it;
+    /// everything else types bottom-up and is checked against the context by
+    /// the caller.
+    fn check_expr_kind(&mut self, expr: &Expr, expected: Option<&Type>) -> ValueType {
         // `styleText(...)` and `styleText.a.b(...)` are recognized by shape and
         // always produce a `string`; intercept before the generic call paths.
         if let Some(styled) = self.check_style_text(expr) {
@@ -4527,12 +4532,14 @@ impl TypeChecker {
                 }
                 ValueType::Known(Type::Regex)
             }
-            ExprKind::NewSet { ty, initial } => self.check_new_set(ty.as_ref(), initial.as_deref()),
+            ExprKind::NewSet { ty, initial } => {
+                self.check_new_set(ty.as_ref(), initial.as_deref(), expected)
+            }
             ExprKind::NewMap {
                 key,
                 value,
                 initial,
-            } => self.check_new_map(key.as_ref(), value.as_ref(), initial.as_deref()),
+            } => self.check_new_map(key.as_ref(), value.as_ref(), initial.as_deref(), expected),
             ExprKind::IntLit(value) if *value < 0 => ValueType::NegativeIntegerLiteral,
             ExprKind::IntLit(_) => ValueType::IntegerLiteral,
             ExprKind::UIntLit(_) => ValueType::UnsignedIntegerLiteral,
@@ -5328,9 +5335,52 @@ impl TypeChecker {
         ValueType::Known(Type::Bool)
     }
 
-    /// Type-checks `Set<T>()` / `Set([...])`. The element type comes from
-    /// the type argument or is inferred from an array initializer.
-    fn check_new_set(&mut self, ty: Option<&Type>, initial: Option<&Expr>) -> ValueType {
+    /// The collection type a context expects, with a name resolved through the
+    /// type aliases first: `type Counters = Map<string, i32>` has to supply
+    /// its key and value types just as the spelled-out type does.
+    fn expected_collection(&self, expected: &Type) -> Type {
+        match expected {
+            Type::Named(name) => self
+                .type_aliases
+                .get(name)
+                .cloned()
+                .unwrap_or_else(|| expected.clone()),
+            _ => expected.clone(),
+        }
+    }
+
+    /// The element type a context expects a `Set` to have, when the context is
+    /// a `Set` at all. `Set()` written without a type argument carries no
+    /// element type of its own, so the annotation is the only source there is.
+    fn expected_set_element(&self, expected: &Type) -> Option<Type> {
+        match transparent_type(&self.expected_collection(expected)) {
+            Type::Set(element) => Some(element.as_ref().clone()),
+            _ => None,
+        }
+    }
+
+    /// The key and value types a context expects a `Map` to have. Same role as
+    /// [`Self::expected_set_element`], for the two-type collection.
+    fn expected_map_entry(&self, expected: &Type) -> Option<(Type, Type)> {
+        match transparent_type(&self.expected_collection(expected)) {
+            Type::Map(key, value) => Some((key.as_ref().clone(), value.as_ref().clone())),
+            _ => None,
+        }
+    }
+
+    /// Type-checks `Set<T>()` / `Set([...])`. The element type comes from the
+    /// type argument, from the type the context expects, or is inferred from
+    /// an array initializer, in that order: an explicit argument is the
+    /// author's word and outranks both, and an annotation is a stated intent
+    /// that outranks what the initializer happens to contain.
+    fn check_new_set(
+        &mut self,
+        ty: Option<&Type>,
+        initial: Option<&Expr>,
+        expected: Option<&Type>,
+    ) -> ValueType {
+        let from_context = expected.and_then(|expected| self.expected_set_element(expected));
+        let ty = ty.or(from_context.as_ref());
         let element = match (ty, initial) {
             (Some(t), Some(init)) => {
                 self.check_expr_as(init, &Type::Array(Box::new(t.clone())));
@@ -5373,27 +5423,45 @@ impl TypeChecker {
         ValueType::Known(Type::Set(Box::new(element)))
     }
 
-    /// Type-checks `Map<K, V>()` / `Map([[k, v], ...])`. Both type
-    /// arguments are required (they are not inferred from the initializer).
+    /// Type-checks `Map<K, V>()` / `Map([[k, v], ...])`. The two types come
+    /// from the type arguments, from the type the context expects, or are
+    /// inferred from an array-of-pairs initializer, in the same order of
+    /// precedence `Set` uses.
     fn check_new_map(
         &mut self,
         key: Option<&Type>,
         value: Option<&Type>,
         initial: Option<&Expr>,
+        expected: Option<&Type>,
     ) -> ValueType {
-        let (Some(key), Some(value)) = (key, value) else {
+        let from_context = expected.and_then(|expected| self.expected_map_entry(expected));
+        let named = match (key, value) {
+            (Some(key), Some(value)) => Some((key.clone(), value.clone())),
+            _ => from_context,
+        };
+        // Nothing named the types, so the entries have to. The initializer is
+        // checked once here and the pair types read off the result, rather than
+        // checked a second time against the types it just produced: that pass
+        // would register every entry expression twice and double the ordinals
+        // hover reads back.
+        let entries = match (&named, initial) {
+            (Some(named), _) => Some(named.clone()),
+            (None, Some(init)) => {
+                let checked = self.check_expr(init);
+                infer_map_entry_types(&checked)
+            }
+            (None, None) => None,
+        };
+        let Some((key, value)) = entries else {
             self.error(
                 "E0282",
                 "cannot infer `Map` types; add type arguments like `Map<string, i32>()`"
                     .to_string(),
                 None,
             );
-            if let Some(init) = initial {
-                self.check_expr(init);
-            }
             return ValueType::Error;
         };
-        if !is_collection_key_type(key) {
+        if !is_collection_key_type(&key) {
             self.error(
                 "map-invalid-key",
                 format!("`Map` keys must be a string or a numeric or boolean type, found `{key}`"),
@@ -5401,11 +5469,15 @@ impl TypeChecker {
             );
             return ValueType::Error;
         }
-        if let Some(init) = initial {
-            let entry = Type::Tuple(vec![key.clone(), value.clone()]);
-            self.check_expr_as(init, &Type::Array(Box::new(entry)));
+        // Only the inferring path has checked the initializer already. When
+        // the types were named, the entries still have to answer to them.
+        if named.is_some() {
+            if let Some(init) = initial {
+                let entry = Type::Tuple(vec![key.clone(), value.clone()]);
+                self.check_expr_as(init, &Type::Array(Box::new(entry)));
+            }
         }
-        ValueType::Known(Type::Map(Box::new(key.clone()), Box::new(value.clone())))
+        ValueType::Known(Type::Map(Box::new(key), Box::new(value)))
     }
 
     fn check_binary(&mut self, op: &BinOp, left: &Expr, right: &Expr) -> ValueType {
@@ -13795,6 +13867,46 @@ fn infer_array_element_type(values: &[ValueType]) -> Option<Type> {
         .iter()
         .all(|value| is_assignable(&inferred, value))
         .then_some(inferred)
+}
+
+/// The key and value types of `Map([[k, v], ...])`, read off the already
+/// checked initializer. Every entry has to be a pair, and the keys and the
+/// values each have to agree on a single type — the same rule an array
+/// literal's elements answer to, applied to the two halves separately.
+fn infer_map_entry_types(entries: &ValueType) -> Option<(Type, Type)> {
+    // An initializer that already has a type (a binding, not a literal) names
+    // the pair directly.
+    let entries = match entries {
+        ValueType::Array(entries) => entries,
+        ValueType::Known(Type::Array(entry)) => match transparent_type(entry) {
+            Type::Tuple(pair) if pair.len() == 2 => {
+                return Some((pair[0].clone(), pair[1].clone()));
+            }
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut keys = Vec::with_capacity(entries.len());
+    let mut values = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let (key, value) = match entry {
+            ValueType::Array(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
+            ValueType::Known(ty) => match transparent_type(ty) {
+                Type::Tuple(pair) if pair.len() == 2 => (
+                    ValueType::Known(pair[0].clone()),
+                    ValueType::Known(pair[1].clone()),
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        keys.push(key);
+        values.push(value);
+    }
+    Some((
+        infer_array_element_type(&keys)?,
+        infer_array_element_type(&values)?,
+    ))
 }
 
 fn infer_callback_return(values: &[ValueType]) -> Option<Type> {

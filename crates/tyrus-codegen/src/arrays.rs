@@ -205,6 +205,37 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// The key and value types of `Map([[k, v], ...])`, recovered from the
+    /// initializer the same way [`Self::new_set_element_type`] recovers a set's
+    /// element type. The type checker has already agreed these types exist;
+    /// this reads them again because the constructor node carries no type once
+    /// the author omitted the arguments.
+    pub(super) fn new_map_entry_types(&self, initial: Option<&Expr>) -> Option<(Type, Type)> {
+        let Some(Expr {
+            kind: ExprKind::ArrayLit(entries),
+            ..
+        }) = initial
+        else {
+            return None;
+        };
+        let mut keys = Vec::with_capacity(entries.len());
+        let mut values = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let ExprKind::ArrayLit(pair) = entry.kind() else {
+                return None;
+            };
+            if pair.len() != 2 {
+                return None;
+            }
+            keys.push(pair[0].clone());
+            values.push(pair[1].clone());
+        }
+        Some((
+            self.infer_array_literal_type(&keys)?,
+            self.infer_array_literal_type(&values)?,
+        ))
+    }
+
     pub(super) fn infer_array_literal_type(&self, values: &[Expr]) -> Option<Type> {
         let first = values.first()?;
         let inferred = match first.kind() {

@@ -1702,3 +1702,29 @@ fn overlapping_behavior_interfaces_require_unambiguous_method_names() {
         "the primary range must point at the ambiguous method"
     );
 }
+
+/// `Map` infers from its entries, but only when the entries agree on one key
+/// type and one value type and every one of them is a pair. Anything else has
+/// no single answer, and guessing one would silently pick a type the author
+/// never wrote — so it stays an error asking for the type arguments.
+#[test]
+fn rejects_map_entries_that_do_not_determine_one_pair_of_types() {
+    for entries in [
+        // Values disagree.
+        r#"[["a", 1], ["b", "two"]]"#,
+        // Keys disagree.
+        r#"[["a", 1], [2, 3]]"#,
+        // Not a pair.
+        r#"[["a", 1, 2]]"#,
+        // No entry to read a type from.
+        "[]",
+        // A key type a hash table cannot hold.
+        "[[[1], 2]]",
+    ] {
+        let source = format!("const main = (): void => {{ const m = Map({entries}); }};");
+        assert!(
+            error_codes(&source).contains(&"E0282"),
+            "`Map({entries})` must report E0282"
+        );
+    }
+}
