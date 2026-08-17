@@ -13,6 +13,14 @@ description: Literais de string, template literals, interpolação, texto multil
 
 O formatter normaliza aspas conforme `quote_style`.
 
+## Strings multilinha
+
+Uma string delimitada por `"""` pode ocupar várias linhas mantendo o alinhamento com o código ao redor. O compilador remove o recuo em tempo de compilação: de cada linha, ele retira tantos espaços à esquerda quanto o `"""` de fechamento estiver recuado, e descarta uma primeira linha deixada em branco logo após o `"""` de abertura. O resultado é um literal `string` comum, então não há custo em runtime para escrever uma query ou um template alinhado em vez de rente à margem esquerda.
+
+<!-- @include: ../../.fragments/language/strings/multiline-strings.md -->
+
+A margem de dedent conta apenas espaços; um `"""` fechado numa linha recuada com tabs mede margem zero, então use espaços para o recuo que você quer remover.
+
 ## Template literals
 
 Use template literals para interpolação e texto multiline.

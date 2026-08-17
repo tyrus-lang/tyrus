@@ -13,6 +13,14 @@ description: String literals, template literals, interpolation, multiline text, 
 
 The formatter normalizes quotes according to `quote_style`.
 
+## Multiline Strings
+
+A string delimited by `"""` can span multiple lines while staying aligned with the surrounding code. The compiler dedents it at compile time: from every line, it strips as many leading spaces as the closing `"""` itself is indented with, and it drops a first line left blank right after the opening `"""`. The result is an ordinary `string` literal, so there is no runtime cost to writing an aligned query or template instead of one flush against the left margin.
+
+<!-- @include: ../.fragments/language/strings/multiline-strings.md -->
+
+The dedent margin only counts spaces; a `"""` closed on a tab-indented line measures a margin of zero, so use spaces for the indentation you want stripped.
+
 ## Template Literals
 
 Use template literals for interpolation and multiline text.

@@ -918,6 +918,20 @@ console.log(message); // Valor: 3.14 | Codigo: 0042
 
 `.Nf` requires a float value and `0Nd` requires an integer value; a mismatch is a compile error (`E0717`) naming the required kind.
 
+### Multiline strings
+
+A string delimited by `"""` can span multiple lines while staying aligned with the surrounding code. The compiler dedents it at compile time: from every line, it strips as many leading spaces as the closing `"""` itself is indented with, and it drops a first line left blank right after the opening `"""`. The result is an ordinary `string` literal, so there is no runtime cost to writing an aligned query or template instead of one flush against the left margin.
+
+```typescript
+const query: string = """
+    SELECT id, name
+    FROM users
+    WHERE active = true
+    """;
+```
+
+The dedent margin only counts spaces; a `"""` closed on a tab-indented line measures a margin of zero, so use spaces for the indentation you want stripped.
+
 ### Comments
 
 tyrus supports TypeScript-style line and block comments. Comments are discarded by the lexer and do not affect semantic analysis or native code generation.

@@ -13,6 +13,14 @@ description: Literales de cadena, template literals, interpolación, texto multi
 
 El formateador normaliza las comillas según `quote_style`.
 
+## Cadenas multilínea
+
+Una cadena delimitada por `"""` puede ocupar varias líneas manteniendo la alineación con el código circundante. El compilador la desindenta en tiempo de compilación: de cada línea, quita tantos espacios a la izquierda como los que tenga el `"""` de cierre, y descarta una primera línea dejada en blanco justo después del `"""` de apertura. El resultado es un literal `string` común, así que no hay costo en runtime por escribir una consulta o una plantilla alineada en lugar de una pegada al margen izquierdo.
+
+<!-- @include: ../../.fragments/language/strings/multiline-strings.md -->
+
+El margen de desindentación solo cuenta espacios; un `"""` cerrado en una línea indentada con tabulaciones mide un margen de cero, así que usa espacios para la indentación que quieras eliminar.
+
 ## Template literals
 
 Usa template literals para interpolación y texto multilínea.

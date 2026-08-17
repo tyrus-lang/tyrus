@@ -779,6 +779,55 @@ pub fn lex(source: &str) -> Result<Vec<Token>, LexError> {
         .collect())
 }
 
+fn scan_multiline_string_literal(source: &str, start: usize) -> Option<(Token, usize)> {
+    if !source[start..].starts_with("\"\"\"") {
+        return None;
+    }
+    let mut end = start + 3;
+    while end < source.len() {
+        if source[end..].starts_with("\"\"\"") {
+            let raw = &source[start + 3..end];
+            let dedented = dedent_multiline_raw(raw);
+            return Some((Token::StringLit(dedented), end + 3));
+        }
+        end += 1;
+    }
+    None
+}
+
+/// Dedents the raw text captured between a `"""` opening and closing
+/// delimiter. The line directly before the closing delimiter is never part
+/// of the string's content: it only carries the indentation (the dedent
+/// margin) that gets stripped from every other line. That margin is read
+/// from `raw` itself, not from the closing delimiter's position in the
+/// surrounding source, so trailing code after the string cannot skew it.
+fn dedent_multiline_raw(raw: &str) -> String {
+    let (body, closing_line) = match raw.rfind('\n') {
+        Some(idx) => (&raw[..idx], &raw[idx + 1..]),
+        None => (raw, ""),
+    };
+    let closing_indent = closing_line.chars().take_while(|c| *c == ' ').count();
+
+    if body.is_empty() {
+        return String::new();
+    }
+
+    let mut lines = body.split('\n').peekable();
+    if lines.peek().is_some_and(|line| line.trim().is_empty()) {
+        lines.next();
+    }
+
+    let mut result = String::new();
+    for line in lines {
+        let spaces = line.chars().take_while(|c| *c == ' ').count();
+        let to_remove = spaces.min(closing_indent);
+        result.push_str(&line[to_remove..]);
+        result.push('\n');
+    }
+    result.pop();
+    result
+}
+
 pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError> {
     let mut lexer = Token::lexer(source).spanned().peekable();
     let mut tokens = Vec::new();
@@ -791,6 +840,31 @@ pub fn lex_spanned(source: &str) -> Result<Vec<(Token, Range<usize>)>, LexError>
         }
         match result {
             Ok(token) => {
+                match token {
+                    Token::StringLit(ref s)
+                        if s.is_empty()
+                            && source
+                                .get(range.start..)
+                                .is_some_and(|rest| rest.starts_with("\"\"\"")) =>
+                    {
+                        let Some((token, end)) = scan_multiline_string_literal(source, range.start)
+                        else {
+                            return Err(LexError {
+                                range: range.start..source.len(),
+                            });
+                        };
+                        tokens.push((token, range.start..end));
+                        cursor = end;
+                        while lexer
+                            .peek()
+                            .is_some_and(|(_, next_range)| next_range.start < end)
+                        {
+                            lexer.next();
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
                 if matches!(token, Token::Slash)
                     && can_start_regex_literal(tokens.last().map(|(token, _)| token))
                 {

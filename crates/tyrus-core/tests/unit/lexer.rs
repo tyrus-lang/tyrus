@@ -280,3 +280,106 @@ fn reports_invalid_token_range() {
     let start = source.find("1_000_").unwrap();
     assert_eq!(error.range, start..start + "1_000_".len());
 }
+
+#[test]
+fn tokenizes_multiline_string_with_dedent() {
+    let source = r#"const query = """
+    SELECT id, nome
+    FROM usuarios
+    WHERE ativo = true
+    """;"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("query".to_string()),
+            Token::Eq,
+            Token::StringLit("SELECT id, nome\nFROM usuarios\nWHERE ativo = true".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_with_zero_closing_indent() {
+    let source = r#"const x = """
+line1
+    line2
+""";"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("x".to_string()),
+            Token::Eq,
+            Token::StringLit("line1\n    line2".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_with_first_line_empty() {
+    let source = r#"const x = """
+    line1
+    line2
+    """;"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("x".to_string()),
+            Token::Eq,
+            Token::StringLit("line1\nline2".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_ignoring_tab_indentation() {
+    // Only spaces count as indentation for dedent purposes; a tab-indented
+    // closing delimiter measures as zero margin, so no columns are stripped.
+    let source = "const x = \"\"\"\n\tline1\n\tline2\n\t\"\"\";";
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert_eq!(
+        tokens,
+        vec![
+            Token::Const,
+            Token::Ident("x".to_string()),
+            Token::Eq,
+            Token::StringLit("\tline1\n\tline2".to_string()),
+            Token::Semicolon,
+        ]
+    );
+}
+
+#[test]
+fn tokenizes_multiline_string_dedent_ignores_trailing_source() {
+    // The dedent margin comes from the closing delimiter's own line, not
+    // from whatever line happens to be last in the file. A differently
+    // indented statement after the string must not skew the margin.
+    let source = r#"function run(): void {
+    const query = """
+        SELECT id
+        FROM usuarios
+        """;
+    console.log(query);
+}"#;
+    let tokens = crate::lexer::lex(source).unwrap();
+    assert!(tokens.contains(&Token::StringLit("SELECT id\nFROM usuarios".to_string())));
+}
+
+#[test]
+fn rejects_unterminated_multiline_string() {
+    let source = r#"const x = """
+    line1
+    line2"#;
+    let error =
+        crate::lexer::lex(source).expect_err("unterminated multiline string should fail lexing");
+    let start = source.find("\"\"\"").unwrap();
+    assert_eq!(error.range, start..source.len());
+}
