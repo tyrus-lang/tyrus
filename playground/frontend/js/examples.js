@@ -2,15 +2,38 @@ var TyrusExamples = (function () {
     var examples = [
         {
             name: 'Hello World',
-            code: 'const main = (): void => {\n    print("Hello, Tyrus!");\n}\n'
+            code: `const main = (): void => {
+    print("Hello, World!");
+};
+`,
         },
         {
             name: 'Fibonacci',
-            code: 'function fibonacci(n: i32): i32 {\n    if (n <= 1) { return n; }\n    return fibonacci(n - 1) + fibonacci(n - 2);\n}\n\nconst main = (): void => {\n    print(`fibonacci(10) = ${fibonacci(10)}`);\n}\n'
+            code: `function fibonacci(n: i32): i32 {
+    if (n <= 1) {
+        return n; 
+    }
+
+    return fibonacci(n - 1) + fibonacci(n - 2);
+}
+
+const main = (): void => {
+    print(\`fibonacci(10) = \${fibonacci(10)}\`);
+};
+`,
         },
         {
             name: 'Match',
-            code: 'const main = (): void => {\n    let status: i32 = 200;\n    match (status) {\n        (200) => { print("Status: OK") }\n        (404) => { print("Status: Not Found") }\n        _ => { print(`Status: Other (${status})`) }\n    }\n}\n'
+            code: `const main = (): void => {
+    let status: i32 = 200;
+    
+    match (status) {
+        (200) => { print("Status: OK") }
+        (404) => { print("Status: Not Found") }
+        _ => { print(\`Status: Other(\${ status })\`) }
+    }
+};
+`
         },
         {
             name: 'Loops',

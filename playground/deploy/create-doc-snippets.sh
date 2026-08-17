@@ -36,7 +36,7 @@ echo "Creating permanent documentation snippets..."
 echo ""
 
 create_snippet "hello-world" 'function main(): void {
-    print("Hello, Tyrus!");
+    print("Hello, World!");
 }'
 
 create_snippet "fibonacci" 'function fibonacci(n: i32): i32 {
