@@ -30,6 +30,9 @@
             } else {
                 setStatus('Ready', '');
             }
+        }).catch(function (err) {
+            setStatus('Error: ' + err.message, 'error');
+            console.error('Failed to initialize editor:', err);
         });
     }
 

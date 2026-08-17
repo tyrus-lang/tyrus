@@ -373,10 +373,10 @@ window.TyrusMonarch = {{
         '+', '-', '*', '/', '&', '|', '^', '%', '<<', '>>', '>>>',
         '+=', '-=', '*=', '/=', '&=', '|=', '^=', '%=', '<<=', '>>=', '>>>='
     ],
-    symbols: /[=><!~?:&|+\\-*/^%]+/,
+    symbols: /[=><!~?:&|+*/^%-]+/,
     tokenizer: {{
         root: [
-            [/[a-zA-Z_$][\\w$]*/, {{
+            [/[a-zA-Z_$][\w$]*/, {{
                 cases: {{
                     '@literals': 'constant',
                     '@keywords': 'keyword',
@@ -386,41 +386,41 @@ window.TyrusMonarch = {{
                 }}
             }}],
             {{ include: '@whitespace' }},
-            [/\\{{|\\}}/, 'delimiter.bracket'],
-            [/\\(|\\)/, 'delimiter.parenthesis'],
-            [/\\[|\\]/, 'delimiter.square'],
+            [/\{{|\}}/, 'delimiter.bracket'],
+            [/\(|\)/, 'delimiter.parenthesis'],
+            [/\[|\]/, 'delimiter.square'],
             [/@symbols/, {{
                 cases: {{
                     '@operators': 'operator',
                     '@default': ''
                 }}
             }}],
-            [/\\d*\\.\\d+([eE][-+]?\\d+)?/, 'number.float'],
+            [/\d*\.\d+([eE][-+]?\d+)?/, 'number.float'],
             [/0[xX][0-9a-fA-F]+/, 'number.hex'],
-            [/\\d+/, 'number'],
-            [/"([^"\\\\]|\\\\.)*$/, 'string.invalid'],
-            [/'([^'\\\\]|\\\\.)*$/, 'string.invalid'],
+            [/\d+/, 'number'],
+            [/"([^"\\]|\\.)*$/, 'string.invalid'],
+            [/'([^'\\]|\\.)*$/, 'string.invalid'],
             [/"/, 'string', '@doubleString'],
             [/'/, 'string', '@singleString'],
         ],
         whitespace: [
-            [/[^ \\t\\r\\n]+/, 'white'],
-            [/\\/\\/.*$/, 'comment'],
-            [/\\/\\*/, 'comment', '@comment'],
+            [/[^ \t\r\n]+/, 'white'],
+            [/\/\/.*$/, 'comment'],
+            [/\/\*/, 'comment', '@comment'],
         ],
         comment: [
             [/[^/*]+/, 'comment'],
-            [/\\*\\//, 'comment', '@pop'],
+            [/\*\//, 'comment', '@pop'],
             [/[/*]/, 'comment']
         ],
         doubleString: [
-            [/[^\\\\\"]+/, 'string'],
-            [/\\\\./, 'string.escape'],
+            [/[^"\\]+/, 'string'],
+            [/\\./, 'string.escape'],
             [/"/, 'string', '@pop']
         ],
         singleString: [
-            [/[^\\\\']+/,'string'],
-            [/\\\\./, 'string.escape'],
+            [/[^'\\]+/,'string'],
+            [/\\./, 'string.escape'],
             [/'/, 'string', '@pop']
         ],
     }},

@@ -5,28 +5,196 @@ use crate::types::alloc_c_string;
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
+// ── format string processor ─────────────────────────────────────────────────
+
+#[derive(Clone, Copy)]
+enum OutputTarget {
+    Stdout,
+    Stderr,
+}
+
+unsafe fn write_bytes(target: OutputTarget, bytes: &[u8]) {
+    match target {
+        OutputTarget::Stdout => crate::output::write_stdout(bytes),
+        OutputTarget::Stderr => crate::output::write_stderr(bytes),
+    }
+}
+
+unsafe fn write_i64_to(target: OutputTarget, mut val: i64) -> i32 {
+    let mut buf = [0u8; 24];
+    let mut pos = 24;
+    let negative = val < 0;
+    if negative {
+        val = -val;
+    }
+    let mut n = val as u64;
+    if n == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while n > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (n % 10) as u8;
+            n /= 10;
+        }
+    }
+    if negative {
+        pos -= 1;
+        buf[pos] = b'-';
+    }
+    let len = 24 - pos;
+    write_bytes(target, &buf[pos..24]);
+    len as i32
+}
+
+unsafe fn write_u64_to(target: OutputTarget, mut val: u64) -> i32 {
+    let mut buf = [0u8; 24];
+    let mut pos = 24;
+    if val == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+    } else {
+        while val > 0 {
+            pos -= 1;
+            buf[pos] = b'0' + (val % 10) as u8;
+            val /= 10;
+        }
+    }
+    let len = 24 - pos;
+    write_bytes(target, &buf[pos..24]);
+    len as i32
+}
+
+/// Core printf-style formatter. Processes %s, %d, %u, %lld, %llu.
+/// Returns number of bytes written.
+///
+/// # Safety
+/// `format` must be a valid NUL-terminated C string.
+unsafe fn format_printf(
+    target: OutputTarget,
+    format: *const c_char,
+    varargs: *const c_void,
+) -> i32 {
+    if format.is_null() {
+        return 0;
+    }
+    let mut written = 0i32;
+    let mut arg_ptr = varargs as *const u8;
+    let mut i = 0;
+    loop {
+        let ch = *format.add(i) as u8;
+        if ch == 0 {
+            break;
+        }
+        if ch == b'%' {
+            i += 1;
+            let spec = *format.add(i) as u8;
+            match spec {
+                b's' => {
+                    let ptr = *(arg_ptr as *const *const c_char);
+                    arg_ptr = arg_ptr.add(4);
+                    if ptr.is_null() {
+                        let null_str = b"(null)";
+                        write_bytes(target, null_str);
+                        written += null_str.len() as i32;
+                    } else {
+                        let mut slen = 0;
+                        while *ptr.add(slen) != 0 {
+                            slen += 1;
+                        }
+                        if slen > 0 {
+                            write_bytes(
+                                target,
+                                core::slice::from_raw_parts(ptr as *const u8, slen),
+                            );
+                        }
+                        written += slen as i32;
+                    }
+                }
+                b'd' | b'i' => {
+                    let val = *(arg_ptr as *const i32);
+                    arg_ptr = arg_ptr.add(4);
+                    written += write_i64_to(target, val as i64);
+                }
+                b'u' => {
+                    let val = *(arg_ptr as *const u32);
+                    arg_ptr = arg_ptr.add(4);
+                    written += write_u64_to(target, val as u64);
+                }
+                b'l' => {
+                    i += 1;
+                    let spec2 = *format.add(i) as u8;
+                    if spec2 == b'l' {
+                        i += 1;
+                        let spec3 = *format.add(i) as u8;
+                        match spec3 {
+                            b'd' | b'i' => {
+                                let ptr = arg_ptr as *const i64;
+                                let val = ptr.read_unaligned();
+                                arg_ptr = arg_ptr.add(8);
+                                written += write_i64_to(target, val);
+                            }
+                            b'u' => {
+                                let ptr = arg_ptr as *const u64;
+                                let val = ptr.read_unaligned();
+                                arg_ptr = arg_ptr.add(8);
+                                written += write_u64_to(target, val);
+                            }
+                            _ => {
+                                write_bytes(target, b"%ll");
+                                written += 3;
+                            }
+                        }
+                    } else {
+                        write_bytes(target, b"%");
+                        written += 1;
+                        let tmp = [spec2];
+                        write_bytes(target, &tmp);
+                        written += 1;
+                    }
+                }
+                b'%' => {
+                    write_bytes(target, b"%");
+                    written += 1;
+                }
+                _ => {
+                    write_bytes(target, b"%");
+                    written += 1;
+                    let tmp = [spec];
+                    write_bytes(target, &tmp);
+                    written += 1;
+                }
+            }
+        } else {
+            let start = i;
+            while i < usize::MAX {
+                let c = *format.add(i) as u8;
+                if c == 0 || c == b'%' {
+                    break;
+                }
+                i += 1;
+            }
+            let slice = core::slice::from_raw_parts(format.add(start) as *const u8, i - start);
+            write_bytes(target, slice);
+            written += (i - start) as i32;
+            continue;
+        }
+        i += 1;
+    }
+    written
+}
+
 // ── libc stubs needed by codegen ─────────────────────────────────────────────
 
 /// Minimal printf implementation for WASM sandbox.
-/// Writes the format string content to the stdout capture buffer.
 /// Accepts 2 args because LLVM lowers `printf(ptr, ...)` to `(ptr, ptr) -> i32`
 /// on wasm32 — second ptr is the hidden variadic args pointer.
 ///
 /// # Safety
 /// `format` must be a valid NUL-terminated C string.
 #[no_mangle]
-pub unsafe extern "C" fn printf(format: *const c_char, _varargs: *const c_void) -> i32 {
-    if format.is_null() {
-        return 0;
-    }
-    let mut len = 0;
-    while *format.add(len) != 0 {
-        len += 1;
-    }
-    if len > 0 {
-        crate::output::write_stdout(core::slice::from_raw_parts(format as *const u8, len));
-    }
-    len as i32
+pub unsafe extern "C" fn printf(format: *const c_char, varargs: *const c_void) -> i32 {
+    format_printf(OutputTarget::Stdout, format, varargs)
 }
 
 /// Minimal fprintf for WASM sandbox.
@@ -38,19 +206,25 @@ pub unsafe extern "C" fn printf(format: *const c_char, _varargs: *const c_void) 
 pub unsafe extern "C" fn fprintf(
     _stream: *mut c_void,
     format: *const c_char,
-    _varargs: *const c_void,
+    varargs: *const c_void,
 ) -> i32 {
-    if format.is_null() {
-        return 0;
-    }
-    let mut len = 0;
-    while *format.add(len) != 0 {
-        len += 1;
-    }
-    if len > 0 {
-        crate::output::write_stdout(core::slice::from_raw_parts(format as *const u8, len));
-    }
-    len as i32
+    format_printf(OutputTarget::Stdout, format, varargs)
+}
+
+/// Minimal dprintf for WASM sandbox.
+/// Matches libc signature: `dprintf(int fd, const char *format, ...)`.
+/// fd=2 (stderr) writes to stderr capture; all other fds go to stdout.
+///
+/// # Safety
+/// `format` must be a valid NUL-terminated C string.
+#[no_mangle]
+pub unsafe extern "C" fn dprintf(fd: i32, format: *const c_char, varargs: *const c_void) -> i32 {
+    let target = if fd == 2 {
+        OutputTarget::Stderr
+    } else {
+        OutputTarget::Stdout
+    };
+    format_printf(target, format, varargs)
 }
 
 /// Minimal sprintf for WASM sandbox.

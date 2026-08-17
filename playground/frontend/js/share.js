@@ -1,6 +1,9 @@
 var TyrusShare = (function () {
-    var API_BASE = '/api/playground';
     var MAX_CODE_SIZE = 8192;
+
+    function apiBase() {
+        return (window.PLAYGROUND_API_URL || '') + '/api/playground';
+    }
 
     async function share(code) {
         if (code.length > MAX_CODE_SIZE) {
@@ -9,7 +12,7 @@ var TyrusShare = (function () {
 
         var compressed = await compressCode(code);
 
-        var response = await fetch(API_BASE, {
+        var response = await fetch(apiBase(), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -29,7 +32,7 @@ var TyrusShare = (function () {
     }
 
     async function load(shortId) {
-        var response = await fetch(API_BASE + '/' + shortId);
+        var response = await fetch(apiBase() + '/' + shortId);
         if (!response.ok) {
             throw new Error('Snippet not found');
         }

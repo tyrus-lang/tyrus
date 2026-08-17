@@ -2,9 +2,13 @@ var TyrusEditor = (function () {
     var monacoEditor = null;
 
     function init(containerId) {
-        return new Promise(function (resolve) {
+        return new Promise(function (resolve, reject) {
+            var loadTimeout = setTimeout(function () {
+                reject(new Error('Monaco Editor failed to load from CDN. Check your internet connection.'));
+            }, 15000);
+
             require.config({
-                paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' }
+                paths: { vs: 'vs' }
             });
 
             require(['vs/editor/editor.main'], function () {
@@ -26,22 +30,22 @@ var TyrusEditor = (function () {
                     base: 'vs-dark',
                     inherit: true,
                     rules: [
-                        { token: 'keyword', foreground: '569cd6' },
-                        { token: 'type', foreground: '4ec9b0' },
-                        { token: 'constant', foreground: '569cd6' },
-                        { token: 'string', foreground: 'ce9178' },
-                        { token: 'string.escape', foreground: 'd7ba7d' },
-                        { token: 'number', foreground: 'b5cea8' },
-                        { token: 'number.hex', foreground: 'b5cea8' },
-                        { token: 'comment', foreground: '6a9955', fontStyle: 'italic' },
-                        { token: 'operator', foreground: 'd4d4d4' },
-                        { token: 'identifier', foreground: '9cdcfe' },
+                        { token: 'keyword', foreground: 'f92672' },
+                        { token: 'type', foreground: '66d9ef' },
+                        { token: 'constant', foreground: 'ae81ff' },
+                        { token: 'string', foreground: 'e6db74' },
+                        { token: 'string.escape', foreground: 'e6db74' },
+                        { token: 'number', foreground: 'ae81ff' },
+                        { token: 'number.hex', foreground: 'ae81ff' },
+                        { token: 'comment', foreground: '75715e', fontStyle: 'italic' },
+                        { token: 'operator', foreground: 'f92672' },
+                        { token: 'identifier', foreground: 'f8f8f2' },
                     ],
                     colors: {
-                        'editor.background': '#1e1e1e',
-                        'editor.foreground': '#d4d4d4',
-                        'editorLineNumber.foreground': '#858585',
-                        'editorCursor.foreground': '#aeafad',
+                        'editor.background': '#272822',
+                        'editor.foreground': '#f8f8f2',
+                        'editorLineNumber.foreground': '#90908a',
+                        'editorCursor.foreground': '#f8f8f2',
                     }
                 });
 
@@ -49,22 +53,22 @@ var TyrusEditor = (function () {
                     base: 'vs',
                     inherit: true,
                     rules: [
-                        { token: 'keyword', foreground: '0000ff' },
-                        { token: 'type', foreground: '267f99' },
-                        { token: 'constant', foreground: '0000ff' },
-                        { token: 'string', foreground: 'a31515' },
-                        { token: 'string.escape', foreground: 'ee0000' },
-                        { token: 'number', foreground: '098658' },
-                        { token: 'number.hex', foreground: '098658' },
-                        { token: 'comment', foreground: '008000', fontStyle: 'italic' },
-                        { token: 'operator', foreground: '000000' },
-                        { token: 'identifier', foreground: '001080' },
+                        { token: 'keyword', foreground: 'f92672' },
+                        { token: 'type', foreground: '66d9ef' },
+                        { token: 'constant', foreground: 'ae81ff' },
+                        { token: 'string', foreground: 'e6db74' },
+                        { token: 'string.escape', foreground: 'e6db74' },
+                        { token: 'number', foreground: 'ae81ff' },
+                        { token: 'number.hex', foreground: 'ae81ff' },
+                        { token: 'comment', foreground: '75715e', fontStyle: 'italic' },
+                        { token: 'operator', foreground: 'f92672' },
+                        { token: 'identifier', foreground: '272822' },
                     ],
                     colors: {
-                        'editor.background': '#ffffff',
-                        'editor.foreground': '#000000',
-                        'editorLineNumber.foreground': '#237893',
-                        'editorCursor.foreground': '#000000',
+                        'editor.background': '#f8f8f2',
+                        'editor.foreground': '#272822',
+                        'editorLineNumber.foreground': '#90908a',
+                        'editorCursor.foreground': '#272822',
                     }
                 });
 
@@ -87,6 +91,11 @@ var TyrusEditor = (function () {
 
                 resolve(monacoEditor);
             });
+
+            require.onerror = function (err) {
+                clearTimeout(loadTimeout);
+                reject(new Error('Failed to load Monaco Editor: ' + (err.message || err)));
+            };
         });
     }
 
