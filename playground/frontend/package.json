@@ -1,0 +1,14 @@
+{
+  "name": "tyrus-playground-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Frontend for Tyrus Playground",
+  "scripts": {
+    "dev": "npx serve . -l 3000 -s",
+    "check": "npx tsc --noEmit || true",
+    "lint": "npx eslint js/"
+  },
+  "devDependencies": {
+    "serve": "^14.2.0"
+  }
+}

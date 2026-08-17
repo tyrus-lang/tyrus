@@ -34,9 +34,19 @@ pub(super) enum AsyncLocalStorage {
 }
 
 impl<'ctx> Codegen<'ctx> {
-    pub fn new(context: &'ctx Context, module_name: &str, _optimize: bool) -> Self {
+    pub fn new(
+        context: &'ctx Context,
+        module_name: &str,
+        _optimize: bool,
+        target: CompileTarget,
+    ) -> Self {
         let module = context.create_module(module_name);
-        module.set_triple(&TargetMachine::get_default_triple());
+        let triple = if target.triple().is_empty() {
+            TargetMachine::get_default_triple()
+        } else {
+            inkwell::targets::TargetTriple::create(target.triple())
+        };
+        module.set_triple(&triple);
 
         let mut interfaces = tyrus_core::builtin_interfaces::builtin_interfaces();
         for interface in tyrus_core::cli::option_interfaces() {

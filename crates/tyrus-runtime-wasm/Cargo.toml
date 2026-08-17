@@ -1,0 +1,18 @@
+[package]
+name = "tyrus-runtime-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "WASM-compatible runtime services for Tyrus playground execution."
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+tyrus-validators = { path = "../tyrus-validators" }
+tyrus-decimal = { path = "../tyrus-decimal" }
+dlmalloc = { version = "0.2", features = ["global"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
