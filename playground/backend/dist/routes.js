@@ -7,8 +7,8 @@ import { getCollection } from "./models.js";
 // ── Rate Limiting ──────────────────────────────────────────────────────────
 const rateLimitMap = new Map();
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 10;
-const RATE_LIMIT_MAX_COMPILES = 5;
+const RATE_LIMIT_MAX_REQUESTS = parseInt(process.env.RATE_LIMIT_MAX || "60", 10);
+const RATE_LIMIT_MAX_COMPILES = parseInt(process.env.RATE_LIMIT_COMPILE_MAX || "20", 10);
 function checkRateLimit(ip, max) {
     const now = Date.now();
     const limit = max ?? RATE_LIMIT_MAX_REQUESTS;

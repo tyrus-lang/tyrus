@@ -10,8 +10,8 @@ import { getCollection, type Playground, type CreatePlaygroundRequest } from "./
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = 10;
-const RATE_LIMIT_MAX_COMPILES = 5;
+const RATE_LIMIT_MAX_REQUESTS = parseInt(process.env.RATE_LIMIT_MAX || "60", 10);
+const RATE_LIMIT_MAX_COMPILES = parseInt(process.env.RATE_LIMIT_COMPILE_MAX || "20", 10);
 
 function checkRateLimit(ip: string, max?: number): boolean {
   const now = Date.now();
