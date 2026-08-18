@@ -24,25 +24,15 @@
                 }
             });
 
-            // Restore code from URL hash or load shared snippet
+            // Load shared snippet or start fresh
             var params = new URLSearchParams(window.location.search);
             var shortId = params.get('id');
-            var codeHash = params.get('code');
 
             if (shortId) {
                 loadSharedCode(shortId);
-            } else if (codeHash) {
-                loadCodeFromHash(codeHash);
             } else {
                 setStatus('Ready', '');
             }
-
-            // Save code to URL hash on change (debounced)
-            var saveTimer = null;
-            editor.onDidChangeModelContent(function () {
-                if (saveTimer) clearTimeout(saveTimer);
-                saveTimer = setTimeout(saveCodeToHash, 1000);
-            });
         }).catch(function (err) {
             setStatus('Error: ' + err.message, 'error');
             console.error('Failed to initialize editor:', err);
@@ -169,37 +159,6 @@
             output.innerHTML = '<div class="output-line error">Failed to load shared code: ' + escapeHtml(err.message) + '</div>';
             setStatus('Error', 'error');
         });
-    }
-
-    function saveCodeToHash() {
-        if (!editor) return;
-        var code = editor.getValue();
-        if (!code.trim()) return;
-        try {
-            var compressed = LZString.compressToEncodedURIComponent(code);
-            if (compressed) {
-                var url = new URL(window.location);
-                url.searchParams.set('code', compressed);
-                url.searchParams.delete('id');
-                window.history.replaceState({}, '', url);
-            }
-        } catch (e) {
-            // Ignore compression errors silently
-        }
-    }
-
-    function loadCodeFromHash(hash) {
-        try {
-            var code = LZString.decompressFromEncodedURIComponent(hash);
-            if (code) {
-                editor.setValue(code);
-                setStatus('Ready', '');
-                return;
-            }
-        } catch (e) {
-            // Ignore decompression errors
-        }
-        setStatus('Ready', '');
     }
 
     function showShareModal(url, error) {

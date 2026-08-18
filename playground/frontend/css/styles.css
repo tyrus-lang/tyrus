@@ -86,6 +86,15 @@ header h1 img {
     width: auto;
 }
 
+.logo-link {
+    text-decoration: none;
+    color: inherit;
+}
+
+.logo-link:hover {
+    opacity: 0.8;
+}
+
 .controls {
     display: flex;
     gap: 0.5rem;
