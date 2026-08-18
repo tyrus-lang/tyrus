@@ -17,9 +17,9 @@ window.TyrusMonarch = {
         root: [
             [/[a-zA-Z_$][\w$]*/, {
                 cases: {
-                    '@literals': 'constant',
                     '@keywords': 'keyword',
                     '@typeKeywords': 'type',
+                    '@literals': 'constant',
                     '@reserved': 'comment',
                     '@default': 'identifier'
                 }
@@ -41,6 +41,7 @@ window.TyrusMonarch = {
             [/'([^'\\]|\\.)*$/, 'string.invalid'],
             [/"/, 'string', '@doubleString'],
             [/'/, 'string', '@singleString'],
+            [/`/, 'string', '@templateString'],
         ],
         whitespace: [
             [/[^ \t\r\n]+/, 'white'],
@@ -58,9 +59,19 @@ window.TyrusMonarch = {
             [/"/, 'string', '@pop']
         ],
         singleString: [
-            [/[^'\\]+/,'string'],
+            [/[^'\\]+/, 'string'],
             [/\\./, 'string.escape'],
             [/'/, 'string', '@pop']
+        ],
+        templateString: [
+            [/[^`\\$]+/, 'string'],
+            [/\\./, 'string.escape'],
+            [/\$\{/, 'delimiter.bracket', '@templateExpr'],
+            [/`/, 'string', '@pop']
+        ],
+        templateExpr: [
+            [/\}/, 'delimiter.bracket', '@pop'],
+            { include: '@root' }
         ],
     },
 };

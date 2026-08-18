@@ -11,11 +11,14 @@ playground/
 │   ├── css/styles.css
 │   ├── js/
 │   │   ├── app.js          # Main application logic
-│   │   ├── editor.js       # Monaco Editor with Tyrus highlighting
+│   │   ├── editor.js       # Monaco Editor wiring (themes, tokens provider)
+│   │   ├── tyrus-textmate.js  # Tokenizes Tyrus via the real TextMate grammar
 │   │   ├── examples.js     # Pre-loaded code examples
 │   │   ├── share.js        # Share via compressed short URLs
 │   │   ├── worker.js       # Web Worker communication layer
 │   │   └── worker-runtime.js  # Worker runtime (WASM integration)
+│   ├── grammars/           # tyrus.tmLanguage.json, synced from editors/vscode/syntaxes/ by scripts/editors
+│   ├── vendor/             # Vendored vscode-textmate, vscode-oniguruma and VS Code color themes
 │   └── wasm/               # WASM modules (tyrus compiler + runtime)
 ├── backend/                 # TypeScript + Fastify API
 │   ├── src/
@@ -45,7 +48,7 @@ This starts:
 
 ## Frontend
 
-- Monaco Editor with custom Tyrus syntax highlighting
+- Monaco Editor tokenized by the same generated TextMate grammar as the VS Code extension (`grammars/tyrus.tmLanguage.json`, via `vscode-textmate` + `vscode-oniguruma`), colored with vendored copies of VS Code's own Dark+/Light+ themes (`vendor/themes/`) — so the Playground matches VS Code's colors exactly instead of a hand-picked palette
 - Dark/light theme toggle
 - Pre-loaded examples (Hello World, Fibonacci, Match, Loops, Const, Enums)
 - Share snippets via compressed short URLs

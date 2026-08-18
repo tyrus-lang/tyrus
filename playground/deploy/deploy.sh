@@ -25,6 +25,24 @@ mkdir -p /tmp/playground-deploy/frontend
 cp -r "$FRONTEND_DIR"/* /tmp/playground-deploy/frontend/
 echo "  Frontend staged."
 
+# Cache-bust own scripts with a content hash so nginx's 30-day immutable
+# cache never serves a stale editor.js/tyrus-textmate.js after a deploy.
+# Vendored assets (loader.js, vs/, vendor/vscode-*) are untouched: they only
+# change on a deliberate version bump, not on every deploy.
+echo "  Cache-busting frontend scripts..."
+FRONTEND_STAGE="/tmp/playground-deploy/frontend"
+hash_of() { sha256sum "$1" | cut -c1-10; }
+
+WORKER_RUNTIME_HASH=$(hash_of "$FRONTEND_STAGE/js/worker-runtime.js")
+sed -i "s#js/worker-runtime\.js#js/worker-runtime.js?v=$WORKER_RUNTIME_HASH#" \
+  "$FRONTEND_STAGE/js/worker.js"
+
+for name in tyrus-textmate editor examples worker share app; do
+  hash=$(hash_of "$FRONTEND_STAGE/js/$name.js")
+  sed -i "s#js/$name\.js\"#js/$name.js?v=$hash\"#" "$FRONTEND_STAGE/index.html"
+done
+echo "  Scripts cache-busted."
+
 # Prepare backend dist
 echo "[3/4] Preparing backend dist..."
 mkdir -p /tmp/playground-deploy/backend

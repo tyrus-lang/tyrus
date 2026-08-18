@@ -21,6 +21,10 @@ echo "==> Regenerating editor artifacts from the compiler lexicon"
 echo "==> Verifying the generated artifacts are in sync with the lexicon"
 (cd "${project_dir}" && cargo run --quiet -p xtask -- --check)
 
+echo "==> Syncing the TextMate grammar into the Playground"
+cp "${project_dir}/editors/vscode/syntaxes/tyrus.tmLanguage.json" \
+   "${project_dir}/playground/frontend/grammars/tyrus.tmLanguage.json"
+
 echo "==> Regenerating the tree-sitter parser"
 if command -v tree-sitter >/dev/null 2>&1; then
     ts=(tree-sitter)
