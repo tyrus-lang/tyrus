@@ -9,19 +9,24 @@
 <body>
     <div id="app">
         <header>
-            <h1><img src="img/tyrus-logo.png" alt="Tyrus" width="32" height="32"> Tyrus Playground</h1>
+            <h1><img src="img/tyrus-logo.png" alt="Tyrus" width="40" height="40"> Tyrus Playground</h1>
             <div class="controls">
                 <select id="examples">
                     <option value="" disabled selected>Examples</option>
                 </select>
-                <button id="run-btn" title="Ctrl+Enter">▶ Run</button>
-                <button id="cancel-btn" class="cancel-btn" title="Esc" style="display:none">Cancel</button>
                 <button id="share-btn">Share</button>
                 <button id="theme-toggle" title="Toggle theme">🌙</button>
             </div>
         </header>
         <main>
-            <div id="editor-container"></div>
+            <div id="editor-container">
+                <div id="editor-pane">
+                    <div id="editor"></div>
+                    <div id="run-bar">
+                        <button id="run-btn" title="Ctrl+Enter">▶ Run</button>
+                    </div>
+                </div>
+            </div>
             <div id="output-container">
                 <div id="output-header">
                     <span>Output</span>

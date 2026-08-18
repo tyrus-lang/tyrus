@@ -101,7 +101,7 @@ var TyrusEditor = (function () {
                     automaticLayout: true,
                     minimap: { enabled: false },
                     fontSize: 14,
-                    fontFamily: "'Consolas', 'Monaco', 'Courier New', monospace",
+                    fontFamily: "'JetBrains Mono', 'Consolas', 'Monaco', 'Courier New', monospace",
                     tabSize: 4,
                     scrollBeyondLastLine: false,
                     renderWhitespace: 'selection',

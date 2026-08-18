@@ -40,8 +40,8 @@ const main = (): void => {
             code: 'const main = (): void => {\n    for (const i of 0..5) {\n        print(`Iteration ${i}`);\n    }\n\n    let count = 0;\n    while (count < 3) {\n        print(`Count ${count}`);\n        count++;\n    }\n}\n'
         },
         {
-            name: 'Const and Immutability',
-            code: 'const MAX_SIZE: i32 = 100;\n\nconst main = (): void => {\n    let x = 42;\n    print(`x = ${x}`);\n\n    const y = 100;\n    print(`y = ${y}`);\n    print(`MAX_SIZE = ${MAX_SIZE}`);\n}\n'
+            name: 'Pipe Operator',
+            code: 'const double = (n: i32): i32 => n * 2;\nconst increment = (n: i32): i32 => n + 1;\nconst square = (n: i32): i32 => n * n;\n\nconst divide = (a: f64, b: f64): f64 => a / b;\n\nconst main = (): void => {\n    // Pipe chains read top-to-bottom\n    const result = 5 |> double |> increment |> square;\n    print(`result = ${result}`);  // 121\n\n    // Without %, pipe injects as first argument\n    const a = 100.0 |> divide(%, 4.0);  // divide(100, 4)\n    print(`100 / 4 = ${a}`);  // 25\n\n    // With %, you control the position\n    const b = 100.0 |> divide(4.0, %);  // divide(4, 100)\n    print(`4 / 100 = ${b}`);  // 0.04\n};\n'
         },
         {
             name: 'Arrays',

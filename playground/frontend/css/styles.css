@@ -68,7 +68,7 @@ header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 0.5rem 1rem;
+    padding: 0 1rem;
     background: var(--bg-secondary);
     border-bottom: 1px solid var(--border);
 }
@@ -82,7 +82,7 @@ header h1 {
 }
 
 header h1 img {
-    height: 32px;
+    height: 40px;
     width: auto;
 }
 
@@ -103,7 +103,17 @@ header h1 img {
     font-size: 0.85rem;
 }
 
-.controls select:hover,
+.controls select {
+    cursor: pointer;
+}
+
+.controls select:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    box-shadow: none;
+    transform: none;
+}
+
 .controls button:hover {
     background: var(--accent);
     color: white;
@@ -130,16 +140,6 @@ header h1 img {
     cursor: not-allowed;
 }
 
-#cancel-btn {
-    background: var(--error);
-    color: white;
-    border: none;
-}
-
-#cancel-btn:hover {
-    background: #cc2044;
-}
-
 main {
     display: flex;
     flex: 1;
@@ -149,6 +149,44 @@ main {
 #editor-container {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+#editor-pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+
+#editor-pane .monaco-editor,
+#editor-pane .monaco-editor .overflow-guard {
+    flex: 1;
+}
+
+#editor {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+#run-bar {
+    flex-shrink: 0;
+    display: flex;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border);
+}
+
+#run-bar #run-btn {
+    flex: 1;
+    padding: 0.55rem 1rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
 }
 
 #output-container {

@@ -6,7 +6,7 @@
     function init() {
         setStatus('Loading editor...', 'running');
 
-        TyrusEditor.init('editor-container').then(function (ed) {
+        TyrusEditor.init('editor').then(function (ed) {
             editor = ed;
             TyrusExamples.load('examples');
 
@@ -16,15 +16,11 @@
             document.getElementById('share-btn').addEventListener('click', shareCode);
             document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
             document.getElementById('clear-btn').addEventListener('click', clearOutput);
-            document.getElementById('cancel-btn').addEventListener('click', cancelRun);
 
             document.addEventListener('keydown', function (e) {
                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                     e.preventDefault();
                     runCode();
-                }
-                if (e.key === 'Escape' && isRunning) {
-                    cancelRun();
                 }
             });
 
@@ -59,7 +55,6 @@
         var code = editor.getValue();
         var output = document.getElementById('output');
         var runBtn = document.getElementById('run-btn');
-        var cancelBtn = document.getElementById('cancel-btn');
         var API_BASE = window.PLAYGROUND_API_URL || '';
 
         if (!code.trim()) {
@@ -69,8 +64,7 @@
 
         isRunning = true;
         runBtn.disabled = true;
-        runBtn.textContent = '\u23F3 Running';
-        cancelBtn.style.display = 'inline-block';
+        runBtn.textContent = '⏳ Running';
         output.innerHTML = '<div class="output-line info">Compiling...</div>';
         setStatus('Compiling...', 'running');
 
@@ -125,8 +119,7 @@
         }).finally(function () {
             isRunning = false;
             runBtn.disabled = false;
-            runBtn.textContent = '\u25B6 Run';
-            cancelBtn.style.display = 'none';
+            runBtn.textContent = '▶ Run';
         });
     }
 
@@ -137,10 +130,8 @@
         }
         isRunning = false;
         var runBtn = document.getElementById('run-btn');
-        var cancelBtn = document.getElementById('cancel-btn');
         runBtn.disabled = false;
-        runBtn.textContent = '\u25B6 Run';
-        cancelBtn.style.display = 'none';
+        runBtn.textContent = '▶ Run';
         document.getElementById('output').innerHTML += '<div class="output-line info">\nExecution cancelled.</div>';
         setStatus('Cancelled', 'error');
     }
