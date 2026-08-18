@@ -51,8 +51,6 @@ self.onmessage = async function (e) {
             }
 
             var exports = instance.exports;
-            // Use the WASM module's own exported memory if available,
-            // otherwise fall back to the one we provided via imports.
             var wasmMemory = exports.memory || memory;
 
             var timer = setTimeout(function () {

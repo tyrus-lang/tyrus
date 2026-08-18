@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { writeFile, readFile, mkdtemp, rm, readdir, mkdir, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,6 +31,34 @@ function checkRateLimit(ip: string, max?: number): boolean {
   return true;
 }
 
+// ── Compilation Cache (LRU) ───────────────────────────────────────────────
+
+const CACHE_MAX_ENTRIES = 50;
+const compileCache = new Map<string, Buffer>();
+
+function cacheGet(codeHash: string): Buffer | undefined {
+  const entry = compileCache.get(codeHash);
+  if (entry) {
+    // Move to end (most recently used) by re-inserting
+    compileCache.delete(codeHash);
+    compileCache.set(codeHash, entry);
+  }
+  return entry;
+}
+
+function cacheSet(codeHash: string, wasm: Buffer): void {
+  if (compileCache.size >= CACHE_MAX_ENTRIES) {
+    // Delete oldest (first) entry
+    const firstKey = compileCache.keys().next().value!;
+    compileCache.delete(firstKey);
+  }
+  compileCache.set(codeHash, wasm);
+}
+
+function hashcode(code: string): string {
+  return createHash("sha256").update(code).digest("hex").slice(0, 16);
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function generateShortId(): string {
@@ -60,8 +88,11 @@ function getTyrusBin(): string {
 function getNsjailBin(): string {
   return process.env.NSJAIL_BIN || "/usr/bin/nsjail";
 }
+
 const COMPILE_TIMEOUT_MS = 10_000;
 const MAX_CODE_SIZE = 8192;
+const FORBIDDEN_MODULES = ["tyrus:fs", "tyrus:net", "tyrus:process", "tyrus:os", "tyrus:crypto"];
+const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024; // 768 MB virtual (ulimit -v counts thread stacks; nsjail is required for tight limits in production)
 
 let nsjailAvailable: boolean | null = null;
 
@@ -77,6 +108,13 @@ async function detectNsjail(): Promise<boolean> {
 }
 
 async function compileTyrusCode(code: string): Promise<Buffer> {
+  // Check cache first
+  const codeHash = hashcode(code);
+  const cached = cacheGet(codeHash);
+  if (cached) {
+    return cached;
+  }
+
   const tmpDir = await mkdtemp(join(tmpdir(), "tyrus-playground-"));
 
   try {
@@ -137,10 +175,16 @@ async function compileTyrusCode(code: string): Promise<Buffer> {
             }
           );
         } else {
-          // Degraded mode: direct execFile with --sandbox
+          // Degraded mode: bash + ulimit to enforce memory/time limits
+          const wrappedCmd = [
+            `ulimit -v $(( ${DEGRADED_MEMORY_LIMIT_BYTES} / 1024 ))`,
+            `ulimit -t 10`,
+            `exec ${getTyrusBin()} build --compile-target wasm --sandbox`,
+          ].join(" && ");
+
           execFile(
-            getTyrusBin(),
-            ["build", "--compile-target", "wasm", "--sandbox"],
+            "bash",
+            ["-c", wrappedCmd],
             { cwd: tmpDir, timeout: COMPILE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
             (error, stdout, stderr) => {
               if (error) {
@@ -173,7 +217,9 @@ async function compileTyrusCode(code: string): Promise<Buffer> {
       throw new CompilationError("Compiled WASM file not found");
     }
 
-    return await readFile(join(targetDir, wasmFile));
+    const wasm = await readFile(join(targetDir, wasmFile));
+    cacheSet(codeHash, wasm);
+    return wasm;
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -186,9 +232,39 @@ class CompilationError extends Error {
   }
 }
 
+// ── CSP Headers ────────────────────────────────────────────────────────────
+
+const CSP_DIRECTIVES = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "worker-src 'self' blob:",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join("; ");
+
 // ── Routes ─────────────────────────────────────────────────────────────────
 
 export async function playgroundRoutes(app: FastifyInstance) {
+  // CSP header on all API responses
+  app.addHook("onSend", async (_request, reply) => {
+    reply.header("Content-Security-Policy", CSP_DIRECTIVES);
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("X-Frame-Options", "DENY");
+    reply.header("Referrer-Policy", "no-referrer");
+  });
+
+  // ── Health check ────────────────────────────────────────────────────────
+
+  app.get("/health", async (_request, reply) => {
+    return reply.send({ status: "ok", cache: compileCache.size });
+  });
+
   // ── Share: create snippet ──────────────────────────────────────────────
 
   app.post<{ Body: CreatePlaygroundRequest }>("/playground", async (request, reply) => {
@@ -335,6 +411,15 @@ export async function playgroundRoutes(app: FastifyInstance) {
 
       if (trimmed.length > MAX_CODE_SIZE) {
         return reply.status(400).send({ error: `code exceeds maximum length (${MAX_CODE_SIZE} bytes)` });
+      }
+
+      for (const mod of FORBIDDEN_MODULES) {
+        const importRegex = new RegExp(`from\\s+["']${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
+        if (importRegex.test(trimmed)) {
+          return reply.status(403).send({
+            error: `Import of "${mod}" is not allowed in the playground`,
+          });
+        }
       }
 
       try {

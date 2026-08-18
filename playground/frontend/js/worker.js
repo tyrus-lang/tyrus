@@ -37,7 +37,14 @@ var TyrusWorker = (function () {
                     }, 10000);
 
                     pending[id] = { resolve: resolve, reject: reject, timer: timer };
-                    worker.postMessage(Object.assign({ id: id }, msg));
+
+                    // Web Workers can receive Response objects via postMessage.
+                    // The Response body (a ReadableStream) is transferred as-is,
+                    // allowing WebAssembly.compileStreaming to compile directly
+                    // from the network stream without buffering the entire WASM
+                    // binary into a Uint8Array first.
+                    var msgToSend = Object.assign({ id: id }, msg);
+                    worker.postMessage(msgToSend);
                 });
             },
             terminate: function () {

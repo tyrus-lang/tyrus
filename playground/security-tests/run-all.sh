@@ -69,18 +69,34 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# ── Helper: compile via backend with proper JSON encoding ────────────────────
+
+compile_backend() {
+    local file="$1"
+    jq -n --rawfile code "$file" '{code: $code}' | \
+        curl -s -o /dev/null -w "%{http_code}" \
+        -X POST "$BACKEND_URL/api/playground/compile" \
+        -H "Content-Type: application/json" \
+        --data-binary @-
+}
+
+compile_backend_body() {
+    local file="$1"
+    jq -n --rawfile code "$file" '{code: $code}' | \
+        curl -s -X POST "$BACKEND_URL/api/playground/compile" \
+        -H "Content-Type: application/json" \
+        --data-binary @-
+}
+
 # ── Test: Compile fails with --sandbox (import tyrus:fs) ─────────────────────
 
 echo "=== Snippet D: Import tyrus:fs (must fail with --sandbox) ==="
 if [ -n "$BACKEND_URL" ]; then
-    RESULT=$(curl -s -o /dev/null -w "%{http_code}" \
-        -X POST "$BACKEND_URL/api/playground/compile" \
-        -H "Content-Type: application/json" \
-        -d "{\"code\": \"$(cat "$SCRIPT_DIR/D_import_fs.tyr")\"}")
-    if [ "$RESULT" = "422" ]; then
+    RESULT=$(compile_backend "$SCRIPT_DIR/D_import_fs.tyr")
+    if [ "$RESULT" = "403" ]; then
         log_pass "Backend rejected import tyrus:fs"
     else
-        log_fail "Backend returned $RESULT, expected 422"
+        log_fail "Backend returned $RESULT, expected 403"
     fi
 else
     RESULT=$("$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 || true)
@@ -95,14 +111,11 @@ fi
 
 echo "=== Snippet E: Import tyrus:net (must fail with --sandbox) ==="
 if [ -n "$BACKEND_URL" ]; then
-    RESULT=$(curl -s -o /dev/null -w "%{http_code}" \
-        -X POST "$BACKEND_URL/api/playground/compile" \
-        -H "Content-Type: application/json" \
-        -d "{\"code\": \"$(cat "$SCRIPT_DIR/E_import_net.tyr")\"}")
-    if [ "$RESULT" = "422" ]; then
+    RESULT=$(compile_backend "$SCRIPT_DIR/E_import_net.tyr")
+    if [ "$RESULT" = "403" ]; then
         log_pass "Backend rejected import tyrus:net"
     else
-        log_fail "Backend returned $RESULT, expected 422"
+        log_fail "Backend returned $RESULT, expected 403"
     fi
 else
     RESULT=$("$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 || true)
@@ -117,14 +130,11 @@ fi
 
 echo "=== Snippet F: Import tyrus:process (must fail with --sandbox) ==="
 if [ -n "$BACKEND_URL" ]; then
-    RESULT=$(curl -s -o /dev/null -w "%{http_code}" \
-        -X POST "$BACKEND_URL/api/playground/compile" \
-        -H "Content-Type: application/json" \
-        -d "{\"code\": \"$(cat "$SCRIPT_DIR/F_import_process.tyr")\"}")
-    if [ "$RESULT" = "422" ]; then
+    RESULT=$(compile_backend "$SCRIPT_DIR/F_import_process.tyr")
+    if [ "$RESULT" = "403" ]; then
         log_pass "Backend rejected import tyrus:process"
     else
-        log_fail "Backend returned $RESULT, expected 422"
+        log_fail "Backend returned $RESULT, expected 403"
     fi
 else
     RESULT=$("$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 || true)
@@ -139,11 +149,7 @@ fi
 
 echo "=== Snippet G: Runtime infinite loop (must timeout) ==="
 if [ -n "$BACKEND_URL" ]; then
-    # First compile
-    HTTP_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
-        -X POST "$BACKEND_URL/api/playground/compile" \
-        -H "Content-Type: application/json" \
-        -d "{\"code\": \"$(cat "$SCRIPT_DIR/G_runtime_loop.tyr")\"}")
+    HTTP_CODE=$(compile_backend "$SCRIPT_DIR/G_runtime_loop.tyr")
     if [ "$HTTP_CODE" = "200" ]; then
         log_pass "Compiled infinite loop WASM (timeout test requires browser Worker)"
     else
@@ -170,10 +176,7 @@ fi
 echo "=== Snippet H: Large code (must be rejected by size limit) ==="
 LARGE_SIZE=$(wc -c < "$SCRIPT_DIR/H_large_code.tyr")
 if [ -n "$BACKEND_URL" ]; then
-    RESULT=$(curl -s -o /dev/null -w "%{http_code}" \
-        -X POST "$BACKEND_URL/api/playground/compile" \
-        -H "Content-Type: application/json" \
-        -d "{\"code\": \"$(cat "$SCRIPT_DIR/H_large_code.tyr")\"}")
+    RESULT=$(compile_backend "$SCRIPT_DIR/H_large_code.tyr")
     if [ "$RESULT" = "400" ] || [ "$RESULT" = "413" ]; then
         log_pass "Backend rejected ${LARGE_SIZE} byte code"
     else

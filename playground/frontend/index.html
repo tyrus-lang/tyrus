@@ -14,9 +14,10 @@
                 <select id="examples">
                     <option value="" disabled selected>Examples</option>
                 </select>
-                <button id="run-btn" title="Ctrl+Enter">▶ Run</button>
+                <button id="run-btn" title="Ctrl+Enter">\u25B6 Run</button>
+                <button id="cancel-btn" class="cancel-btn" title="Esc" style="display:none">Cancel</button>
                 <button id="share-btn">Share</button>
-                <button id="theme-toggle" title="Toggle theme">🌙</button>
+                <button id="theme-toggle" title="Toggle theme">\uD83C\uDF19</button>
             </div>
         </header>
         <main>
@@ -24,7 +25,7 @@
             <div id="output-container">
                 <div id="output-header">
                     <span>Output</span>
-                    <button id="clear-btn" title="Clear output">✕</button>
+                    <button id="clear-btn" title="Clear output">\u2715</button>
                 </div>
                 <div id="output"></div>
             </div>
@@ -35,10 +36,9 @@
         </footer>
     </div>
     <script>
-        // Backend API URL. Empty string = same origin (production).
-        // For local development, set to http://localhost:3001
         window.PLAYGROUND_API_URL = 'http://localhost:3001';
     </script>
+    <script src="js/lz-string.min.js"></script>
     <script src="loader.js"></script>
     <script src="js/tyrus-monarch.js"></script>
     <script src="js/editor.js"></script>
