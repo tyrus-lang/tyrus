@@ -436,3 +436,105 @@ pub unsafe extern "C" fn tyrus_array_join(
     }
     crate::types::alloc_c_string(&result)
 }
+
+/// Concatenate two arrays of non-string elements.
+///
+/// # Safety
+/// Both array pointers must be valid or null. `element_size` must match the
+/// actual element size.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_concat(
+    left: *const TyrusArray,
+    right: *const TyrusArray,
+    element_size: usize,
+    output: *mut TyrusArray,
+) -> i32 {
+    let (Some(left), Some(right), Some(output)) = (left.as_ref(), right.as_ref(), output.as_mut())
+    else {
+        return -1;
+    };
+    let (left_length, right_length) = (left.length, right.length);
+    if validate_array(left, element_size).is_err() || validate_array(right, element_size).is_err() {
+        return -1;
+    }
+    let length = left_length + right_length;
+    let data = if length == 0 {
+        ptr::null_mut()
+    } else {
+        realloc(ptr::null_mut(), length * element_size).cast::<u8>()
+    };
+    if length > 0 && data.is_null() {
+        return -1;
+    }
+    if left_length > 0 {
+        ptr::copy_nonoverlapping(left.data, data, left_length * element_size);
+    }
+    if right_length > 0 {
+        ptr::copy_nonoverlapping(
+            right.data,
+            data.add(left_length * element_size),
+            right_length * element_size,
+        );
+    }
+    *output = TyrusArray {
+        data,
+        length,
+        capacity: length,
+    };
+    0
+}
+
+/// Concatenate two `string[]` arrays (deep copy of owned string pointers).
+///
+/// # Safety
+/// Both array pointers must be valid or null.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_array_concat_owned_strings(
+    left: *const TyrusArray,
+    right: *const TyrusArray,
+    output: *mut TyrusArray,
+) -> i32 {
+    let (Some(left), Some(right)) = (left.as_ref(), right.as_ref()) else {
+        return -1;
+    };
+    let elem_size = std::mem::size_of::<*mut c_char>();
+    if validate_array(left, elem_size).is_err() || validate_array(right, elem_size).is_err() {
+        return -1;
+    }
+    let length = left.length + right.length;
+    let data = if length == 0 {
+        ptr::null_mut()
+    } else {
+        realloc(ptr::null_mut(), length * elem_size).cast::<*mut c_char>()
+    };
+    if length > 0 && data.is_null() {
+        return -1;
+    }
+    let out_slice = std::slice::from_raw_parts_mut(data, length);
+    let mut written = 0;
+    for source in [left, right] {
+        let strs = std::slice::from_raw_parts(source.data.cast::<*const c_char>(), source.length);
+        for s in strs {
+            if s.is_null() {
+                out_slice[written] = ptr::null_mut();
+            } else {
+                let len = libc_strlen(*s);
+                let buf = realloc(ptr::null_mut(), len + 1).cast::<u8>();
+                if buf.is_null() {
+                    out_slice[written] = ptr::null_mut();
+                } else {
+                    ptr::copy_nonoverlapping(*s as *const u8, buf, len);
+                    buf.add(len).write(0);
+                    out_slice[written] = buf.cast();
+                }
+            }
+            written += 1;
+        }
+    }
+    *output = TyrusArray {
+        data: data.cast(),
+        length,
+        capacity: length,
+    };
+    0
+}

@@ -1,7 +1,7 @@
 //! Decimal operations for WASM runtime.
 //! Uses tyrudecimal for the actual arithmetic.
 
-use crate::types::{alloc_c_string, text};
+use crate::types::text;
 use std::ffi::c_char;
 use std::ptr;
 
@@ -13,21 +13,67 @@ pub struct TyrusDecimal {
     pub exponent: i32,
 }
 
-/// Format a decimal to its string representation.
+/// Format a decimal to its string representation and write to fd.
 ///
 /// # Safety
 /// `coefficient` and `exponent` form a valid decimal value.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_decimal_print(coefficient: i128, exponent: i32) -> *mut c_char {
+pub unsafe extern "C" fn tyrus_decimal_print(
+    mut coefficient: i128,
+    mut exponent: i32,
+    fd: i32,
+) {
+    use crate::stubs::OutputTarget;
+
+    let mut sink = if fd == 2 {
+        OutputTarget::Stderr
+    } else {
+        OutputTarget::Stdout
+    };
+
     if coefficient == 0 {
-        return alloc_c_string("0");
+        sink.write_bytes(b"0");
+        return;
     }
-    if exponent == 0 {
-        return alloc_c_string(&coefficient.to_string());
+    while coefficient % 10 == 0 {
+        coefficient /= 10;
+        exponent = exponent.saturating_add(1);
     }
-    // Format as fixed-point decimal.
-    let s = format!("{coefficient}e{exponent}");
-    alloc_c_string(&s)
+    if coefficient < 0 {
+        sink.write_bytes(b"-");
+    }
+    let mut reversed = [0_u8; 40];
+    let mut value = coefficient.unsigned_abs();
+    let mut digits = 0;
+    while value != 0 {
+        reversed[digits] = b'0' + (value % 10) as u8;
+        value /= 10;
+        digits += 1;
+    }
+    let mut text_buf = [0_u8; 40];
+    for index in 0..digits {
+        text_buf[index] = reversed[digits - index - 1];
+    }
+    if exponent >= 0 {
+        sink.write_bytes(&text_buf[..digits]);
+        for _ in 0..exponent {
+            sink.write_bytes(b"0");
+        }
+        return;
+    }
+    let scale = -(i64::from(exponent));
+    if scale >= digits as i64 {
+        sink.write_bytes(b"0.");
+        for _ in 0..((scale as usize).saturating_sub(digits)) {
+            sink.write_bytes(b"0");
+        }
+        sink.write_bytes(&text_buf[..digits]);
+    } else {
+        let int_end = digits - scale as usize;
+        sink.write_bytes(&text_buf[..int_end]);
+        sink.write_bytes(b".");
+        sink.write_bytes(&text_buf[int_end..]);
+    }
 }
 
 /// Parse a string as a decimal. Returns null on failure.

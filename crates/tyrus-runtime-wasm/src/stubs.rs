@@ -9,14 +9,20 @@ use std::ptr;
 
 /// Trait for writing formatted bytes — implemented by stdout/stderr targets and
 /// by a memory buffer for `snprintf`/`sprintf`.
-trait ByteSink {
+pub(crate) trait ByteSink {
     unsafe fn write_slice(&mut self, bytes: &[u8]);
 }
 
 #[derive(Clone, Copy)]
-enum OutputTarget {
+pub(crate) enum OutputTarget {
     Stdout,
     Stderr,
+}
+
+impl OutputTarget {
+    pub(crate) unsafe fn write_bytes(&mut self, bytes: &[u8]) {
+        self.write_slice(bytes);
+    }
 }
 
 impl ByteSink for OutputTarget {
@@ -584,6 +590,44 @@ pub extern "C" fn labs(x: i64) -> i64 {
     x.abs()
 }
 
+/// fflush stub — no-op in WASM sandbox (output is captured immediately).
+///
+/// # Safety
+/// `stream` is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn fflush(_stream: *mut c_void) -> i32 {
+    0
+}
+
+/// perror stub — writes to stderr in WASM sandbox.
+///
+/// # Safety
+/// `msg` must be a valid NUL-terminated C string or null.
+#[no_mangle]
+pub unsafe extern "C" fn perror(msg: *const c_char) {
+    if !msg.is_null() && *msg != 0 {
+        let mut sink = OutputTarget::Stderr;
+        sink.write_slice(b"error: ");
+        let mut len = 0;
+        while *msg.add(len) != 0 {
+            len += 1;
+        }
+        sink.write_slice(std::slice::from_raw_parts(msg as *const u8, len));
+        sink.write_slice(b"\n");
+    }
+}
+
+/// exit stub — triggers a WASM trap in the sandbox.
+///
+/// # Safety
+/// `code` is the exit code (ignored — trap is unconditional).
+#[no_mangle]
+pub unsafe extern "C" fn exit(_code: i32) -> ! {
+    crate::panic::tyrus_panic(
+        c"exit() called in WASM sandbox".as_ptr(),
+    );
+}
+
 // ── FS stubs ────────────────────────────────────────────────────────────────
 
 macro_rules! fs_stub {
@@ -1070,7 +1114,7 @@ pub unsafe extern "C" fn tyrus_stderr_lock_begin() {}
 pub unsafe extern "C" fn tyrus_stderr_lock_end() {}
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_console_stderr_color_enabled() -> i64 {
+pub unsafe extern "C" fn tyrus_console_stderr_color_enabled() -> i32 {
     0
 }
 
