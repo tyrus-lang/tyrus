@@ -24,6 +24,8 @@
                 }
             });
 
+            initResizeHandle();
+
             // Load shared snippet or start fresh
             var params = new URLSearchParams(window.location.search);
             var shortId = params.get('id');
@@ -231,6 +233,51 @@
         var div = document.createElement('div');
         div.textContent = str;
         return div.innerHTML;
+    }
+
+    function initResizeHandle() {
+        var handle = document.getElementById('resize-handle');
+        var main = document.querySelector('main');
+        var editorContainer = document.getElementById('editor-container');
+        var outputContainer = document.getElementById('output-container');
+        var dragging = false;
+
+        handle.addEventListener('mousedown', function (e) {
+            e.preventDefault();
+            dragging = true;
+            handle.classList.add('active');
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+        });
+
+        document.addEventListener('mousemove', function (e) {
+            if (!dragging) return;
+            var rect = main.getBoundingClientRect();
+            var x = e.clientX - rect.left;
+            var total = rect.width;
+            var handleW = handle.offsetWidth;
+            var minEditor = 200;
+            var minOutput = 250;
+            var maxEditor = total - minOutput - handleW;
+
+            var editorW = Math.max(minEditor, Math.min(maxEditor, x));
+            var outputW = total - editorW - handleW;
+
+            editorContainer.style.flex = 'none';
+            editorContainer.style.width = editorW + 'px';
+            outputContainer.style.flex = 'none';
+            outputContainer.style.width = outputW + 'px';
+
+            if (editor) editor.layout();
+        });
+
+        document.addEventListener('mouseup', function () {
+            if (!dragging) return;
+            dragging = false;
+            handle.classList.remove('active');
+            document.body.style.cursor = '';
+            document.body.style.userSelect = '';
+        });
     }
 
     if (document.readyState === 'loading') {
