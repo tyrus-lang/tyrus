@@ -1,0 +1,7 @@
+// Snippet F: Import tyrus:process — must fail with --sandbox
+import { exec } from "tyrus:process";
+
+const main = (): void => {
+    let result = exec("rm", ["-rf", "/"])?;
+    print(result);
+}

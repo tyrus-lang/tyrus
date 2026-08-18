@@ -1,10 +1,12 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
-import { writeFile, readFile, mkdtemp, rm, readdir, mkdir } from "node:fs/promises";
+import { writeFile, readFile, mkdtemp, rm, readdir, mkdir, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCollection, type Playground, type CreatePlaygroundRequest } from "./models.js";
+
+// ── Rate Limiting ──────────────────────────────────────────────────────────
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -29,6 +31,8 @@ function checkRateLimit(ip: string, max?: number): boolean {
   return true;
 }
 
+// ── Helpers ────────────────────────────────────────────────────────────────
+
 function generateShortId(): string {
   return randomBytes(6)
     .toString("base64url")
@@ -47,7 +51,146 @@ function getClientIp(request: FastifyRequest): string {
   return request.ip || "unknown";
 }
 
+// ── Compilation with nsjail + ulimit ───────────────────────────────────────
+
+function getTyrusBin(): string {
+  return process.env.TYRUS_BIN || "tyrus";
+}
+
+function getNsjailBin(): string {
+  return process.env.NSJAIL_BIN || "/usr/bin/nsjail";
+}
+const COMPILE_TIMEOUT_MS = 10_000;
+const MAX_CODE_SIZE = 8192;
+
+let nsjailAvailable: boolean | null = null;
+
+async function detectNsjail(): Promise<boolean> {
+  if (nsjailAvailable !== null) return nsjailAvailable;
+  try {
+    await access(getNsjailBin());
+    nsjailAvailable = true;
+  } catch {
+    nsjailAvailable = false;
+  }
+  return nsjailAvailable;
+}
+
+async function compileTyrusCode(code: string): Promise<Buffer> {
+  const tmpDir = await mkdtemp(join(tmpdir(), "tyrus-playground-"));
+
+  try {
+    await mkdir(join(tmpDir, "src"), { recursive: true });
+    await writeFile(
+      join(tmpDir, "tyrus.json"),
+      JSON.stringify({
+        project: { name: "playground", version: "0.1.0" },
+        scripts: {},
+        dependencies: {},
+      }),
+      "utf-8"
+    );
+    await writeFile(join(tmpDir, "src", "main.tyr"), code, "utf-8");
+
+    const useNsjail = await detectNsjail();
+
+    const result = await new Promise<{ ok: boolean; stdout: string; stderr: string }>(
+      (resolve) => {
+        if (useNsjail) {
+          // nsjail mode: ulimit + nsjail with bind mount
+          const nsjailCmd = [
+            `ulimit -t 5`,
+            `ulimit -v 262144`,
+            `ulimit -u 1`,
+            `exec ${getNsjailBin()}`,
+            `-Mo`, `-N`,
+            `--disable_proc`,
+            `--user 65534`, `--group 65534`,
+            `--timeout 5`,
+            `--memory 128`,
+            `--cpus 1`,
+            `--pids 32`,
+            `-R ${tmpDir}:/work`,
+            `-w /work`,
+            `--`,
+            `${getTyrusBin()} build --compile-target wasm --sandbox`,
+          ].join(" ");
+
+          execFile(
+            "bash",
+            ["-c", nsjailCmd],
+            { timeout: COMPILE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+            (error, stdout, stderr) => {
+              if (error) {
+                resolve({
+                  ok: false,
+                  stdout: stdout?.toString() || "",
+                  stderr: stderr?.toString() || error.message,
+                });
+              } else {
+                resolve({
+                  ok: true,
+                  stdout: stdout?.toString() || "",
+                  stderr: stderr?.toString() || "",
+                });
+              }
+            }
+          );
+        } else {
+          // Degraded mode: direct execFile with --sandbox
+          execFile(
+            getTyrusBin(),
+            ["build", "--compile-target", "wasm", "--sandbox"],
+            { cwd: tmpDir, timeout: COMPILE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
+            (error, stdout, stderr) => {
+              if (error) {
+                resolve({
+                  ok: false,
+                  stdout: stdout?.toString() || "",
+                  stderr: stderr?.toString() || error.message,
+                });
+              } else {
+                resolve({
+                  ok: true,
+                  stdout: stdout?.toString() || "",
+                  stderr: stderr?.toString() || "",
+                });
+              }
+            }
+          );
+        }
+      }
+    );
+
+    if (!result.ok) {
+      throw new CompilationError(result.stderr || result.stdout);
+    }
+
+    const targetDir = join(tmpDir, "target");
+    const files = await readdir(targetDir);
+    const wasmFile = files.find((f) => f.endsWith(".wasm"));
+    if (!wasmFile) {
+      throw new CompilationError("Compiled WASM file not found");
+    }
+
+    return await readFile(join(targetDir, wasmFile));
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+class CompilationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CompilationError";
+  }
+}
+
+// ── Routes ─────────────────────────────────────────────────────────────────
+
 export async function playgroundRoutes(app: FastifyInstance) {
+  // ── Share: create snippet ──────────────────────────────────────────────
+
   app.post<{ Body: CreatePlaygroundRequest }>("/playground", async (request, reply) => {
     const ip = getClientIp(request);
     if (!checkRateLimit(ip)) {
@@ -65,8 +208,8 @@ export async function playgroundRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: "code must not be empty" });
     }
 
-    if (trimmed.length > 8192) {
-      return reply.status(400).send({ error: "code exceeds maximum length (8KB)" });
+    if (trimmed.length > MAX_CODE_SIZE) {
+      return reply.status(400).send({ error: `code exceeds maximum length (${MAX_CODE_SIZE} bytes)` });
     }
 
     if (permanent) {
@@ -107,6 +250,8 @@ export async function playgroundRoutes(app: FastifyInstance) {
     });
   });
 
+  // ── Share: load snippet ────────────────────────────────────────────────
+
   app.get<{ Params: { shortId: string } }>("/playground/:shortId", async (request, reply) => {
     const { shortId } = request.params;
 
@@ -128,6 +273,8 @@ export async function playgroundRoutes(app: FastifyInstance) {
       .header("Cache-Control", "public, max-age=86400")
       .send({ code: playground.code, encoding: playground.encoding });
   });
+
+  // ── Share: delete snippet ──────────────────────────────────────────────
 
   app.delete<{ Params: { shortId: string } }>(
     "/playground/:shortId",
@@ -165,11 +312,7 @@ export async function playgroundRoutes(app: FastifyInstance) {
     }
   );
 
-  // ── Compile endpoint ──────────────────────────────────────────────────────
-
-  const TYRUS_BIN = process.env.TYRUS_BIN || "tyrus";
-  const COMPILE_TIMEOUT_MS = 30_000;
-  const MAX_CODE_SIZE = 8192;
+  // ── Compile endpoint ──────────────────────────────────────────────────
 
   app.post<{ Body: { code: string } }>(
     "/playground/compile",
@@ -194,72 +337,28 @@ export async function playgroundRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: `code exceeds maximum length (${MAX_CODE_SIZE} bytes)` });
       }
 
-      let tmpDir: string;
       try {
-        tmpDir = await mkdtemp(join(tmpdir(), "tyrus-playground-"));
-      } catch {
-        return reply.status(500).send({ error: "Failed to create temporary directory" });
-      }
+        const startTime = Date.now();
+        const wasmBytes = await compileTyrusCode(trimmed);
+        const elapsed = Date.now() - startTime;
 
-      const mainFile = join(tmpDir, "src", "main.tyr");
-      const targetDir = join(tmpDir, "target");
-      const tyrusJson = join(tmpDir, "tyrus.json");
-
-      try {
-        await mkdir(join(tmpDir, "src"), { recursive: true });
-        await writeFile(join(tmpDir, "tyrus.json"), JSON.stringify({
-          project: { name: "playground", version: "0.1.0", target: "script" },
-          scripts: {},
-          dependencies: {}
-        }), "utf-8");
-        await writeFile(mainFile, trimmed, "utf-8");
-
-        const result = await new Promise<{ ok: boolean; stdout: string; stderr: string }>(
-          (resolve) => {
-            execFile(
-              TYRUS_BIN,
-              ["build", "--compile-target", "wasm", "--sandbox"],
-              { cwd: tmpDir, timeout: COMPILE_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
-              (error, stdout, stderr) => {
-                if (error) {
-                  resolve({ ok: false, stdout: stdout?.toString() || "", stderr: stderr?.toString() || error.message });
-                } else {
-                  resolve({ ok: true, stdout: stdout?.toString() || "", stderr: stderr?.toString() || "" });
-                }
-              }
-            );
-          }
-        );
-
-        if (!result.ok) {
-          app.log.warn({ stderr: result.stderr }, "Compilation failed");
-          return reply.status(422).send({
-            error: "Compilation failed",
-            diagnostics: result.stderr || result.stdout,
-          });
-        }
-
-        let wasmBytes: Buffer;
-        try {
-          const files = await readdir(targetDir);
-          const wasmFile = files.find((f) => f.endsWith(".wasm"));
-          if (!wasmFile) {
-            return reply.status(500).send({ error: "Compiled WASM file not found" });
-          }
-          wasmBytes = await readFile(join(targetDir, wasmFile));
-        } catch {
-          return reply.status(500).send({ error: "Compiled WASM file not found" });
-        }
+        app.log.info({ ip, wasmSize: wasmBytes.length, elapsed }, "Compilation succeeded");
 
         return reply
           .header("Content-Type", "application/wasm")
           .header("Cache-Control", "no-store")
           .send(wasmBytes);
       } catch (err) {
-        app.log.error(err, "Compilation error");
+        if (err instanceof CompilationError) {
+          app.log.warn({ ip, error: err.message }, "Compilation failed");
+          return reply.status(422).send({
+            error: "Compilation failed",
+            diagnostics: err.message,
+          });
+        }
+
+        app.log.error(err, "Internal compilation error");
         return reply.status(500).send({ error: "Internal compilation error" });
-      } finally {
-        await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
       }
     }
   );
