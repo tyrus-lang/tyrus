@@ -1,7 +1,9 @@
 //! String operations for WASM runtime.
 
-use crate::types::{alloc_c_string, text};
+use crate::types::{alloc_c_string, realloc, text, TyrusArray};
 use std::ffi::c_char;
+use std::ptr;
+use tyrus_validators::{char_byte_offset, char_count, normalize_char_index};
 
 /// Returns the number of Unicode code points (char count), not byte length.
 ///
@@ -302,4 +304,220 @@ pub unsafe extern "C" fn tyrus_string_byte_length(s: *const c_char) -> i64 {
         return -1;
     };
     t.len() as i64
+}
+
+/// Returns the substring `[start, end)` (character indexes, negative counts
+/// from the end, clamped to bounds). Empty string on an inverted/degenerate
+/// range.
+///
+/// # Safety
+/// `s` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_slice(s: *const c_char, start: i64, end: i64) -> *mut c_char {
+    let Ok(t) = text(s) else {
+        return ptr::null_mut();
+    };
+    let count = char_count(&t);
+    let start = normalize_char_index(start, count);
+    let end = normalize_char_index(end, count);
+    if start >= end || start >= count {
+        return alloc_c_string("");
+    }
+    let start = char_byte_offset(&t, start);
+    let end = char_byte_offset(&t, end);
+    alloc_c_string(&t[start..end])
+}
+
+/// Returns the substring `[start, end)` (character indexes). Unlike `slice`,
+/// negative indexes clamp to 0 and an inverted range is swapped rather than
+/// treated as empty, matching `String.prototype.substring` semantics.
+///
+/// # Safety
+/// `s` must be a valid NUL-terminated C string pointer.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_substring(
+    s: *const c_char,
+    start: i64,
+    end: i64,
+) -> *mut c_char {
+    let Ok(t) = text(s) else {
+        return ptr::null_mut();
+    };
+    let count = char_count(&t);
+    let start = start.max(0).min(count as i64) as usize;
+    let end = if end < 0 {
+        0
+    } else {
+        (end as usize).min(count)
+    };
+    let (start, end) = if start > end {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    if start >= count || start >= end {
+        return alloc_c_string("");
+    }
+    let start = char_byte_offset(&t, start);
+    let end = char_byte_offset(&t, end);
+    alloc_c_string(&t[start..end])
+}
+
+/// Replaces the first occurrence of `search` in `s` with `replacement`.
+///
+/// # Safety
+/// All three pointers must be valid NUL-terminated C strings.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_replace(
+    s: *const c_char,
+    search: *const c_char,
+    replacement: *const c_char,
+) -> *mut c_char {
+    let (Ok(t), Ok(search), Ok(replacement)) = (text(s), text(search), text(replacement)) else {
+        return ptr::null_mut();
+    };
+    alloc_c_string(&t.replacen(&search, &replacement, 1))
+}
+
+/// Pads `s` on the left with copies of `pad_string` until it reaches
+/// `target_length` characters. Returns `s` unchanged if already long enough
+/// or if `pad_string` is empty.
+///
+/// # Safety
+/// Both pointers must be valid NUL-terminated C strings.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_pad_start(
+    s: *const c_char,
+    target_length: i64,
+    pad_string: *const c_char,
+) -> *mut c_char {
+    let (Ok(t), Ok(pad)) = (text(s), text(pad_string)) else {
+        return ptr::null_mut();
+    };
+    let target = target_length.max(0) as usize;
+    let count = char_count(&t);
+    if count >= target || pad.is_empty() {
+        return alloc_c_string(&t);
+    }
+    let needed = target - count;
+    let padding = pad.repeat(needed / char_count(&pad) + 1);
+    let padding = &padding[..char_byte_offset(&padding, needed)];
+    alloc_c_string(&format!("{padding}{t}"))
+}
+
+/// Pads `s` on the right with copies of `pad_string` until it reaches
+/// `target_length` characters. Returns `s` unchanged if already long enough
+/// or if `pad_string` is empty.
+///
+/// # Safety
+/// Both pointers must be valid NUL-terminated C strings.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_pad_end(
+    s: *const c_char,
+    target_length: i64,
+    pad_string: *const c_char,
+) -> *mut c_char {
+    let (Ok(t), Ok(pad)) = (text(s), text(pad_string)) else {
+        return ptr::null_mut();
+    };
+    let target = target_length.max(0) as usize;
+    let count = char_count(&t);
+    if count >= target || pad.is_empty() {
+        return alloc_c_string(&t);
+    }
+    let needed = target - count;
+    let padding = pad.repeat(needed / char_count(&pad) + 1);
+    let padding = &padding[..char_byte_offset(&padding, needed)];
+    alloc_c_string(&format!("{t}{padding}"))
+}
+
+/// Splits `s` by `separator` into a `string[]`. An empty separator splits
+/// into individual characters. Writes an empty (null/0/0) array on failure.
+///
+/// # Safety
+/// `separator` must be a valid NUL-terminated C string. `out_array` must
+/// point to a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_split(
+    s: *const c_char,
+    separator: *const c_char,
+    out_array: *mut TyrusArray,
+) {
+    let set_empty = || {
+        if let Some(out) = out_array.as_mut() {
+            out.data = ptr::null_mut();
+            out.length = 0;
+            out.capacity = 0;
+        }
+    };
+    let (Ok(t), Ok(separator)) = (text(s), text(separator)) else {
+        return set_empty();
+    };
+    let parts: Vec<&str> = if separator.is_empty() {
+        t.split("").filter(|part| !part.is_empty()).collect()
+    } else {
+        t.split(&separator).collect()
+    };
+    let count = parts.len();
+    if count == 0 {
+        return set_empty();
+    }
+    let elem_size = std::mem::size_of::<*mut c_char>();
+    let Some(bytes) = count.checked_mul(elem_size) else {
+        return set_empty();
+    };
+    let data = realloc(ptr::null_mut(), bytes).cast::<*mut c_char>();
+    if data.is_null() {
+        return set_empty();
+    }
+    for (i, part) in parts.iter().enumerate() {
+        data.add(i).write(alloc_c_string(part));
+    }
+    let Some(out) = out_array.as_mut() else {
+        return;
+    };
+    out.data = data.cast();
+    out.length = count;
+    out.capacity = count;
+}
+
+/// Splits `s` into its Unicode scalar values (code points, as `u32`),
+/// preserving order. Writes an empty (null/0/0) array on failure.
+///
+/// # Safety
+/// `s` must be a valid NUL-terminated C string pointer. `out_array` must
+/// point to a writable `TyrusArray`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_string_chars(s: *const c_char, out_array: *mut TyrusArray) {
+    let set_empty = || {
+        if let Some(out) = out_array.as_mut() {
+            out.data = ptr::null_mut();
+            out.length = 0;
+            out.capacity = 0;
+        }
+    };
+    let Ok(t) = text(s) else {
+        return set_empty();
+    };
+    let count = t.chars().count();
+    if count == 0 {
+        return set_empty();
+    }
+    let elem_size = std::mem::size_of::<u32>();
+    let Some(bytes) = count.checked_mul(elem_size) else {
+        return set_empty();
+    };
+    let data = realloc(ptr::null_mut(), bytes).cast::<u32>();
+    if data.is_null() {
+        return set_empty();
+    }
+    for (i, character) in t.chars().enumerate() {
+        data.add(i).write(character as u32);
+    }
+    let Some(out) = out_array.as_mut() else {
+        return;
+    };
+    out.data = data.cast();
+    out.length = count;
+    out.capacity = count;
 }

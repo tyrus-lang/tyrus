@@ -1,0 +1,47 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "ignorePatterns": ["vendor/**", "vs/**", "node_modules/**", "wasm/**"],
+  "env": {
+    "browser": true,
+    "es2022": true
+  },
+  "globals": {
+    "monaco": "readonly",
+    "require": "readonly",
+    "onig": "readonly",
+    "vscodetextmate": "readonly"
+  },
+  "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^Tyrus[A-Z]"
+      }
+    ],
+    // Dedicated Worker.postMessage()/DedicatedWorkerGlobalScope.postMessage()
+    // (js/worker.js, js/worker-runtime.js) take (message, transfer), not
+    // (message, targetOrigin) — that signature is Window.postMessage's, for
+    // cross-origin window/iframe channels. This rule doesn't distinguish the
+    // two, and its auto-fix would pass a string where a Transferable[] is
+    // expected, breaking the call.
+    "unicorn/require-post-message-target-origin": "off",
+    // require.onerror (js/editor.js) is RequireJS/Monaco's AMD loader error
+    // hook — a plain function-property convention, not a DOM EventTarget, so
+    // addEventListener isn't a valid alternative for it. worker.onmessage/
+    // onerror and self.onmessage (single handler each, no need for multiple
+    // listeners) are left as the simpler `on<event>` form for consistency.
+    "unicorn/prefer-add-event-listener": "off"
+  },
+  "overrides": [
+    {
+      "files": ["js/worker-runtime.js"],
+      "env": { "browser": false, "worker": true }
+    }
+  ]
+}

@@ -145,6 +145,86 @@ describe("GET /api/playground/:shortId", () => {
   });
 });
 
+describe("POST /api/playground/compile", () => {
+  it("rejects missing code", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/playground/compile",
+      payload: {},
+    });
+
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("rejects empty code", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/playground/compile",
+      payload: { code: "   " },
+    });
+
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("rejects code exceeding 8KB", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/playground/compile",
+      payload: { code: "x".repeat(8193) },
+    });
+
+    expect(response.statusCode).toBe(400);
+    const body = response.json();
+    expect(body.error).toContain("maximum size");
+  });
+
+  it("rejects a forbidden module import", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/playground/compile",
+      payload: { code: 'import { readFileSync } from "tyrus:fs";' },
+    });
+
+    expect(response.statusCode).toBe(403);
+    const body = response.json();
+    expect(body.error).toContain("tyrus:fs");
+  });
+
+  it("rejects a forbidden module import with no whitespace before the module string", async () => {
+    // The tyrus lexer does not require whitespace between `from` and the
+    // module string literal, so the filter must not either.
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/playground/compile",
+      payload: { code: 'import { readFileSync } from"tyrus:fs";' },
+    });
+
+    expect(response.statusCode).toBe(403);
+  });
+
+  it("rejects every forbidden module in the capability surface", async () => {
+    const modules = [
+      "tyrus:fs",
+      "tyrus:net",
+      "tyrus:process",
+      "tyrus:os",
+      "tyrus:crypto",
+      "tyrus:http",
+      "tyrus:tasks",
+    ];
+
+    for (const mod of modules) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/playground/compile",
+        payload: { code: `import { x } from "${mod}";` },
+      });
+
+      expect(response.statusCode).toBe(403);
+    }
+  });
+});
+
 describe("DELETE /api/playground/:shortId", () => {
   let shortId: string;
 

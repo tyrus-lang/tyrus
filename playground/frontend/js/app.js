@@ -3,6 +3,15 @@
     var worker = null;
     var isRunning = false;
 
+    // The nginx deploy (playground/deploy/nginx.conf) proxies /api/ to the backend
+    // on the SAME origin, so production must use a relative path — never a hardcoded
+    // host, which would also violate the CSP's connect-src 'self'. Only local dev
+    // (frontend served without the nginx proxy in front of it) needs an absolute URL
+    // to reach the backend on its own port.
+    var API_BASE = (location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+        ? 'http://localhost:3001'
+        : '';
+
     function init() {
         setStatus('Loading editor...', 'running');
 
@@ -12,7 +21,13 @@
 
             worker = TyrusWorker.init();
 
-            document.getElementById('run-btn').addEventListener('click', runCode);
+            document.getElementById('run-btn').addEventListener('click', function () {
+                if (isRunning) {
+                    cancelRun();
+                } else {
+                    runCode();
+                }
+            });
             document.getElementById('share-btn').addEventListener('click', shareCode);
             document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
             document.getElementById('clear-btn').addEventListener('click', clearOutput);
@@ -20,7 +35,12 @@
             document.addEventListener('keydown', function (e) {
                 if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
                     e.preventDefault();
-                    runCode();
+                    if (!isRunning) runCode();
+                    return;
+                }
+                if (e.key === 'Escape' && isRunning) {
+                    e.preventDefault();
+                    cancelRun();
                 }
             });
 
@@ -41,13 +61,25 @@
         });
     }
 
+    function parseCompileError(response) {
+        return response.json().then(function (data) {
+            if (Array.isArray(data.diagnostics) && data.diagnostics.length) {
+                return new Error(data.diagnostics.map(function (d) {
+                    return (d.code ? d.code + ': ' : '') + d.message;
+                }).join('\n'));
+            }
+            return new Error(data.error || 'Compilation failed');
+        }).catch(function () {
+            return new Error('Compilation failed');
+        });
+    }
+
     function runCode() {
         if (isRunning) return;
 
         var code = editor.getValue();
         var output = document.getElementById('output');
         var runBtn = document.getElementById('run-btn');
-        var API_BASE = window.PLAYGROUND_API_URL || '';
 
         if (!code.trim()) {
             output.innerHTML = '<div class="output-line info">No code to run.</div>';
@@ -55,8 +87,8 @@
         }
 
         isRunning = true;
-        runBtn.disabled = true;
-        runBtn.textContent = '⏳ Running';
+        runBtn.disabled = false;
+        runBtn.textContent = '⏹ Cancel';
         output.innerHTML = '<div class="output-line info">Compiling...</div>';
         setStatus('Compiling...', 'running');
 
@@ -66,26 +98,21 @@
             body: JSON.stringify({ code: code })
         }).then(function (response) {
             if (!response.ok) {
-                return response.json().then(function (data) {
-                    throw new Error(data.diagnostics || data.error || 'Compilation failed');
-                }).catch(function (parseErr) {
-                    if (parseErr.message && parseErr.message.indexOf('Compilation failed') === -1) {
-                        throw parseErr;
-                    }
-                    throw parseErr;
-                });
+                return parseCompileError(response).then(function (err) { throw err; });
             }
             return response;
         }).then(function (response) {
+            if (!isRunning) return null; // cancelled while compiling
+
             output.innerHTML = '<div class="output-line info">Running...</div>';
             setStatus('Running...', 'running');
 
-            // Read the WASM bytes into an ArrayBuffer before sending to the Worker.
-            // Response objects cannot be cloned across thread boundaries.
-            return response.arrayBuffer();
-        }).then(function (arrayBuffer) {
-            var wasmBytes = new Uint8Array(arrayBuffer);
-            return worker.postMessage({ type: 'run', binary: wasmBytes }, [wasmBytes.buffer]);
+            // Transfer the already-open response body stream to the Worker so it
+            // can WebAssembly.compileStreaming() directly — the Worker never makes
+            // a network request itself, it only receives bytes the main thread's
+            // fetch already produced.
+            var stream = response.body;
+            return worker.postMessage({ type: 'run', stream: stream }, [stream], TyrusWorker.RUN_TIMEOUT_MS);
         }).then(function (execResult) {
             if (!execResult) return;
 
@@ -106,6 +133,7 @@
             output.innerHTML = html;
             setStatus('Done', '');
         }).catch(function (err) {
+            if (!isRunning) return; // already reported by cancelRun()
             output.innerHTML = '<div class="output-line error">' + escapeHtml(err.message) + '</div>';
             setStatus('Error', 'error');
         }).finally(function () {
@@ -116,15 +144,13 @@
     }
 
     function cancelRun() {
-        if (worker) {
-            worker.terminate();
-            worker = TyrusWorker.init();
-        }
+        if (!isRunning) return;
         isRunning = false;
+        if (worker) worker.reset();
         var runBtn = document.getElementById('run-btn');
         runBtn.disabled = false;
         runBtn.textContent = '▶ Run';
-        document.getElementById('output').innerHTML += '<div class="output-line info">\nExecution cancelled.</div>';
+        document.getElementById('output').innerHTML += '<div class="output-line info">Execution cancelled.</div>';
         setStatus('Cancelled', 'error');
     }
 

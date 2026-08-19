@@ -1,28 +1,15 @@
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { writeFile, readFile, mkdtemp, rm, readdir, mkdir, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCollection } from "./models.js";
-// ── Rate Limiting ──────────────────────────────────────────────────────────
-const rateLimitMap = new Map();
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX_REQUESTS = parseInt(process.env.RATE_LIMIT_MAX || "60", 10);
-const RATE_LIMIT_MAX_COMPILES = parseInt(process.env.RATE_LIMIT_COMPILE_MAX || "20", 10);
-function checkRateLimit(ip, max) {
-    const now = Date.now();
-    const limit = max ?? RATE_LIMIT_MAX_REQUESTS;
-    const entry = rateLimitMap.get(ip);
-    if (!entry || now > entry.resetAt) {
-        rateLimitMap.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-        return true;
-    }
-    if (entry.count >= limit) {
-        return false;
-    }
-    entry.count++;
-    return true;
-}
+// Rate limiting is handled by @fastify/rate-limit (registered globally with
+// global: false in index.ts, applied per-route via `config.rateLimit` below).
+// It correctly uses Fastify's own `request.ip` — which only honors
+// X-Forwarded-For when `trustProxy` matches (see index.ts) — instead of a
+// hand-rolled IP parse, and its store does not leak memory the way an
+// unbounded Map with no eviction would.
 // ── Compilation Cache (LRU) ───────────────────────────────────────────────
 const CACHE_MAX_ENTRIES = 50;
 const compileCache = new Map();
@@ -44,7 +31,10 @@ function cacheSet(codeHash, wasm) {
     compileCache.set(codeHash, wasm);
 }
 function hashcode(code) {
-    return createHash("sha256").update(code).digest("hex").slice(0, 16);
+    // Full SHA-256, not truncated: this is a cache key, and a shortened hash
+    // trades the birthday bound down from 2^128 to whatever bit count is kept
+    // for no real benefit (Map key length is irrelevant to lookup cost).
+    return createHash("sha256").update(code).digest("hex");
 }
 // ── Helpers ────────────────────────────────────────────────────────────────
 function generateShortId() {
@@ -55,12 +45,17 @@ function generateShortId() {
 function validateShortId(shortId) {
     return /^[a-zA-Z0-9_-]{6,12}$/.test(shortId);
 }
-function getClientIp(request) {
-    const forwarded = request.headers["x-forwarded-for"];
-    if (typeof forwarded === "string") {
-        return forwarded.split(",")[0].trim();
-    }
-    return request.ip || "unknown";
+// Hashing both sides to a fixed-length digest before comparing avoids leaking
+// the admin token's length (a plain `!==` or a raw timingSafeEqual, which
+// throws on mismatched buffer lengths, both let an attacker learn the exact
+// token length before even reaching a byte-by-byte timing attack).
+function isValidAdminToken(token) {
+    const expectedToken = process.env.PLAYGROUND_ADMIN_TOKEN;
+    if (!expectedToken)
+        return false;
+    const expectedHash = createHash("sha256").update(expectedToken).digest();
+    const actualHash = createHash("sha256").update(token).digest();
+    return timingSafeEqual(expectedHash, actualHash);
 }
 // ── Compilation with nsjail + ulimit ───────────────────────────────────────
 function getTyrusBin() {
@@ -71,10 +66,28 @@ function getNsjailBin() {
 }
 const COMPILE_TIMEOUT_MS = 10_000;
 const MAX_CODE_SIZE = 8192;
-const FORBIDDEN_MODULES = ["tyrus:fs", "tyrus:net", "tyrus:process", "tyrus:os", "tyrus:crypto"];
+// Every tyrus:* module with any capability beyond pure computation is blocked,
+// not just the ones with an obvious runtime stub today. tyrus:http and
+// tyrus:tasks are stubbed to fail in tyrus-runtime-wasm right now, but this
+// filter is defense-in-depth independent of the runtime's current state: if
+// either module ever grows a real (non-stub) implementation, this list must
+// not have to be remembered and updated in lockstep — it blocks the whole
+// capability surface up front. tyrus:crypto is blocked too even though it
+// cannot reach the network or disk, since hashing/signing primitives running
+// inside a public, anonymous sandbox invite abuse (e.g. as a free compute
+// oracle) unrelated to the "no I/O" threat model the other modules address.
+const FORBIDDEN_MODULES = [
+    "tyrus:fs",
+    "tyrus:net",
+    "tyrus:process",
+    "tyrus:os",
+    "tyrus:crypto",
+    "tyrus:http",
+    "tyrus:tasks",
+];
 const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024; // 768 MB virtual (ulimit -v counts thread stacks; nsjail is required for tight limits in production)
 let nsjailAvailable = null;
-async function detectNsjail() {
+async function detectNsjail(log) {
     if (nsjailAvailable !== null)
         return nsjailAvailable;
     try {
@@ -83,10 +96,17 @@ async function detectNsjail() {
     }
     catch {
         nsjailAvailable = false;
+        // This is a silent, significant weakening of the sandbox (ulimit alone
+        // instead of nsjail's namespace isolation, no-network, and no-/proc
+        // guarantees) — it must be loud, not just a code comment, so an operator
+        // notices before "the playground compiles user code with a much weaker
+        // sandbox than intended" becomes a surprise in production.
+        log.warn({ nsjailBin: getNsjailBin() }, "nsjail not found — falling back to degraded ulimit-only sandboxing for " +
+            "compilation. Install nsjail and set NSJAIL_BIN before deploying to production.");
     }
     return nsjailAvailable;
 }
-async function compileTyrusCode(code) {
+async function compileTyrusCode(code, log) {
     // Check cache first
     const codeHash = hashcode(code);
     const cached = cacheGet(codeHash);
@@ -102,7 +122,7 @@ async function compileTyrusCode(code) {
             dependencies: {},
         }), "utf-8");
         await writeFile(join(tmpDir, "src", "main.tyr"), code, "utf-8");
-        const useNsjail = await detectNsjail();
+        const useNsjail = await detectNsjail(log);
         const result = await new Promise((resolve) => {
             if (useNsjail) {
                 // nsjail mode: ulimit + nsjail with bind mount
@@ -188,39 +208,47 @@ class CompilationError extends Error {
         this.name = "CompilationError";
     }
 }
-// ── CSP Headers ────────────────────────────────────────────────────────────
-const CSP_DIRECTIVES = [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "font-src 'self'",
-    "connect-src 'self'",
-    "worker-src 'self' blob:",
-    "frame-src 'none'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'none'",
-].join("; ");
+// Security headers (CSP, X-Content-Type-Options, X-Frame-Options,
+// Referrer-Policy, HSTS, etc.) are set globally by @fastify/helmet, registered
+// once in index.ts — not duplicated per-route here.
+function codeSizeExceeded(code) {
+    // MAX_CODE_SIZE is a byte budget; comparing `.length` (UTF-16 code units)
+    // lets a string full of multi-byte characters slip past with more actual
+    // bytes on disk/in the request body than the limit intends.
+    return Buffer.byteLength(code, "utf8") > MAX_CODE_SIZE;
+}
+// Parses the compiler's rustc-style diagnostic text (see AGENTS.md: "code
+// frame with ^^^^", `at <path>:<line>:<col>`, optional `help:`) into
+// structured, client-safe diagnostics. Deliberately drops the `at <path>...`
+// line's path component — that path is the server's temp directory
+// (playground/backend `mkdtemp`), and must never reach the client.
+function parseDiagnostics(stderr) {
+    const blocks = stderr.split(/(?=^error\[E\d+\]:)/m).filter((block) => block.trim());
+    const diagnostics = [];
+    for (const block of blocks) {
+        const header = block.match(/^error\[(E\d+)\]:\s*(.+)$/m);
+        if (!header)
+            continue;
+        const location = block.match(/^at .*?:(\d+):(\d+)\s*$/m);
+        const help = block.match(/^help:\s*(.+)$/m);
+        diagnostics.push({
+            code: header[1],
+            message: header[2].trim(),
+            line: location ? parseInt(location[1], 10) : 0,
+            column: location ? parseInt(location[2], 10) : 0,
+            ...(help ? { help: help[1].trim() } : {}),
+        });
+    }
+    return diagnostics;
+}
 // ── Routes ─────────────────────────────────────────────────────────────────
 export async function playgroundRoutes(app) {
-    // CSP header on all API responses
-    app.addHook("onSend", async (_request, reply) => {
-        reply.header("Content-Security-Policy", CSP_DIRECTIVES);
-        reply.header("X-Content-Type-Options", "nosniff");
-        reply.header("X-Frame-Options", "DENY");
-        reply.header("Referrer-Policy", "no-referrer");
-    });
     // ── Health check ────────────────────────────────────────────────────────
     app.get("/health", async (_request, reply) => {
         return reply.send({ status: "ok", cache: compileCache.size });
     });
     // ── Share: create snippet ──────────────────────────────────────────────
-    app.post("/playground", async (request, reply) => {
-        const ip = getClientIp(request);
-        if (!checkRateLimit(ip)) {
-            return reply.status(429).send({ error: "Too many requests. Try again in a minute." });
-        }
+    app.post("/playground", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
         const { code, permanent = false, encoding = "none" } = request.body;
         if (!code || typeof code !== "string") {
             return reply.status(400).send({ error: "code is required and must be a string" });
@@ -229,8 +257,8 @@ export async function playgroundRoutes(app) {
         if (trimmed.length === 0) {
             return reply.status(400).send({ error: "code must not be empty" });
         }
-        if (trimmed.length > MAX_CODE_SIZE) {
-            return reply.status(400).send({ error: `code exceeds maximum length (${MAX_CODE_SIZE} bytes)` });
+        if (codeSizeExceeded(trimmed)) {
+            return reply.status(400).send({ error: `code exceeds maximum size (${MAX_CODE_SIZE} bytes)` });
         }
         if (permanent) {
             const authHeader = request.headers.authorization;
@@ -238,8 +266,7 @@ export async function playgroundRoutes(app) {
                 return reply.status(401).send({ error: "Authorization required for permanent snippets" });
             }
             const token = authHeader.slice(7);
-            const expectedToken = process.env.PLAYGROUND_ADMIN_TOKEN;
-            if (!expectedToken || token !== expectedToken) {
+            if (!isValidAdminToken(token)) {
                 return reply.status(403).send({ error: "Invalid admin token" });
             }
         }
@@ -264,7 +291,7 @@ export async function playgroundRoutes(app) {
         });
     });
     // ── Share: load snippet ────────────────────────────────────────────────
-    app.get("/playground/:shortId", async (request, reply) => {
+    app.get("/playground/:shortId", { config: { rateLimit: { max: 100, timeWindow: "1 minute" } } }, async (request, reply) => {
         const { shortId } = request.params;
         if (!validateShortId(shortId)) {
             return reply.status(400).send({ error: "Invalid shortId format" });
@@ -281,7 +308,7 @@ export async function playgroundRoutes(app) {
             .send({ code: playground.code, encoding: playground.encoding });
     });
     // ── Share: delete snippet ──────────────────────────────────────────────
-    app.delete("/playground/:shortId", async (request, reply) => {
+    app.delete("/playground/:shortId", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (request, reply) => {
         const { shortId } = request.params;
         if (!validateShortId(shortId)) {
             return reply.status(400).send({ error: "Invalid shortId format" });
@@ -291,8 +318,7 @@ export async function playgroundRoutes(app) {
             return reply.status(401).send({ error: "Authorization required" });
         }
         const token = authHeader.slice(7);
-        const expectedToken = process.env.PLAYGROUND_ADMIN_TOKEN;
-        if (!expectedToken || token !== expectedToken) {
+        if (!isValidAdminToken(token)) {
             return reply.status(403).send({ error: "Invalid admin token" });
         }
         const db = app.mongo.db;
@@ -305,11 +331,8 @@ export async function playgroundRoutes(app) {
         return reply.status(204).send();
     });
     // ── Compile endpoint ──────────────────────────────────────────────────
-    app.post("/playground/compile", async (request, reply) => {
-        const ip = getClientIp(request);
-        if (!checkRateLimit(ip, RATE_LIMIT_MAX_COMPILES)) {
-            return reply.status(429).send({ error: "Too many compile requests. Try again in a minute." });
-        }
+    app.post("/playground/compile", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (request, reply) => {
+        const ip = request.ip;
         const { code } = request.body;
         if (!code || typeof code !== "string") {
             return reply.status(400).send({ error: "code is required and must be a string" });
@@ -318,11 +341,15 @@ export async function playgroundRoutes(app) {
         if (trimmed.length === 0) {
             return reply.status(400).send({ error: "code must not be empty" });
         }
-        if (trimmed.length > MAX_CODE_SIZE) {
-            return reply.status(400).send({ error: `code exceeds maximum length (${MAX_CODE_SIZE} bytes)` });
+        if (codeSizeExceeded(trimmed)) {
+            return reply.status(400).send({ error: `code exceeds maximum size (${MAX_CODE_SIZE} bytes)` });
         }
         for (const mod of FORBIDDEN_MODULES) {
-            const importRegex = new RegExp(`from\\s+["']${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
+            // `\s*` (not `\s+`): the tyrus lexer does not require whitespace
+            // between `from` and the module string (`from"tyrus:fs"` tokenizes
+            // identically to `from "tyrus:fs"`), so requiring it here let a
+            // no-space import slip past this filter entirely.
+            const importRegex = new RegExp(`from\\s*["']${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
             if (importRegex.test(trimmed)) {
                 return reply.status(403).send({
                     error: `Import of "${mod}" is not allowed in the playground`,
@@ -331,7 +358,7 @@ export async function playgroundRoutes(app) {
         }
         try {
             const startTime = Date.now();
-            const wasmBytes = await compileTyrusCode(trimmed);
+            const wasmBytes = await compileTyrusCode(trimmed, app.log);
             const elapsed = Date.now() - startTime;
             app.log.info({ ip, wasmSize: wasmBytes.length, elapsed }, "Compilation succeeded");
             return reply
@@ -341,10 +368,16 @@ export async function playgroundRoutes(app) {
         }
         catch (err) {
             if (err instanceof CompilationError) {
-                app.log.warn({ ip, error: err.message }, "Compilation failed");
+                // Full stderr (which may include the server's temp directory path)
+                // is logged server-side only. The client gets structured
+                // diagnostics with no path component — see parseDiagnostics.
+                app.log.warn({ ip, stderr: err.message }, "Compilation failed");
+                const diagnostics = parseDiagnostics(err.message);
                 return reply.status(422).send({
                     error: "Compilation failed",
-                    diagnostics: err.message,
+                    diagnostics: diagnostics.length > 0
+                        ? diagnostics
+                        : [{ code: "E0000", message: "Compilation failed", line: 0, column: 0 }],
                 });
             }
             app.log.error(err, "Internal compilation error");

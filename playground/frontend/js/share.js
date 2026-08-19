@@ -83,9 +83,17 @@ var TyrusShare = (function () {
                 offset += chunks[i].length;
             }
 
-            var base64 = btoa(String.fromCharCode.apply(null, result));
+            // Chunked instead of String.fromCharCode.apply(null, result): spreading
+            // the whole array as call arguments risks "too many function arguments"
+            // on engines with a lower argument-count ceiling than V8's.
+            var CHUNK_SIZE = 8192;
+            var binaryStr = '';
+            for (var chunkStart = 0; chunkStart < result.length; chunkStart += CHUNK_SIZE) {
+                binaryStr += String.fromCharCode.apply(null, result.subarray(chunkStart, chunkStart + CHUNK_SIZE));
+            }
+            var base64 = btoa(binaryStr);
             return { data: base64, encoding: 'gzip' };
-        } catch (e) {
+        } catch {
             return { data: code, encoding: 'none' };
         }
     }

@@ -5,11 +5,13 @@
   "description": "Frontend for Tyrus Playground",
   "scripts": {
     "dev": "npx serve . -l 3000 -s",
-    "check": "npx tsc --noEmit || true",
-    "lint": "npx eslint js/"
+    "check": "tsc --noEmit -p jsconfig.json",
+    "lint": "oxlint js/"
   },
   "devDependencies": {
-    "serve": "^14.2.0"
+    "oxlint": "^1.0.0",
+    "serve": "^14.2.0",
+    "typescript": "^7.0.0"
   },
   "dependencies": {
     "monaco-editor": "^0.45.0",

@@ -5,7 +5,7 @@ var TyrusEditor = (function () {
     function init(containerId) {
         return new Promise(function (resolve, reject) {
             var loadTimeout = setTimeout(function () {
-                reject(new Error('Monaco Editor failed to load from CDN. Check your internet connection.'));
+                reject(new Error('Monaco Editor failed to load. The vendored vs/ bundle may be missing or corrupted.'));
             }, 15000);
 
             require.config({
@@ -14,6 +14,29 @@ var TyrusEditor = (function () {
 
             require(['vs/editor/editor.main'], function () {
                 monaco.languages.register({ id: 'tyrus' });
+                monaco.languages.setLanguageConfiguration('tyrus', {
+                    brackets: [
+                        ['{', '}'],
+                        ['[', ']'],
+                        ['(', ')'],
+                    ],
+                    autoClosingPairs: [
+                        { open: '{', close: '}' },
+                        { open: '[', close: ']' },
+                        { open: '(', close: ')' },
+                        { open: '"', close: '"' },
+                        { open: "'", close: "'" },
+                        { open: '`', close: '`' },
+                    ],
+                    surroundingPairs: [
+                        { open: '{', close: '}' },
+                        { open: '[', close: ']' },
+                        { open: '(', close: ')' },
+                        { open: '"', close: '"' },
+                        { open: "'", close: "'" },
+                        { open: '`', close: '`' },
+                    ],
+                });
 
                 Promise.all([
                     TyrusTextmate.buildForTheme('dark'),

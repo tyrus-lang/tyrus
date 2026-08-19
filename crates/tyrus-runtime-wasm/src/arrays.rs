@@ -189,7 +189,11 @@ pub unsafe extern "C" fn tyrus_array_push_owned_string(
     array: *mut TyrusArray,
     element: *mut c_char,
 ) -> i32 {
-    tyrus_array_push(array, element.cast(), std::mem::size_of::<*mut c_char>() as u64)
+    tyrus_array_push(
+        array,
+        element.cast(),
+        std::mem::size_of::<*mut c_char>() as u64,
+    )
 }
 
 /// Pop the last element. Returns a pointer to a freshly allocated copy.
@@ -396,7 +400,12 @@ pub unsafe extern "C" fn tyrus_array_fill_owned_string(
     count: u64,
     element: *mut c_char,
 ) -> i32 {
-    tyrus_array_fill(array, count, element.cast(), std::mem::size_of::<*mut c_char>() as u64)
+    tyrus_array_fill(
+        array,
+        count,
+        element.cast(),
+        std::mem::size_of::<*mut c_char>() as u64,
+    )
 }
 
 /// Get the number of elements in the array.

@@ -23,21 +23,78 @@ const main = (): void => {
 `,
         },
         {
-            name: 'Match',
-            code: `const main = (): void => {
-    let status: i32 = 200;
-    
-    match (status) {
-        (200) => { print("Status: OK") }
-        (404) => { print("Status: Not Found") }
-        _ => { print(\`Status: Other(\${ status })\`) }
+            name: 'Match with Option',
+            code: `// tyrus has no \`null\`. Absence of a \`T?\` is produced explicitly by a bare
+// \`return;\`, and read back with \`match\` against \`None\` / a binding arm.
+const findUser = (id: i32): string? => {
+    if (id === 1) {
+        return "Ada";
     }
+
+    return; // absence
+};
+
+const describe = (id: i32): void => {
+    const found = findUser(id);
+
+    match (found) {
+        None => { print(\`user \${id}: not found\`); }
+        value => { print(\`user \${id}: \${value}\`); }
+    }
+};
+
+const main = (): void => {
+    describe(1);
+    describe(2);
 };
 `
         },
         {
             name: 'Loops',
             code: 'const main = (): void => {\n    for (const i of 0..5) {\n        print(`Iteration ${i}`);\n    }\n\n    let count = 0;\n    while (count < 3) {\n        print(`Count ${count}`);\n        count++;\n    }\n}\n'
+        },
+        {
+            name: 'const and Immutability',
+            code: `const main = (): void => {
+    const name = "Tyrus";
+    const numbers: i32[] = [1, 2, 3];
+
+    print(\`name = \${name}\`);
+    print("numbers =", numbers);
+    print(\`sum = \${numbers[0] + numbers[1] + numbers[2]}\`);
+
+    // Unlike \`let\`, a \`const\` array is deeply immutable: the compiler
+    // rejects mutation through the binding, not just reassignment of it.
+    // Both of the lines below fail to compile if uncommented:
+    // numbers[0] = 9;
+    // numbers.push(4);
+};
+`
+        },
+        {
+            name: 'Enums',
+            code: `enum Status {
+    Success,
+    Error,
+    Pending,
+}
+
+const describeStatus = (status: Status): void => {
+    if (status === Status.Success) {
+        print("status: success");
+    } else if (status === Status.Error) {
+        print("status: error");
+    } else {
+        print("status: pending");
+    }
+};
+
+const main = (): void => {
+    describeStatus(Status.Success);
+    describeStatus(Status.Error);
+    describeStatus(Status.Pending);
+};
+`
         },
         {
             name: 'Pipe Operator',

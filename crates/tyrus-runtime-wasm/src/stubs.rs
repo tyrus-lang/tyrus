@@ -392,14 +392,14 @@ pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
 }
 
 /// Minimal calloc for WASM sandbox.
-/// LLVM declares `(i64, i64) -> ptr` — both args are i64 on wasm32.
+/// Codegen declares `calloc(usize, usize) -> ptr` — must match `usize` width.
 ///
 /// # Safety
 /// `nmemb` and `size` must be valid.
 #[no_mangle]
-pub unsafe extern "C" fn calloc(nmemb: i64, size: i64) -> *mut c_void {
+pub unsafe extern "C" fn calloc(nmemb: usize, size: usize) -> *mut c_void {
     use std::alloc::{alloc_zeroed, Layout};
-    let total = (nmemb.max(0) as u64).saturating_mul(size.max(0) as u64) as usize;
+    let total = (nmemb as u64).saturating_mul(size as u64) as usize;
     let layout = Layout::from_size_align_unchecked(total.max(1), 1);
     alloc_zeroed(layout).cast()
 }
@@ -499,6 +499,56 @@ pub unsafe extern "C" fn strcpy(dst: *mut c_char, src: *const c_char) -> *mut c_
     loop {
         let c = *src.add(i);
         *dst.add(i) = c;
+        if c == 0 {
+            break;
+        }
+        i += 1;
+    }
+    dst
+}
+
+/// Minimal strcat for WASM sandbox.
+///
+/// # Safety
+/// `src` must be a valid NUL-terminated C string, `dst` must be writable and NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn strcat(dst: *mut c_char, src: *const c_char) -> *mut c_char {
+    if dst.is_null() || src.is_null() {
+        return dst;
+    }
+    let mut end = 0;
+    while *dst.add(end) != 0 {
+        end += 1;
+    }
+    let mut i = 0;
+    loop {
+        let c = *src.add(i);
+        *dst.add(end + i) = c;
+        if c == 0 {
+            break;
+        }
+        i += 1;
+    }
+    dst
+}
+
+/// Minimal strncat for WASM sandbox.
+///
+/// # Safety
+/// `src` must be a valid NUL-terminated C string, `dst` must be writable and NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn strncat(dst: *mut c_char, src: *const c_char, n: usize) -> *mut c_char {
+    if dst.is_null() || src.is_null() {
+        return dst;
+    }
+    let mut end = 0;
+    while *dst.add(end) != 0 {
+        end += 1;
+    }
+    let mut i = 0;
+    while i < n {
+        let c = *src.add(i);
+        *dst.add(end + i) = c;
         if c == 0 {
             break;
         }
@@ -625,9 +675,7 @@ pub unsafe extern "C" fn perror(msg: *const c_char) {
 /// `code` is the exit code (ignored — trap is unconditional).
 #[no_mangle]
 pub unsafe extern "C" fn exit(_code: i32) -> ! {
-    crate::panic::tyrus_panic(
-        c"exit() called in WASM sandbox".as_ptr(),
-    );
+    crate::panic::tyrus_panic(c"exit() called in WASM sandbox".as_ptr());
 }
 
 // ── FS stubs ────────────────────────────────────────────────────────────────
@@ -1374,14 +1422,223 @@ pub unsafe extern "C" fn tyrus_net_traceroute(_: *const c_char, _: i32, _: i32) 
 
 // ── Temporal stubs ──────────────────────────────────────────────────────────
 
+/// On wasm32, Instant is { i64 seconds, u32 nanoseconds } = 12 bytes.
+#[repr(C)]
+pub struct WasmInstant {
+    seconds: i64,
+    nanoseconds: u32,
+}
+
+/// On wasm32, ZonedDateTime is { i64 seconds, u32 nanoseconds, i32 time_zone } = 16 bytes.
+#[repr(C)]
+pub struct WasmZonedDateTime {
+    seconds: i64,
+    nanoseconds: u32,
+    time_zone: i32,
+}
+
+/// On wasm32, TemporalErrorTaken is { ptr code, ptr message } = 8 bytes.
+#[repr(C)]
+pub struct WasmTemporalErrorTaken {
+    code: *mut c_char,
+    message: *mut c_char,
+}
+
+/// Codegen calls: `tyrus_temporal_instant_now(out: *mut Instant) -> void`.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_now() -> *mut c_char {
-    alloc_c_string("2026-01-01T00:00:00Z")
+pub unsafe extern "C" fn tyrus_temporal_instant_now(out: *mut WasmInstant) {
+    if !out.is_null() {
+        unsafe {
+            (*out).seconds = 1735689600; // 2025-01-01T00:00:00Z
+            (*out).nanoseconds = 0;
+        }
+    }
+}
+
+/// Codegen calls: `tyrus_temporal_take_error(out: *mut TemporalErrorTaken) -> void`.
+/// WASM stubs never set errors, so this zeroes the struct (no error).
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut WasmTemporalErrorTaken) {
+    if !out.is_null() {
+        unsafe {
+            ptr::write_bytes(out, 0, 1);
+        }
+    }
+}
+
+/// Codegen calls: `tyrus_temporal_instant_to_string(instant: *const Instant) -> *mut c_char`.
+/// Returns a fixed ISO-8601 string for the stub instant.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_to_string(
+    instant: *const WasmInstant,
+) -> *mut c_char {
+    if instant.is_null() {
+        return alloc_c_string("1970-01-01T00:00:00Z");
+    }
+    let inst = unsafe { &*instant };
+    let secs = inst.seconds;
+    let mut buf = [0u8; 64];
+    let mut pos = 0;
+    // Simple integer-to-decimal for seconds since epoch.
+    let mut val = if secs < 0 { -secs } else { secs } as u64;
+    let mut digits = [0u8; 20];
+    let mut ndigits = 0usize;
+    if val == 0 {
+        digits[0] = b'0';
+        ndigits = 1;
+    } else {
+        while val > 0 {
+            digits[ndigits] = b'0' + (val % 10) as u8;
+            val /= 10;
+            ndigits += 1;
+        }
+        digits[..ndigits].reverse();
+    }
+    if secs < 0 {
+        buf[pos] = b'-';
+        pos += 1;
+    }
+    // Pad to at least 10 digits (seconds).
+    let pad = 10usize.saturating_sub(ndigits);
+    for _ in 0..pad {
+        buf[pos] = b'0';
+        pos += 1;
+    }
+    for i in 0..ndigits {
+        buf[pos] = digits[i];
+        pos += 1;
+    }
+    // Append a fixed time component (all stubs use midnight UTC).
+    let suffix = b".000000000Z";
+    let mut i = 0;
+    while i < suffix.len() {
+        buf[pos] = suffix[i];
+        pos += 1;
+        i += 1;
+    }
+    alloc_c_string(core::str::from_utf8(&buf[..pos]).unwrap_or("1970-01-01T00:00:00Z"))
+}
+
+/// Codegen calls: `tyrus_temporal_timezone_from(name: *const c_char) -> i32`.
+/// Returns a fixed ordinal (0 = UTC) for any timezone name in the stub.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_timezone_from(_name: *const c_char) -> i32 {
+    0 // UTC ordinal
+}
+
+/// Codegen calls: `tyrus_temporal_instant_to_zoned_date_time(
+///     instant: *const Instant, time_zone: i32, out: *mut ZonedDateTime
+/// ) -> void`.
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_to_zoned_date_time(
+    instant: *const WasmInstant,
+    time_zone: i32,
+    out: *mut WasmZonedDateTime,
+) {
+    if !out.is_null() {
+        let (secs, nanos) = if !instant.is_null() {
+            unsafe { ((*instant).seconds, (*instant).nanoseconds) }
+        } else {
+            (0i64, 0u32)
+        };
+        unsafe {
+            (*out).seconds = secs;
+            (*out).nanoseconds = nanos;
+            (*out).time_zone = time_zone;
+        }
+    }
+}
+
+/// Stubs for all remaining temporal functions the codegen may reference.
+/// Each stub returns a safe default or zero-filled struct.
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_from(_input: *const c_char, out: *mut WasmInstant) {
+    if !out.is_null() {
+        unsafe {
+            (*out).seconds = 0;
+            (*out).nanoseconds = 0;
+        }
+    }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_take_error() -> *mut c_char {
-    ptr::null_mut()
+pub unsafe extern "C" fn tyrus_temporal_instant_from_epoch_milliseconds(
+    milliseconds: i64,
+    out: *mut WasmInstant,
+) {
+    if !out.is_null() {
+        unsafe {
+            (*out).seconds = milliseconds / 1000;
+            (*out).nanoseconds = ((milliseconds % 1000) * 1_000_000) as u32;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_to_epoch_milliseconds(
+    instant: *const WasmInstant,
+) -> i64 {
+    if instant.is_null() {
+        return 0;
+    }
+    let inst = unsafe { &*instant };
+    inst.seconds * 1000 + (inst.nanoseconds / 1_000_000) as i64
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_add_duration(
+    instant: *const WasmInstant,
+    _duration: *const u8,
+    out: *mut WasmInstant,
+) {
+    if !out.is_null() {
+        let (secs, nanos) = if !instant.is_null() {
+            unsafe { ((*instant).seconds, (*instant).nanoseconds) }
+        } else {
+            (0i64, 0u32)
+        };
+        unsafe {
+            (*out).seconds = secs;
+            (*out).nanoseconds = nanos;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_subtract_duration(
+    instant: *const WasmInstant,
+    _duration: *const u8,
+    out: *mut WasmInstant,
+) {
+    if !out.is_null() {
+        let (secs, nanos) = if !instant.is_null() {
+            unsafe { ((*instant).seconds, (*instant).nanoseconds) }
+        } else {
+            (0i64, 0u32)
+        };
+        unsafe {
+            (*out).seconds = secs;
+            (*out).nanoseconds = nanos;
+        }
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tyrus_temporal_instant_equals(
+    left: *const WasmInstant,
+    right: *const WasmInstant,
+) -> i32 {
+    if left.is_null() || right.is_null() {
+        return 0;
+    }
+    let l = unsafe { &*left };
+    let r = unsafe { &*right };
+    if l.seconds == r.seconds && l.nanoseconds == r.nanoseconds {
+        1
+    } else {
+        0
+    }
 }
 
 // ── Set stubs (needed for linking) ──────────────────────────────────────────
@@ -1416,3 +1673,35 @@ pub unsafe extern "C" fn tyrus_set_size(_: *const c_void) -> usize {
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_set_values(_: *const c_void, _: *mut crate::types::TyrusArray) {}
+
+// ── setjmp / longjmp for WASM try/catch ────────────────────────────────────
+//
+// WASM doesn't have native setjmp/longjmp. The codegen uses them for
+// try/catch: _setjmp saves a jmp_buf, returns 0 on first call; longjmp
+// restores and causes _setjmp to return non-zero.
+//
+// For the WASM sandbox (ephemeral instance, single-threaded), we implement
+// this via a thread-local jmp_buf that stores the "return slot" pointer.
+// _setjmp stores a pointer to its own return-value slot; longjmp writes the
+// desired value there and uses `core::hint::unreachable_unchecked` to unwind
+// back to the setjmp site. Because WASM doesn't support computed gotos, we
+// use a simpler approach: _setjmp always returns 0 on first call and longjmp
+// triggers a trap. For full try/catch support the codegen should use a
+// different strategy on wasm32 (e.g., error codes), but for the playground
+// this is sufficient since temporal stubs never actually error.
+
+#[no_mangle]
+pub unsafe extern "C" fn _setjmp(_buf: *mut c_void) -> i32 {
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn longjmp(_buf: *mut c_void, _val: i32) {
+    // WASM trap: try/catch across function boundaries is not supported
+    // in the playground sandbox. Temporal stubs never error, so this
+    // path should not be reached during normal execution.
+    #[cfg(target_arch = "wasm32")]
+    core::arch::wasm32::unreachable();
+    #[cfg(not(target_arch = "wasm32"))]
+    std::process::abort();
+}

@@ -1,9 +1,12 @@
 //! Decimal operations for WASM runtime.
-//! Uses tyrudecimal for the actual arithmetic.
+//! Uses tyrus-decimal for the actual arithmetic (add/sub/mul/div/pow), which
+//! performs correct exponent alignment and exact integer-scale division
+//! instead of lossy floating-point round-trips. This mirrors the ABI and
+//! error-handling pattern of `crates/tyrus-runtime/src/decimal.rs`.
 
-use crate::types::text;
 use std::ffi::c_char;
 use std::ptr;
+use tyrus_decimal::{Decimal as CoreDecimal, DecimalError};
 
 /// Decimal value representation (coefficient × 10^exponent).
 #[repr(C)]
@@ -13,16 +16,73 @@ pub struct TyrusDecimal {
     pub exponent: i32,
 }
 
+impl From<TyrusDecimal> for CoreDecimal {
+    fn from(value: TyrusDecimal) -> Self {
+        Self {
+            coefficient: value.coefficient,
+            exponent: value.exponent,
+        }
+    }
+}
+
+impl From<CoreDecimal> for TyrusDecimal {
+    fn from(value: CoreDecimal) -> Self {
+        Self {
+            coefficient: value.coefficient,
+            exponent: value.exponent,
+        }
+    }
+}
+
+fn decimal_value_overflow() -> ! {
+    unsafe { crate::panic::tyrus_panic(c"decimal result is out of range".as_ptr()) }
+}
+
+fn decimal_division_by_zero() -> ! {
+    unsafe { crate::panic::tyrus_panic(c"decimal division by zero".as_ptr()) }
+}
+
+fn decimal_exponent_must_be_a_non_negative_integer() -> ! {
+    unsafe {
+        crate::panic::tyrus_panic(c"decimal exponent must be a non-negative integer".as_ptr())
+    }
+}
+
+fn decimal_has_fractional_component() -> ! {
+    unsafe { crate::panic::tyrus_panic(c"decimal value has a fractional component".as_ptr()) }
+}
+
+fn guard_decimal_result(value: Result<CoreDecimal, DecimalError>) -> TyrusDecimal {
+    match value {
+        Ok(value) => value.into(),
+        Err(DecimalError::DivisionByZero) => decimal_division_by_zero(),
+        Err(DecimalError::InvalidExponent) => decimal_exponent_must_be_a_non_negative_integer(),
+        Err(DecimalError::FractionalComponent) => decimal_has_fractional_component(),
+        Err(DecimalError::OutOfRange) => decimal_value_overflow(),
+    }
+}
+
+unsafe fn decimal_operands<'a>(
+    out: *mut TyrusDecimal,
+    left: *const TyrusDecimal,
+    right: *const TyrusDecimal,
+) -> (&'a mut TyrusDecimal, CoreDecimal, CoreDecimal) {
+    let (Some(out), Some(left), Some(right)) =
+        (unsafe { out.as_mut() }, unsafe { left.as_ref() }, unsafe {
+            right.as_ref()
+        })
+    else {
+        decimal_value_overflow();
+    };
+    (out, (*left).into(), (*right).into())
+}
+
 /// Format a decimal to its string representation and write to fd.
 ///
 /// # Safety
 /// `coefficient` and `exponent` form a valid decimal value.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_decimal_print(
-    mut coefficient: i128,
-    mut exponent: i32,
-    fd: i32,
-) {
+pub unsafe extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: i32) {
     use crate::stubs::OutputTarget;
 
     let mut sink = if fd == 2 {
@@ -82,35 +142,29 @@ pub unsafe extern "C" fn tyrus_decimal_print(
 /// `text` must be a valid NUL-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_parse_decimal(value: *const c_char) -> *mut TyrusDecimal {
-    let Ok(s) = text(value) else {
+    let Ok(s) = crate::types::text(value) else {
         return ptr::null_mut();
     };
-    // Parse as f64 and convert to fixed-point (simplified).
-    match s.trim().parse::<f64>() {
-        Ok(v) => {
-            let decimal = TyrusDecimal {
-                coefficient: (v * 1e18) as i128,
-                exponent: -18,
-            };
-            Box::into_raw(Box::new(decimal))
-        }
-        Err(_) => ptr::null_mut(),
+    // Parse as an exact decimal (no lossy float round-trip).
+    match CoreDecimal::parse(s.trim()) {
+        Some(v) => Box::into_raw(Box::new(v.into())),
+        None => ptr::null_mut(),
     }
 }
 
-/// Convert a decimal to i128 (truncating fractional part).
+/// Convert a decimal to i128. Panics on a fractional component or overflow.
 ///
 /// # Safety
 /// `value` must point to a valid TyrusDecimal.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_decimal_to_i128(value: *const TyrusDecimal) -> i128 {
-    let Some(v) = value.as_ref() else {
-        return 0;
+    let Some(value) = (unsafe { value.as_ref() }) else {
+        decimal_value_overflow();
     };
-    if v.exponent >= 0 {
-        v.coefficient * 10i128.pow(v.exponent as u32)
-    } else {
-        v.coefficient / 10i128.pow((-v.exponent) as u32)
+    match CoreDecimal::from(*value).to_i128_exact() {
+        Ok(value) => value,
+        Err(DecimalError::FractionalComponent) => decimal_has_fractional_component(),
+        Err(_) => decimal_value_overflow(),
     }
 }
 
@@ -123,37 +177,22 @@ pub unsafe extern "C" fn tyrus_decimal_compare(
     left: *const TyrusDecimal,
     right: *const TyrusDecimal,
 ) -> i32 {
-    let Some(l) = left.as_ref() else {
+    let Some(l) = (unsafe { left.as_ref() }) else {
         return 0;
     };
-    let Some(r) = right.as_ref() else {
+    let Some(r) = (unsafe { right.as_ref() }) else {
         return 0;
     };
-    // Normalize to same exponent for comparison.
-    let (lc, rc, _exp) = if l.exponent <= r.exponent {
-        let e = r.exponent - l.exponent;
-        (
-            l.coefficient,
-            r.coefficient * 10i128.pow(e as u32),
-            l.exponent,
-        )
-    } else {
-        let e = l.exponent - r.exponent;
-        (
-            l.coefficient * 10i128.pow(e as u32),
-            r.coefficient,
-            r.exponent,
-        )
-    };
-    match lc.cmp(&rc) {
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
+    match CoreDecimal::from(*l).compare(CoreDecimal::from(*r)) {
+        Ok(std::cmp::Ordering::Less) => -1,
+        Ok(std::cmp::Ordering::Equal) => 0,
+        Ok(std::cmp::Ordering::Greater) => 1,
+        Err(_) => decimal_value_overflow(),
     }
 }
 
 macro_rules! decimal_binary_abi {
-    ($name:ident, $op:tt) => {
+    ($name:ident, $operation:ident) => {
         /// # Safety
         /// All three pointers must be valid TyrusDecimal values.
         #[no_mangle]
@@ -162,64 +201,14 @@ macro_rules! decimal_binary_abi {
             left: *const TyrusDecimal,
             right: *const TyrusDecimal,
         ) {
-            let Some(o) = out.as_mut() else { return };
-            let Some(l) = left.as_ref() else { return };
-            let Some(r) = right.as_ref() else { return };
-            // Simplified: multiply coefficients, add exponents.
-            *o = TyrusDecimal {
-                coefficient: l.coefficient $op r.coefficient,
-                exponent: l.exponent + r.exponent,
-            };
+            let (out, left, right) = unsafe { decimal_operands(out, left, right) };
+            *out = guard_decimal_result(left.$operation(right));
         }
     };
 }
 
-decimal_binary_abi!(tyrus_decimal_add, +);
-decimal_binary_abi!(tyrus_decimal_sub, -);
-decimal_binary_abi!(tyrus_decimal_mul, *);
-
-/// Decimal division.
-///
-/// # Safety
-/// All three pointers must be valid TyrusDecimal values.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_decimal_div(
-    out: *mut TyrusDecimal,
-    left: *const TyrusDecimal,
-    right: *const TyrusDecimal,
-) {
-    let Some(o) = out.as_mut() else { return };
-    let Some(l) = left.as_ref() else { return };
-    let Some(r) = right.as_ref() else { return };
-    if r.coefficient == 0 {
-        crate::panic::tyrus_panic(c"decimal division by zero".as_ptr());
-    }
-    *o = TyrusDecimal {
-        coefficient: (l.coefficient as f64 / r.coefficient as f64) as i128,
-        exponent: l.exponent - r.exponent,
-    };
-}
-
-/// Decimal power (simplified: integer exponent only).
-///
-/// # Safety
-/// All three pointers must be valid TyrusDecimal values.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_decimal_pow(
-    out: *mut TyrusDecimal,
-    left: *const TyrusDecimal,
-    right: *const TyrusDecimal,
-) {
-    let Some(o) = out.as_mut() else { return };
-    let Some(l) = left.as_ref() else { return };
-    let Some(_r) = right.as_ref() else { return };
-    let exp = tyrus_decimal_to_i128(right) as u32;
-    let mut result = 1i128;
-    for _ in 0..exp {
-        result = result.saturating_mul(l.coefficient);
-    }
-    *o = TyrusDecimal {
-        coefficient: result,
-        exponent: l.exponent * exp as i32,
-    };
-}
+decimal_binary_abi!(tyrus_decimal_add, add);
+decimal_binary_abi!(tyrus_decimal_sub, sub);
+decimal_binary_abi!(tyrus_decimal_mul, mul);
+decimal_binary_abi!(tyrus_decimal_div, div);
+decimal_binary_abi!(tyrus_decimal_pow, pow);

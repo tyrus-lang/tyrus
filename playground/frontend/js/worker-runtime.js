@@ -1,7 +1,15 @@
 // Web Worker runtime — receives WASM binary and executes it in a sandbox.
+//
+// There is no in-worker timeout here: JavaScript is single-threaded, and
+// exports.main() below runs synchronously to completion (or traps). A
+// setTimeout scheduled before that call cannot fire until main() returns,
+// so it can never interrupt a runaway `while (true) {}`. The real 5-second
+// execution limit is enforced from the main thread (js/worker.js,
+// RUN_TIMEOUT_MS) by terminating this Worker outright if no response
+// arrives in time — the only mechanism that can reclaim a thread stuck in
+// synchronous WASM execution.
 var WASM_MEMORY_PAGES_INITIAL = 4;   // 256 KB
 var WASM_MEMORY_PAGES_MAXIMUM = 128; // 8 MB
-var EXECUTION_TIMEOUT_MS = 5000;
 
 function readWasmString(memory, ptr, len) {
     var bytes = new Uint8Array(memory.buffer, ptr, len);
@@ -20,13 +28,6 @@ self.onmessage = async function (e) {
         }
 
         if (type === 'run') {
-            var wasmBytes = data.binary;
-            if (!wasmBytes || !(wasmBytes instanceof Uint8Array)) {
-                throw new Error('No WASM binary provided');
-            }
-
-            var timedOut = false;
-
             var memory = new WebAssembly.Memory({
                 initial: WASM_MEMORY_PAGES_INITIAL,
                 maximum: WASM_MEMORY_PAGES_MAXIMUM
@@ -40,22 +41,35 @@ self.onmessage = async function (e) {
 
             var instance;
             try {
-                var module = await WebAssembly.compile(wasmBytes);
+                // The main thread performs the actual network fetch and transfers
+                // only the already-open response body stream here (this Worker
+                // never initiates any network request of its own) — reconstructing
+                // a Response around it lets WebAssembly.compileStreaming parse the
+                // module as bytes arrive instead of waiting for a full buffered
+                // ArrayBuffer, which matters for larger compiled programs.
+                var stream = data.stream;
+                var wasmBytes = data.binary;
+
+                var module;
+                if (stream) {
+                    var response = new Response(stream, { headers: { 'Content-Type': 'application/wasm' } });
+                    module = await WebAssembly.compileStreaming(response);
+                } else if (wasmBytes instanceof Uint8Array) {
+                    module = await WebAssembly.compile(wasmBytes);
+                } else {
+                    throw new Error('No WASM binary or stream provided');
+                }
+
                 instance = await WebAssembly.instantiate(module, imports);
             } catch (err) {
-                throw new Error('WASM instantiation failed: ' + err.message);
+                throw new Error('WASM instantiation failed: ' + err.message, { cause: err });
             }
 
             var exports = instance.exports;
             var wasmMemory = exports.memory || memory;
 
-            var timer = setTimeout(function () {
-                timedOut = true;
-            }, EXECUTION_TIMEOUT_MS);
-
             try {
                 var result = exports.main();
-                clearTimeout(timer);
 
                 var stdout = '';
                 var stderr = '';
@@ -76,10 +90,6 @@ self.onmessage = async function (e) {
                     }
                 }
 
-                if (timedOut) {
-                    stderr += (stderr ? '\n' : '') + 'Execution timed out after ' + (EXECUTION_TIMEOUT_MS / 1000) + ' seconds.';
-                }
-
                 self.postMessage({
                     id: id,
                     result: {
@@ -90,8 +100,6 @@ self.onmessage = async function (e) {
                     }
                 });
             } catch (err) {
-                clearTimeout(timer);
-
                 var errorMsg = 'Runtime error: ' + (err.message || err);
 
                 // Try to capture the Tyrus panic message from stderr before
@@ -108,7 +116,7 @@ self.onmessage = async function (e) {
                             }
                         }
                     }
-                } catch (_) {}
+                } catch {}
 
                 self.postMessage({
                     id: id,

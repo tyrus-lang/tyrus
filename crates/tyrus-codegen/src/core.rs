@@ -2159,12 +2159,29 @@ impl<'ctx> Codegen<'ctx> {
         size: IntValue<'ctx>,
     ) -> (FunctionValue<'ctx>, IntValue<'ctx>) {
         let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let f = self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        (f, self.truncate_to_usize(size))
+    }
+
+    /// Declare `calloc` with the correct `size_t` width for the current
+    /// compilation target and truncate both arguments to match.
+    pub(super) fn declare_calloc(
+        &self,
+        nmemb: IntValue<'ctx>,
+        size: IntValue<'ctx>,
+    ) -> (FunctionValue<'ctx>, IntValue<'ctx>, IntValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let usize_type = self.usize_type();
         let f = self.declare_libc_fn(
-            "malloc",
-            &[self.usize_type().into()],
+            "calloc",
+            &[usize_type.into(), usize_type.into()],
             Some(pointer.into()),
         );
-        (f, self.truncate_to_usize(size))
+        (
+            f,
+            self.truncate_to_usize(nmemb),
+            self.truncate_to_usize(size),
+        )
     }
 
     pub(super) fn heap_alloc(
@@ -2613,7 +2630,11 @@ impl<'ctx> Codegen<'ctx> {
             let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
             let size_param = self.usize_type().into();
             self.declare_libc_fn("malloc", &[size_param], Some(pointer.into()));
-            self.declare_libc_fn("realloc", &[pointer.into(), size_param], Some(pointer.into()));
+            self.declare_libc_fn(
+                "realloc",
+                &[pointer.into(), size_param],
+                Some(pointer.into()),
+            );
             self.declare_libc_fn("free", &[pointer.into()], None);
         }
         // Resolve generic applications and `keyof` in every annotation up front,
@@ -14267,24 +14288,13 @@ impl<'ctx> Codegen<'ctx> {
             Some(pointer.into()),
         );
         let frame = if let Some(frame_type) = frame_type {
-            let calloc = self.declare_libc_fn(
-                "calloc",
-                &[
-                    self.context.i64_type().into(),
-                    self.context.i64_type().into(),
-                ],
-                Some(pointer.into()),
+            let (calloc, nmemb, size) = self.declare_calloc(
+                self.context.i64_type().const_int(1, false),
+                frame_type.size_of().unwrap(),
             );
             let frame = self
                 .builder
-                .build_call(
-                    calloc,
-                    &[
-                        self.context.i64_type().const_int(1, false).into(),
-                        frame_type.size_of().unwrap().into(),
-                    ],
-                    "async.frame",
-                )
+                .build_call(calloc, &[nmemb.into(), size.into()], "async.frame")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()

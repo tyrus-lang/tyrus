@@ -8689,18 +8689,11 @@ impl<'ctx> Codegen<'ctx> {
                 "template_size_nul",
             )
             .unwrap();
-        let calloc = self.declare_libc_fn(
-            "calloc",
-            &[i64_type.into(), i64_type.into()],
-            Some(ptr_type.into()),
-        );
+        let (calloc, nmemb, size) =
+            self.declare_calloc(allocation_size, i64_type.const_int(1, false));
         let buffer = self
             .builder
-            .build_call(
-                calloc,
-                &[allocation_size.into(), i64_type.const_int(1, false).into()],
-                "template",
-            )
+            .build_call(calloc, &[nmemb.into(), size.into()], "template")
             .unwrap()
             .try_as_basic_value()
             .basic()
@@ -9436,11 +9429,7 @@ impl<'ctx> Codegen<'ctx> {
             let (malloc, size) = self.declare_malloc(environment_type.size_of().unwrap());
             let environment = self
                 .builder
-                .build_call(
-                    malloc,
-                    &[size.into()],
-                    "async.closure.environment",
-                )
+                .build_call(malloc, &[size.into()], "async.closure.environment")
                 .unwrap()
                 .try_as_basic_value()
                 .basic()
@@ -12046,8 +12035,8 @@ impl<'ctx> Codegen<'ctx> {
         right: PointerValue<'ctx>,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let ptr_type = self.context.ptr_type(inkwell::AddressSpace::default());
-        let i64_type = self.context.i64_type();
-        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+        let usize_type = self.usize_type();
+        let strlen = self.declare_libc_fn("strlen", &[ptr_type.into()], Some(usize_type.into()));
         let left_length = self
             .builder
             .build_call(strlen, &[left.into()], "left_length")
@@ -12070,18 +12059,21 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap();
         let allocation_size = self
             .builder
-            .build_int_add(content_size, i64_type.const_int(1, false), "concat_size")
+            .build_int_add(content_size, usize_type.const_int(1, false), "concat_size")
             .unwrap();
         let calloc = self.declare_libc_fn(
             "calloc",
-            &[i64_type.into(), i64_type.into()],
+            &[usize_type.into(), usize_type.into()],
             Some(ptr_type.into()),
         );
         let buffer = self
             .builder
             .build_call(
                 calloc,
-                &[allocation_size.into(), i64_type.const_int(1, false).into()],
+                &[
+                    allocation_size.into(),
+                    usize_type.const_int(1, false).into(),
+                ],
                 "concat",
             )
             .unwrap()

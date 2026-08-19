@@ -2572,8 +2572,12 @@ fn temporal_object_annotation_needs_interface_fields_to_avoid_e0412() {
     let fields = fields.expect("`Duration` should carry interface fields");
 
     // Without the fields (the pre-fix state), the annotation is unresolved.
-    let without_fields =
-        tyrus_core::analysis::analyze_with_imports(source, &import_types, &HashMap::new(), &HashMap::new());
+    let without_fields = tyrus_core::analysis::analyze_with_imports(
+        source,
+        &import_types,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
     assert!(
         without_fields
             .diagnostics

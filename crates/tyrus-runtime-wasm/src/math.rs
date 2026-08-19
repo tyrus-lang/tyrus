@@ -223,22 +223,47 @@ pub extern "C" fn tyrus_math_lcm(a: u32, b: u32) -> u32 {
 }
 
 /// Random float in [min, max).
+///
+/// This module runs on `wasm32-unknown-unknown` with no host imports (by
+/// design, to preserve the playground's execution sandbox — see
+/// `playground/frontend/js/worker-runtime.js`), so there is no clock, no
+/// `getrandom`/WASI entropy source, and no OS randomness available. Reaching
+/// for `std::time::SystemTime`/`UNIX_EPOCH` here traps the whole module: on
+/// this target `std` has no clock backend and panics internally the first
+/// time it is asked for the time.
+///
+/// Instead we use a small xorshift64 PRNG seeded from a source that is
+/// always available without I/O: a monotonically increasing call counter
+/// mixed with the stack address of a local variable (which varies across
+/// calls because of the call stack depth/layout at the point of the call).
+/// This is deterministic across separate executions of the same binary and
+/// is NOT cryptographically secure — it must never be used for anything
+/// security-sensitive (tokens, keys, nonces, etc.). It is adequate only for
+/// playground-style demonstrations of "randomness".
 #[no_mangle]
 pub extern "C" fn tyrus_math_random_range(min: f64, max: f64) -> f64 {
-    // Use a simple PRNG for WASM (no OS randomness available).
-    // This is NOT cryptographically secure — adequate for playground use.
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    let state = RandomState::new();
-    let mut hasher = state.build_hasher();
-    hasher.write_u64(
-        std::time::UNIX_EPOCH
-            .elapsed()
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0),
-    );
-    let bits = hasher.finish();
-    let uniform = (bits as f64) / (u64::MAX as f64);
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static CALL_COUNTER: AtomicU64 = AtomicU64::new(0x9E3779B97F4A7C15);
+
+    // A local variable's address changes with stack depth/layout between
+    // calls, giving a cheap source of per-call variation without any I/O.
+    let stack_marker: u8 = 0;
+    let address_bits = &stack_marker as *const u8 as usize as u64;
+
+    let counter = CALL_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut state =
+        counter ^ address_bits ^ 0xD1B5_4A32_D192_ED03u64.wrapping_mul(counter.wrapping_add(1));
+    if state == 0 {
+        state = 0x9E3779B97F4A7C15;
+    }
+
+    // xorshift64
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+
+    let uniform = (state as f64) / (u64::MAX as f64);
     min + uniform * (max - min)
 }
 

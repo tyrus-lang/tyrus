@@ -103,8 +103,11 @@ impl<'ctx> Codegen<'ctx> {
                         .unwrap();
                     Ok(result)
                 } else {
-                    let strlen =
-                        self.declare_libc_fn("strlen", &[ptr_type.into()], Some(i64_type.into()));
+                    let strlen = self.declare_libc_fn(
+                        "strlen",
+                        &[ptr_type.into()],
+                        Some(self.usize_type().into()),
+                    );
                     let result = self
                         .builder
                         .build_call(strlen, &[s.into()], "string_count_length")

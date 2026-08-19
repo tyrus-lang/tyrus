@@ -2134,11 +2134,7 @@ impl<'ctx> Codegen<'ctx> {
         let (malloc, size) = self.declare_malloc(output_type.size_of());
         let storage = self
             .builder
-            .build_call(
-                malloc,
-                &[size.into()],
-                "array_average_storage",
-            )
+            .build_call(malloc, &[size.into()], "array_average_storage")
             .unwrap()
             .try_as_basic_value()
             .basic()

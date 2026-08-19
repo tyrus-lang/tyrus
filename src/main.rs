@@ -1238,6 +1238,19 @@ fn cmd_build(
             let mut ld_command = process::Command::new(&wasm_ld);
             ld_command.arg(&obj_path);
             ld_command.args(["--no-entry", "--export-dynamic"]);
+            // Import memory from the host (env.memory) instead of defining it inside
+            // the module, and cap growth at the playground's advertised limits
+            // (256 KB initial / 8 MB max, matching WASM_MEMORY_PAGES_INITIAL/MAXIMUM
+            // in playground/frontend/js/worker-runtime.js). Without --import-memory,
+            // the module exports its own unbounded internal memory and the host's
+            // WebAssembly.Memory({maximum}) passed via the import object is silently
+            // ignored — Node/browser testing confirmed a module built without this
+            // flag grows past 3.9 GB on a single `memory.grow()` call with no cap.
+            ld_command.args([
+                "--import-memory",
+                "--initial-memory=262144",
+                "--max-memory=8388608",
+            ]);
             // Link against the WASM runtime staticlib if available.
             if let Some(wasm_runtime) = find_wasm_runtime_library() {
                 ld_command.arg(&wasm_runtime);
