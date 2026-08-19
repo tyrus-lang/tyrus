@@ -12,17 +12,14 @@
   },
   "rules": {
     "no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
-    // Dedicated Worker.postMessage()/DedicatedWorkerGlobalScope.postMessage()
-    // (src/worker.js, src/worker-runtime.js) take (message, transfer), not
-    // (message, targetOrigin) — that signature is Window.postMessage's, for
-    // cross-origin window/iframe channels. This rule doesn't distinguish the
-    // two, and its auto-fix would pass a string where a Transferable[] is
-    // expected, breaking the call.
+    // Worker.postMessage takes (message, transfer), not Window.postMessage's
+    // (message, targetOrigin) — this rule conflates the two and its auto-fix
+    // would break the call.
     "unicorn/require-post-message-target-origin": "off"
   },
   "overrides": [
     {
-      "files": ["src/worker-runtime.js"],
+      "files": ["src/worker-runtime.ts"],
       "env": { "browser": false, "worker": true }
     }
   ]

@@ -6,18 +6,21 @@ Web playground for writing, compiling and executing Tyrus code directly in the b
 
 ```
 playground/
-├── frontend/               # Vite + vanilla JS frontend (real ES modules, bundled)
+├── frontend/               # Vite + TypeScript frontend (real ES modules, bundled)
 │   ├── index.html
-│   ├── vite.config.js      # Dev server (with /api proxy to the backend) + build config
+│   ├── vite.config.ts      # Dev server (with /api proxy to the backend) + build config
+│   ├── tsconfig.json       # Main app (DOM lib) — excludes worker-runtime.ts, see tsconfig.worker.json
+│   ├── tsconfig.worker.json  # worker-runtime.ts alone (WebWorker lib, incompatible with DOM in one program)
 │   ├── css/styles.css
 │   ├── src/
-│   │   ├── main.js         # Main application logic
-│   │   ├── editor.js       # Monaco Editor wiring (themes, tokens provider, worker setup)
-│   │   ├── tyrus-textmate.js  # Tokenizes Tyrus via the real TextMate grammar
-│   │   ├── examples.js     # Pre-loaded code examples
-│   │   ├── share.js        # Share via compressed short URLs
-│   │   ├── worker.js       # Web Worker communication layer
-│   │   └── worker-runtime.js  # Worker runtime (WASM integration)
+│   │   ├── main.ts         # Main application logic
+│   │   ├── editor.ts       # Monaco Editor wiring (themes, tokens provider, worker setup)
+│   │   ├── tyrus-textmate.ts  # Tokenizes Tyrus via the real TextMate grammar
+│   │   ├── examples.ts     # Pre-loaded code examples
+│   │   ├── share.ts        # Share via compressed short URLs
+│   │   ├── worker.ts       # Web Worker communication layer
+│   │   ├── worker-runtime.ts  # Worker runtime (WASM integration)
+│   │   └── protocol.ts     # Typed message contract between worker.ts and worker-runtime.ts
 │   └── public/             # Served as-is at the site root (not bundled/hashed)
 │       ├── img/
 │       ├── grammars/       # tyrus.tmLanguage.json, synced from editors/vscode/syntaxes/ by scripts/editors
@@ -120,7 +123,7 @@ npm run typecheck
 npm run lint
 
 cd ../frontend
-npm run check   # tsc --noEmit against the JS via jsconfig.json
+npm run check   # tsc --noEmit (tsconfig.json + tsconfig.worker.json)
 npm run lint    # oxlint
 npm run build   # vite build, produces dist/
 ```

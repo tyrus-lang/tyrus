@@ -1,6 +1,11 @@
 import { getEditor } from './editor.js';
 
-var examples = [
+interface Example {
+    name: string;
+    code: string;
+}
+
+const examples: Example[] = [
     {
         name: 'Hello World',
         code: `const main = (): void => {
@@ -107,32 +112,35 @@ const main = (): void => {
     }
 ];
 
-export function load(selectId) {
-    var select = document.getElementById(selectId);
+export function load(selectId: string): void {
+    const select = document.getElementById(selectId) as HTMLSelectElement | null;
+    if (!select) return;
 
-    examples.forEach(function (example, index) {
-        var option = document.createElement('option');
-        option.value = index;
+    examples.forEach((example, index) => {
+        const option = document.createElement('option');
+        option.value = String(index);
         option.textContent = example.name;
         select.appendChild(option);
     });
 
-    select.addEventListener('change', function (e) {
-        var index = parseInt(e.target.value);
-        var editor = getEditor();
-        if (editor) {
-            editor.setValue(examples[index].code);
+    select.addEventListener('change', (e) => {
+        const index = parseInt((e.target as HTMLSelectElement).value, 10);
+        const editor = getEditor();
+        const example = examples[index];
+        if (editor && example) {
+            editor.setValue(example.code);
         }
     });
 
-    if (examples.length > 0) {
-        var editor = getEditor();
+    const first = examples[0];
+    if (first) {
+        const editor = getEditor();
         if (editor) {
-            editor.setValue(examples[0].code);
+            editor.setValue(first.code);
         }
     }
 }
 
-export function getAll() {
+export function getAll(): Example[] {
     return examples;
 }
