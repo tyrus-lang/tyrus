@@ -16,7 +16,7 @@ function readWasmString(memory, ptr, len) {
     return new TextDecoder('utf-8').decode(bytes);
 }
 
-self.onmessage = async function (e) {
+self.addEventListener('message', async function (e) {
     var data = e.data;
     var id = data.id;
     var type = data.type;
@@ -135,4 +135,4 @@ self.onmessage = async function (e) {
     } catch (err) {
         self.postMessage({ id: id, error: err.message });
     }
-};
+});

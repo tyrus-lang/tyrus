@@ -6,20 +6,22 @@ Web playground for writing, compiling and executing Tyrus code directly in the b
 
 ```
 playground/
-├── frontend/               # Static frontend (HTML, CSS, JS, WASM)
+├── frontend/               # Vite + vanilla JS frontend (real ES modules, bundled)
 │   ├── index.html
+│   ├── vite.config.js      # Dev server (with /api proxy to the backend) + build config
 │   ├── css/styles.css
-│   ├── js/
-│   │   ├── app.js          # Main application logic
-│   │   ├── editor.js       # Monaco Editor wiring (themes, tokens provider)
+│   ├── src/
+│   │   ├── main.js         # Main application logic
+│   │   ├── editor.js       # Monaco Editor wiring (themes, tokens provider, worker setup)
 │   │   ├── tyrus-textmate.js  # Tokenizes Tyrus via the real TextMate grammar
 │   │   ├── examples.js     # Pre-loaded code examples
 │   │   ├── share.js        # Share via compressed short URLs
 │   │   ├── worker.js       # Web Worker communication layer
 │   │   └── worker-runtime.js  # Worker runtime (WASM integration)
-│   ├── grammars/           # tyrus.tmLanguage.json, synced from editors/vscode/syntaxes/ by scripts/editors
-│   ├── vendor/             # Vendored vscode-textmate, vscode-oniguruma and VS Code color themes
-│   └── wasm/               # WASM modules (tyrus compiler + runtime)
+│   └── public/             # Served as-is at the site root (not bundled/hashed)
+│       ├── img/
+│       ├── grammars/       # tyrus.tmLanguage.json, synced from editors/vscode/syntaxes/ by scripts/editors
+│       └── themes/         # VS Code Dark+/Light+ theme JSON, used to color the TextMate tokens
 ├── backend/                 # TypeScript + Fastify API
 │   ├── src/
 │   │   ├── index.ts        # Server entry point
@@ -48,7 +50,7 @@ This starts:
 
 ## Frontend
 
-- Monaco Editor tokenized by the same generated TextMate grammar as the VS Code extension (`grammars/tyrus.tmLanguage.json`, via `vscode-textmate` + `vscode-oniguruma`), colored with vendored copies of VS Code's own Dark+/Light+ themes (`vendor/themes/`) — so the Playground matches VS Code's colors exactly instead of a hand-picked palette
+- Monaco Editor tokenized by the same generated TextMate grammar as the VS Code extension (`public/grammars/tyrus.tmLanguage.json`, via `vscode-textmate` + `vscode-oniguruma`), colored with copies of VS Code's own Dark+/Light+ themes (`public/themes/`) — so the Playground matches VS Code's colors exactly instead of a hand-picked palette
 - Dark/light theme toggle
 - Pre-loaded examples (Hello World, Fibonacci, Match, Loops, Const, Enums)
 - Share snippets via compressed short URLs
@@ -114,6 +116,13 @@ PORT=3001
 ```bash
 cd backend
 npm test
+npm run typecheck
+npm run lint
+
+cd ../frontend
+npm run check   # tsc --noEmit against the JS via jsconfig.json
+npm run lint    # oxlint
+npm run build   # vite build, produces dist/
 ```
 
 ## Deployment

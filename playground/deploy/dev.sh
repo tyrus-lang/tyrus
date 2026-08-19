@@ -17,34 +17,43 @@ if ! mongosh --eval "db.runCommand({ ping: 1 })" --quiet > /dev/null 2>&1; then
 fi
 
 # Install backend dependencies
-echo "[1/3] Installing backend dependencies..."
+echo "[1/4] Installing backend dependencies..."
 cd "$BACKEND_DIR"
+npm install
+echo ""
+
+# Install frontend dependencies
+echo "[2/4] Installing frontend dependencies..."
+cd "$FRONTEND_DIR"
 npm install
 echo ""
 
 # Create .env if not exists
 if [ ! -f "$BACKEND_DIR/.env" ]; then
-    echo "[2/3] Creating .env from template..."
+    echo "[3/4] Creating .env from template..."
     cp "$BACKEND_DIR/.env.example" "$BACKEND_DIR/.env"
     echo "  Edit $BACKEND_DIR/.env to configure your environment."
     echo ""
 else
-    echo "[2/3] .env already exists."
+    echo "[3/4] .env already exists."
     echo ""
 fi
 
-echo "[3/3] Starting servers..."
+echo "[4/4] Starting servers..."
 echo ""
 
 # Start backend in background
 echo "Starting backend on http://localhost:3001 ..."
+cd "$BACKEND_DIR"
 npm run dev &
 BACKEND_PID=$!
 
-# Start frontend
+# Start frontend — Vite's dev server (vite.config.js proxies /api to the
+# backend above, the same way nginx does in production), not a plain static
+# file server: the frontend is real ES modules now, not vendored globals.
 echo "Starting frontend on http://localhost:3000 ..."
 cd "$FRONTEND_DIR"
-npx serve . -l 3000 -s &
+npm run dev &
 FRONTEND_PID=$!
 
 echo ""
