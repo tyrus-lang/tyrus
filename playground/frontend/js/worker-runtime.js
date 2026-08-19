@@ -93,9 +93,22 @@ self.onmessage = async function (e) {
                 clearTimeout(timer);
 
                 var errorMsg = 'Runtime error: ' + (err.message || err);
-                if (err.message && err.message.indexOf('unreachable') !== -1) {
-                    errorMsg = 'Runtime panic: the program encountered a fatal error.';
-                }
+
+                // Try to capture the Tyrus panic message from stderr before
+                // the WASM trap discarded it.
+                try {
+                    if (exports.tyrus_playground_stderr_len) {
+                        var stderrLen = exports.tyrus_playground_stderr_len();
+                        if (stderrLen > 0) {
+                            var stderrPtr = exports.tyrus_playground_stderr_ptr();
+                            var stderrBytes = new Uint8Array(wasmMemory.buffer, stderrPtr, stderrLen);
+                            var stderrText = new TextDecoder('utf-8').decode(stderrBytes).trim();
+                            if (stderrText) {
+                                errorMsg = stderrText;
+                            }
+                        }
+                    }
+                } catch (_) {}
 
                 self.postMessage({
                     id: id,

@@ -44,9 +44,9 @@ window.TyrusMonarch = {
             [/`/, 'string', '@templateString'],
         ],
         whitespace: [
-            [/[^ \t\r\n]+/, 'white'],
             [/\/\/.*$/, 'comment'],
             [/\/\*/, 'comment', '@comment'],
+            [/[ \t]+/, 'white'],
         ],
         comment: [
             [/[^/*]+/, 'comment'],

@@ -358,32 +358,36 @@ pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     alloc(layout).cast()
 }
 
-/// Minimal free for WASM sandbox.
+/// Minimal free for WASM sandbox — no-op.
 ///
-/// # Safety
-/// `ptr` must be null or a previously returned allocation.
+/// The WASM sandbox is ephemeral (one program execution per instance) and the
+/// browser reclaims all memory when the `WebAssembly.Instance` is destroyed.
+/// A real `dealloc` requires the original `Layout`, which C's `free` never
+/// receives; using a wrong layout corrupts dlmalloc's heap metadata, causing
+/// traps on subsequent allocations.
 #[no_mangle]
-pub unsafe extern "C" fn free(ptr: *mut c_void) {
-    if !ptr.is_null() {
-        use std::alloc::{dealloc, Layout};
-        let layout = Layout::from_size_align_unchecked(1, 1);
-        dealloc(ptr.cast(), layout);
-    }
-}
+pub unsafe extern "C" fn free(_ptr: *mut c_void) {}
 
 /// Minimal realloc for WASM sandbox.
+/// Since `free` is a no-op (no layout tracking), we allocate new memory and
+/// copy the old contents rather than calling Rust's `realloc` with a wrong
+/// layout.
 ///
 /// # Safety
 /// `ptr` must be null or a previously returned allocation.
 #[no_mangle]
 pub unsafe extern "C" fn realloc(ptr: *mut c_void, size: usize) -> *mut c_void {
-    use std::alloc::{alloc, realloc, Layout};
+    use std::alloc::{alloc, Layout};
     if ptr.is_null() {
         let layout = Layout::from_size_align_unchecked(size.max(1), 1);
         alloc(layout).cast()
     } else {
-        let layout = Layout::from_size_align_unchecked(1, 1);
-        realloc(ptr.cast(), layout, size).cast()
+        let new_layout = Layout::from_size_align_unchecked(size.max(1), 1);
+        let new_ptr = alloc(new_layout);
+        if !new_ptr.is_null() {
+            core::ptr::copy_nonoverlapping(ptr as *const u8, new_ptr, size);
+        }
+        new_ptr.cast()
     }
 }
 
@@ -923,7 +927,10 @@ pub unsafe extern "C" fn tyrus_env_require(
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_str(_: *const c_char) -> *mut c_char {
-    ptr::null_mut()
+    // Return an empty string instead of null — the generated boilerplate
+    // immediately calls strcmp() on the result, and strcmp(null, ...) is UB.
+    static EMPTY: [u8; 1] = [0];
+    EMPTY.as_ptr() as *mut c_char
 }
 
 #[no_mangle]

@@ -9,13 +9,15 @@ use std::ffi::{c_char, CStr};
 /// `message` must be either null or a valid NUL-terminated C string pointer.
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_panic(message: *const c_char) -> ! {
-    let _msg = if message.is_null() {
+    let msg = if message.is_null() {
         "tyrus runtime error"
     } else {
         CStr::from_ptr(message)
             .to_str()
             .unwrap_or("tyrus runtime error")
     };
+    crate::output::write_stderr(msg.as_bytes());
+    crate::output::write_stderr(b"\n");
     #[cfg(target_arch = "wasm32")]
     {
         core::arch::wasm32::unreachable()
