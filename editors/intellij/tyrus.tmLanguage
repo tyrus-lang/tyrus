@@ -85,7 +85,7 @@
       "patterns": [
         {
           "name": "string.regexp.tyr",
-          "match": "(?<![A-Za-z0-9_\\]\\)])/(?:\\\\.|\\[[^\\]\\r\\n]*(?:\\\\.[^\\]\\r\\n]*)*\\]|[^/\\\\\\r\\n])+/[A-Za-z]*"
+          "match": "(?<=(?:^|[=(,:\\[!&|?{};+\\-*/%<>~^]|\\b(?:return|typeof|instanceof|in|of|new|delete|void|throw|case|do|else|yield|await|and|or|not)\\b)\\s*)/(?:\\\\.|\\[[^\\]\\r\\n]*(?:\\\\.[^\\]\\r\\n]*)*\\]|[^/\\\\\\r\\n])+/[A-Za-z]*"
         }
       ]
     },
