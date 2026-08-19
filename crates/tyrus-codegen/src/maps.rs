@@ -256,7 +256,6 @@ impl<'ctx> Codegen<'ctx> {
         value_ty: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let usize_type = self.usize_type();
-        let ptr = self.collection_ptr_type();
         let keys = self
             .emit_collection_array(handle, "tyrus_map_keys", key_ty)
             .into_struct_value();
@@ -290,7 +289,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(entry_size, length, "entries_bytes")
             .unwrap();
-        let malloc = self.declare_libc_fn("malloc", &[usize_type.into()], Some(ptr.into()));
+        let (malloc, alloc_size) = self.declare_malloc(alloc_size);
         let data = self
             .build_call_ptr(malloc, &[alloc_size.into()], "entries_data")
             .into_pointer_value();

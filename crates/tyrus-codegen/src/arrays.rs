@@ -264,7 +264,7 @@ impl<'ctx> Codegen<'ctx> {
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let element_type = self.llvm_type(element);
         let usize_type = self.usize_type();
-        let pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
+        let _pointer_type = self.context.ptr_type(inkwell::AddressSpace::default());
         let element_size = element_type
             .size_of()
             .ok_or_else(|| format!("error: array element type `{element}` has no native size"))?;
@@ -319,12 +319,12 @@ impl<'ctx> Codegen<'ctx> {
             }
         }
 
+        let element_size = self.truncate_to_usize(element_size);
         let allocation_size = self
             .builder
             .build_int_mul(element_size, length, "array_allocation_size")
             .unwrap();
-        let malloc =
-            self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer_type.into()));
+        let (malloc, allocation_size) = self.declare_malloc(allocation_size);
         let data = self
             .builder
             .build_call(malloc, &[allocation_size.into()], "array_data")
@@ -1765,10 +1765,10 @@ impl<'ctx> Codegen<'ctx> {
                 "array_extreme_value",
             )
             .map_err(|error| error.to_string())?;
-        let malloc = self.declare_libc_fn("malloc", &[i64_type.into()], Some(pointer.into()));
+        let (malloc, size) = self.declare_malloc(element_size);
         let storage = self
             .builder
-            .build_call(malloc, &[element_size.into()], "array_extreme_storage")
+            .build_call(malloc, &[size.into()], "array_extreme_storage")
             .unwrap()
             .try_as_basic_value()
             .basic()
@@ -2131,16 +2131,12 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_float_div(total, count, "array_average_value")
             .unwrap();
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(result_pointer.into()),
-        );
+        let (malloc, size) = self.declare_malloc(output_type.size_of());
         let storage = self
             .builder
             .build_call(
                 malloc,
-                &[output_type.size_of().into()],
+                &[size.into()],
                 "array_average_storage",
             )
             .unwrap()
@@ -2414,7 +2410,6 @@ impl<'ctx> Codegen<'ctx> {
         element: &Type,
     ) -> Result<BasicValueEnum<'ctx>, String> {
         let usize_type = self.usize_type();
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let array = self
             .builder
             .build_load(array_type, array_slot, "entries_src")
@@ -2440,7 +2435,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(entry_size, length, "entries_bytes")
             .unwrap();
-        let malloc = self.declare_libc_fn("malloc", &[usize_type.into()], Some(pointer.into()));
+        let (malloc, bytes) = self.declare_malloc(bytes);
         let out_data = self
             .builder
             .build_call(malloc, &[bytes.into()], "entries_out")

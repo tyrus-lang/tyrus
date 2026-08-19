@@ -130,11 +130,7 @@ impl<'ctx> Codegen<'ctx> {
                 let size = array_type
                     .size_of()
                     .ok_or("error: regex exec array has no native size")?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(ptr_type.into()),
-                );
+                let (malloc, size) = self.declare_malloc(size);
                 let storage = self
                     .builder
                     .build_call(malloc, &[size.into()], "regex.exec_storage")
@@ -238,11 +234,7 @@ impl<'ctx> Codegen<'ctx> {
                 let size = outer_array_type
                     .size_of()
                     .ok_or("error: regex exec_all array has no native size")?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(ptr_type.into()),
-                );
+                let (malloc, size) = self.declare_malloc(size);
                 let storage = self
                     .builder
                     .build_call(malloc, &[size.into()], "regex.exec_all_storage")
@@ -422,11 +414,7 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(&result_type)
             .size_of()
             .ok_or_else(|| format!("error: optional type `{result_type}` has no native size"))?;
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(pointer.into()),
-        );
+        let (malloc, size) = self.declare_malloc(size);
         let storage = self
             .builder
             .build_call(malloc, &[size.into()], "optional.field.storage")
@@ -554,11 +542,7 @@ impl<'ctx> Codegen<'ctx> {
             .llvm_type(&result_type)
             .size_of()
             .ok_or_else(|| format!("error: optional type `{result_type}` has no native size"))?;
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(pointer.into()),
-        );
+        let (malloc, size) = self.declare_malloc(size);
         let storage = self
             .builder
             .build_call(malloc, &[size.into()], "optional.result.storage")
@@ -2105,14 +2089,15 @@ impl<'ctx> Codegen<'ctx> {
             .unwrap()
             .into_int_value();
 
-        let i64_type = self.context.i64_type();
+        let idx_type = self.usize_type();
+        let length = self.truncate_to_usize(length);
         let element_llvm = self.llvm_type(element);
         let index_slot = self
             .builder
-            .build_alloca(i64_type, "array.print.idx")
+            .build_alloca(idx_type, "array.print.idx")
             .unwrap();
         self.builder
-            .build_store(index_slot, i64_type.const_zero())
+            .build_store(index_slot, idx_type.const_zero())
             .unwrap();
 
         emit_literal("[", "array.print.open");
@@ -2130,7 +2115,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(cond_bb);
         let index = self
             .builder
-            .build_load(i64_type, index_slot, "array.print.i")
+            .build_load(idx_type, index_slot, "array.print.i")
             .unwrap()
             .into_int_value();
         let in_bounds = self
@@ -2148,7 +2133,7 @@ impl<'ctx> Codegen<'ctx> {
             .build_int_compare(
                 IntPredicate::EQ,
                 index,
-                i64_type.const_zero(),
+                idx_type.const_zero(),
                 "array.print.first",
             )
             .unwrap();
@@ -2177,7 +2162,7 @@ impl<'ctx> Codegen<'ctx> {
         self.emit_print_scalar_inline_to(element_value, element, output);
         let next = self
             .builder
-            .build_int_add(index, i64_type.const_int(1, false), "array.print.next")
+            .build_int_add(index, idx_type.const_int(1, false), "array.print.next")
             .unwrap();
         self.builder.build_store(index_slot, next).unwrap();
         self.builder.build_unconditional_branch(cond_bb).unwrap();

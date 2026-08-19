@@ -128,9 +128,11 @@ pub unsafe extern "C" fn tyrus_array_drop_string_contents(array: *mut TyrusArray
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_reserve(
     array: *mut TyrusArray,
-    additional: usize,
-    element_size: usize,
+    additional: u64,
+    element_size: u64,
 ) -> i32 {
+    let additional = additional as usize;
+    let element_size = element_size as usize;
     let Some(a) = array.as_mut() else {
         return -1;
     };
@@ -163,15 +165,16 @@ pub unsafe extern "C" fn tyrus_array_reserve(
 pub unsafe extern "C" fn tyrus_array_push(
     array: *mut TyrusArray,
     element: *const u8,
-    element_size: usize,
+    element_size: u64,
 ) -> i32 {
+    let element_size = element_size as usize;
     let Some(_a) = array.as_mut() else {
         return -1;
     };
     if element_size == 0 || element.is_null() {
         return -1;
     }
-    if tyrus_array_reserve(array, 1, element_size) != 0 {
+    if tyrus_array_reserve(array, 1, element_size as u64) != 0 {
         return -1;
     }
     let a = &mut *array;
@@ -186,8 +189,7 @@ pub unsafe extern "C" fn tyrus_array_push_owned_string(
     array: *mut TyrusArray,
     element: *mut c_char,
 ) -> i32 {
-    let s = std::mem::size_of::<*mut c_char>();
-    tyrus_array_push(array, element.cast(), s)
+    tyrus_array_push(array, element.cast(), std::mem::size_of::<*mut c_char>() as u64)
 }
 
 /// Pop the last element. Returns a pointer to a freshly allocated copy.
@@ -195,7 +197,8 @@ pub unsafe extern "C" fn tyrus_array_push_owned_string(
 /// # Safety
 /// `element_size` must match the array's element size.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: usize) -> *mut u8 {
+pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: u64) -> *mut u8 {
+    let element_size = element_size as usize;
     let Some(a) = array.as_mut() else {
         return ptr::null_mut();
     };
@@ -216,7 +219,8 @@ pub unsafe extern "C" fn tyrus_array_pop(array: *mut TyrusArray, element_size: u
 /// # Safety
 /// `element_size` must match the array's element size.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size: usize) -> *mut u8 {
+pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size: u64) -> *mut u8 {
+    let element_size = element_size as usize;
     let Some(a) = array.as_mut() else {
         return ptr::null_mut();
     };
@@ -243,8 +247,9 @@ pub unsafe extern "C" fn tyrus_array_shift(array: *mut TyrusArray, element_size:
 pub unsafe extern "C" fn tyrus_array_at(
     array: *const TyrusArray,
     index: i64,
-    element_size: usize,
+    element_size: u64,
 ) -> *mut u8 {
+    let element_size = element_size as usize;
     let Some(a) = array.as_ref() else {
         return ptr::null_mut();
     };
@@ -274,8 +279,11 @@ pub unsafe extern "C" fn tyrus_array_at(
 pub unsafe extern "C" fn tyrus_array_index_of(
     array: *const TyrusArray,
     element: *const u8,
-    element_size: usize,
+    element_size: u64,
+    _element_kind: i32,
+    _last: bool,
 ) -> i64 {
+    let element_size = element_size as usize;
     let Some(a) = array.as_ref() else {
         return -1;
     };
@@ -301,8 +309,10 @@ pub unsafe extern "C" fn tyrus_array_index_of(
 pub unsafe extern "C" fn tyrus_array_count_equal(
     array: *const TyrusArray,
     element: *const u8,
-    element_size: usize,
+    element_size: u64,
+    _element_kind: i32,
 ) -> i64 {
+    let element_size = element_size as usize;
     let Some(a) = array.as_ref() else {
         return 0;
     };
@@ -326,7 +336,8 @@ pub unsafe extern "C" fn tyrus_array_count_equal(
 /// # Safety
 /// `element_size` must match the array's element size.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_array_reverse(array: *mut TyrusArray, element_size: usize) -> i32 {
+pub unsafe extern "C" fn tyrus_array_reverse(array: *mut TyrusArray, element_size: u64) -> i32 {
+    let element_size = element_size as usize;
     let Some(a) = array.as_mut() else {
         return -1;
     };
@@ -355,17 +366,19 @@ pub unsafe extern "C" fn tyrus_array_reverse(array: *mut TyrusArray, element_siz
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_fill(
     array: *mut TyrusArray,
-    count: usize,
+    count: u64,
     element: *const u8,
-    element_size: usize,
+    element_size: u64,
 ) -> i32 {
+    let count = count as usize;
+    let element_size = element_size as usize;
     let Some(_a) = array.as_mut() else {
         return -1;
     };
     if element_size == 0 || element.is_null() {
         return -1;
     }
-    if tyrus_array_reserve(array, count, element_size) != 0 {
+    if tyrus_array_reserve(array, count as u64, element_size as u64) != 0 {
         return -1;
     }
     let a = &mut *array;
@@ -380,11 +393,10 @@ pub unsafe extern "C" fn tyrus_array_fill(
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_array_fill_owned_string(
     array: *mut TyrusArray,
-    count: usize,
+    count: u64,
     element: *mut c_char,
 ) -> i32 {
-    let s = std::mem::size_of::<*mut c_char>();
-    tyrus_array_fill(array, count, element.cast(), s)
+    tyrus_array_fill(array, count, element.cast(), std::mem::size_of::<*mut c_char>() as u64)
 }
 
 /// Get the number of elements in the array.
@@ -446,9 +458,10 @@ pub unsafe extern "C" fn tyrus_array_join(
 pub unsafe extern "C" fn tyrus_array_concat(
     left: *const TyrusArray,
     right: *const TyrusArray,
-    element_size: usize,
+    element_size: u64,
     output: *mut TyrusArray,
 ) -> i32 {
+    let element_size = element_size as usize;
     let (Some(left), Some(right), Some(output)) = (left.as_ref(), right.as_ref(), output.as_mut())
     else {
         return -1;

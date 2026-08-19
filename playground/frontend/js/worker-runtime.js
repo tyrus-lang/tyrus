@@ -5,11 +5,7 @@ var EXECUTION_TIMEOUT_MS = 5000;
 
 function readWasmString(memory, ptr, len) {
     var bytes = new Uint8Array(memory.buffer, ptr, len);
-    var result = '';
-    for (var i = 0; i < len; i++) {
-        result += String.fromCharCode(bytes[i]);
-    }
-    return result;
+    return new TextDecoder('utf-8').decode(bytes);
 }
 
 self.onmessage = async function (e) {

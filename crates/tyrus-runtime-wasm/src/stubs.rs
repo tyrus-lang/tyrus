@@ -348,15 +348,13 @@ pub unsafe extern "C" fn putchar(c: i32) -> i32 {
 }
 
 /// Minimal malloc for WASM sandbox (delegates to dlmalloc via std::alloc).
-/// LLVM declares `(i64) -> ptr` on wasm32.
 ///
 /// # Safety
 /// `size` must be a valid allocation size.
 #[no_mangle]
-pub unsafe extern "C" fn malloc(size: i64) -> *mut c_void {
+pub unsafe extern "C" fn malloc(size: usize) -> *mut c_void {
     use std::alloc::{alloc, Layout};
-    let s = size.max(0) as usize;
-    let layout = Layout::from_size_align_unchecked(s.max(1), 1);
+    let layout = Layout::from_size_align_unchecked(size.max(1), 1);
     alloc(layout).cast()
 }
 
@@ -415,7 +413,7 @@ pub unsafe extern "C" fn strdup(s: *const c_char) -> *mut c_char {
     while *s.add(len) != 0 {
         len += 1;
     }
-    let buf = malloc((len + 1) as i64);
+    let buf = malloc(len + 1);
     if buf.is_null() {
         return ptr::null_mut();
     }

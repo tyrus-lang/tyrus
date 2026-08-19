@@ -1782,7 +1782,7 @@ impl<'ctx> Codegen<'ctx> {
             self.builder.build_store(result, index).unwrap();
         } else {
             let size = self.llvm_type(&view.element_type).size_of().unwrap();
-            let malloc = self.declare_libc_fn("malloc", &[i64_type.into()], Some(pointer.into()));
+            let (malloc, size) = self.declare_malloc(size);
             let storage = self
                 .builder
                 .build_call(malloc, &[size.into()], "find_storage")
@@ -2150,11 +2150,7 @@ impl<'ctx> Codegen<'ctx> {
             .builder
             .build_int_mul(view.length, element_size, "stable_sort_buffer_size")
             .unwrap();
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(pointer.into()),
-        );
+        let (malloc, allocation_size) = self.declare_malloc(allocation_size);
         let scratch = self
             .builder
             .build_call(malloc, &[allocation_size.into()], "stable_sort_scratch")

@@ -285,6 +285,9 @@ pub struct Codegen<'ctx> {
     validation_depth: usize,
     /// Pipeline topic values. The innermost value is used by `%`.
     topic_values: Vec<(BasicValueEnum<'ctx>, Type)>,
+    /// Compilation target (native or wasm32). Controls `usize_type()` and
+    /// pointer-sized integer widths in generated layouts.
+    target: CompileTarget,
 }
 
 #[derive(Clone)]

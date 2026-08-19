@@ -7629,16 +7629,11 @@ impl<'ctx> Codegen<'ctx> {
         value: BasicValueEnum<'ctx>,
         inner: &Type,
     ) -> Result<PointerValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = self
             .llvm_type(inner)
             .size_of()
             .ok_or_else(|| format!("error: optional type `{inner}` has no native size"))?;
-        let malloc = self.declare_libc_fn(
-            "malloc",
-            &[self.context.i64_type().into()],
-            Some(pointer.into()),
-        );
+        let (malloc, size) = self.declare_malloc(size);
         let storage = self
             .builder
             .build_call(malloc, &[size.into()], "optional_storage")
@@ -8889,11 +8884,7 @@ impl<'ctx> Codegen<'ctx> {
             env_drop = self.emit_escaping_env_drop(&symbol, env_ty, &captures)?;
 
             let size = env_ty.size_of().unwrap();
-            let malloc = self.declare_libc_fn(
-                "malloc",
-                &[self.context.i64_type().into()],
-                Some(pointer.into()),
-            );
+            let (malloc, size) = self.declare_malloc(size);
             let env = self
                 .builder
                 .build_call(malloc, &[size.into()], "closure_environment")
@@ -9442,16 +9433,12 @@ impl<'ctx> Codegen<'ctx> {
         let environment = if captures.is_empty() {
             pointer.const_null()
         } else {
-            let malloc = self.declare_libc_fn(
-                "malloc",
-                &[self.context.i64_type().into()],
-                Some(pointer.into()),
-            );
+            let (malloc, size) = self.declare_malloc(environment_type.size_of().unwrap());
             let environment = self
                 .builder
                 .build_call(
                     malloc,
-                    &[environment_type.size_of().unwrap().into()],
+                    &[size.into()],
                     "async.closure.environment",
                 )
                 .unwrap()

@@ -118,6 +118,7 @@ impl<'ctx> Codegen<'ctx> {
             env_validation_mode: false,
             validation_target_path: Vec::new(),
             topic_values: Vec::new(),
+            target,
         }
     }
 
@@ -2131,11 +2132,39 @@ impl<'ctx> Codegen<'ctx> {
     // ── LLVM type helpers ─────────────────────────────────────────────────────
 
     pub(super) fn usize_type(&self) -> IntType<'ctx> {
-        // The current backend already targets the host process and uses a
-        // 64-bit pointer ABI in generated layouts. Keep the pointer-sized
-        // integer behind one helper so target-data based sizing can replace it
-        // without touching every array/string path.
-        self.context.i64_type()
+        match self.target {
+            CompileTarget::Wasm => self.context.i32_type(),
+            CompileTarget::Native => self.context.i64_type(),
+        }
+    }
+
+    /// Truncate an `i64` value (the width LLVM's `sizeof` always returns) to
+    /// the target's pointer-sized integer (`usize_type`). On x86_64 this is a
+    /// no-op; on wasm32 it truncates to `i32`.
+    pub(super) fn truncate_to_usize(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
+        let target = self.usize_type();
+        if val.get_type() == target {
+            val
+        } else {
+            self.builder
+                .build_int_truncate(val, target, "usize.trunc")
+                .unwrap()
+        }
+    }
+
+    /// Declare `malloc` with the correct `size_t` width for the current
+    /// compilation target and truncate `size` to match.
+    pub(super) fn declare_malloc(
+        &self,
+        size: IntValue<'ctx>,
+    ) -> (FunctionValue<'ctx>, IntValue<'ctx>) {
+        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+        let f = self.declare_libc_fn(
+            "malloc",
+            &[self.usize_type().into()],
+            Some(pointer.into()),
+        );
+        (f, self.truncate_to_usize(size))
     }
 
     pub(super) fn heap_alloc(
@@ -2143,12 +2172,10 @@ impl<'ctx> Codegen<'ctx> {
         ty: BasicTypeEnum<'ctx>,
         name: &str,
     ) -> Result<PointerValue<'ctx>, String> {
-        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
         let size = ty
             .size_of()
             .ok_or_else(|| format!("error: `{name}` has no native allocation size"))?;
-        let malloc =
-            self.declare_libc_fn("malloc", &[self.usize_type().into()], Some(pointer.into()));
+        let (malloc, size) = self.declare_malloc(size);
         Ok(self
             .builder
             .build_call(malloc, &[size.into()], name)
@@ -2578,6 +2605,17 @@ impl<'ctx> Codegen<'ctx> {
         cleanup_name: Option<&str>,
         cleanup_globals: &[String],
     ) -> Result<Module<'ctx>, String> {
+        // On wasm32, pre-declare libc allocator functions with the correct
+        // `size_t` (i32) signature before any other code has a chance to
+        // declare them with a hard-coded i64_type. On native, the default
+        // i64_type matches x86_64's size_t, so no pre-declaration is needed.
+        if self.target == CompileTarget::Wasm {
+            let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+            let size_param = self.usize_type().into();
+            self.declare_libc_fn("malloc", &[size_param], Some(pointer.into()));
+            self.declare_libc_fn("realloc", &[pointer.into(), size_param], Some(pointer.into()));
+            self.declare_libc_fn("free", &[pointer.into()], None);
+        }
         // Resolve generic applications and `keyof` in every annotation up front,
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();

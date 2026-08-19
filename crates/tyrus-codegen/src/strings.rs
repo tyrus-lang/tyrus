@@ -339,11 +339,7 @@ impl<'ctx> Codegen<'ctx> {
                 let size = array_type
                     .size_of()
                     .ok_or("error: regex match array has no native size")?;
-                let malloc = self.declare_libc_fn(
-                    "malloc",
-                    &[self.context.i64_type().into()],
-                    Some(ptr_type.into()),
-                );
+                let (malloc, size) = self.declare_malloc(size);
                 let storage = self
                     .builder
                     .build_call(malloc, &[size.into()], "regex_match_storage")
