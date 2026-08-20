@@ -21,6 +21,7 @@ use std::ptr;
 use std::time::Duration;
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer, ExposeHeaders};
 
+mod abi;
 mod arrays;
 mod async_payload;
 mod binary128;
@@ -62,6 +63,7 @@ mod temporal;
 mod types;
 mod validation;
 
+pub use abi::*;
 pub use arrays::*;
 pub use cli::*;
 pub use cors::*;
@@ -89,7 +91,7 @@ pub use style::*;
 pub use types::*;
 pub use validation::*;
 
-use types::text;
+use abi::text;
 
 // Default HTTP request body limit, matching Axum's `DefaultBodyLimit` (2 MB).
 const MAX_REQUEST_BODY: usize = 2 * 1024 * 1024;

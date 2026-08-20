@@ -4,7 +4,7 @@
 //! integer helpers so the codegen can emit direct `extern "C"` calls without
 //! depending on libm or any extra runtime allocation.
 
-use crate::types::TyrusArray;
+use crate::abi::TyrusArray;
 
 /// Returns the absolute value of `x`.
 #[no_mangle]

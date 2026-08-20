@@ -111,6 +111,37 @@ const LENGTH_ARITHMETIC: &[(&str, &str)] = &[
             };
         "#,
     ),
+    // The collection constructors hand the runtime a `usize` element size, but
+    // `size_of` is always an `i64`: on wasm that is an argument wider than the
+    // parameter, which LLVM rejects. `Set` did not compile for wasm at all.
+    (
+        "set-literal",
+        r#"
+            const main = (): void => {
+                const roles = Set<string>(["admin", "editor", "admin"]);
+                console.log(roles.size);
+            };
+        "#,
+    ),
+    (
+        "map-literal",
+        r#"
+            const main = (): void => {
+                const ages: Map<string, i32> = Map<string, i32>();
+                ages.set("ada", 36);
+                console.log(ages.size);
+            };
+        "#,
+    ),
+    (
+        "group-by",
+        r#"
+            const main = (): void => {
+                const grouped = [1, 2, 3].groupBy((n: i32): boolean => n % 2 === 0);
+                console.log(grouped.size);
+            };
+        "#,
+    ),
 ];
 
 #[test]

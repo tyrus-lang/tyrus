@@ -1,9 +1,9 @@
 //! Linux ICMP echo and UDP/ICMP traceroute probes for `tyrus:net`.
 
+use crate::abi::TyrusArray;
 use crate::executor::executor;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
-use crate::types::TyrusArray;
 use std::ffi::{c_char, CStr};
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};

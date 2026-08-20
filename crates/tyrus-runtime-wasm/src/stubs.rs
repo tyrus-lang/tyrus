@@ -9,22 +9,22 @@ use std::ptr;
 
 /// Trait for writing formatted bytes — implemented by stdout/stderr targets and
 /// by a memory buffer for `snprintf`/`sprintf`.
+///
+/// Only the libc shims use these, and those exist solely on `wasm32`: defining
+/// them on the host would hijack the test process's own libc.
+#[cfg(target_arch = "wasm32")]
 pub(crate) trait ByteSink {
     unsafe fn write_slice(&mut self, bytes: &[u8]);
 }
 
+#[cfg(target_arch = "wasm32")]
 #[derive(Clone, Copy)]
 pub(crate) enum OutputTarget {
     Stdout,
     Stderr,
 }
 
-impl OutputTarget {
-    pub(crate) unsafe fn write_bytes(&mut self, bytes: &[u8]) {
-        self.write_slice(bytes);
-    }
-}
-
+#[cfg(target_arch = "wasm32")]
 impl ByteSink for OutputTarget {
     #[inline]
     unsafe fn write_slice(&mut self, bytes: &[u8]) {
@@ -1344,78 +1344,6 @@ pub unsafe extern "C" fn tyrus_drop_promise_closure_context(_: *mut c_void) {}
 
 // ── Regex stubs (basic — real regex needs a WASM-compatible crate) ───────────
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_new(_: *const c_char, _: *const c_char) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_exec(
-    _: *const c_char,
-    _: *const c_char,
-    _: i64,
-) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_exec_all(_: *const c_char, _: *const c_char) -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_replace(
-    _: *const c_char,
-    _: *const c_char,
-    _: *const c_char,
-) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_split(_: *const c_char, _: *const c_char) -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_get_source(_: *const c_char) -> *mut c_char {
-    alloc_c_string("")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_get_flags(_: *const c_char) -> *mut c_char {
-    alloc_c_string("")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_to_string(_: *const c_char) -> *mut c_char {
-    alloc_c_string("")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_regex_has_flag(_: *const c_char, _: i64) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_string_search_regex(
-    _: *const c_char,
-    _: *const c_char,
-    _: i64,
-) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_string_matches_regex(_: *const c_char, _: *const c_char) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_string_count_occurrences(_: *const c_char, _: *const c_char) -> i64 {
-    0
-}
-
 // ── Net stubs ───────────────────────────────────────────────────────────────
 
 #[no_mangle]
@@ -1675,37 +1603,6 @@ pub unsafe extern "C" fn tyrus_temporal_instant_equals(
 }
 
 // ── Set stubs (needed for linking) ──────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_new() -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_free(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_add(_: *mut c_void, _: *const u8) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_has(_: *const c_void, _: *const u8) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_delete(_: *mut c_void, _: *const u8) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_size(_: *const c_void) -> usize {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_set_values(_: *const c_void, _: *mut crate::types::TyrusArray) {}
 
 // ── setjmp / longjmp for WASM try/catch ────────────────────────────────────
 //

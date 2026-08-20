@@ -17,6 +17,11 @@ os-entropy = []
 tyrus-validators = { path = "../tyrus-validators" }
 tyrus-decimal = { path = "../tyrus-decimal" }
 dlmalloc = { version = "0.2", features = ["global"] }
+# Required by the modules shared verbatim with `tyrus-runtime`: `strings` needs
+# `regex`, and `decimal` needs `libc` for the `c_int` in its ABI.
+regex.workspace = true
+libc.workspace = true
+serde_json.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

@@ -1170,20 +1170,25 @@ impl<'ctx> Codegen<'ctx> {
             .map(|callback| self.emit_callback(callback, &available, &key_type))
             .transpose()?;
         let pointer = self.collection_ptr_type();
+        // Both sizes are `usize` at the runtime boundary, so they follow the
+        // target's pointer width rather than a fixed `i64`.
         let key_size = self
             .llvm_type(&key_type)
             .size_of()
+            .map(|size| self.truncate_to_usize(size))
             .ok_or("error: groupBy key has no native size")?;
         let element_size = self
             .llvm_type(&view.element_type)
             .size_of()
+            .map(|size| self.truncate_to_usize(size))
             .ok_or("error: groupBy element has no native size")?;
+        let usize_type = self.usize_type();
         let new = self.declare_libc_fn(
             "tyrus_map_new_grouped",
             &[
-                self.context.i64_type().into(),
+                usize_type.into(),
                 self.context.i32_type().into(),
-                self.context.i64_type().into(),
+                usize_type.into(),
             ],
             Some(pointer.into()),
         );

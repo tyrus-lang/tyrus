@@ -11,10 +11,17 @@ impl<'ctx> Codegen<'ctx> {
         self.context.ptr_type(inkwell::AddressSpace::default())
     }
 
-    /// Byte size of `ty`'s native representation.
+    /// Byte size of `ty`'s native representation, as a `usize`.
+    ///
+    /// `size_of` always yields an `i64`, but the runtime takes these as `usize`
+    /// — 32-bit on `wasm32`. Narrowing here rather than at each call site is
+    /// what keeps `Map` and `Set` from emitting a call whose argument is wider
+    /// than the parameter, which LLVM rejects outright: `Set` did not compile
+    /// for wasm at all.
     fn type_size(&self, ty: &Type) -> Result<IntValue<'ctx>, String> {
         self.llvm_type(ty)
             .size_of()
+            .map(|size| self.truncate_to_usize(size))
             .ok_or_else(|| format!("error: collection element type `{ty}` has no native size"))
     }
 

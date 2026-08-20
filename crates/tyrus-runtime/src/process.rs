@@ -10,8 +10,8 @@
 //! script, a tyrus program is the executable, so `argv[0]` is the program's own
 //! path and the user's arguments start at index 1 — the C and Rust convention.
 
+use super::abi::TyrusArray;
 use super::strings::alloc_string;
-use super::types::TyrusArray;
 use std::ffi::c_char;
 
 /// Fills `out_array` with the process arguments as a tyrus `string[]`.

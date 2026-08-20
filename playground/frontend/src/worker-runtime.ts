@@ -1,7 +1,10 @@
 import type { WorkerRequest, WorkerResponse, ExecResult } from './protocol.js';
 
 const WASM_PAGE_BYTES = 64 * 1024;
-const WASM_MEMORY_PAGES_INITIAL = 4; // 256 KB
+// Must match --initial-memory in the compiler's wasm-ld invocation: the host
+// memory has to be at least as large as the module's static data or
+// instantiation fails.
+const WASM_MEMORY_PAGES_INITIAL = 16; // 1 MB
 const WASM_MEMORY_PAGES_MAXIMUM = 128; // 8 MB
 const MEMORY_LIMIT_MB = (WASM_MEMORY_PAGES_MAXIMUM * WASM_PAGE_BYTES) / (1024 * 1024);
 

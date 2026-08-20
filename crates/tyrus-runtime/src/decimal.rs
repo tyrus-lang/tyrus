@@ -1,9 +1,17 @@
 //! Native ABI, printing, and error translation for the language `decimal` primitive.
 
-use std::ffi::{c_char, CStr};
+use std::ffi::{c_char, c_int, CStr};
 use tyrus_decimal::{Decimal as CoreDecimal, DecimalError};
 
-fn write_decimal_bytes(fd: libc::c_int, mut bytes: &[u8]) {
+/// Emit `bytes` on the descriptor generated code named: 1 for the program's
+/// output, 2 for its diagnostics.
+///
+/// Digits are streamed rather than formatted into a `String` because a
+/// `decimal` carries up to 38 of them and printing must not allocate. The WASM
+/// sandbox has no descriptors, so there the same bytes go to the buffer the
+/// playground worker reads back — the routing is the only difference.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_decimal_bytes(fd: c_int, mut bytes: &[u8]) {
     while !bytes.is_empty() {
         let written = unsafe { libc::write(fd, bytes.as_ptr().cast(), bytes.len()) };
         if written <= 0 {
@@ -13,7 +21,18 @@ fn write_decimal_bytes(fd: libc::c_int, mut bytes: &[u8]) {
     }
 }
 
-fn write_decimal_zeros(fd: libc::c_int, mut count: usize) {
+#[cfg(target_arch = "wasm32")]
+fn write_decimal_bytes(fd: c_int, bytes: &[u8]) {
+    unsafe {
+        if fd == 2 {
+            crate::output::write_stderr(bytes);
+        } else {
+            crate::output::write_stdout(bytes);
+        }
+    }
+}
+
+fn write_decimal_zeros(fd: c_int, mut count: usize) {
     const ZEROS: [u8; 64] = [b'0'; 64];
     while count != 0 {
         let chunk = count.min(ZEROS.len());
@@ -23,7 +42,7 @@ fn write_decimal_zeros(fd: libc::c_int, mut count: usize) {
 }
 
 #[no_mangle]
-pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: libc::c_int) {
+pub extern "C" fn tyrus_decimal_print(mut coefficient: i128, mut exponent: i32, fd: c_int) {
     if coefficient == 0 {
         write_decimal_bytes(fd, b"0");
         return;

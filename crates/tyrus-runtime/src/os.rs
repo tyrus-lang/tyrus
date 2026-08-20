@@ -4,7 +4,7 @@
 //! `crates/tyrus-core/src/os.rs`, which is what the compiler and the LSP show
 //! to the user as `OsPlatform`/`OsArch` members.
 
-use super::types::TyrusArray;
+use super::abi::TyrusArray;
 use std::ffi::{c_char, CStr};
 
 /// Returns the `OsPlatform` ordinal for the target this binary was compiled for.
