@@ -3,7 +3,7 @@ import cors from "@fastify/cors";
 import mongodb from "@fastify/mongodb";
 import rateLimit from "@fastify/rate-limit";
 import helmet from "@fastify/helmet";
-import { playgroundRoutes } from "./routes.js";
+import { playgroundRoutes, verifySandbox } from "./routes.js";
 
 try {
   process.loadEnvFile();
@@ -67,6 +67,37 @@ app.addHook("onReady", async () => {
 
   app.log.info("MongoDB indexes created");
 });
+
+// Refuse to serve production traffic without a working sandbox.
+//
+// The backend degrades to ulimit-only isolation when nsjail is missing, which
+// is right for development and silent everywhere else: compilation keeps
+// working, so nothing looks wrong while untrusted code is being compiled with
+// no isolation. A deployment that cannot jail should fail to start, loudly,
+// rather than serve in that state.
+//
+// The check runs a real jail and asks it to prove containment — see
+// `verifySandbox`. A missing binary, an undelegated cgroup and a jail whose
+// root turns out to be writable are all caught here.
+const sandbox = await verifySandbox();
+
+if (!sandbox.usable) {
+  const message =
+    `sandbox is not usable: ${sandbox.reason}. ` +
+    "Compilation would fall back to ulimit-only isolation.";
+
+  if (process.env.NODE_ENV === "production") {
+    app.log.fatal(
+      { nsjailBin: process.env.NSJAIL_BIN ?? "/usr/bin/nsjail" },
+      `${message} Refusing to start. See playground/README.md, "Sandbox (production)".`
+    );
+    process.exit(1);
+  }
+
+  app.log.warn(`${message} Acceptable for local development only.`);
+} else {
+  app.log.info("sandbox verified: jail starts, drops privileges and contains writes");
+}
 
 await app.register(playgroundRoutes, { prefix: "/api" });
 

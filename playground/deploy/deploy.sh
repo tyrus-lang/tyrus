@@ -55,22 +55,34 @@ rsync -avz --delete \
   /tmp/playground-deploy/backend/ \
   "$REMOTE_USER@$REMOTE_HOST:$REMOTE_DIR/backend/"
 
-# Ship the nginx security headers alongside the site config. nginx.conf includes
-# this snippet from every location block, so a missing file stops nginx from
-# starting — install it before reloading, never after.
-echo "[5/5] Installing nginx header snippet and restarting..."
+# Ship the two files the server needs but that are not part of the app: the
+# nginx header snippet (nginx.conf includes it from every location block, so a
+# missing file stops nginx from starting) and the systemd unit that owns the
+# backend. Both are installed before anything is restarted.
+echo "[5/5] Installing server units and restarting..."
 scp "$SCRIPT_DIR/headers.conf" \
   "$REMOTE_USER@$REMOTE_HOST:/tmp/tyrus-playground-headers.conf"
+scp "$SCRIPT_DIR/tyrus-playground.service" \
+  "$REMOTE_USER@$REMOTE_HOST:/tmp/tyrus-playground.service"
 
 ssh "$REMOTE_USER@$REMOTE_HOST" "
   set -euo pipefail
+
   sudo install -D -m 0644 /tmp/tyrus-playground-headers.conf \
     /etc/nginx/snippets/tyrus-playground-headers.conf
-  rm -f /tmp/tyrus-playground-headers.conf
+  sudo install -D -m 0644 /tmp/tyrus-playground.service \
+    /etc/systemd/system/tyrus-playground.service
+  rm -f /tmp/tyrus-playground-headers.conf /tmp/tyrus-playground.service
 
   cd $REMOTE_DIR/backend && npm ci --omit=dev
-  NODE_ENV=production pm2 restart tyrus-playground --update-env \
-    || NODE_ENV=production pm2 start dist/index.js --name tyrus-playground
+
+  # The unit carries Delegate=yes, which nsjail needs to create the cgroup it
+  # bounds a compile with. daemon-reload before restart so a changed unit takes
+  # effect in the same deploy that shipped it.
+  sudo systemctl daemon-reload
+  sudo systemctl enable tyrus-playground
+  sudo systemctl restart tyrus-playground
+
   sudo nginx -t
   sudo systemctl reload nginx
 "
@@ -78,10 +90,22 @@ ssh "$REMOTE_USER@$REMOTE_HOST" "
 # Smoke test: a deploy that leaves the site unreachable, or strips the security
 # headers, should fail loudly here rather than be discovered by a visitor.
 echo "Verifying deployment..."
+# In production the backend refuses to start unless a real jail starts, drops
+# privileges and contains writes (see verifySandbox). So a healthy API here is
+# not only "the service is up" — it is proof the sandbox is active.
+#
+# Give the unit a moment to come up before asking.
+sleep 3
 health=$(curl -fsS "https://$REMOTE_HOST/api/health" || true)
 case "$health" in
-  *'"status":"ok"'*) echo "  API healthy." ;;
-  *) echo "  ERROR: /api/health did not report ok (got: ${health:-no response})" >&2; exit 1 ;;
+  *'"status":"ok"'*) echo "  API healthy — sandbox verified at startup." ;;
+  *)
+    echo "  ERROR: /api/health did not report ok (got: ${health:-no response})" >&2
+    echo "  Check the service and its reason for refusing to start:" >&2
+    echo "    ssh $REMOTE_USER@$REMOTE_HOST 'systemctl status tyrus-playground'" >&2
+    echo "    ssh $REMOTE_USER@$REMOTE_HOST 'journalctl -u tyrus-playground -n 50'" >&2
+    exit 1
+    ;;
 esac
 
 if curl -fsSI "https://$REMOTE_HOST/" | grep -qi "^content-security-policy:"; then

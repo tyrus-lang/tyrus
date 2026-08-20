@@ -103,18 +103,90 @@ const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024;
 
 let nsjailAvailable: boolean | null = null;
 
-async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
-  if (nsjailAvailable !== null) return nsjailAvailable;
+/// Outcome of actually exercising the sandbox, not of looking for its binary.
+export interface SandboxCheck {
+  usable: boolean;
+  /// Present when the sandbox is unusable: what failed, in one line.
+  reason?: string;
+}
+
+/// Run a throwaway jail and confirm it both starts *and* contains.
+///
+/// Checking that the nsjail binary exists is not the same as checking that the
+/// jail works, and the difference is not academic — every one of these was hit
+/// on a machine where the binary was present:
+///
+///   * flags nsjail does not accept ("Couldn't parse cmdline options"),
+///   * no writable cgroup subtree ("Couldn't initialize cgroup 2 user
+///     namespace") when the backend does not run as root,
+///   * a kernel with unprivileged user namespaces disabled.
+///
+/// So the probe runs a shell inside a real jail and asks it to prove
+/// containment: that it is nobody, and that the read-only root refuses a write.
+/// A jail that starts but does not contain is worse than none, because it looks
+/// like it is working.
+export async function verifySandbox(): Promise<SandboxCheck> {
   try {
     await access(getNsjailBin());
-    nsjailAvailable = true;
   } catch {
-    nsjailAvailable = false;
+    return { usable: false, reason: `nsjail not found at ${getNsjailBin()}` };
+  }
 
+  const probeDir = await mkdtemp(join(tmpdir(), "tyrus-sandbox-probe-"));
+  try {
+    // `/etc` is outside the one writable bind, so this write must fail. If it
+    // succeeds, the jail is not read-only and must not be trusted.
+    const probe =
+      'id -u; touch /etc/tyrus-sandbox-probe 2>/dev/null && echo ESCAPED || echo CONTAINED';
+    const command = buildSandboxCommand({
+      useNsjail: true,
+      tmpDir: probeDir,
+      tyrusBin: getTyrusBin(),
+      nsjailBin: getNsjailBin(),
+      cgroupMount: process.env.NSJAIL_CGROUP_MOUNT,
+      command: `/bin/sh -c ${JSON.stringify(probe)}`,
+    });
+
+    const output = await new Promise<{ ok: boolean; text: string }>((resolve) => {
+      execFile("bash", ["-c", command], { timeout: 15_000 }, (error, stdout, stderr) => {
+        resolve({
+          ok: !error,
+          text: `${stdout ?? ""}${stderr ?? ""}`,
+        });
+      });
+    });
+
+    if (!output.ok) {
+      const detail = output.text
+        .split("\n")
+        .find((line) => line.includes("[E]") || line.includes("[F]"))
+        ?.trim();
+      return { usable: false, reason: detail ?? "the jail failed to start" };
+    }
+    if (!output.text.includes("CONTAINED")) {
+      return { usable: false, reason: "the jail started but its root was writable" };
+    }
+    if (!/^\s*65534\s*$/m.test(output.text)) {
+      return { usable: false, reason: "the jail did not drop to an unprivileged user" };
+    }
+
+    return { usable: true };
+  } finally {
+    await rm(probeDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
+  if (nsjailAvailable !== null) return nsjailAvailable;
+
+  const check = await verifySandbox();
+  nsjailAvailable = check.usable;
+
+  if (!check.usable) {
     log.warn(
-      { nsjailBin: getNsjailBin() },
-      "nsjail not found — falling back to degraded ulimit-only sandboxing for " +
-        "compilation. Install nsjail and set NSJAIL_BIN before deploying to production."
+      { nsjailBin: getNsjailBin(), reason: check.reason },
+      "sandbox unusable — falling back to degraded ulimit-only isolation for " +
+        "compilation. This is acceptable for local development only."
     );
   }
   return nsjailAvailable;
@@ -139,8 +211,12 @@ export function buildSandboxCommand(options: {
   /// needs privilege, while systemd delegates a writable subtree per service
   /// (`Delegate=yes`) or per user session.
   cgroupMount?: string;
+  /// Command to run instead of a compile. Only [`verifySandbox`] uses this, to
+  /// exercise the jail without needing a project to build.
+  command?: string;
 }): string {
-  const build = `${options.tyrusBin} build --compile-target wasm --sandbox`;
+  const build =
+    options.command ?? `${options.tyrusBin} build --compile-target wasm --sandbox`;
   // `ulimit -v` bounds address space, which Rust and LLVM reserve far more of
   // than they use — 256 MB was not enough for the compiler to spawn its parser
   // thread. A compile touches about 84 MB resident.

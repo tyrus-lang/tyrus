@@ -1,0 +1,59 @@
+# Tyrus Playground backend.
+#
+# Installed to /etc/systemd/system/tyrus-playground.service by deploy.sh.
+#
+# `Delegate=yes` is the reason the backend runs as a systemd unit at all:
+# nsjail puts the compile in a cgroup to bound its memory and pids, and creating
+# one under /sys/fs/cgroup needs privilege the service does not have. systemd
+# hands the service its own subtree to create groups under, and that subtree is
+# the path NSJAIL_CGROUP_MOUNT points at below.
+
+[Unit]
+Description=Tyrus Playground backend
+Documentation=https://github.com/tyruslang/tyrus/blob/main/playground/README.md
+After=network-online.target mongod.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=deploy
+Group=deploy
+WorkingDirectory=/var/www/playground/backend
+# Confirm this path on the server with `command -v node` — a Node installed
+# through nvm lives under the user's home, not /usr/bin, and systemd needs an
+# absolute path.
+ExecStart=/usr/bin/node dist/index.js
+
+# Secrets (MONGO_URI, PLAYGROUND_ADMIN_TOKEN, ...) live in the .env on the
+# server and are never shipped by deploy.sh. The application reads it itself
+# with `process.loadEnvFile()`, which does not overwrite variables already set
+# — so anything declared here wins over the file, deliberately.
+Environment=NODE_ENV=production
+Environment=NSJAIL_BIN=/usr/bin/nsjail
+Environment=NSJAIL_CGROUP_MOUNT=/sys/fs/cgroup/system.slice/tyrus-playground.service
+
+# Give this service a cgroup subtree it may create groups under. Without it
+# nsjail cannot apply --cgroup_mem_max/--cgroup_pids_max and refuses to start,
+# and the backend then refuses to serve.
+Delegate=yes
+
+Restart=on-failure
+RestartSec=5s
+
+# A compile is jailed by nsjail, not by this unit, and the usual systemd
+# hardening fights with it: nsjail needs to create user and mount namespaces,
+# which NoNewPrivileges, ProtectSystem=strict and RestrictNamespaces variously
+# prevent. What is safe to keep is below; do not add the rest without checking
+# that the sandbox still passes its startup verification.
+PrivateDevices=yes
+ProtectControlGroups=no
+ProtectKernelTunables=yes
+ProtectHome=yes
+NoNewPrivileges=no
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tyrus-playground
+
+[Install]
+WantedBy=multi-user.target

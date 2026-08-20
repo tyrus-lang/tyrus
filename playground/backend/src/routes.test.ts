@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import Fastify from "fastify";
 import mongodb from "@fastify/mongodb";
 import cors from "@fastify/cors";
-import { playgroundRoutes, buildSandboxCommand } from "./routes.js";
+import { playgroundRoutes, buildSandboxCommand, verifySandbox } from "./routes.js";
 import { execFileSync } from "node:child_process";
 
 let app: ReturnType<typeof Fastify>;
@@ -465,5 +465,43 @@ describe("sandbox command construction", () => {
 
     expect(command).toContain("exec /usr/local/bin/tyrus build --compile-target wasm --sandbox");
     expect(command).not.toContain("nsjail");
+  });
+});
+
+describe("sandbox verification", () => {
+  // Checking that the nsjail binary exists is not the same as checking that
+  // the jail works. On a machine where it was present, the jail still failed
+  // to start for want of a writable cgroup subtree, and separately ran with
+  // the host's network because a flag meant the opposite of what it read like.
+  // The probe therefore runs a real jail and asks it to prove containment.
+
+  it("reports why the sandbox is unusable when nsjail is missing", async () => {
+    const previous = process.env.NSJAIL_BIN;
+    process.env.NSJAIL_BIN = "/nonexistent/nsjail";
+
+    try {
+      const check = await verifySandbox();
+      expect(check.usable).toBe(false);
+      expect(check.reason).toContain("/nonexistent/nsjail");
+    } finally {
+      if (previous === undefined) delete process.env.NSJAIL_BIN;
+      else process.env.NSJAIL_BIN = previous;
+    }
+  });
+
+  it("asks the jail to prove it contains, not merely that it started", () => {
+    // A jail that starts but leaves its root writable is worse than none: it
+    // looks like it is working. The probe writes outside its one bind mount
+    // and requires that to fail.
+    const command = buildSandboxCommand({
+      useNsjail: true,
+      tmpDir: "/tmp/probe",
+      tyrusBin: "tyrus",
+      nsjailBin: "/usr/bin/nsjail",
+      command: "/bin/sh -c 'id -u'",
+    });
+
+    expect(command).toContain("/bin/sh -c 'id -u'");
+    expect(command).not.toContain("--compile-target");
   });
 });

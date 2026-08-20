@@ -78,9 +78,42 @@ The `--recursive` matters: nsjail builds against the `kafel` submodule and fails
 
 ### Cgroup delegation
 
-The jail's memory and pid limits need a cgroup subtree it may write to. Creating one under `/sys/fs/cgroup` requires privilege, so a backend that does not run as root must be given a delegated subtree and pointed at it with `NSJAIL_CGROUP_MOUNT`.
+The jail's memory and pid limits live in a cgroup, and creating one under `/sys/fs/cgroup` requires privilege the backend does not have. systemd hands the service its own subtree instead, which is what `Delegate=yes` in [`deploy/tyrus-playground.service`](deploy/tyrus-playground.service) does — and the reason the backend runs as a systemd unit rather than under a process manager.
 
-Under systemd, add `Delegate=yes` to the service unit and set the variable to the service's own cgroup path. For a user session the delegated path is `/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service`. Without it nsjail fails to start with `Couldn't initialize cgroup 2 user namespace`.
+`NSJAIL_CGROUP_MOUNT` points at that subtree. For a service named `tyrus-playground` it is:
+
+```
+/sys/fs/cgroup/system.slice/tyrus-playground.service
+```
+
+which the unit already sets. `deploy.sh` installs the unit, so there is nothing to configure by hand — but if you rename the service, the path has to follow.
+
+Without delegation nsjail refuses to start:
+
+```
+Couldn't initialize cgroup 2 user namespace
+```
+
+and the backend then refuses to serve, so a mistake here stops the deploy rather than quietly disabling isolation.
+
+**Checking it on the server.** The subtree must be writable by the service user and offer the three controllers the jail uses:
+
+```bash
+systemctl show tyrus-playground -p ControlGroup     # the delegated path
+cat /sys/fs/cgroup/system.slice/tyrus-playground.service/cgroup.controllers
+```
+
+The second command must list `cpu memory pids`. If `memory` or `pids` is missing, the parent's `cgroup.subtree_control` has not enabled them for children and the limits will not apply — a failure that is silent in the jail but caught by the startup verification below.
+
+### Startup refuses an unusable sandbox
+
+In production (`NODE_ENV=production`) the backend runs a throwaway jail at startup and asks it to prove containment — that it drops to an unprivileged user and that its read-only root refuses a write. If that fails, the process logs the reason and exits rather than serving.
+
+This is deliberate. The fallback to `ulimit`-only isolation is silent by design: compilation keeps working, so nothing looks wrong while untrusted code is compiled with no isolation. A missing binary, an undelegated cgroup and a jail whose root turns out to be writable are all caught here instead.
+
+Outside production the same check runs and only warns, so local development works without nsjail installed.
+
+Because startup fails without a working jail, a successful `GET /api/health` in production is itself proof the sandbox is active — which is what `deploy.sh` verifies after restarting the service.
 
 ### What the jail is verified to do
 
@@ -159,6 +192,8 @@ TYRUS_BIN=/usr/local/bin/tyrus
 # isolation and says so in the log. NSJAIL_CGROUP_MOUNT is required whenever
 # the backend does not run as root — see "Sandbox (production)" above.
 NSJAIL_BIN=/usr/bin/nsjail
+# Required unless running as root — see "Cgroup delegation" above. The wrong
+# value stops the service from starting rather than disabling isolation.
 NSJAIL_CGROUP_MOUNT=/sys/fs/cgroup/system.slice/tyrus-playground.service
 
 # Origin used to build share links. Defaults to the request's own host.
@@ -182,11 +217,31 @@ npm run build   # vite build, produces dist/
 ## Deployment
 
 ```bash
-# Configure and run
 DEPLOY_HOST=playground.tyruslang.org DEPLOY_USER=deploy ./deploy/deploy.sh
 ```
 
-Requires `rsync` and SSH access to the target server.
+Requires `rsync` and SSH access to the target server, and `sudo` there for the two files that live outside the application directory.
+
+The script builds and tests both packages, ships them, then installs:
+
+- `deploy/tyrus-playground.service` → `/etc/systemd/system/`, the unit that runs the backend and grants it the cgroup delegation nsjail needs
+- `deploy/headers.conf` → `/etc/nginx/snippets/`, included by every `location` in `nginx.conf`
+
+Both are installed *before* anything restarts, because a missing file stops the service or nginx from starting at all.
+
+It finishes by checking `/api/health` and the presence of a `Content-Security-Policy` on the document, and fails the deploy if either is wrong. Since the backend refuses to start without a working sandbox, a healthy API is also proof the jail is active.
+
+### First deploy on a new server
+
+The server needs, once:
+
+- **nsjail** at `/usr/bin/nsjail` — see [Sandbox (production)](#sandbox-production)
+- **`/var/www/playground/backend/.env`** with the secrets; it is never shipped, so create it by hand from [`backend/.env.example`](backend/.env.example)
+- **Node** at `/usr/bin/node`, or the `ExecStart` path in the unit adjusted to match `command -v node`
+- **`limit_req_zone`** in the `http {}` block of `/etc/nginx/nginx.conf` — see the note at the end of [`deploy/nginx.conf`](deploy/nginx.conf)
+- a **`deploy` user** owning `/var/www/playground`, matching `User=` in the unit
+
+After that, `deploy.sh` is idempotent: it reinstalls the unit and snippet each time, so a change to either ships with the next deploy.
 
 ## Architecture
 
