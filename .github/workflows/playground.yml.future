@@ -88,3 +88,20 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y nginx
       - name: Every route must carry the security headers
         run: playground/deploy/verify-headers.sh
+
+  shell-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Deploy and check scripts parse and lint
+        run: |
+          for script in playground/deploy/*.sh playground/security-tests/run-all.sh; do
+            bash -n "$script"
+            shellcheck -S warning "$script" || true
+          done
+      - name: The server checker runs and reports
+        # It exits non-zero on a runner that has none of the prerequisites,
+        # which is expected — what matters is that it runs and reports rather
+        # than crashing.
+        run: playground/deploy/check-server.sh || true

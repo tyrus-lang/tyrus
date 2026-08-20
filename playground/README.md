@@ -64,6 +64,23 @@ This starts:
 
 Compilation runs inside [nsjail](https://github.com/google/nsjail). Without it the backend logs a warning and falls back to plain `ulimit`, which is enough for local development and not enough for a public deployment.
 
+Run [`deploy/check-server.sh`](deploy/check-server.sh) on the target machine first. It answers whether the server can host the playground at all, and each thing it reports as missing comes with the command that fixes it. The last check is the one that matters: it starts a real jail and confirms it contains.
+
+### Kernel requirements
+
+nsjail builds its jail out of unprivileged user namespaces. Two things commonly deny them on a VPS, and neither is obvious from an nsjail error message:
+
+- **Ubuntu 23.10 and later ship `kernel.apparmor_restrict_unprivileged_userns=1`**, which blocks them through AppArmor even when every other setting looks permissive. Ubuntu 24.04 LTS — the usual VPS image — is affected:
+
+  ```bash
+  echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-nsjail.conf
+  sudo sysctl --system
+  ```
+
+- **Container-based VPS** (OpenVZ, LXC) generally cannot create user namespaces at all. A KVM instance can. `systemd-detect-virt` tells you which you have.
+
+### Building nsjail
+
 nsjail is not packaged by Debian or Ubuntu, so it has to be built:
 
 ```bash
@@ -74,7 +91,14 @@ make -C /tmp/nsjail -j"$(nproc)"
 sudo install -m 0755 /tmp/nsjail/nsjail /usr/bin/nsjail
 ```
 
-The `--recursive` matters: nsjail builds against the `kafel` submodule and fails without it.
+The `--recursive` matters: nsjail builds against the `kafel` submodule and the build fails without it. Release tarballs do not include submodules, so the clone is the simpler route.
+
+Confirm the result before moving on:
+
+```bash
+nsjail --help | head -1
+./deploy/check-server.sh
+```
 
 ### Cgroup delegation
 
@@ -233,9 +257,9 @@ It finishes by checking `/api/health` and the presence of a `Content-Security-Po
 
 ### First deploy on a new server
 
-The server needs, once:
+Run [`deploy/check-server.sh`](deploy/check-server.sh) on the server; it reports each of these and how to fix it.
 
-- **nsjail** at `/usr/bin/nsjail` — see [Sandbox (production)](#sandbox-production)
+- **nsjail** at `/usr/bin/nsjail`, and a kernel that allows unprivileged user namespaces — see [Sandbox (production)](#sandbox-production)
 - **`/var/www/playground/backend/.env`** with the secrets; it is never shipped, so create it by hand from [`backend/.env.example`](backend/.env.example)
 - **Node** at `/usr/bin/node`, or the `ExecStart` path in the unit adjusted to match `command -v node`
 - **`limit_req_zone`** in the `http {}` block of `/etc/nginx/nginx.conf` — see the note at the end of [`deploy/nginx.conf`](deploy/nginx.conf)
