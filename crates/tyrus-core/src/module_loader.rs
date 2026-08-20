@@ -1960,6 +1960,33 @@ pub fn math_constant_value(name: &str) -> Option<f64> {
     }
 }
 
+/// Native modules a sandboxed build may not import.
+///
+/// These reach the operating system — files, sockets, processes, the terminal,
+/// an HTTP listener — none of which exist inside the playground's WASM
+/// instance. The runtime already answers "unavailable" for each of them, but
+/// that answer arrives at *run* time, after the compiler has already parsed and
+/// evaluated the program on the server. Refusing the import is the earlier and
+/// stronger line.
+///
+/// It is also the only line that cannot be talked around. The playground used
+/// to filter these with a regular expression over the request body, which a
+/// comment defeats — `from /* x */ "tyrus:fs"` never matched, and compiled.
+/// Deciding here means the check runs against resolved imports rather than
+/// against text that merely looks like one.
+///
+/// `tyrus:math`, `tyrus:temporal` and `tyrus:utils` are absent on purpose: they
+/// are pure computation and work in the sandbox exactly as they do natively.
+pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
+    "tyrus:cli",
+    "tyrus:crypto",
+    "tyrus:fs",
+    "tyrus:http",
+    "tyrus:net",
+    "tyrus:os",
+    "tyrus:tasks",
+];
+
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
         "tyrus:fs" => Some(fs_builtins()),
@@ -2025,6 +2052,20 @@ pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
 }
 
 pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Program, String> {
+    load_program_sandboxed(entry, env_schema, false)
+}
+
+/// Load a program, optionally refusing the modules a sandbox cannot provide.
+///
+/// `sandbox` is what `tyrus build --sandbox` passes: the playground compiles
+/// untrusted code on a shared server, so a program that reaches for the
+/// filesystem or the network is rejected before the compiler does any work on
+/// it, rather than after.
+pub fn load_program_sandboxed(
+    entry: &Path,
+    env_schema: Option<&EnvSchema>,
+    sandbox: bool,
+) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
         .map_err(|error| format!("error: could not resolve `{}`: {error}", entry.display()))?;
@@ -2037,6 +2078,7 @@ pub fn load_program(entry: &Path, env_schema: Option<&EnvSchema>) -> Result<Prog
     let mut loader = ModuleLoader {
         env_schema,
         root,
+        sandbox,
         ..ModuleLoader::default()
     };
     loader.resolve_module(&entry, true)?;
@@ -2077,6 +2119,8 @@ struct ModuleLoader<'a> {
     tests: Vec<String>,
     /// Any module may read `process.env`, so the schema applies to all of them.
     env_schema: Option<&'a EnvSchema>,
+    /// Reject imports of capability modules (see [`SANDBOX_FORBIDDEN_MODULES`]).
+    sandbox: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2159,6 +2203,21 @@ pub(crate) fn desugar_namespace_imports(program: &mut Program) {
 }
 
 impl ModuleLoader<'_> {
+    /// Refuse a capability module when this build is sandboxed.
+    ///
+    /// The message names the module and says where the limit comes from, so the
+    /// author is not left guessing whether their code or the environment is at
+    /// fault.
+    fn reject_if_sandboxed(&self, source: &str) -> Result<(), String> {
+        if self.sandbox && SANDBOX_FORBIDDEN_MODULES.contains(&source) {
+            return Err(format!(
+                "error: module `{source}` is not available in a sandboxed build; it needs \
+                 operating system access that the playground does not have"
+            ));
+        }
+        Ok(())
+    }
+
     /// Exports of the module a reexport clause points at, native or local.
     fn resolve_export_source(
         &mut self,
@@ -2166,6 +2225,7 @@ impl ModuleLoader<'_> {
         source: &str,
     ) -> Result<HashMap<String, ExportInfo>, String> {
         if source.starts_with("tyrus:") {
+            self.reject_if_sandboxed(source)?;
             return native_builtins(source)
                 .ok_or_else(|| format!("error: unsupported native module `{source}`"));
         }
@@ -2225,6 +2285,7 @@ impl ModuleLoader<'_> {
 
         for import in &program.imports {
             let imported_symbols = if import.source.starts_with("tyrus:") {
+                self.reject_if_sandboxed(&import.source)?;
                 native_builtins(&import.source).ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
                 })?

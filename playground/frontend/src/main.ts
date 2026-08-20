@@ -16,6 +16,10 @@ function $<T extends HTMLElement>(id: string): T {
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
 let worker: TyrusWorkerHandle | null = null;
 let isRunning = false;
+// Lets Cancel actually stop the in-flight compile request. Without it the
+// fetch ran to completion and the server kept working on a result nobody
+// would read.
+let compileAbort: AbortController | null = null;
 
 function init(): void {
     setStatus('Loading editor...', 'running');
@@ -121,10 +125,13 @@ function runCode(): void {
     setOutput(outputLine('Compiling...', 'info'));
     setStatus('Compiling...', 'running');
 
+    compileAbort = new AbortController();
+
     fetch('/api/playground/compile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code }),
+        signal: compileAbort.signal,
     })
         .then((response) => {
             if (!response.ok) {
@@ -167,12 +174,14 @@ function runCode(): void {
             setStatus('Done', '');
         })
         .catch((err: Error) => {
-            if (!isRunning) return;
+            // An abort is the user's own doing; cancelRun already said so.
+            if (!isRunning || err.name === 'AbortError') return;
             setOutput(outputLine(err.message, 'error'));
             setStatus('Error', 'error');
         })
         .finally(() => {
             isRunning = false;
+            compileAbort = null;
             runBtn.disabled = false;
             runBtn.textContent = '▶ Run';
         });
@@ -181,6 +190,8 @@ function runCode(): void {
 function cancelRun(): void {
     if (!isRunning) return;
     isRunning = false;
+    compileAbort?.abort();
+    compileAbort = null;
     if (worker) worker.reset();
     const runBtn = $<HTMLButtonElement>('run-btn');
     runBtn.disabled = false;
@@ -230,6 +241,8 @@ function loadSharedCode(shortId: string): void {
 }
 
 function showShareModal(url: string | null, error: string | null): void {
+    document.querySelector('.modal-overlay')?.remove();
+
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
 
@@ -285,6 +298,18 @@ function showShareModal(url: string | null, error: string | null): void {
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) overlay.remove();
     });
+
+    const onEscape = (e: KeyboardEvent): void => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation();
+        overlay.remove();
+        document.removeEventListener('keydown', onEscape, true);
+    };
+    // Capture phase, so closing the dialog wins over the editor's own Escape
+    // handling while the dialog is the thing in front of the user.
+    document.addEventListener('keydown', onEscape, true);
+
+    closeBtn.focus();
 }
 
 function clearOutput(): void {

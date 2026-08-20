@@ -9,7 +9,10 @@ interface CompressedCode {
 }
 
 export async function share(code: string): Promise<string> {
-    if (code.length > MAX_CODE_SIZE) {
+    // Bytes, not UTF-16 units: the backend measures `Buffer.byteLength`, so
+    // measuring `.length` here let anything with accents or emoji pass the
+    // client check and fail at the server.
+    if (new TextEncoder().encode(code).length > MAX_CODE_SIZE) {
         throw new Error('Code exceeds maximum shareable size (8KB)');
     }
 
@@ -31,7 +34,9 @@ export async function share(code: string): Promise<string> {
     }
 
     const result = await response.json();
-    return window.location.origin + '/?id=' + result.shortId;
+    // The server builds the canonical link (it knows the deployment's origin);
+    // the `?id=` form is only a fallback for a response without one.
+    return result.url ?? `${window.location.origin}/?id=${result.shortId}`;
 }
 
 export async function load(shortId: string): Promise<string> {
@@ -50,10 +55,45 @@ export async function load(shortId: string): Promise<string> {
             throw new Error('Failed to read compressed snippet');
         }
         const decompressed = body.pipeThrough(new DecompressionStream('gzip'));
-        code = await new Response(decompressed).text();
+        code = await readBounded(decompressed);
     }
 
     return code;
+}
+
+/// Read a decompressed snippet, refusing one that expands past the limit.
+///
+/// The server enforces the same bound on the way in, but a link is opened by
+/// whoever receives it — so the browser does not take the stored size on trust.
+/// Aborting mid-stream is what keeps a crafted payload from allocating first
+/// and being measured second.
+async function readBounded(stream: ReadableStream<Uint8Array>): Promise<string> {
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.length;
+            if (total > MAX_CODE_SIZE) {
+                throw new Error('Shared snippet is larger than the 8KB limit');
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+
+    const joined = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        joined.set(chunk, offset);
+        offset += chunk.length;
+    }
+
+    return new TextDecoder().decode(joined);
 }
 
 async function compressCode(code: string): Promise<CompressedCode> {

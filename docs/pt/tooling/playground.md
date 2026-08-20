@@ -35,21 +35,18 @@ O playground executa seu programa no navegador, então tudo que depende de um si
 
 Disponível: strings e expressões regulares, arrays e seus métodos funcionais, `Map` e `Set`, `decimal`, JSON, matemática, validadores e `tyrus:temporal`, incluindo conversão de fuso horário.
 
-Indisponível: `tyrus:os`, `tyrus:fs`, `tyrus:net`, `tyrus:http`, `process` e `tyrus:env`.
+Indisponível: `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os` e `tyrus:tasks`. Importar um desses é recusado na compilação do programa, com o módulo nomeado. O namespace ambiente `process` não tem import a recusar, então se declara indisponível quando o programa o acessa.
 
-Chamar uma API indisponível não derruba o programa. Dependendo da API, ela lança um erro capturável cujo `code` segue o formato `ERR_<MÓDULO>_UNAVAILABLE`, ou interrompe o programa com uma mensagem nomeando o que foi acessado. Nos dois casos o motivo aparece no painel de saída.
+Acessar uma API ambiente que o sandbox não fornece não derruba o programa em silêncio. Dependendo da API, ela lança um erro capturável cujo `code` segue o formato `ERR_<MÓDULO>_UNAVAILABLE`, ou interrompe o programa com uma mensagem nomeando o que foi acessado. Nos dois casos o motivo aparece no painel de saída.
 
 ```tyrus
-import { cpus } from "tyrus:os";
-
 const main = (): void => {
-    const cores = cpus(); // [!code warning]
-    console.log(cores.length);
+    console.log(process.pid); // [!code warning]
 };
 ```
 
 ```
-ERR_OS_UNAVAILABLE: `cpus` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
+tyrus runtime error: `pid` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
 ```
 
 ::: warning `async`/`await` não roda no playground

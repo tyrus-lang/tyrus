@@ -27,10 +27,16 @@ function postResponse(response: WorkerResponse): void {
 }
 
 function describeTrap(err: unknown, stderrText: string): string {
-    if (stderrText) {
-        return stderrText.startsWith('out of memory')
-            ? `${stderrText} (the playground allows ${MEMORY_LIMIT_MB} MB per run)`
-            : stderrText;
+    // Only the *last* stderr line describes what stopped the program. Earlier
+    // lines are ordinary diagnostics the program emitted while still running —
+    // an unavailable-API notice, for instance — and reporting one of those as
+    // the cause blamed the wrong thing entirely.
+    const lastLine = stderrText.split('\n').filter((line) => line.trim()).pop() ?? '';
+
+    if (lastLine) {
+        return lastLine.startsWith('out of memory')
+            ? `${lastLine} (the playground allows ${MEMORY_LIMIT_MB} MB per run)`
+            : lastLine;
     }
 
     const raw = err instanceof Error ? err.message : String(err);
@@ -134,9 +140,14 @@ async function handleRun(id: number, request: WorkerRequest & { type: 'run' }): 
             }
         } catch {}
 
+        // Everything but the final line is diagnostics the program produced
+        // before it stopped; those belong in the output, not discarded.
+        const lines = stderrText.split('\n').filter((line) => line.trim());
+        const precedingDiagnostics = lines.slice(0, -1).join('\n');
+
         const execResult: ExecResult = {
             stdout,
-            stderr: '',
+            stderr: precedingDiagnostics,
             error: describeTrap(err, stderrText),
             exitCode: 1,
         };

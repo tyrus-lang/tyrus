@@ -4,10 +4,17 @@ import { execFile } from "node:child_process";
 import { writeFile, readFile, mkdtemp, rm, readdir, mkdir, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createGunzip } from "node:zlib";
 import { getCollection, type Playground, type CreatePlaygroundRequest } from "./models.js";
 
 const CACHE_MAX_ENTRIES = 50;
+// A module's size depends on what the program uses: a `console.log` compiles to
+// ~22 KB, one pulling in regex or the timezone database to well over a
+// megabyte. Counting entries alone therefore says little about memory held, so
+// the cache is bounded by both.
+const CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const compileCache = new Map<string, Buffer>();
+let compileCacheBytes = 0;
 
 function cacheGet(codeHash: string): Buffer | undefined {
   const entry = compileCache.get(codeHash);
@@ -18,12 +25,27 @@ function cacheGet(codeHash: string): Buffer | undefined {
   return entry;
 }
 
+function cacheEvictOldest(): void {
+  const oldest = compileCache.keys().next();
+  if (oldest.done) return;
+  compileCacheBytes -= compileCache.get(oldest.value)?.byteLength ?? 0;
+  compileCache.delete(oldest.value);
+}
+
 function cacheSet(codeHash: string, wasm: Buffer): void {
-  if (compileCache.size >= CACHE_MAX_ENTRIES) {
-    const firstKey = compileCache.keys().next().value!;
-    compileCache.delete(firstKey);
+  // A single module larger than the whole budget would evict everything and
+  // still not fit, so it is simply not cached.
+  if (wasm.byteLength > CACHE_MAX_BYTES) return;
+
+  while (
+    compileCache.size >= CACHE_MAX_ENTRIES ||
+    compileCacheBytes + wasm.byteLength > CACHE_MAX_BYTES
+  ) {
+    cacheEvictOldest();
   }
+
   compileCache.set(codeHash, wasm);
+  compileCacheBytes += wasm.byteLength;
 }
 
 function hashcode(code: string): string {
@@ -58,13 +80,18 @@ function getNsjailBin(): string {
 
 const COMPILE_TIMEOUT_MS = 10_000;
 const MAX_CODE_SIZE = 8192;
+// Mirrors SANDBOX_FORBIDDEN_MODULES in crates/tyrus-core/src/module_loader.rs,
+// which is the authoritative list. `tyrus:process` used to appear here and is
+// gone because no such module exists — process information lives in the ambient
+// `process` namespace, which cannot be filtered by import at all and is instead
+// reported as unavailable at run time.
 const FORBIDDEN_MODULES = [
-  "tyrus:fs",
-  "tyrus:net",
-  "tyrus:process",
-  "tyrus:os",
+  "tyrus:cli",
   "tyrus:crypto",
+  "tyrus:fs",
   "tyrus:http",
+  "tyrus:net",
+  "tyrus:os",
   "tyrus:tasks",
 ];
 const DEGRADED_MEMORY_LIMIT_BYTES = 768 * 1024 * 1024; // 768 MB virtual (ulimit -v counts thread stacks; nsjail is required for tight limits in production)
@@ -116,23 +143,42 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
     const result = await new Promise<{ ok: boolean; stdout: string; stderr: string }>(
       (resolve) => {
         if (useNsjail) {
-          const nsjailCmd = [
-            `ulimit -t 5`,
-            `ulimit -v 262144`,
-            `ulimit -u 1`,
-            `exec ${getNsjailBin()}`,
-            `-Mo`, `-N`,
-            `--disable_proc`,
-            `--user 65534`, `--group 65534`,
-            `--timeout 5`,
-            `--memory 128`,
-            `--cpus 1`,
-            `--pids 32`,
+          // Every element here is one *word* of a single command line, so they
+          // are joined with spaces — except the leading `ulimit` calls, which
+          // are separate commands and need `&&`. Joining the whole array with
+          // spaces (as this once did) produced
+          //   `ulimit -t 5 ulimit -v 262144 ulimit -u 1 exec nsjail ...`
+          // which bash reads as one `ulimit` invocation: no limit was applied,
+          // nsjail never ran, the compiler never ran, and the request failed
+          // with "Compiled WASM file not found" for every valid program. The
+          // fallback path below was the only one that ever worked.
+          //
+          // nsjail applies the real limits (--timeout/--memory/--cpus/--pids);
+          // the ulimits are a second layer in case nsjail itself is
+          // misconfigured. `ulimit -u` is deliberately absent: it caps
+          // processes per *user*, and nsjail needs to fork, so a tight value
+          // makes the jail fail to start rather than contain anything.
+          const nsjailArgs = [
+            getNsjailBin(),
+            "-Mo",
+            "-N",
+            "--disable_proc",
+            "--user 65534",
+            "--group 65534",
+            "--timeout 5",
+            "--memory 128",
+            "--cpus 1",
+            "--pids 32",
             `-R ${tmpDir}:/work`,
-            `-w /work`,
-            `--`,
+            "-w /work",
+            "--",
             `${getTyrusBin()} build --compile-target wasm --sandbox`,
           ].join(" ");
+          const nsjailCmd = [
+            "ulimit -t 5",
+            "ulimit -v 262144",
+            `exec ${nsjailArgs}`,
+          ].join(" && ");
 
           execFile(
             "bash",
@@ -189,12 +235,17 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
       throw new CompilationError(result.stderr || result.stdout);
     }
 
+    // A compiler that exits 0 without producing `target/` leaves `readdir` to
+    // throw ENOENT, which used to surface as an opaque HTTP 500. Treat it as
+    // what it is: the build did not produce an artifact.
     const targetDir = join(tmpDir, "target");
-    const files = await readdir(targetDir);
+    const files = await readdir(targetDir).catch(() => [] as string[]);
     const wasmFile = files.find((f) => f.endsWith(".wasm"));
 
     if (!wasmFile) {
-      throw new CompilationError("Compiled WASM file not found");
+      throw new CompilationError(
+        "The compiler exited successfully but produced no WASM module."
+      );
     }
 
     const wasm = await readFile(join(targetDir, wasmFile));
@@ -217,12 +268,67 @@ function codeSizeExceeded(code: string): boolean {
   return Buffer.byteLength(code, "utf8") > MAX_CODE_SIZE;
 }
 
+/// Bytes of actual source behind a stored payload.
+///
+/// A shared snippet may arrive gzipped and base64-encoded, and measuring *that*
+/// measures the wrong thing: 1 MB of source compresses to about 4 KB, so it
+/// sailed past an 8 KB limit and was stored and served in full — 129 times the
+/// advertised cap. Decompression is bounded so a crafted payload cannot spend
+/// unbounded memory proving it is too large.
+async function decodedCodeSize(
+  code: string,
+  encoding: "gzip" | "none"
+): Promise<number | null> {
+  if (encoding === "none") {
+    return Buffer.byteLength(code, "utf8");
+  }
+
+  let compressed: Buffer;
+  try {
+    compressed = Buffer.from(code, "base64");
+  } catch {
+    return null;
+  }
+
+  return new Promise((resolve) => {
+    const inflate = createGunzip();
+    let total = 0;
+    let settled = false;
+
+    const finish = (value: number | null) => {
+      if (settled) return;
+      settled = true;
+      inflate.destroy();
+      resolve(value);
+    };
+
+    inflate.on("data", (chunk: Buffer) => {
+      total += chunk.byteLength;
+      // Stop the moment it cannot pass, rather than inflating the rest.
+      if (total > MAX_CODE_SIZE) finish(total);
+    });
+    inflate.on("end", () => finish(total));
+    inflate.on("error", () => finish(null));
+    inflate.end(compressed);
+  });
+}
+
 interface Diagnostic {
   code: string;
   message: string;
   line: number;
   column: number;
   help?: string;
+}
+
+/// Strip the compile directory out of a message before it leaves the server.
+///
+/// Diagnostics quote the path they were produced from, which here is a
+/// `mkdtemp` directory under the server's temp root. That says nothing useful
+/// to the author and discloses server-side layout, so it is reduced to the file
+/// name the author actually wrote.
+function redactPaths(message: string): string {
+  return message.replace(/\S*tyrus-playground-[^\s:]*\/(?:src\/)?/g, "");
 }
 
 function parseDiagnostics(stderr: string): Diagnostic[] {
@@ -238,11 +344,31 @@ function parseDiagnostics(stderr: string): Diagnostic[] {
 
     diagnostics.push({
       code: header[1],
-      message: header[2].trim(),
+      message: redactPaths(header[2].trim()),
       line: location ? parseInt(location[1], 10) : 0,
       column: location ? parseInt(location[2], 10) : 0,
-      ...(help ? { help: help[1].trim() } : {}),
+      ...(help ? { help: redactPaths(help[1].trim()) } : {}),
     });
+  }
+
+  if (diagnostics.length > 0) {
+    return diagnostics;
+  }
+
+  // Not every rejection carries a diagnostic code. A sandboxed build refusing a
+  // capability module reports plain `error: module \`tyrus:fs\` is not
+  // available...`, and reducing that to "Compilation failed" left the author
+  // with no idea what was wrong — the one thing the message was written to say.
+  for (const line of stderr.split("\n")) {
+    const plain = line.match(/^error(?:\[\w+\])?:\s*(.+)$/);
+    if (plain) {
+      diagnostics.push({
+        code: "E0000",
+        message: redactPaths(plain[1].trim()),
+        line: 0,
+        column: 0,
+      });
+    }
   }
 
   return diagnostics;
@@ -269,8 +395,17 @@ export async function playgroundRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: "code must not be empty" });
     }
 
-    if (codeSizeExceeded(trimmed)) {
-      return reply.status(400).send({ error: `code exceeds maximum size (${MAX_CODE_SIZE} bytes)` });
+    const storedEncoding: "gzip" | "none" = encoding === "gzip" ? "gzip" : "none";
+    const sourceBytes = await decodedCodeSize(trimmed, storedEncoding);
+
+    if (sourceBytes === null) {
+      return reply.status(400).send({ error: "code is not a valid gzip payload" });
+    }
+
+    if (sourceBytes > MAX_CODE_SIZE) {
+      return reply
+        .status(400)
+        .send({ error: `code exceeds maximum size (${MAX_CODE_SIZE} bytes)` });
     }
 
     if (permanent) {
@@ -290,25 +425,50 @@ export async function playgroundRoutes(app: FastifyInstance) {
     const db = app.mongo.db!;
     const collection = getCollection(db);
 
-    const shortId = generateShortId();
     const createdAt = new Date();
     const expiresAt = permanent ? null : new Date(createdAt.getTime() + 30 * 24 * 60 * 60 * 1000);
 
-    const playground: Playground = {
-      shortId,
-      code: trimmed,
-      encoding: encoding === "gzip" ? "gzip" : "none",
-      permanent: !!permanent,
-      createdAt,
-      expiresAt,
-    };
+    // `shortId` is random and the index is unique, so a collision is possible
+    // however unlikely. Retrying turns it into a non-event; letting the
+    // duplicate-key error escape turned it into an HTTP 500 for a user who did
+    // nothing wrong.
+    let shortId = "";
+    let inserted = false;
 
-    await collection.insertOne(playground);
+    for (let attempt = 0; attempt < 5 && !inserted; attempt += 1) {
+      shortId = generateShortId();
+      const playground: Playground = {
+        shortId,
+        code: trimmed,
+        encoding: storedEncoding,
+        permanent: !!permanent,
+        createdAt,
+        expiresAt,
+      };
+
+      try {
+        await collection.insertOne(playground);
+        inserted = true;
+      } catch (err) {
+        const isDuplicate = (err as { code?: number }).code === 11000;
+        if (!isDuplicate) throw err;
+        app.log.warn({ shortId }, "shortId collision, retrying");
+      }
+    }
+
+    if (!inserted) {
+      return reply.status(503).send({ error: "Could not allocate a snippet id, try again" });
+    }
 
     app.log.info({ shortId, permanent }, "Playground created");
 
+    // Built from the request rather than hardcoded: the previous literal
+    // pointed every deployment — including a local one — at production.
+    const origin = process.env.PLAYGROUND_ORIGIN
+      ?? `${request.protocol}://${request.hostname}`;
+
     return reply.status(201).send({
-      url: `https://playground.tyruslang.org/s/${shortId}`,
+      url: `${origin}/s/${shortId}`,
       shortId,
     });
   });
@@ -395,6 +555,12 @@ export async function playgroundRoutes(app: FastifyInstance) {
         return reply.status(400).send({ error: `code exceeds maximum size (${MAX_CODE_SIZE} bytes)` });
       }
 
+      // Defence in depth only. The authority is `tyrus build --sandbox`, which
+      // refuses these modules against *resolved* imports; this pattern matches
+      // text, and text can be disguised (`from /* x */ "tyrus:fs"` slips
+      // through). It stays because rejecting the obvious case here avoids
+      // spawning a compiler at all, but it is no longer what makes the rule
+      // hold.
       for (const mod of FORBIDDEN_MODULES) {
         const importRegex = new RegExp(`from\\s*["']${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
 

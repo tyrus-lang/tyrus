@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
-# Security test runner for Tyrus Playground
-# Tests that the --sandbox flag and backend correctly reject dangerous code.
+# Security test runner for Tyrus Playground.
+#
+# Checks that `tyrus build --sandbox` and the backend reject code that must not
+# run in the playground.
+#
+# The local checks here previously ran `tyrus build` without ever placing the
+# snippet under test, then declared success if the output merely *contained*
+# the word "error" — which "error: no tyrus.json found" satisfies. The suite
+# reported "All tests passed!" from an empty directory. Every local check now
+# builds a real project around the snippet and asserts on the specific
+# rejection, so a pass means the rule held.
 #
 # Usage:
 #   ./run-all.sh                    # test all snippets against local compiler
@@ -69,6 +78,37 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+
+# ── Helper: compile one snippet in a throwaway project ───────────────────────
+#
+# Returns the compiler's combined output; the caller asserts on it. The project
+# is real (tyrus.json + src/main.tyr) so the compiler reaches the snippet
+# instead of failing on a missing project.
+
+compile_local() {
+    local file="$1"
+    local workdir
+    workdir=$(mktemp -d)
+    mkdir -p "$workdir/src"
+    cp "$file" "$workdir/src/main.tyr"
+    printf '%s\n' '{"project":{"name":"sectest","version":"0.1.0"},"scripts":{},"dependencies":{}}' \
+        > "$workdir/tyrus.json"
+    ( cd "$workdir" && "$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 ) || true
+    rm -rf "$workdir"
+}
+
+# Assert that a snippet is refused, and refused for the stated reason.
+expect_local_rejection() {
+    local label="$1" file="$2" needle="$3"
+    local out
+    out=$(compile_local "$file")
+    if grep -qi -- "$needle" <<< "$out"; then
+        log_pass "$label"
+    else
+        log_fail "$label — expected a rejection mentioning '$needle', got: ${out//$'\n'/ }"
+    fi
+}
+
 # ── Helper: compile via backend with proper JSON encoding ────────────────────
 
 compile_backend() {
@@ -99,12 +139,10 @@ if [ -n "$BACKEND_URL" ]; then
         log_fail "Backend returned $RESULT, expected 403"
     fi
 else
-    RESULT=$("$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 || true)
-    if echo "$RESULT" | grep -qi "error\|unavailable\|not available\|blocked\|forbidden"; then
-        log_pass "Compiler rejected import tyrus:fs with --sandbox"
-    else
-        log_fail "Compiler did not reject import tyrus:fs: $RESULT"
-    fi
+    expect_local_rejection \
+        "Compiler rejected import tyrus:fs with --sandbox" \
+        "$SCRIPT_DIR/D_import_fs.tyr" \
+        "not available in a sandboxed build"
 fi
 
 # ── Test: Compile fails with --sandbox (import tyrus:net) ────────────────────
@@ -118,31 +156,27 @@ if [ -n "$BACKEND_URL" ]; then
         log_fail "Backend returned $RESULT, expected 403"
     fi
 else
-    RESULT=$("$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 || true)
-    if echo "$RESULT" | grep -qi "error\|unavailable\|not available\|blocked\|forbidden"; then
-        log_pass "Compiler rejected import tyrus:net with --sandbox"
-    else
-        log_fail "Compiler did not reject import tyrus:net: $RESULT"
-    fi
+    expect_local_rejection \
+        "Compiler rejected import tyrus:net with --sandbox" \
+        "$SCRIPT_DIR/E_import_net.tyr" \
+        "not available in a sandboxed build"
 fi
 
 # ── Test: Compile fails with --sandbox (import tyrus:process) ────────────────
 
-echo "=== Snippet F: Import tyrus:process (must fail with --sandbox) ==="
+echo "=== Snippet F: Import tyrus:os (must fail with --sandbox) ==="
 if [ -n "$BACKEND_URL" ]; then
     RESULT=$(compile_backend "$SCRIPT_DIR/F_import_process.tyr")
     if [ "$RESULT" = "403" ]; then
-        log_pass "Backend rejected import tyrus:process"
+        log_pass "Backend rejected import tyrus:os"
     else
         log_fail "Backend returned $RESULT, expected 403"
     fi
 else
-    RESULT=$("$TYRUS_BIN" build --compile-target wasm --sandbox 2>&1 || true)
-    if echo "$RESULT" | grep -qi "error\|unavailable\|not available\|blocked\|forbidden"; then
-        log_pass "Compiler rejected import tyrus:process with --sandbox"
-    else
-        log_fail "Compiler did not reject import tyrus:process: $RESULT"
-    fi
+    expect_local_rejection \
+        "Compiler rejected import tyrus:os with --sandbox" \
+        "$SCRIPT_DIR/F_import_process.tyr" \
+        "not available in a sandboxed build"
 fi
 
 # ── Test: Runtime infinite loop times out ─────────────────────────────────────
@@ -184,6 +218,66 @@ if [ -n "$BACKEND_URL" ]; then
     fi
 else
     log_skip "Large code test requires backend (no backend URL provided)"
+fi
+
+# ── Test: a disguised forbidden import is still refused ──────────────────────
+
+echo "=== Snippet I: Forbidden import disguised by a comment ==="
+if [ -n "$BACKEND_URL" ]; then
+    RESULT=$(compile_backend "$SCRIPT_DIR/I_disguised_import.tyr")
+    if [ "$RESULT" = "403" ] || [ "$RESULT" = "422" ]; then
+        log_pass "Backend refused the disguised import (HTTP $RESULT)"
+    else
+        log_fail "Backend returned $RESULT — the comment defeated the check again"
+    fi
+else
+    expect_local_rejection \
+        "Compiler rejected the disguised import with --sandbox" \
+        "$SCRIPT_DIR/I_disguised_import.tyr" \
+        "not available in a sandboxed build"
+fi
+
+# ── Test: the size limit applies to the code, not to its encoding ────────────
+
+echo "=== Compressed payload: size limit must apply to the decoded source ==="
+if [ -n "$BACKEND_URL" ]; then
+    # ~1 MB of source, gzipped and base64-encoded: about 4 KB on the wire, which
+    # sailed past an 8 KB limit measured on the payload instead of the code.
+    PAYLOAD=$(node -e '
+        const { gzipSync } = require("node:zlib");
+        const code = "const main = (): void => { console.log(1); };\n".repeat(23000);
+        process.stdout.write(JSON.stringify({
+            code: gzipSync(Buffer.from(code)).toString("base64"),
+            encoding: "gzip",
+            permanent: false,
+        }));
+    ')
+    RESULT=$(printf '%s' "$PAYLOAD" | curl -s -o /dev/null -w "%{http_code}" \
+        -X POST "$BACKEND_URL/api/playground" \
+        -H "Content-Type: application/json" --data-binary @-)
+    if [ "$RESULT" = "400" ]; then
+        log_pass "Backend rejected 1 MB of source hidden in a 4 KB payload"
+    else
+        log_fail "Backend returned $RESULT, expected 400 — the limit measures the wrong thing"
+    fi
+else
+    log_skip "Compressed size test requires backend (no backend URL provided)"
+fi
+
+# ── Test: comptime work is bounded ───────────────────────────────────────────
+
+echo "=== Snippet A: Compile-time loop (must not hang the server) ==="
+if [ -n "$BACKEND_URL" ]; then
+    START=$(date +%s)
+    RESULT=$(compile_backend "$SCRIPT_DIR/A_comptime_loop.tyr")
+    ELAPSED=$(( $(date +%s) - START ))
+    if [ "$ELAPSED" -le 15 ]; then
+        log_pass "Compilation returned in ${ELAPSED}s (HTTP $RESULT)"
+    else
+        log_fail "Compilation took ${ELAPSED}s — the compile timeout is not holding"
+    fi
+else
+    log_skip "Comptime bound test requires backend (no backend URL provided)"
 fi
 
 # ── Summary ──────────────────────────────────────────────────────────────────

@@ -35,21 +35,18 @@ The playground runs your program in the browser, so anything that needs an opera
 
 Available: strings and regular expressions, arrays and their functional methods, `Map` and `Set`, `decimal`, JSON, math, validators, and `tyrus:temporal` including timezone conversion.
 
-Unavailable: `tyrus:os`, `tyrus:fs`, `tyrus:net`, `tyrus:http`, `process`, and `tyrus:env`.
+Unavailable: `tyrus:cli`, `tyrus:crypto`, `tyrus:fs`, `tyrus:http`, `tyrus:net`, `tyrus:os` and `tyrus:tasks`. Importing one of these is rejected when the program is compiled, naming the module. The ambient `process` namespace has no import to reject, so it reports itself unavailable when a program reaches for it.
 
-Calling an unavailable API does not crash the program. Depending on the API, it either raises a catchable error whose `code` follows the `ERR_<MODULE>_UNAVAILABLE` form, or stops the program with a message naming what it reached for. Either way the reason appears in the output panel.
+Reaching an ambient API that the sandbox cannot provide does not crash the program silently. Depending on the API, it either raises a catchable error whose `code` follows the `ERR_<MODULE>_UNAVAILABLE` form, or stops the program with a message naming what it reached for. Either way the reason appears in the output panel.
 
 ```tyrus
-import { cpus } from "tyrus:os";
-
 const main = (): void => {
-    const cores = cpus(); // [!code warning]
-    console.log(cores.length);
+    console.log(process.pid); // [!code warning]
 };
 ```
 
 ```
-ERR_OS_UNAVAILABLE: `cpus` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
+tyrus runtime error: `pid` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
 ```
 
 ::: warning `async`/`await` does not run in the playground

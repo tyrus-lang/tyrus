@@ -1,6 +1,8 @@
 import type { WorkerRequest, WorkerResponse, ExecResult, InitRequest, RunRequest } from './protocol.js';
 
 const DEFAULT_TIMEOUT_MS = 10000;
+// 5 s of execution plus a second of slack for module instantiation, matching
+// the limit documented in docs/tooling/playground.md.
 export const RUN_TIMEOUT_MS = 6000;
 
 type WorkerResult = ExecResult | { ready: true };

@@ -1114,8 +1114,8 @@ fn cmd_build(
     // 3. Resolve, parse and bundle the entry point and all of its modules --
     //    `load_program` already checks the entry point's `main` signature
     //    (E0580/E0601) as part of its semantic analysis.
-    let mut program =
-        module_loader::load_program(&entry, env_schema.as_ref()).unwrap_or_else(|e| {
+    let mut program = module_loader::load_program_sandboxed(&entry, env_schema.as_ref(), sandbox)
+        .unwrap_or_else(|e| {
             eprintln!("{e}");
             process::exit(1);
         });

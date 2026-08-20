@@ -20,5 +20,8 @@
     "monaco-editor": "^0.56.0",
     "vscode-oniguruma": "^2.0.1",
     "vscode-textmate": "^9.3.2"
+  },
+  "overrides": {
+    "dompurify": "^3.4.14"
   }
 }

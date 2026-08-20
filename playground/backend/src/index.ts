@@ -14,6 +14,10 @@ try {
 const app = Fastify({
   logger: true,
   trustProxy: "127.0.0.1",
+  // Requests carry at most 8 KB of code plus a little JSON framing. Fastify's
+  // 1 MB default meant a megabyte was parsed and buffered before the route
+  // could reject it.
+  bodyLimit: 64 * 1024,
 });
 
 await app.register(helmet, {
@@ -35,9 +39,15 @@ await app.register(helmet, {
   referrerPolicy: { policy: "no-referrer" },
 });
 
-await app.register(cors, {
-  origin: ["https://playground.tyruslang.org", "http://localhost:3000"],
-});
+// The Vite dev server runs on a different origin than the API, so it needs to
+// be allowed — but only while developing. Shipping it in the production list
+// let any page served from a developer's own machine call the live API.
+const allowedOrigins = ["https://playground.tyruslang.org"];
+if (process.env.NODE_ENV !== "production") {
+  allowedOrigins.push("http://localhost:3000");
+}
+
+await app.register(cors, { origin: allowedOrigins });
 
 await app.register(rateLimit, {
   global: false,
