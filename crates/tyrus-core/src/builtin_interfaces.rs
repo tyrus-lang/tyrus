@@ -498,6 +498,15 @@ pub fn edit_distance_info_fields() -> Vec<Field> {
         readonly_field("evaluatedCellCount", Type::Usize),
     ]
 }
+pub fn suffix_array_info_fields() -> Vec<Field> {
+    vec![
+        readonly_field("text", Type::Str),
+        readonly_field("suffixArray", Type::Array(Box::new(Type::Usize))),
+        readonly_field("sortRoundCount", Type::Usize),
+        readonly_field("comparisonCount", Type::Usize),
+        readonly_field("comparedByteCount", Type::Usize),
+    ]
+}
 pub fn edmonds_blossom_info_fields() -> Vec<Field> {
     let mut fields = matching_info_fields();
     fields.extend([
@@ -1069,6 +1078,7 @@ pub fn builtin_interfaces() -> HashMap<String, Vec<Field>> {
     interfaces.insert("BoyerMooreInfo".to_string(), boyer_moore_info_fields());
     interfaces.insert("AhoCorasickInfo".to_string(), aho_corasick_info_fields());
     interfaces.insert("EditDistanceInfo".to_string(), edit_distance_info_fields());
+    interfaces.insert("SuffixArrayInfo".to_string(), suffix_array_info_fields());
     interfaces.insert("EdmondsKarpInfo".to_string(), edmonds_karp_info_fields());
     interfaces.insert("DinicInfo".to_string(), dinic_info_fields());
     interfaces.insert("PushRelabelInfo".to_string(), push_relabel_info_fields());

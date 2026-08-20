@@ -117,6 +117,78 @@ const main = (): void => {
 }
 
 #[test]
+fn suffix_array_info_supports_alias_namespace_and_edge_cases() {
+    let project = AlgorithmProject::new(
+        r#"import { SuffixArrayInfo as Study, suffixArrayInfo as inspect } from "tyrus:algorithm";
+import * as alg from "tyrus:algorithm";
+
+function runChecks(): void {
+    const banana: Study = inspect("banana");
+    console.log(banana.text);
+    console.log("assert:", "banana");
+    console.log(banana.suffixArray);
+    console.log(banana.suffixArray.length);
+    console.log("assert:", 6);
+    console.log(banana.suffixArray[0]);
+    console.log("assert:", 5);
+    console.log(banana.suffixArray[5]);
+    console.log("assert:", 2);
+    console.log(banana.sortRoundCount);
+    console.log("assert:", 3);
+    console.log(banana.comparisonCount);
+    console.log("assert:", 11);
+    console.log(banana.comparedByteCount);
+    console.log("assert:", 14);
+
+    const empty: Study = alg.suffixArrayInfo("");
+    console.log(empty.suffixArray.length);
+    console.log("assert:", 0);
+    console.log(empty.sortRoundCount);
+    console.log("assert:", 0);
+    console.log(empty.comparisonCount);
+    console.log("assert:", 0);
+    console.log(empty.comparedByteCount);
+    console.log("assert:", 0);
+
+    const single: Study = inspect("a");
+    console.log(single.suffixArray);
+    console.log(single.suffixArray[0]);
+    console.log("assert:", 0);
+    console.log(single.sortRoundCount);
+    console.log("assert:", 0);
+}
+
+const main = (): void => {
+    runChecks();
+};
+"#,
+    );
+
+    let build = project.build();
+    assert!(
+        build.status.success(),
+        "build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let output = project.run();
+    assert!(
+        output.status.success(),
+        "program failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "banana\nassert: banana\n[5, 3, 1, 0, 4, 2]\n6\nassert: 6\n5\nassert: 5\n2\nassert: 2\n\
+         3\nassert: 3\n11\nassert: 11\n14\nassert: 14\n\
+         0\nassert: 0\n0\nassert: 0\n0\nassert: 0\n0\nassert: 0\n\
+         [0]\n0\nassert: 0\n0\nassert: 0\n"
+    );
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
 fn sorting_algorithms_return_ordered_arrays() {
     let project = AlgorithmProject::new(
         r#"import { mergeSort, quickSort, heapSort, countingSort, radixSort, bucketSort, timSort, insertionSort, shellSort, selectionSort, bubbleSort, shakerSort } from "tyrus:algorithm";

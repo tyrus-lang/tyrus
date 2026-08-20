@@ -587,15 +587,15 @@ interface Example {
 const valid: Example = { website: "https://example.com" };
 const invalid: Example = { website: "not-a-url" }; // [!code error]
 ```
-
 ```text
-error: value must be a valid URL
-  --> src/main.tyr:11:28
-   |
-11 | const invalid: Example = { website: "not-a-url" }; // [!code error]
-   |                            ^^^^^^^ @url()
-   |
-   = note: validator-decorations-violation
+::: danger error
+@url() failed for website: value must be a valid URL validator-decorations-failed
+
+line 7:37
+
+const invalid: Example = { website: "not-a-url" };
+                                    ^^^^^^^^^^^
+:::
 ```
 
 #### `@uuid`

@@ -51,3 +51,9 @@ const indices = alg.suffixArray("mississippi");
 console.log(indices[0]);   // 10
 console.log(indices[10]);  // 2
 ```
+
+## Resultado de estudio
+
+<!-- @include: ../../../.fragments/modules/algorithm/suffix-array/study-result.md -->
+
+`sortRoundCount` cuenta las rondas del merge bottom-up, `comparisonCount` cuenta las comparaciones entre sufijos y `comparedByteCount` cuenta los pares de bytes inspeccionados por esas comparaciones. La instrumentación mantiene almacenamiento adicional O(n) y el mismo límite temporal O(n² log n) en el peor caso de la ordenación directa de sufijos.

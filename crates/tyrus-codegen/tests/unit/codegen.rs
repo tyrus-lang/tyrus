@@ -11308,3 +11308,43 @@ fn emits_aho_corasick_study_result_with_owned_string_arrays() {
     let _ = std::fs::remove_file(output);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn emits_suffix_array_study_result_with_owned_snapshot() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-suffix-array-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { SuffixArrayInfo, suffixArrayInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: SuffixArrayInfo = suffixArrayInfo("banana");
+                console.log(info.suffixArray, info.comparisonCount, info.comparedByteCount);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-suffix-array-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "suffix_array_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_suffix_array_info"), "{ir}");
+    assert!(ir.contains("suffix_array.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}

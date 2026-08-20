@@ -6376,6 +6376,58 @@ impl<'ctx> Codegen<'ctx> {
                         self.record_owned_native_result(result, Type::BloomFilter);
                         return Ok(result);
                     }
+                    tyrus_core::algorithm::SUFFIX_ARRAY_INFO_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `suffixArrayInfo` expects 1 argument".into());
+                        }
+                        let text = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let strlen = self.declare_libc_fn(
+                            "strlen",
+                            &[pointer.into()],
+                            Some(self.usize_type().into()),
+                        );
+                        let length = self
+                            .builder
+                            .build_call(strlen, &[text.into()], "suffix_array.info.length")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: string length returned no value")?
+                            .into_int_value();
+                        let result_ty = Type::Named("SuffixArrayInfo".to_string());
+                        let output = self
+                            .builder
+                            .build_alloca(self.llvm_type(&result_ty), "suffix_array.info.output")
+                            .map_err(|e| e.to_string())?;
+                        self.builder
+                            .build_store(output, self.llvm_type(&result_ty).const_zero())
+                            .map_err(|e| e.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_suffix_array_info",
+                            &[pointer.into(), self.usize_type().into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[text.into(), length.into(), output.into()],
+                                "suffix_array.info.call",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        let result = self
+                            .builder
+                            .build_load(
+                                self.llvm_type(&result_ty),
+                                output,
+                                "suffix_array.info.result",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        self.record_owned_native_result(result, result_ty);
+                        return Ok(result);
+                    }
                     tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
                         if args.len() != 1 {
                             return Err("error: `suffixArray` expects 1 argument".into());

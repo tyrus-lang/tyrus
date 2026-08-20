@@ -17,15 +17,11 @@ Compile-time validation runs when the compiler sees a literal value. Runtime val
 
 Every validator has a default error message. You can override it by passing your own string literal message as the last argument accepted by that validator.
 
-::: danger error
 <!-- @include: ../.fragments/language/validators/error-messages.md -->
-:::
 
 The same rule works on decorated function parameters.
 
-::: danger error
 <!-- @include: ../.fragments/language/validators/error-messages-parameter.md -->
-:::
 
 ::: tip Prefer user-facing custom messages at boundaries
 Default messages are useful during development. Custom messages are better for API boundaries, CLI prompts, and validation failures that may be shown to users.

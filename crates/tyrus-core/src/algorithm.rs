@@ -330,6 +330,7 @@ pub const TRIE_CLEAR_TARGET: &str = "__tyrus_algorithm_trie_clear";
 pub const TRIE_FREE_TARGET: &str = "__tyrus_algorithm_trie_free";
 
 pub const SUFFIX_ARRAY_TARGET: &str = "__tyrus_algorithm_suffix_array";
+pub const SUFFIX_ARRAY_INFO_TARGET: &str = "__tyrus_algorithm_suffix_array_info";
 
 pub const SUFFIX_TREE_NEW_TARGET: &str = "__tyrus_algorithm_suffix_tree_new";
 
@@ -1896,6 +1897,33 @@ pub(crate) fn algorithm_builtins() -> HashMap<String, ExportInfo> {
                 ret: Box::new(Type::Array(Box::new(Type::Usize))),
             },
             interface_fields: None,
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "suffixArrayInfo".to_string(),
+        ExportInfo {
+            target: SUFFIX_ARRAY_INFO_TARGET.to_string(),
+            ty: Type::Function {
+                params: vec![Type::Str],
+                ret: Box::new(Type::Named("SuffixArrayInfo".to_string())),
+            },
+            interface_fields: None,
+            behavior_info: None,
+            type_alias_ty: None,
+            enum_info: None,
+            throws: vec![],
+        },
+    );
+    builtins.insert(
+        "SuffixArrayInfo".to_string(),
+        ExportInfo {
+            target: "SuffixArrayInfo".to_string(),
+            ty: Type::Named("SuffixArrayInfo".to_string()),
+            interface_fields: Some(crate::builtin_interfaces::suffix_array_info_fields()),
             behavior_info: None,
             type_alias_ty: None,
             enum_info: None,

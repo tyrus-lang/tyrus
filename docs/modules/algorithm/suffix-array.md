@@ -51,3 +51,9 @@ const indices = alg.suffixArray("mississippi");
 console.log(indices[0]);   // 10
 console.log(indices[10]);  // 2
 ```
+
+## Study result
+
+<!-- @include: ../../.fragments/modules/algorithm/suffix-array/study-result.md -->
+
+`sortRoundCount` counts bottom-up merge rounds, `comparisonCount` counts suffix comparisons, and `comparedByteCount` counts byte pairs inspected by those comparisons. Instrumentation retains O(n) additional storage and the same O(n² log n) worst-case time bound as direct suffix sorting.

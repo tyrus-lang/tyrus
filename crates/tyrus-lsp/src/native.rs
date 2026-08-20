@@ -566,6 +566,11 @@ pub(super) fn native_import_type(module: &str, name: &str) -> Option<Type> {
             params: vec![Type::Str],
             ret: Box::new(Type::Array(Box::new(Type::Usize))),
         }),
+        ("tyrus:algorithm", "suffixArrayInfo") => Some(Type::Function {
+            params: vec![Type::Str],
+            ret: Box::new(Type::Named("SuffixArrayInfo".to_string())),
+        }),
+        ("tyrus:algorithm", "SuffixArrayInfo") => Some(Type::Named("SuffixArrayInfo".to_string())),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some(Type::Function {
             params: vec![Type::Str],
             ret: Box::new(Type::Named("SuffixTree".to_string())),
@@ -849,6 +854,10 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "suffixArray") => Some(
             "(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)",
         ),
+        ("tyrus:algorithm", "suffixArrayInfo") => Some(
+            "(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics",
+        ),
+        ("tyrus:algorithm", "SuffixArrayInfo") => Some("interface SuffixArrayInfo"),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some(
             "(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)",
         ),
@@ -933,6 +942,11 @@ pub(super) fn native_import_detail(module: &str, name: &str) -> Option<&'static 
         ("tyrus:algorithm", "MatchingInfo") => Some("interface MatchingInfo"),
         ("tyrus:algorithm", "EdmondsBlossomInfo") => Some("interface EdmondsBlossomInfo extends MatchingInfo"),
         ("tyrus:algorithm", "HungarianInfo") => Some("interface HungarianInfo"),
+        ("tyrus:algorithm", "kmpSearchInfo") => Some("(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics"),
+        ("tyrus:algorithm", "StringSearchInfo") => Some("interface StringSearchInfo"),
+        ("tyrus:algorithm", "KmpSearchInfo") => Some("interface KmpSearchInfo extends StringSearchInfo"),
+        ("tyrus:algorithm", "zAlgorithmInfo") => Some("(input: string) => ZAlgorithmInfo — Z-table construction metrics"),
+        ("tyrus:algorithm", "ZAlgorithmInfo") => Some("interface ZAlgorithmInfo"),
         ("tyrus:algorithm", "rabinKarpInfo") => Some("(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics"),
         ("tyrus:algorithm", "RabinKarpInfo") => Some("interface RabinKarpInfo extends StringSearchInfo"),
         ("tyrus:algorithm", "boyerMooreInfo") => Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics"),
@@ -1057,6 +1071,8 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ("tyrus:math", "toPolar") => &["x", "y"][..],
         ("tyrus:math", "toCartesian") => &["r", "theta"][..],
         ("tyrus:algorithm", "suffixArray") => &["text"][..],
+        ("tyrus:algorithm", "suffixArrayInfo") => &["text"][..],
+        ("tyrus:algorithm", "SuffixArrayInfo") => &[][..],
         ("tyrus:algorithm", "suffixTreeUkkonen") => &["text"][..],
         ("tyrus:algorithm", "SuffixTree") => &[][..],
         ("tyrus:algorithm", "lcaBinaryLifting") => &["adj", "root"][..],
@@ -1092,7 +1108,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
         ) => &["adj"][..],
         ("tyrus:algorithm", "edmondsBlossomInfo") => &["adj"][..],
         ("tyrus:algorithm", "hungarianInfo") => &["costMatrix"][..],
-        ("tyrus:algorithm", "boyerMooreInfo") => &["text", "pattern"][..],
+        ("tyrus:algorithm", "kmpSearchInfo" | "rabinKarpInfo" | "boyerMooreInfo") => {
+            &["text", "pattern"][..]
+        }
+        ("tyrus:algorithm", "zAlgorithmInfo") => &["input"][..],
         ("tyrus:algorithm", "ahoCorasickInfo") => &["text", "patterns"][..],
         ("tyrus:algorithm", "levenshteinInfo") => &["left", "right"][..],
         (
@@ -1114,6 +1133,10 @@ pub(super) fn native_parameter_names(module: &str, name: &str) -> Option<Vec<Str
             | "EulerianInfo"
             | "FleuryEulerianInfo"
             | "HierholzerEulerianInfo"
+            | "StringSearchInfo"
+            | "KmpSearchInfo"
+            | "ZAlgorithmInfo"
+            | "RabinKarpInfo"
             | "BoyerMooreInfo"
             | "AhoCorasickInfo"
             | "EditDistanceInfo",
@@ -1244,6 +1267,7 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         )),
         ("tyrus:math", "PI" | "E" | "LN2" | "LN10" | "LOG2E" | "LOG10E" | "SQRT2" | "EPSILON" | "TAU") => Some(format!("const value: f64 = {local};")),
         ("tyrus:algorithm", "suffixArray") => Some("const indices: usize[] = suffixArray(\"banana\");".to_string()),
+        ("tyrus:algorithm", "suffixArrayInfo") => Some("const info: SuffixArrayInfo = suffixArrayInfo(\"banana\");".to_string()),
         ("tyrus:algorithm", "suffixTreeUkkonen") => Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");".to_string()),
         ("tyrus:algorithm", "lcaBinaryLifting") => Some("const lca: Lca = lcaBinaryLifting([[1], [0, 2], [1]], 0);".to_string()),
         ("tyrus:algorithm", "heavyLightDecomposition") => Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);".to_string()),
@@ -1261,6 +1285,9 @@ pub(super) fn native_import_example(module: &str, imported: &str, local: &str) -
         ("tyrus:algorithm", "steinerTreeInfo") => Some("const info: SteinerTreeInfo = steinerTreeInfo([[0, 1, 2]], 2, [0, 1]);".to_string()),
         ("tyrus:algorithm", "fleuryEulerianInfo") => Some("const info: FleuryEulerianInfo = fleuryEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
         ("tyrus:algorithm", "hierholzerEulerianInfo") => Some("const info: HierholzerEulerianInfo = hierholzerEulerianInfo([[1, 2], [0, 2], [0, 1]]);".to_string()),
+        ("tyrus:algorithm", "kmpSearchInfo") => Some("const info: KmpSearchInfo = kmpSearchInfo(\"ababa\", \"aba\");".to_string()),
+        ("tyrus:algorithm", "zAlgorithmInfo") => Some("const info: ZAlgorithmInfo = zAlgorithmInfo(\"aabcaabxaaaz\");".to_string()),
+        ("tyrus:algorithm", "rabinKarpInfo") => Some("const info: RabinKarpInfo = rabinKarpInfo(\"ababa\", \"aba\");".to_string()),
         ("tyrus:algorithm", "boyerMooreInfo") => Some("const info: BoyerMooreInfo = boyerMooreInfo(\"ababa\", \"aba\");".to_string()),
         ("tyrus:algorithm", "ahoCorasickInfo") => Some("const info: AhoCorasickInfo = ahoCorasickInfo(\"ababa\", [\"aba\", \"ba\"]);".to_string()),
         ("tyrus:algorithm", "levenshteinInfo") => Some("const info: EditDistanceInfo = levenshteinInfo(\"kitten\", \"sitting\");".to_string()),
@@ -1758,6 +1785,8 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:os", "SystemCapability"),
         ("tyrus:os", "hasCapability"),
         ("tyrus:algorithm", "suffixArray"),
+        ("tyrus:algorithm", "suffixArrayInfo"),
+        ("tyrus:algorithm", "SuffixArrayInfo"),
         ("tyrus:algorithm", "suffixTreeUkkonen"),
         ("tyrus:algorithm", "SuffixTree"),
         ("tyrus:algorithm", "lcaBinaryLifting"),
@@ -1809,6 +1838,13 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
         ("tyrus:algorithm", "EulerianInfo"),
         ("tyrus:algorithm", "FleuryEulerianInfo"),
         ("tyrus:algorithm", "HierholzerEulerianInfo"),
+        ("tyrus:algorithm", "kmpSearchInfo"),
+        ("tyrus:algorithm", "zAlgorithmInfo"),
+        ("tyrus:algorithm", "rabinKarpInfo"),
+        ("tyrus:algorithm", "StringSearchInfo"),
+        ("tyrus:algorithm", "KmpSearchInfo"),
+        ("tyrus:algorithm", "ZAlgorithmInfo"),
+        ("tyrus:algorithm", "RabinKarpInfo"),
         ("tyrus:algorithm", "boyerMooreInfo"),
         ("tyrus:algorithm", "BoyerMooreInfo"),
         ("tyrus:algorithm", "ahoCorasickInfo"),
@@ -1853,9 +1889,14 @@ pub(super) fn native_exports() -> Vec<IndexedExport> {
                 | "EulerianInfo"
                 | "FleuryEulerianInfo"
                 | "HierholzerEulerianInfo"
+                | "StringSearchInfo"
+                | "KmpSearchInfo"
+                | "ZAlgorithmInfo"
+                | "RabinKarpInfo"
                 | "BoyerMooreInfo"
                 | "AhoCorasickInfo"
-                | "EditDistanceInfo",
+                | "EditDistanceInfo"
+                | "SuffixArrayInfo",
             ) => SymbolKind::Interface,
             ("tyrus:crypto", "digest" | "hmac" | "cipher" | "rand" | "argon2" | "jwt") => {
                 SymbolKind::TypeAlias

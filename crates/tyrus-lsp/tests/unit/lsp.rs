@@ -2825,6 +2825,45 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     assert!(!native_exports()
         .iter()
         .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
+    for (function, interface, detail, parameters) in [
+        (
+            "kmpSearchInfo",
+            "KmpSearchInfo",
+            "(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics",
+            vec!["text".to_string(), "pattern".to_string()],
+        ),
+        (
+            "zAlgorithmInfo",
+            "ZAlgorithmInfo",
+            "(input: string) => ZAlgorithmInfo — Z-table construction metrics",
+            vec!["input".to_string()],
+        ),
+        (
+            "rabinKarpInfo",
+            "RabinKarpInfo",
+            "(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics",
+            vec!["text".to_string(), "pattern".to_string()],
+        ),
+    ] {
+        assert_eq!(
+            native_import_detail("tyrus:algorithm", function),
+            Some(detail)
+        );
+        assert_eq!(
+            native_parameter_names("tyrus:algorithm", function),
+            Some(parameters)
+        );
+        assert!(native_import_example("tyrus:algorithm", function, function).is_some());
+        assert!(native_exports()
+            .iter()
+            .any(|export| { export.name == function && export.kind == SymbolKind::Function }));
+        assert!(native_exports()
+            .iter()
+            .any(|export| { export.name == interface && export.kind == SymbolKind::Interface }));
+    }
+    assert!(native_exports().iter().any(|export| {
+        export.name == "StringSearchInfo" && export.kind == SymbolKind::Interface
+    }));
     assert_eq!(
         native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
         Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
@@ -2838,6 +2877,42 @@ fn native_algorithm_study_result_metadata_exposes_fields() {
     );
     assert!(native_exports().iter().any(|export| {
         export.name == "AhoCorasickInfo" && export.kind == SymbolKind::Interface
+    }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixArrayInfo"),
+        Some("(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics")
+    );
+    assert!(native_exports().iter().any(|export| {
+        export.name == "SuffixArrayInfo" && export.kind == SymbolKind::Interface
+    }));
+
+    let invalid_source = "import { SuffixArrayInfo, suffixArrayInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: SuffixArrayInfo = suffixArrayInfo(\"banana\"); console.log(info.unknownMetric); };\n";
+    let mut invalid_types = std::collections::HashMap::new();
+    let mut invalid_interfaces = std::collections::HashMap::new();
+    for name in ["SuffixArrayInfo", "suffixArrayInfo"] {
+        invalid_types.insert(
+            name.to_string(),
+            native_import_type("tyrus:algorithm", name).expect("native export type"),
+        );
+        if let Some((_, Some(fields), _)) =
+            tyrus_core::module_loader::native_export_info("tyrus:algorithm", name)
+        {
+            invalid_interfaces.insert(name.to_string(), fields);
+        }
+    }
+    let invalid_analysis = tyrus_core::analysis::analyze_with_context(
+        invalid_source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&invalid_types),
+            import_interfaces: Some(&invalid_interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(invalid_analysis.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "E0609"
+            && diagnostic
+                .message
+                .contains("no field `unknownMetric` on type `SuffixArrayInfo`")
     }));
 }
 
