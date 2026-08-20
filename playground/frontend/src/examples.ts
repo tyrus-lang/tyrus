@@ -44,8 +44,8 @@ const describe = (id: i32): void => {
     const found = findUser(id);
 
     match (found) {
-        None => { print(\`user \${id}: not found\`); }
         value => { print(\`user \${id}: \${value}\`); }
+        None => { print(\`user \${id}: not found\`); }
     }
 };
 
@@ -57,23 +57,18 @@ const main = (): void => {
     },
     {
         name: 'Loops',
-        code: 'const main = (): void => {\n    for (const i of 0..5) {\n        print(`Iteration ${i}`);\n    }\n\n    let count = 0;\n    while (count < 3) {\n        print(`Count ${count}`);\n        count++;\n    }\n}\n'
-    },
-    {
-        name: 'const and Immutability',
         code: `const main = (): void => {
-    const name = "Tyrus";
-    const numbers: i32[] = [1, 2, 3];
-
-    print(\`name = \${name}\`);
-    print("numbers =", numbers);
-    print(\`sum = \${numbers[0] + numbers[1] + numbers[2]}\`);
-
-    // Unlike \`let\`, a \`const\` array is deeply immutable: the compiler
-    // rejects mutation through the binding, not just reassignment of it.
-    // Both of the lines below fail to compile if uncommented:
-    // numbers[0] = 9;
-    // numbers.push(4);
+    for (const i of 0..5) {
+        print(\`Iteration \${i}\`);
+    }
+        
+    let count = 0;
+    
+    while (count < 3) {
+        print(\`Count \${count}\`);
+        
+        count++;
+    }
 };
 `
     },
@@ -104,11 +99,35 @@ const main = (): void => {
     },
     {
         name: 'Pipe Operator',
-        code: 'const double = (n: i32): i32 => n * 2;\nconst increment = (n: i32): i32 => n + 1;\nconst square = (n: i32): i32 => n * n;\n\nconst divide = (a: f64, b: f64): f64 => a / b;\n\nconst main = (): void => {\n    // Pipe chains read top-to-bottom\n    const result = 5 |> double |> increment |> square;\n    print(`result = ${result}`);  // 121\n\n    // Without %, pipe injects as first argument\n    const a = 100.0 |> divide(%, 4.0);  // divide(100, 4)\n    print(`100 / 4 = ${a}`);  // 25\n\n    // With %, you control the position\n    const b = 100.0 |> divide(4.0, %);  // divide(4, 100)\n    print(`4 / 100 = ${b}`);  // 0.04\n};\n'
+        code: `const double = (n: i32): i32 => n * 2;
+const increment = (n: i32): i32 => n + 1;
+const square = (n: i32): i32 => n * n;
+const divide = (a: f64, b: f64): f64 => a / b;
+
+const main = (): void => {
+    const result = 5 |> double |> increment |> square;
+    print(\`result = \${ result }\`);
+    
+    const a = 100.0 |> divide(%, 4.0);
+    print(\`100 / 4 = \${ a }\`);
+    
+    const b = 100.0 |> divide(4.0, %);
+    print(\`4 / 100 = \${ b }\`);
+};
+`
     },
     {
         name: 'Arrays',
-        code: 'const main = (): void => {\n    let numbers: i32[] = [10, 20, 30];\n    for (const n of numbers) {\n        print(n);\n    }\n    print("Length:", numbers.length);\n}\n'
+        code: `const main = (): void => {
+    let numbers: i32[] = [10, 20, 30];
+    
+    for (const n of numbers) {
+        print(n);
+    }
+    
+    print("Length:", numbers.length);
+};
+`
     }
 ];
 
