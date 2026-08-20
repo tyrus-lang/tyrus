@@ -1213,6 +1213,45 @@ impl<'ctx> Codegen<'ctx> {
 
         // A function-typed field is callable directly (`obj.onClick(x)`): load
         // the field's function value and call it indirectly.
+        // Algorithm module types — `uf.find(x)`, `bh.push(x)`, etc.
+        if let Some(ty) = self.expr_type_hint(object) {
+            let is_algorithm = matches!(
+                transparent_codegen_type(&ty),
+                Type::BinaryHeap(_)
+                    | Type::BinomialHeap(_)
+                    | Type::UnionFind(_)
+                    | Type::Counter(_)
+                    | Type::Deque(_)
+                    | Type::FenwickTree
+                    | Type::BubbleSort
+                    | Type::SegmentTree
+                    | Type::SparseTable
+                    | Type::SegmentTreeLazy
+                    | Type::BitSet
+                    | Type::Trie
+                    | Type::BloomFilter
+                    | Type::SuffixTree
+                    | Type::Lca
+                    | Type::Hld
+                    | Type::Centroid
+                    | Type::LinkedList(_)
+                    | Type::DoubleLinkedList(_)
+                    | Type::AvlTree(_)
+                    | Type::RedBlackTree(_)
+                    | Type::SplayTree(_)
+                    | Type::Treap(_)
+                    | Type::SortedSet(_)
+                    | Type::SkipList(_)
+                    | Type::SortedMap(_, _)
+                    | Type::Graph(_, _)
+            );
+            if is_algorithm {
+                if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+                    return result;
+                }
+            }
+        }
+
         if let Some((params, ret)) = self.method_field_signature(object, method) {
             let closure = self.emit_expr(&Expr::synthetic(ExprKind::FieldAccess {
                 object: Box::new(object.clone()),
@@ -1339,6 +1378,11 @@ impl<'ctx> Codegen<'ctx> {
                     }
                 }
             }
+        }
+
+        // Algorithm module types — `uf.find(x)`, `uf.union(x, y)`, etc.
+        if let Some(result) = self.emit_algorithm_method_call(object, method, args) {
+            return Some(result);
         }
 
         None
@@ -3146,4 +3190,11 @@ pub(super) fn array_method_allocates(method: &str) -> bool {
             | "find"
             | "findLast"
     )
+}
+
+/// Whether an `tyrus:algorithm` method hands back a freshly allocated value
+/// that the caller owns — the `getSuffixArray` and `queryPath` result
+/// buffers, for now.
+pub(super) fn algorithm_method_allocates(method: &str) -> bool {
+    matches!(method, "getSuffixArray" | "queryPath")
 }

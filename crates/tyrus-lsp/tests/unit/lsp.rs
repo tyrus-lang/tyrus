@@ -1982,6 +1982,127 @@ fn offers_no_surface_on_a_mixed_tuple() {
 }
 
 #[test]
+fn completes_segment_tree_lazy_methods() {
+    let items = member_completion_items_for_type(&Type::SegmentTreeLazy).unwrap();
+    let update_range = items
+        .iter()
+        .find(|item| item.label == "updateRange")
+        .unwrap();
+    assert_eq!(
+        update_range.detail.as_deref(),
+        Some("(from: usize, to: usize, delta: i32) => void")
+    );
+    assert_eq!(
+        update_range.insert_text.as_deref(),
+        Some("updateRange(${1:from}, ${2:to}, ${3:delta})")
+    );
+    assert!(items.iter().any(|item| item.label == "query"));
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+}
+
+#[test]
+fn completes_sparse_table_methods() {
+    let items = member_completion_items_for_type(&Type::SparseTable).unwrap();
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(from: usize, to: usize) => i32")
+    );
+    assert_eq!(
+        query.insert_text.as_deref(),
+        Some("query(${1:from}, ${2:to})")
+    );
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+    assert!(!items.iter().any(|item| item.label == "update"));
+}
+
+#[test]
+fn completes_trie_methods() {
+    let items = member_completion_items_for_type(&Type::Trie).unwrap();
+    let insert = items.iter().find(|item| item.label == "insert").unwrap();
+    assert_eq!(insert.detail.as_deref(), Some("(word: string) => void"));
+    assert_eq!(insert.insert_text.as_deref(), Some("insert(${1:word})"));
+    let starts_with = items
+        .iter()
+        .find(|item| item.label == "startsWith")
+        .unwrap();
+    assert_eq!(
+        starts_with.detail.as_deref(),
+        Some("(prefix: string) => boolean")
+    );
+    assert_eq!(
+        starts_with.insert_text.as_deref(),
+        Some("startsWith(${1:prefix})")
+    );
+    assert!(items.iter().any(|item| item.label == "search"));
+    assert!(items.iter().any(|item| item.label == "len"));
+    assert!(items.iter().any(|item| item.label == "isEmpty"));
+    assert!(items.iter().any(|item| item.label == "clear"));
+}
+
+#[test]
+fn completes_suffix_tree_methods() {
+    let items = member_completion_items_for_type(&Type::SuffixTree).unwrap();
+    let get_suffix_array = items
+        .iter()
+        .find(|item| item.label == "getSuffixArray")
+        .unwrap();
+    assert_eq!(get_suffix_array.detail.as_deref(), Some("() => usize[]"));
+    assert_eq!(
+        get_suffix_array.insert_text.as_deref(),
+        Some("getSuffixArray()")
+    );
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn completes_lca_methods() {
+    let items = member_completion_items_for_type(&Type::Lca).unwrap();
+    let query = items.iter().find(|item| item.label == "query").unwrap();
+    assert_eq!(
+        query.detail.as_deref(),
+        Some("(u: usize, v: usize) => usize")
+    );
+    assert_eq!(query.insert_text.as_deref(), Some("query(${1:u}, ${2:v})"));
+    assert_eq!(items.len(), 1);
+}
+
+#[test]
+fn completes_hld_methods() {
+    let items = member_completion_items_for_type(&Type::Hld).unwrap();
+    let query_path = items.iter().find(|item| item.label == "queryPath").unwrap();
+    assert_eq!(
+        query_path.detail.as_deref(),
+        Some("(u: usize, v: usize) => [usize, usize][]")
+    );
+    assert_eq!(
+        query_path.insert_text.as_deref(),
+        Some("queryPath(${1:u}, ${2:v})")
+    );
+    let position = items.iter().find(|item| item.label == "position").unwrap();
+    assert_eq!(position.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(position.insert_text.as_deref(), Some("position(${1:v})"));
+    let head = items.iter().find(|item| item.label == "head").unwrap();
+    assert_eq!(head.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(head.insert_text.as_deref(), Some("head(${1:v})"));
+    assert_eq!(items.len(), 3);
+}
+
+#[test]
+fn completes_centroid_methods() {
+    let items = member_completion_items_for_type(&Type::Centroid).unwrap();
+    let parent_of = items.iter().find(|item| item.label == "parentOf").unwrap();
+    assert_eq!(parent_of.detail.as_deref(), Some("(v: usize) => usize?"));
+    assert_eq!(parent_of.insert_text.as_deref(), Some("parentOf(${1:v})"));
+    let depth = items.iter().find(|item| item.label == "depth").unwrap();
+    assert_eq!(depth.detail.as_deref(), Some("(v: usize) => usize"));
+    assert_eq!(depth.insert_text.as_deref(), Some("depth(${1:v})"));
+    assert_eq!(items.len(), 2);
+}
+
+#[test]
 fn completes_array_static_methods() {
     let source = "const result = Array.";
     let analysis = analyze(source);
@@ -2524,10 +2645,154 @@ fn exposes_native_module_signatures() {
         native_import_detail("tyrus:utils", "figlet"),
         Some("(text: string, font?: \"standard\" | \"small\" | \"big\" | \"slant\") => string")
     );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "suffixArray")
+            .unwrap()
+            .to_string(),
+        "(string) => usize[]"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixArray"),
+        Some("(text: string) => usize[] — starting indices of every suffix sorted lexicographically (direct O(n² log n) construction)")
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "suffixArray", "suffixArray").as_deref(),
+        Some("const indices: usize[] = suffixArray(\"banana\");")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "suffixTreeUkkonen")
+            .unwrap()
+            .to_string(),
+        "(string) => SuffixTree"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixTreeUkkonen"),
+        Some("(text: string) => SuffixTree — suffix tree over a string built with Ukkonen's linear-time algorithm (getSuffixArray)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "SuffixTree")
+            .unwrap()
+            .to_string(),
+        "SuffixTree"
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "suffixTreeUkkonen", "suffixTreeUkkonen")
+            .as_deref(),
+        Some("const tree: SuffixTree = suffixTreeUkkonen(\"banana\");")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "lcaBinaryLifting")
+            .unwrap()
+            .to_string(),
+        "(usize[][], usize) => Lca"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "lcaBinaryLifting"),
+        Some("(adj: usize[][], root: usize) => Lca — lowest common ancestor tables built with binary lifting (query)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Lca")
+            .unwrap()
+            .to_string(),
+        "Lca"
+    );
+    assert_eq!(
+        native_import_example("tyrus:algorithm", "lcaBinaryLifting", "lcaBinaryLifting").as_deref(),
+        Some("const lca: Lca = lcaBinaryLifting([[1], [0, 2], [1]], 0);")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "heavyLightDecomposition")
+            .unwrap()
+            .to_string(),
+        "(usize[][], usize) => Hld"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "heavyLightDecomposition"),
+        Some("(adj: usize[][], root: usize) => Hld — heavy-light decomposition over a tree (queryPath, position, head)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Hld")
+            .unwrap()
+            .to_string(),
+        "Hld"
+    );
+    assert_eq!(
+        native_import_example(
+            "tyrus:algorithm",
+            "heavyLightDecomposition",
+            "heavyLightDecomposition"
+        )
+        .as_deref(),
+        Some("const hld: Hld = heavyLightDecomposition([[1], [0, 2], [1]], 0);")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "centroidDecomposition")
+            .unwrap()
+            .to_string(),
+        "(usize[][]) => Centroid"
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "centroidDecomposition"),
+        Some("(adj: usize[][]) => Centroid — centroid decomposition over a tree (parentOf, depth)")
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Centroid")
+            .unwrap()
+            .to_string(),
+        "Centroid"
+    );
+    assert_eq!(
+        native_import_example(
+            "tyrus:algorithm",
+            "centroidDecomposition",
+            "centroidDecomposition"
+        )
+        .as_deref(),
+        Some("const ct: Centroid = centroidDecomposition([[1], [0, 2], [1]]);")
+    );
+    // Data-structure types resolve through the compiler's native export table
+    // (single source of truth), not the editor-specific signature map.
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "Graph")
+            .unwrap()
+            .to_string(),
+        "() => Graph"
+    );
+    assert_eq!(
+        native_import_type("tyrus:algorithm", "UnionFind")
+            .unwrap()
+            .to_string(),
+        "(usize) => UnionFind"
+    );
     assert!(native_import_type("tyrus:cli", "missing").is_none());
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "select"));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "suffixArray" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "suffixTreeUkkonen" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "lcaBinaryLifting" && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Lca" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "heavyLightDecomposition"
+            && export.kind == SymbolKind::Function));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Hld" && export.kind == SymbolKind::TypeAlias));
+    assert!(native_exports().iter().any(
+        |export| export.name == "centroidDecomposition" && export.kind == SymbolKind::Function
+    ));
+    assert!(native_exports()
+        .iter()
+        .any(|export| export.name == "Centroid" && export.kind == SymbolKind::TypeAlias));
     assert!(native_exports()
         .iter()
         .any(|export| export.name == "HttpStatus" && export.kind == SymbolKind::Enum));
@@ -2624,6 +2889,137 @@ fn indexes_native_exports_for_auto_import() {
         import_source_for_export(None, &write_file.uri).as_deref(),
         Some("tyrus:fs")
     );
+}
+
+#[test]
+fn native_algorithm_study_result_metadata_exposes_fields() {
+    let source = "import { BubbleSortInfo, bubbleSortInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: BubbleSortInfo = bubbleSortInfo([4, 1, 3, 2]); console.log(info.comparisonCount, info.passCount); };\n";
+    let names = ["BubbleSortInfo", "bubbleSortInfo"];
+    let mut types = std::collections::HashMap::new();
+    let mut interfaces = std::collections::HashMap::new();
+    for name in names {
+        types.insert(
+            name.to_string(),
+            native_import_type("tyrus:algorithm", name).expect("native export type"),
+        );
+        if let Some((_, Some(fields), _)) =
+            tyrus_core::module_loader::native_export_info("tyrus:algorithm", name)
+        {
+            interfaces.insert(name.to_string(), fields);
+        }
+    }
+    let analysis = tyrus_core::analysis::analyze_with_context(
+        source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&types),
+            import_interfaces: Some(&interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(
+        analysis.diagnostics.is_empty(),
+        "analysis diagnostics: {:#?}",
+        analysis.diagnostics
+    );
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "bubbleSortInfo"),
+        Some("(values: i32[]) => BubbleSortInfo — sorted and original snapshots with deterministic Bubble Sort metrics")
+    );
+    assert!(native_exports()
+        .iter()
+        .any(|export| { export.name == "BubbleSortInfo" && export.kind == SymbolKind::Interface }));
+    assert!(!native_exports()
+        .iter()
+        .any(|export| export.name == "SortInfoMethods" || export.name == "BubbleSortInfoMethods"));
+    for (function, interface, detail, parameters) in [
+        (
+            "kmpSearchInfo",
+            "KmpSearchInfo",
+            "(text: string, pattern: string) => KmpSearchInfo — prefix-function search metrics",
+            vec!["text".to_string(), "pattern".to_string()],
+        ),
+        (
+            "zAlgorithmInfo",
+            "ZAlgorithmInfo",
+            "(input: string) => ZAlgorithmInfo — Z-table construction metrics",
+            vec!["input".to_string()],
+        ),
+        (
+            "rabinKarpInfo",
+            "RabinKarpInfo",
+            "(text: string, pattern: string) => RabinKarpInfo — rolling-hash search metrics",
+            vec!["text".to_string(), "pattern".to_string()],
+        ),
+    ] {
+        assert_eq!(
+            native_import_detail("tyrus:algorithm", function),
+            Some(detail)
+        );
+        assert_eq!(
+            native_parameter_names("tyrus:algorithm", function),
+            Some(parameters)
+        );
+        assert!(native_import_example("tyrus:algorithm", function, function).is_some());
+        assert!(native_exports()
+            .iter()
+            .any(|export| { export.name == function && export.kind == SymbolKind::Function }));
+        assert!(native_exports()
+            .iter()
+            .any(|export| { export.name == interface && export.kind == SymbolKind::Interface }));
+    }
+    assert!(native_exports().iter().any(|export| {
+        export.name == "StringSearchInfo" && export.kind == SymbolKind::Interface
+    }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "boyerMooreInfo"),
+        Some("(text: string, pattern: string) => BoyerMooreInfo — bad-character search metrics")
+    );
+    assert!(native_exports()
+        .iter()
+        .any(|export| { export.name == "BoyerMooreInfo" && export.kind == SymbolKind::Interface }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "ahoCorasickInfo"),
+        Some("(text: string, patterns: string[]) => AhoCorasickInfo — multi-pattern automaton metrics")
+    );
+    assert!(native_exports().iter().any(|export| {
+        export.name == "AhoCorasickInfo" && export.kind == SymbolKind::Interface
+    }));
+    assert_eq!(
+        native_import_detail("tyrus:algorithm", "suffixArrayInfo"),
+        Some("(text: string) => SuffixArrayInfo — deterministic suffix sorting rounds and comparison metrics")
+    );
+    assert!(native_exports().iter().any(|export| {
+        export.name == "SuffixArrayInfo" && export.kind == SymbolKind::Interface
+    }));
+
+    let invalid_source = "import { SuffixArrayInfo, suffixArrayInfo } from \"tyrus:algorithm\";\nconst run = (): void => { const info: SuffixArrayInfo = suffixArrayInfo(\"banana\"); console.log(info.unknownMetric); };\n";
+    let mut invalid_types = std::collections::HashMap::new();
+    let mut invalid_interfaces = std::collections::HashMap::new();
+    for name in ["SuffixArrayInfo", "suffixArrayInfo"] {
+        invalid_types.insert(
+            name.to_string(),
+            native_import_type("tyrus:algorithm", name).expect("native export type"),
+        );
+        if let Some((_, Some(fields), _)) =
+            tyrus_core::module_loader::native_export_info("tyrus:algorithm", name)
+        {
+            invalid_interfaces.insert(name.to_string(), fields);
+        }
+    }
+    let invalid_analysis = tyrus_core::analysis::analyze_with_context(
+        invalid_source,
+        tyrus_core::analysis::AnalyzeContext {
+            import_types: Some(&invalid_types),
+            import_interfaces: Some(&invalid_interfaces),
+            ..tyrus_core::analysis::AnalyzeContext::default()
+        },
+    );
+    assert!(invalid_analysis.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == "E0609"
+            && diagnostic
+                .message
+                .contains("no field `unknownMetric` on type `SuffixArrayInfo`")
+    }));
 }
 
 #[test]

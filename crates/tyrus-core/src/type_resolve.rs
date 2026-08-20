@@ -131,6 +131,46 @@ impl GenericDefs {
                 let args: Vec<Type> = args.iter().map(|arg| recur(arg, diags)).collect();
                 self.resolve_apply(name, args, diags, depth)
             }
+            // A non-generic type alias expands to its body; interfaces stay
+            // nominal (they keep their name and by-name field layout). Native
+            // non-generic `tyrus:algorithm` types are written with their bare
+            // name, so an explicit annotation reaches this point as `Named`;
+            // lowering them to the dedicated variant keeps the annotation equal
+            // to the type the constructor call infers.
+            Type::Named(name) => match name.as_str() {
+                "FenwickTree" => Type::FenwickTree,
+                "BubbleSort" => Type::BubbleSort,
+                "SegmentTree" => Type::SegmentTree,
+                "SparseTable" => Type::SparseTable,
+                "SegmentTreeLazy" => Type::SegmentTreeLazy,
+                "BitSet" => Type::BitSet,
+                "Trie" => Type::Trie,
+                "BloomFilter" => Type::BloomFilter,
+                "SuffixTree" => Type::SuffixTree,
+                "Lca" => Type::Lca,
+                "Hld" => Type::Hld,
+                "Centroid" => Type::Centroid,
+                // `UnionFind` is generic in the type system but its constructor
+                // defaults to `usize`, so the bare annotation is the default.
+                "UnionFind" => Type::UnionFind(Box::new(Type::Usize)),
+                _ => {
+                    if let Some(def) = self.aliases.get(name) {
+                        if def.type_params.is_empty() {
+                            return self.resolve_depth(&def.body, diags, depth + 1);
+                        }
+                    }
+                    if let Some(arity) = self.arity(name) {
+                        if arity > 0 {
+                            diags.push(ResolveDiag {
+                                code: "generic-missing-arguments",
+                                message: format!("type `{name}` expects {arity} type argument(s)"),
+                                subject: Some(name.clone()),
+                            });
+                        }
+                    }
+                    ty.clone()
+                }
+            },
             Type::KeyOf(inner) => {
                 let inner = recur(inner, diags);
                 self.resolve_keyof(&inner, diags)
@@ -140,6 +180,13 @@ impl GenericDefs {
                 Type::Map(Box::new(recur(key, diags)), Box::new(recur(value, diags)))
             }
             Type::Set(value) => Type::Set(Box::new(recur(value, diags))),
+            Type::BinaryHeap(value) => Type::BinaryHeap(Box::new(recur(value, diags))),
+            Type::BinomialHeap(value) => Type::BinomialHeap(Box::new(recur(value, diags))),
+            Type::UnionFind(value) => Type::UnionFind(Box::new(recur(value, diags))),
+            Type::Counter(value) => Type::Counter(Box::new(recur(value, diags))),
+            Type::Deque(value) => Type::Deque(Box::new(recur(value, diags))),
+            Type::LinkedList(value) => Type::LinkedList(Box::new(recur(value, diags))),
+            Type::DoubleLinkedList(value) => Type::DoubleLinkedList(Box::new(recur(value, diags))),
             Type::Readonly(inner) => Type::Readonly(Box::new(recur(inner, diags))),
             Type::Ref(inner) => Type::Ref(Box::new(recur(inner, diags))),
             Type::MutRef(inner) => Type::MutRef(Box::new(recur(inner, diags))),
@@ -169,25 +216,6 @@ impl GenericDefs {
                 then,
                 otherwise,
             } => self.resolve_conditional(check, bound, then, otherwise, diags, depth),
-            // A non-generic type alias expands to its body; interfaces stay
-            // nominal (they keep their name and by-name field layout).
-            Type::Named(name) => {
-                if let Some(def) = self.aliases.get(name) {
-                    if def.type_params.is_empty() {
-                        return self.resolve_depth(&def.body, diags, depth + 1);
-                    }
-                }
-                if let Some(arity) = self.arity(name) {
-                    if arity > 0 {
-                        diags.push(ResolveDiag {
-                            code: "generic-missing-arguments",
-                            message: format!("type `{name}` expects {arity} type argument(s)"),
-                            subject: Some(name.clone()),
-                        });
-                    }
-                }
-                ty.clone()
-            }
             _ => ty.clone(),
         }
     }
@@ -305,6 +333,59 @@ impl GenericDefs {
             }
             "Set" if args.len() == 1 => {
                 return Type::Set(Box::new(args.into_iter().next().unwrap()))
+            }
+            "BinaryHeap" if args.len() == 1 => {
+                return Type::BinaryHeap(Box::new(args.into_iter().next().unwrap()))
+            }
+            "BinomialHeap" if args.len() == 1 => {
+                return Type::BinomialHeap(Box::new(args.into_iter().next().unwrap()))
+            }
+            "UnionFind" if args.len() == 1 => {
+                return Type::UnionFind(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Counter" if args.len() == 1 => {
+                return Type::Counter(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Deque" if args.len() == 1 => {
+                return Type::Deque(Box::new(args.into_iter().next().unwrap()))
+            }
+            "SortedSet" if args.len() == 1 => {
+                return Type::SortedSet(Box::new(args.into_iter().next().unwrap()))
+            }
+            "SkipList" if args.len() == 1 => {
+                return Type::SkipList(Box::new(args.into_iter().next().unwrap()))
+            }
+            "SortedMap" if args.len() == 2 => {
+                let mut args = args.into_iter();
+                return Type::SortedMap(
+                    Box::new(args.next().unwrap()),
+                    Box::new(args.next().unwrap()),
+                );
+            }
+            "Graph" if args.len() == 2 => {
+                let mut args = args.into_iter();
+                return Type::Graph(
+                    Box::new(args.next().unwrap()),
+                    Box::new(args.next().unwrap()),
+                );
+            }
+            "LinkedList" if args.len() == 1 => {
+                return Type::LinkedList(Box::new(args.into_iter().next().unwrap()))
+            }
+            "DoubleLinkedList" if args.len() == 1 => {
+                return Type::DoubleLinkedList(Box::new(args.into_iter().next().unwrap()))
+            }
+            "AvlTree" if args.len() == 1 => {
+                return Type::AvlTree(Box::new(args.into_iter().next().unwrap()))
+            }
+            "RedBlackTree" if args.len() == 1 => {
+                return Type::RedBlackTree(Box::new(args.into_iter().next().unwrap()))
+            }
+            "SplayTree" if args.len() == 1 => {
+                return Type::SplayTree(Box::new(args.into_iter().next().unwrap()))
+            }
+            "Treap" if args.len() == 1 => {
+                return Type::Treap(Box::new(args.into_iter().next().unwrap()))
             }
             "Map" if args.len() == 2 => {
                 let mut args = args.into_iter();
@@ -874,6 +955,13 @@ pub fn substitute(ty: &Type, map: &HashMap<String, Type>) -> Type {
             Box::new(substitute(value, map)),
         ),
         Type::Set(value) => Type::Set(Box::new(substitute(value, map))),
+        Type::BinaryHeap(value) => Type::BinaryHeap(Box::new(substitute(value, map))),
+        Type::BinomialHeap(value) => Type::BinomialHeap(Box::new(substitute(value, map))),
+        Type::UnionFind(value) => Type::UnionFind(Box::new(substitute(value, map))),
+        Type::Counter(value) => Type::Counter(Box::new(substitute(value, map))),
+        Type::Deque(value) => Type::Deque(Box::new(substitute(value, map))),
+        Type::LinkedList(value) => Type::LinkedList(Box::new(substitute(value, map))),
+        Type::DoubleLinkedList(value) => Type::DoubleLinkedList(Box::new(substitute(value, map))),
         Type::Readonly(inner) => Type::Readonly(Box::new(substitute(inner, map))),
         Type::Ref(inner) => Type::Ref(Box::new(substitute(inner, map))),
         Type::MutRef(inner) => Type::MutRef(Box::new(substitute(inner, map))),
@@ -1633,6 +1721,99 @@ mod tests {
         assert_eq!(
             resolve_ok(&defs, &cond),
             Type::Lit(Box::new(Expr::synthetic(ExprKind::IntLit(1))))
+        );
+    }
+
+    #[test]
+    fn resolves_native_algorithm_type_annotations() {
+        let (defs, _) = defs("");
+        // Generic `tyrus:algorithm` collections written with type arguments.
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "BinaryHeap".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::BinaryHeap(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "BinomialHeap".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::BinomialHeap(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "AvlTree".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::AvlTree(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "RedBlackTree".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::RedBlackTree(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "SplayTree".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::SplayTree(Box::new(Type::I32))
+        );
+        assert_eq!(
+            resolve_ok(
+                &defs,
+                &Type::Apply {
+                    name: "Treap".into(),
+                    args: vec![Type::I32],
+                }
+            ),
+            Type::Treap(Box::new(Type::I32))
+        );
+        // Non-generic collections are written with their bare name.
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("FenwickTree".into())),
+            Type::FenwickTree
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("SegmentTree".into())),
+            Type::SegmentTree
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("SparseTable".into())),
+            Type::SparseTable
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("SegmentTreeLazy".into())),
+            Type::SegmentTreeLazy
+        );
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("BitSet".into())),
+            Type::BitSet
+        );
+        // `UnionFind` defaults its element type to `usize`, matching the
+        // constructor when no type argument is given.
+        assert_eq!(
+            resolve_ok(&defs, &Type::Named("UnionFind".into())),
+            Type::UnionFind(Box::new(Type::Usize))
         );
     }
 }

@@ -17,15 +17,11 @@ La validación en tiempo de compilación corre cuando el compilador ve un valor 
 
 Todo validator tiene un mensaje de error default. Puedes sobrescribirlo pasando tu propio mensaje string literal como el último argumento aceptado por ese validator.
 
-::: danger error
 <!-- @include: ../../.fragments/language/validators/error-messages.md -->
-:::
 
 La misma regla funciona en parámetros de función decorados.
 
-::: danger error
 <!-- @include: ../../.fragments/language/validators/error-messages-parameter.md -->
-:::
 
 ::: tip Prefiere mensajes customizados en fronteras con usuario
 Los mensajes default son útiles durante el desarrollo. Los mensajes customizados son mejores para fronteras de API, prompts de CLI y fallas de validación que pueden aparecer para usuarios.

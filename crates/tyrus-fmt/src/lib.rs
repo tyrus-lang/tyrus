@@ -583,6 +583,27 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
             collect_type_names(value, used);
         }
         Type::Set(value) => collect_type_names(value, used),
+        Type::BinaryHeap(value) => collect_type_names(value, used),
+        Type::BinomialHeap(value) => collect_type_names(value, used),
+        Type::UnionFind(value) => collect_type_names(value, used),
+        Type::Counter(value) => collect_type_names(value, used),
+        Type::Deque(value) => collect_type_names(value, used),
+        Type::LinkedList(value) => collect_type_names(value, used),
+        Type::DoubleLinkedList(value) => collect_type_names(value, used),
+        Type::AvlTree(value) => collect_type_names(value, used),
+        Type::RedBlackTree(value) => collect_type_names(value, used),
+        Type::SplayTree(value) => collect_type_names(value, used),
+        Type::Treap(value) => collect_type_names(value, used),
+        Type::SortedSet(value) => collect_type_names(value, used),
+        Type::SkipList(value) => collect_type_names(value, used),
+        Type::SortedMap(key, value) => {
+            collect_type_names(key, used);
+            collect_type_names(value, used);
+        }
+        Type::Graph(node, weight) => {
+            collect_type_names(node, used);
+            collect_type_names(weight, used);
+        }
         Type::Range(value) => collect_type_names(value, used),
         Type::Conditional {
             check,
@@ -620,7 +641,19 @@ fn collect_type_names(ty: &Type, used: &mut BTreeSet<String>) {
         | Type::Str
         | Type::Void
         | Type::Unknown
-        | Type::Never => {}
+        | Type::Never
+        | Type::FenwickTree
+        | Type::BubbleSort
+        | Type::SegmentTree
+        | Type::SparseTable
+        | Type::SegmentTreeLazy
+        | Type::BitSet
+        | Type::Trie
+        | Type::BloomFilter
+        | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld
+        | Type::Centroid => {}
     }
 }
 

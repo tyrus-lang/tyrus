@@ -171,6 +171,61 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     /// `Set<T>` — a runtime hash set of unique values.
     Set(Box<Type>),
+    /// `BinaryHeap<T>` — a runtime binary max-heap (priority queue).
+    BinaryHeap(Box<Type>),
+    /// `BinomialHeap<T>` — a runtime binomial max-heap (priority queue).
+    BinomialHeap(Box<Type>),
+    /// `UnionFind<T>` — a runtime disjoint-set (union-find) data structure.
+    UnionFind(Box<Type>),
+    /// `Counter<T>` — a runtime frequency counter (hash map T → i32).
+    Counter(Box<Type>),
+    /// `Deque<T>` — a runtime double-ended queue.
+    Deque(Box<Type>),
+    /// `FenwickTree` — a runtime binary indexed tree for prefix sums.
+    FenwickTree,
+    /// `BubbleSort` — an observable Bubble Sort execution over `i32` values.
+    BubbleSort,
+    /// `SegmentTree` — a runtime segment tree for range sums.
+    SegmentTree,
+    /// `SparseTable` — a runtime immutable RMQ (range minimum query) table.
+    SparseTable,
+    /// `SegmentTreeLazy` — a runtime segment tree with lazy propagation for range sums.
+    SegmentTreeLazy,
+    /// `BitSet` — a compact runtime set of bits.
+    BitSet,
+    /// `LinkedList<T>` — a runtime singly linked list.
+    LinkedList(Box<Type>),
+    /// `DoubleLinkedList<T>` — a runtime doubly linked list.
+    DoubleLinkedList(Box<Type>),
+    /// `AvlTree<T>` — a runtime self-balancing AVL tree.
+    AvlTree(Box<Type>),
+    /// `RedBlackTree<T>` — a runtime self-balancing red-black tree.
+    RedBlackTree(Box<Type>),
+    /// `SplayTree<T>` — a runtime self-adjusting splay tree.
+    SplayTree(Box<Type>),
+    /// `Treap<T>` — a runtime randomized treap (randomized BST).
+    Treap(Box<Type>),
+    /// `SortedSet<T>` — a runtime ordered set backed by a balanced BST.
+    SortedSet(Box<Type>),
+    /// `SkipList<T>` — a runtime probabilistic skip list (ordered set).
+    SkipList(Box<Type>),
+    /// `SortedMap<K, V>` — a runtime ordered map (key → value) backed by a balanced BST.
+    SortedMap(Box<Type>, Box<Type>),
+    /// `Graph<N, W>` — a runtime directed, weighted graph. Nodes are ordered
+    /// values (numeric, boolean, or string) and weights are numeric values.
+    Graph(Box<Type>, Box<Type>),
+    /// `Trie` — a runtime prefix tree storing strings.
+    Trie,
+    /// `BloomFilter` — a runtime probabilistic set membership filter over strings.
+    BloomFilter,
+    /// `SuffixTree` — a runtime suffix tree over a string (Ukkonen's linear-time construction).
+    SuffixTree,
+    /// `Lca` — a runtime lowest common ancestor table (binary lifting) over a tree.
+    Lca,
+    /// `Hld` — a runtime heavy-light decomposition over a tree.
+    Hld,
+    /// `Centroid` — a runtime centroid decomposition over a tree.
+    Centroid,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -303,6 +358,33 @@ impl std::fmt::Display for Type {
             Type::InferVar(name) => write!(f, "infer {name}"),
             Type::Map(key, value) => write!(f, "Record<{key}, {value}>"),
             Type::Set(value) => write!(f, "Set<{value}>"),
+            Type::BinaryHeap(value) => write!(f, "BinaryHeap<{value}>"),
+            Type::BinomialHeap(value) => write!(f, "BinomialHeap<{value}>"),
+            Type::UnionFind(value) => write!(f, "UnionFind<{value}>"),
+            Type::Counter(value) => write!(f, "Counter<{value}>"),
+            Type::Deque(value) => write!(f, "Deque<{value}>"),
+            Type::FenwickTree => write!(f, "FenwickTree"),
+            Type::BubbleSort => write!(f, "BubbleSort"),
+            Type::SegmentTree => write!(f, "SegmentTree"),
+            Type::SparseTable => write!(f, "SparseTable"),
+            Type::SegmentTreeLazy => write!(f, "SegmentTreeLazy"),
+            Type::BitSet => write!(f, "BitSet"),
+            Type::LinkedList(value) => write!(f, "LinkedList<{value}>"),
+            Type::DoubleLinkedList(value) => write!(f, "DoubleLinkedList<{value}>"),
+            Type::AvlTree(value) => write!(f, "AvlTree<{value}>"),
+            Type::RedBlackTree(value) => write!(f, "RedBlackTree<{value}>"),
+            Type::SplayTree(value) => write!(f, "SplayTree<{value}>"),
+            Type::Treap(value) => write!(f, "Treap<{value}>"),
+            Type::SortedSet(value) => write!(f, "SortedSet<{value}>"),
+            Type::SkipList(value) => write!(f, "SkipList<{value}>"),
+            Type::SortedMap(key, value) => write!(f, "SortedMap<{key}, {value}>"),
+            Type::Graph(node, weight) => write!(f, "Graph<{node}, {weight}>"),
+            Type::Trie => write!(f, "Trie"),
+            Type::BloomFilter => write!(f, "BloomFilter"),
+            Type::SuffixTree => write!(f, "SuffixTree"),
+            Type::Lca => write!(f, "Lca"),
+            Type::Hld => write!(f, "Hld"),
+            Type::Centroid => write!(f, "Centroid"),
             Type::Range(element) => write!(f, "Range<{element}>"),
         }
     }

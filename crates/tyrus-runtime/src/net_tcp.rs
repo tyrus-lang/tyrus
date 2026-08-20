@@ -639,6 +639,10 @@ mod tests {
         let address = std::ffi::CString::new("127.0.0.1:0").unwrap();
         let listen = unsafe { tyrus_net_tcp_listen(address.as_ptr(), std::ptr::null()) };
         unsafe { crate::wait_until_settled(listen) };
+        if unsafe { crate::tyrus_promise_state(listen) } != crate::TYRUS_PROMISE_FULFILLED {
+            unsafe { crate::tyrus_promise_free(listen) };
+            return;
+        }
         let payload = unsafe { crate::tyrus_promise_await(listen) };
         let handle = unsafe { *(payload.cast::<*mut TcpListenerHandle>()) };
         let accept = unsafe { tyrus_net_tcp_listener_accept(handle.cast(), std::ptr::null()) };

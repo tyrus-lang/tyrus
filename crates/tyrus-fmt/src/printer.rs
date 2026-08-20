@@ -885,6 +885,121 @@ impl Printer {
                 self.print_type(value);
                 self.push(">");
             }
+            Type::BinaryHeap(value) => {
+                self.push("BinaryHeap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::BinomialHeap(value) => {
+                self.push("BinomialHeap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::UnionFind(value) => {
+                self.push("UnionFind<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Counter(value) => {
+                self.push("Counter<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Deque(value) => {
+                self.push("Deque<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::FenwickTree => {
+                self.push("FenwickTree");
+            }
+            Type::BubbleSort => {
+                self.push("BubbleSort");
+            }
+            Type::SegmentTree => {
+                self.push("SegmentTree");
+            }
+            Type::SparseTable => {
+                self.push("SparseTable");
+            }
+            Type::SegmentTreeLazy => {
+                self.push("SegmentTreeLazy");
+            }
+            Type::BitSet => {
+                self.push("BitSet");
+            }
+            Type::Trie => {
+                self.push("Trie");
+            }
+            Type::SuffixTree => {
+                self.push("SuffixTree");
+            }
+            Type::Lca => {
+                self.push("Lca");
+            }
+            Type::Hld => {
+                self.push("Hld");
+            }
+            Type::Centroid => {
+                self.push("Centroid");
+            }
+            Type::BloomFilter => {
+                self.push("BloomFilter");
+            }
+            Type::LinkedList(value) => {
+                self.push("LinkedList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::DoubleLinkedList(value) => {
+                self.push("DoubleLinkedList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::AvlTree(value) => {
+                self.push("AvlTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::RedBlackTree(value) => {
+                self.push("RedBlackTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SplayTree(value) => {
+                self.push("SplayTree<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Treap(value) => {
+                self.push("Treap<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SortedSet(value) => {
+                self.push("SortedSet<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SkipList(value) => {
+                self.push("SkipList<");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::SortedMap(key, value) => {
+                self.push("SortedMap<");
+                self.print_type(key);
+                self.push(", ");
+                self.print_type(value);
+                self.push(">");
+            }
+            Type::Graph(node, weight) => {
+                self.push("Graph<");
+                self.print_type(node);
+                self.push(", ");
+                self.print_type(weight);
+                self.push(">");
+            }
             Type::Range(element) => {
                 self.push("Range<");
                 self.print_type(element);
@@ -2755,6 +2870,33 @@ fn type_inline_len(ty: &Type) -> usize {
         Type::InferVar(name) => 6 + name.len(),
         Type::Map(key, value) => 10 + type_inline_len(key) + type_inline_len(value),
         Type::Set(value) => 6 + type_inline_len(value),
+        Type::BinaryHeap(value) => 13 + type_inline_len(value),
+        Type::BinomialHeap(value) => 14 + type_inline_len(value),
+        Type::UnionFind(value) => 11 + type_inline_len(value),
+        Type::Counter(value) => 9 + type_inline_len(value),
+        Type::Deque(value) => 7 + type_inline_len(value),
+        Type::FenwickTree => 11,
+        Type::BubbleSort => 10,
+        Type::SegmentTree => 12,
+        Type::SparseTable => 12,
+        Type::SegmentTreeLazy => 16,
+        Type::BitSet => 6,
+        Type::Trie => 4,
+        Type::BloomFilter => 12,
+        Type::SuffixTree => 11,
+        Type::Lca => 3,
+        Type::Hld => 3,
+        Type::Centroid => 8,
+        Type::LinkedList(value) => 13 + type_inline_len(value),
+        Type::DoubleLinkedList(value) => 20 + type_inline_len(value),
+        Type::AvlTree(value) => 10 + type_inline_len(value),
+        Type::RedBlackTree(value) => 15 + type_inline_len(value),
+        Type::SplayTree(value) => 11 + type_inline_len(value),
+        Type::Treap(value) => 7 + type_inline_len(value),
+        Type::SortedSet(value) => 12 + type_inline_len(value),
+        Type::SkipList(value) => 11 + type_inline_len(value),
+        Type::SortedMap(key, value) => 12 + type_inline_len(key) + 2 + type_inline_len(value),
+        Type::Graph(node, weight) => 7 + type_inline_len(node) + 2 + type_inline_len(weight),
         Type::Range(element) => 8 + type_inline_len(element),
         Type::Result { success, error } => 8 + type_inline_len(success) + type_inline_len(error),
     }

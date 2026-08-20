@@ -84,6 +84,40 @@ pub(super) fn transparent_codegen_type(ty: &Type) -> &Type {
     }
 }
 
+/// Whether a type is one of the `tyrus:algorithm` native handle types.
+pub(super) fn is_algorithm_value_type(ty: &Type) -> bool {
+    matches!(
+        transparent_codegen_type(ty),
+        Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::BloomFilter
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _)
+    )
+}
+
 /// Public compile function called by main.rs
 pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) -> Type {
     match ty {
@@ -97,6 +131,37 @@ pub(super) fn substitute_type(ty: &Type, substitutions: &HashMap<String, Type>) 
             Box::new(substitute_type(value, substitutions)),
         ),
         Type::Set(value) => Type::Set(Box::new(substitute_type(value, substitutions))),
+        Type::BinaryHeap(value) => {
+            Type::BinaryHeap(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::BinomialHeap(value) => {
+            Type::BinomialHeap(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::UnionFind(value) => Type::UnionFind(Box::new(substitute_type(value, substitutions))),
+        Type::Counter(value) => Type::Counter(Box::new(substitute_type(value, substitutions))),
+        Type::Deque(value) => Type::Deque(Box::new(substitute_type(value, substitutions))),
+        Type::LinkedList(value) => {
+            Type::LinkedList(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::DoubleLinkedList(value) => {
+            Type::DoubleLinkedList(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::AvlTree(value) => Type::AvlTree(Box::new(substitute_type(value, substitutions))),
+        Type::RedBlackTree(value) => {
+            Type::RedBlackTree(Box::new(substitute_type(value, substitutions)))
+        }
+        Type::SplayTree(value) => Type::SplayTree(Box::new(substitute_type(value, substitutions))),
+        Type::Treap(value) => Type::Treap(Box::new(substitute_type(value, substitutions))),
+        Type::SortedSet(value) => Type::SortedSet(Box::new(substitute_type(value, substitutions))),
+        Type::SkipList(value) => Type::SkipList(Box::new(substitute_type(value, substitutions))),
+        Type::SortedMap(key, value) => Type::SortedMap(
+            Box::new(substitute_type(key, substitutions)),
+            Box::new(substitute_type(value, substitutions)),
+        ),
+        Type::Graph(node, weight) => Type::Graph(
+            Box::new(substitute_type(node, substitutions)),
+            Box::new(substitute_type(weight, substitutions)),
+        ),
         Type::Tuple(elements) => Type::Tuple(
             elements
                 .iter()
@@ -213,6 +278,37 @@ pub(super) fn mangle_type(ty: &Type) -> String {
         Type::Array(inner) => format!("array_{}", mangle_type(inner)),
         Type::Map(key, value) => format!("map_{}_to_{}", mangle_type(key), mangle_type(value)),
         Type::Set(value) => format!("set_{}", mangle_type(value)),
+        Type::BinaryHeap(value) => format!("binary_heap_{}", mangle_type(value)),
+        Type::BinomialHeap(value) => format!("binomial_heap_{}", mangle_type(value)),
+        Type::UnionFind(value) => format!("union_find_{}", mangle_type(value)),
+        Type::Counter(value) => format!("counter_{}", mangle_type(value)),
+        Type::Deque(value) => format!("deque_{}", mangle_type(value)),
+        Type::FenwickTree => "fenwick_tree".to_string(),
+        Type::BubbleSort => "bubble_sort".to_string(),
+        Type::SegmentTree => "segment_tree".to_string(),
+        Type::SparseTable => "sparse_table".to_string(),
+        Type::SegmentTreeLazy => "segment_tree_lazy".to_string(),
+        Type::BitSet => "bit_set".to_string(),
+        Type::Trie => "trie".to_string(),
+        Type::BloomFilter => "bloom_filter".to_string(),
+        Type::SuffixTree => "suffix_tree".to_string(),
+        Type::Lca => "lca".to_string(),
+        Type::Hld => "hld".to_string(),
+        Type::Centroid => "centroid".to_string(),
+        Type::LinkedList(value) => format!("linked_list_{}", mangle_type(value)),
+        Type::DoubleLinkedList(value) => format!("double_linked_list_{}", mangle_type(value)),
+        Type::AvlTree(value) => format!("avl_tree_{}", mangle_type(value)),
+        Type::RedBlackTree(value) => format!("red_black_tree_{}", mangle_type(value)),
+        Type::SplayTree(value) => format!("splay_tree_{}", mangle_type(value)),
+        Type::Treap(value) => format!("treap_{}", mangle_type(value)),
+        Type::SortedSet(value) => format!("sorted_set_{}", mangle_type(value)),
+        Type::SkipList(value) => format!("skip_list_{}", mangle_type(value)),
+        Type::SortedMap(key, value) => {
+            format!("sorted_map_{}_{}", mangle_type(key), mangle_type(value))
+        }
+        Type::Graph(node, weight) => {
+            format!("graph_{}_{}", mangle_type(node), mangle_type(weight))
+        }
         Type::Range(element) => format!("range_{}", mangle_type(element)),
         Type::Tuple(elements) => format!(
             "tuple_{}",

@@ -1989,6 +1989,7 @@ pub const SANDBOX_FORBIDDEN_MODULES: &[&str] = &[
 
 fn native_builtins(source: &str) -> Option<HashMap<String, ExportInfo>> {
     match source {
+        "tyrus:algorithm" => Some(crate::algorithm::algorithm_builtins()),
         "tyrus:fs" => Some(fs_builtins()),
         "tyrus:http" => Some(http_builtins()),
         "tyrus:utils" => Some(utils_builtins()),
@@ -2048,6 +2049,17 @@ pub fn native_export_enum(source: &str, name: &str) -> Option<ResolvedEnum> {
         builtins
             .get(name)
             .and_then(|info| info.enum_info.as_ref().cloned())
+    })
+}
+
+/// Behavior exported by a native module. Unlike `native_export_info`, this
+/// preserves method bodies so the code generator can materialize an imported
+/// `interface ... at ...` exactly as if it had been declared by the consumer.
+pub fn native_export_behavior(source: &str, name: &str) -> Option<BehaviorInterfaceInfo> {
+    native_builtins(source).and_then(|builtins| {
+        builtins
+            .get(name)
+            .and_then(|info| info.behavior_info.as_ref().cloned())
     })
 }
 
@@ -2284,7 +2296,8 @@ impl ModuleLoader<'_> {
         let mut occupied = HashSet::new();
 
         for import in &program.imports {
-            let imported_symbols = if import.source.starts_with("tyrus:") {
+            let is_native = import.source.starts_with("tyrus:");
+            let imported_symbols = if is_native {
                 self.reject_if_sandboxed(&import.source)?;
                 native_builtins(&import.source).ok_or_else(|| {
                     format!("error: unsupported native module `{}`", import.source)
@@ -2316,6 +2329,15 @@ impl ModuleLoader<'_> {
                         import_types.insert(local.clone(), ty);
                         if let Some(fields) = &target.interface_fields {
                             import_interfaces.insert(local.clone(), fields.clone());
+                            if is_native {
+                                import_interfaces
+                                    .entry(name.clone())
+                                    .or_insert_with(|| fields.clone());
+                                if local != name.as_str() {
+                                    import_type_aliases
+                                        .insert(local.clone(), Type::Named(name.clone()));
+                                }
+                            }
                         }
                         if let Some(behavior) = &target.behavior_info {
                             import_behaviors.insert(local.clone(), behavior.clone());
@@ -2354,6 +2376,17 @@ impl ModuleLoader<'_> {
                 import_types.insert(specifier.local.clone(), ty);
                 if let Some(fields) = &target.interface_fields {
                     import_interfaces.insert(specifier.local.clone(), fields.clone());
+                    if is_native {
+                        import_interfaces
+                            .entry(specifier.imported.clone())
+                            .or_insert_with(|| fields.clone());
+                        if specifier.local != specifier.imported {
+                            import_type_aliases.insert(
+                                specifier.local.clone(),
+                                Type::Named(specifier.imported.clone()),
+                            );
+                        }
+                    }
                 }
                 if let Some(behavior) = &target.behavior_info {
                     import_behaviors.insert(specifier.local.clone(), behavior.clone());
@@ -2564,6 +2597,23 @@ impl ModuleLoader<'_> {
                         value: Some(value.clone()),
                     })
                     .collect(),
+            });
+        }
+        for (local, behavior) in &import_behaviors {
+            let target = symbols.get(local).cloned().unwrap_or_else(|| local.clone());
+            if self.items.iter().any(
+                |item| matches!(item, Item::BehaviorInterfaceDecl { name, .. } if name == &target),
+            ) {
+                continue;
+            }
+            self.items.push(Item::BehaviorInterfaceDecl {
+                name: target,
+                type_params: Vec::new(),
+                targets: behavior.targets.clone(),
+                extends: behavior.extends.clone(),
+                methods: behavior.methods.clone(),
+                bindings: behavior.bindings.clone(),
+                span: Span::DUMMY,
             });
         }
         let mut renamer = Renamer::new(symbols);
@@ -3419,7 +3469,14 @@ impl Renamer {
 
     fn rename_type(&mut self, ty: &mut Type) {
         match ty {
-            Type::Named(name) => *name = self.rename_global(name),
+            Type::Named(name) => {
+                let renamed = self.rename_global(name);
+                if !crate::algorithm::is_algorithm_type_name(name)
+                    || renamed.starts_with("__tyrus_module_")
+                {
+                    *name = renamed;
+                }
+            }
             Type::Array(inner)
             | Type::Readonly(inner)
             | Type::Ref(inner)
@@ -3427,10 +3484,31 @@ impl Renamer {
             | Type::Optional(inner)
             | Type::KeyOf(inner)
             | Type::Set(inner)
+            | Type::BinaryHeap(inner)
+            | Type::BinomialHeap(inner)
+            | Type::UnionFind(inner)
+            | Type::Counter(inner)
+            | Type::Deque(inner)
+            | Type::LinkedList(inner)
+            | Type::DoubleLinkedList(inner)
+            | Type::AvlTree(inner)
+            | Type::RedBlackTree(inner)
+            | Type::SplayTree(inner)
+            | Type::Treap(inner)
+            | Type::SortedSet(inner)
+            | Type::SkipList(inner)
             | Type::Range(inner) => self.rename_type(inner),
             Type::Result { success, error } => {
                 self.rename_type(success);
                 self.rename_type(error);
+            }
+            Type::SortedMap(key, value) => {
+                self.rename_type(key);
+                self.rename_type(value);
+            }
+            Type::Graph(node, weight) => {
+                self.rename_type(node);
+                self.rename_type(weight);
             }
             Type::Tuple(elements) | Type::Union(elements) => {
                 for element in elements {
@@ -3449,7 +3527,12 @@ impl Renamer {
                 }
             }
             Type::Apply { name, args } => {
-                *name = self.rename_global(name);
+                let renamed = self.rename_global(name);
+                if !crate::algorithm::is_algorithm_type_name(name)
+                    || renamed.starts_with("__tyrus_module_")
+                {
+                    *name = renamed;
+                }
                 for arg in args {
                     self.rename_type(arg);
                 }
@@ -3495,7 +3578,19 @@ impl Renamer {
             | Type::Generic(_)
             | Type::Unknown
             | Type::Never
-            | Type::InferVar(_) => {}
+            | Type::InferVar(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SegmentTreeLazy
+            | Type::SparseTable
+            | Type::BitSet
+            | Type::Trie
+            | Type::BloomFilter
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid => {}
         }
     }
 

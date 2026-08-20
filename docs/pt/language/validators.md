@@ -17,15 +17,11 @@ Validação em tempo de compilação roda quando o compilador vê um valor liter
 
 Todo validator tem uma mensagem de erro padrão. Você pode sobrescrevê-la passando sua própria mensagem string literal como o último argumento aceito por aquele validator.
 
-::: danger error
 <!-- @include: ../../.fragments/language/validators/error-messages.md -->
-:::
 
 A mesma regra funciona em parâmetros de função decorados.
 
-::: danger error
 <!-- @include: ../../.fragments/language/validators/error-messages-parameter.md -->
-:::
 
 ::: tip Prefira mensagens customizadas em fronteiras com usuário
 Mensagens padrão são úteis durante o desenvolvimento. Mensagens customizadas são melhores para fronteiras de API, prompts de CLI e falhas de validação que podem aparecer para usuários.

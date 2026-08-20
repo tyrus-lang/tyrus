@@ -71,6 +71,7 @@ impl<'ctx> Codegen<'ctx> {
             owned_native_vars: vec![HashMap::new()],
             optional_chain_depth: 0,
             pending_owned_native_results: Vec::new(),
+            pending_owned_native_guard: Vec::new(),
             pending_conditionally_owned_results: Vec::new(),
             conditionally_owned_vars: vec![HashMap::new()],
             mutable_string_ownership: vec![HashMap::new()],
@@ -714,6 +715,199 @@ impl<'ctx> Codegen<'ctx> {
                     .unwrap();
                 return;
             }
+            Type::BinaryHeap(_) => {
+                let free = self.declare_libc_fn("tyrus_binary_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "binary_heap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BinomialHeap(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_binomial_heap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "binomial_heap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::UnionFind(_) => {
+                let free = self.declare_libc_fn("tyrus_union_find_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "union_find.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Counter(_) => {
+                let free = self.declare_libc_fn("tyrus_counter_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "counter.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Deque(_) => {
+                let free = self.declare_libc_fn("tyrus_deque_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "deque.drop")
+                    .unwrap();
+                return;
+            }
+            Type::FenwickTree => {
+                let free = self.declare_libc_fn("tyrus_fenwick_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "fenwick_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BubbleSort => {
+                let free = self.declare_libc_fn("tyrus_bubble_sort_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bubble_sort.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SegmentTree => {
+                let free = self.declare_libc_fn("tyrus_segment_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "segment_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SparseTable => {
+                let free = self.declare_libc_fn("tyrus_sparse_table_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sparse_table.drop")
+                    .unwrap();
+                return;
+            }
+            Type::AvlTree(_) => {
+                let free = self.declare_libc_fn("tyrus_avl_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "avl_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::RedBlackTree(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_red_black_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "red_black_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SplayTree(_) => {
+                let free = self.declare_libc_fn("tyrus_splay_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "splay_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Treap(_) => {
+                let free = self.declare_libc_fn("tyrus_treap_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "treap.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SortedSet(_) => {
+                let free = self.declare_libc_fn("tyrus_sorted_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sorted_set.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SkipList(_) => {
+                let free = self.declare_libc_fn("tyrus_skip_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "skip_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SortedMap(_, _) => {
+                let free = self.declare_libc_fn("tyrus_sorted_map_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "sorted_map.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Graph(_, _) => {
+                let free = self.declare_libc_fn("tyrus_graph_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "graph.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SegmentTreeLazy => {
+                let free =
+                    self.declare_libc_fn("tyrus_segment_tree_lazy_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "segment_tree_lazy.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BitSet => {
+                let free = self.declare_libc_fn("tyrus_bit_set_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bitset.drop")
+                    .unwrap();
+                return;
+            }
+            Type::LinkedList(_) => {
+                let free = self.declare_libc_fn("tyrus_linked_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "linked_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::DoubleLinkedList(_) => {
+                let free =
+                    self.declare_libc_fn("tyrus_double_linked_list_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "double_linked_list.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Trie => {
+                let free = self.declare_libc_fn("tyrus_trie_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "trie.drop")
+                    .unwrap();
+                return;
+            }
+            Type::SuffixTree => {
+                let free = self.declare_libc_fn("tyrus_suffix_tree_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "suffix_tree.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Lca => {
+                let free = self.declare_libc_fn("tyrus_lca_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "lca.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Hld => {
+                let free = self.declare_libc_fn("tyrus_hld_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "hld.drop")
+                    .unwrap();
+                return;
+            }
+            Type::Centroid => {
+                let free = self.declare_libc_fn("tyrus_centroid_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "centroid.drop")
+                    .unwrap();
+                return;
+            }
+            Type::BloomFilter => {
+                let free = self.declare_libc_fn("tyrus_bloom_filter_free", &[pointer.into()], None);
+                self.builder
+                    .build_call(free, &[value.into()], "bloom_filter.drop")
+                    .unwrap();
+                return;
+            }
             _ => return,
         };
         let free = self.declare_libc_fn("free", &[pointer.into()], None);
@@ -1226,7 +1420,24 @@ impl<'ctx> Codegen<'ctx> {
     }
 
     pub(super) fn discard_owned_native_result(&mut self) {
-        let pending = std::mem::take(&mut self.pending_owned_native_results);
+        // A `for...of` iterating an owned native result pushes a guard marking
+        // its pending entries as untouchable by the loop body's own expression
+        // statements; those entries are released once, by the loop's exit
+        // block. Without the guard the very first expression-statement in the
+        // body would drain the whole list, freeing the iterable's array mid
+        // loop. `pending_owned_native_guard` is empty outside a loop, so
+        // `split_off(0)` keeps the ordinary "drain everything" behaviour.
+        let guard = self
+            .pending_owned_native_guard
+            .last()
+            .map(|(_, guard)| *guard)
+            .unwrap_or(0);
+        // The guard records a length of the owned list. The conditional list is
+        // parallel but independent, so its entries can be fewer than `guard`;
+        // clamp, or `split_off` would panic on an empty list. Guarded entries
+        // are simply kept: the loop's exit block releases them with the rest.
+        let guard = guard.min(self.pending_owned_native_results.len());
+        let pending = self.pending_owned_native_results.split_off(guard);
         for (value, ty, plan) in pending {
             self.emit_owned_native_release(value, &ty, &plan);
         }
@@ -1234,6 +1445,27 @@ impl<'ctx> Codegen<'ctx> {
         // name, so never reaching `transfer_conditionally_owned_result` — is
         // discarded here the same way: released under its own runtime bit,
         // never unconditionally.
+        let conditional_guard = guard.min(self.pending_conditionally_owned_results.len());
+        let conditional = self
+            .pending_conditionally_owned_results
+            .split_off(conditional_guard);
+        for (value, ty, bit) in conditional {
+            let Some(function) = self
+                .builder
+                .get_insert_block()
+                .and_then(|block| block.get_parent())
+            else {
+                continue;
+            };
+            self.emit_conditionally_owned_release(value, &ty, bit, function);
+        }
+    }
+
+    pub(super) fn discard_all_owned_native_results(&mut self) {
+        let pending = std::mem::take(&mut self.pending_owned_native_results);
+        for (value, ty, plan) in pending {
+            self.emit_owned_native_release(value, &ty, &plan);
+        }
         let conditional = std::mem::take(&mut self.pending_conditionally_owned_results);
         for (value, ty, bit) in conditional {
             let Some(function) = self
@@ -1276,7 +1508,7 @@ impl<'ctx> Codegen<'ctx> {
         {
             self.pending_owned_native_results.remove(index);
         }
-        self.discard_owned_native_result();
+        self.discard_all_owned_native_results();
     }
 
     pub(super) fn load_var(&self, name: &str) -> Option<(PointerValue<'ctx>, Type)> {
@@ -1703,6 +1935,24 @@ impl<'ctx> Codegen<'ctx> {
         matches!(
             expression.kind(),
             ExprKind::MethodCall { method, .. } if crate::methods::array_method_allocates(method)
+        )
+    }
+
+    /// Whether `expression` is an algorithm method that hands back a freshly
+    /// allocated value (currently `getSuffixArray`), on an algorithm-typed
+    /// receiver. The async-cleanup path needs this to know the source is
+    /// owned when a chained receiver — a constructor call registering its own
+    /// pending result — pushes a `SuffixTree`-bound binding onto the nested
+    /// clone path: `emit_async_cleanup_source_expression` otherwise drops the
+    /// source's pending entry without freeing its buffer.
+    pub(super) fn owned_algorithm_method_call(&self, expression: &Expr) -> bool {
+        matches!(
+            expression.kind(),
+            ExprKind::MethodCall { object, method, .. }
+                if crate::methods::algorithm_method_allocates(method)
+                    && self.expr_type_hint(object).is_some_and(|ty| {
+                        crate::helpers::is_algorithm_value_type(&ty)
+                    })
         )
     }
 
@@ -2336,7 +2586,35 @@ impl<'ctx> Codegen<'ctx> {
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
             // A dynamic map or set is an opaque runtime handle (a single pointer).
-            Type::Map(_, _) | Type::Set(_) => self
+            Type::Map(_, _)
+            | Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::BloomFilter
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _) => self
                 .context
                 .ptr_type(inkwell::AddressSpace::default())
                 .into(),
@@ -2432,7 +2710,35 @@ impl<'ctx> Codegen<'ctx> {
             Type::I128 | Type::U128 | Type::F128 => (16, 16),
             Type::Decimal => (32, 16),
             Type::F64 => (8, 8),
-            Type::Map(_, _) | Type::Set(_) => (8, 8),
+            Type::Map(_, _)
+            | Type::Set(_)
+            | Type::BinaryHeap(_)
+            | Type::BinomialHeap(_)
+            | Type::UnionFind(_)
+            | Type::Counter(_)
+            | Type::Deque(_)
+            | Type::FenwickTree
+            | Type::BubbleSort
+            | Type::SegmentTree
+            | Type::SparseTable
+            | Type::SegmentTreeLazy
+            | Type::BitSet
+            | Type::Trie
+            | Type::SuffixTree
+            | Type::Lca
+            | Type::Hld
+            | Type::Centroid
+            | Type::BloomFilter
+            | Type::LinkedList(_)
+            | Type::DoubleLinkedList(_)
+            | Type::AvlTree(_)
+            | Type::RedBlackTree(_)
+            | Type::SplayTree(_)
+            | Type::Treap(_)
+            | Type::SortedSet(_)
+            | Type::SkipList(_)
+            | Type::SortedMap(_, _)
+            | Type::Graph(_, _) => (8, 8),
             Type::Range(element) => {
                 let element = element.as_ref().clone();
                 self.aggregate_layout([element.clone(), element, Type::Bool].iter())
@@ -2661,6 +2967,32 @@ impl<'ctx> Codegen<'ctx> {
         // matching the type checker, so the backend only sees concrete types.
         let mut program = program.clone();
         tyrus_core::type_resolve::normalize_program(&mut program);
+        // Native modules can export behavior interfaces just like source
+        // modules. Materialize an imported behavior in this program so its
+        // body reaches the same extension-method registration and emission
+        // path as a locally declared `interface Methods at T`.
+        let native_behavior_items = program
+            .imports
+            .iter()
+            .flat_map(|import| {
+                import.specifiers.iter().filter_map(move |specifier| {
+                    let behavior = tyrus_core::module_loader::native_export_behavior(
+                        &import.source,
+                        &specifier.imported,
+                    )?;
+                    Some(Item::BehaviorInterfaceDecl {
+                        name: specifier.local.clone(),
+                        type_params: Vec::new(),
+                        targets: behavior.targets,
+                        extends: behavior.extends,
+                        methods: behavior.methods,
+                        bindings: behavior.bindings,
+                        span: tyrus_core::span::Span::DUMMY,
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        program.items.extend(native_behavior_items);
         tyrus_core::validators::resolve_membership_decorator_constants(
             &mut program,
             &std::collections::HashMap::new(),
@@ -16066,7 +16398,8 @@ impl<'ctx> Codegen<'ctx> {
         // registration (if the direct forget missed it) must go now as well.
         if !removed_direct
             && (self.owned_user_function_call(expression)
-                || self.async_owned_string_expression(expression))
+                || self.async_owned_string_expression(expression)
+                || self.owned_algorithm_method_call(expression))
         {
             if let Some(index) = self
                 .pending_owned_native_results
@@ -17578,7 +17911,40 @@ fn validate_codegen_type(ty: &Type) -> Result<(), String> {
             validate_codegen_type(value)
         }
         Type::Set(value) => validate_codegen_type(value),
-        Type::Infer
+        Type::BinaryHeap(value) => validate_codegen_type(value),
+        Type::BinomialHeap(value) => validate_codegen_type(value),
+        Type::UnionFind(value) => validate_codegen_type(value),
+        Type::Counter(value) => validate_codegen_type(value),
+        Type::Deque(value) => validate_codegen_type(value),
+        Type::LinkedList(value) => validate_codegen_type(value),
+        Type::DoubleLinkedList(value) => validate_codegen_type(value),
+        Type::AvlTree(value) => validate_codegen_type(value),
+        Type::RedBlackTree(value) => validate_codegen_type(value),
+        Type::SplayTree(value) => validate_codegen_type(value),
+        Type::Treap(value) => validate_codegen_type(value),
+        Type::SortedSet(value) => validate_codegen_type(value),
+        Type::SkipList(value) => validate_codegen_type(value),
+        Type::SortedMap(key, value) => {
+            validate_codegen_type(key)?;
+            validate_codegen_type(value)
+        }
+        Type::Graph(node, weight) => {
+            validate_codegen_type(node)?;
+            validate_codegen_type(weight)
+        }
+        Type::FenwickTree
+        | Type::BubbleSort
+        | Type::SegmentTree
+        | Type::SparseTable
+        | Type::SegmentTreeLazy
+        | Type::BitSet
+        | Type::Trie
+        | Type::BloomFilter
+        | Type::SuffixTree
+        | Type::Lca
+        | Type::Hld
+        | Type::Centroid
+        | Type::Infer
         | Type::Char
         | Type::I8
         | Type::I16

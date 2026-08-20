@@ -11350,3 +11350,123 @@ fn concurrent_stdout_captures_do_not_steal_each_others_output() {
         thread.join().expect("capture thread must not panic");
     }
 }
+
+#[test]
+fn emits_boyer_moore_study_result_with_owned_arrays() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-boyer-moore-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { BoyerMooreInfo, StringSearchInfo, boyerMooreInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: BoyerMooreInfo = boyerMooreInfo("ababa", "aba");
+                console.log(info.matches, info.badCharacterTable, info.appliedShifts);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-boyer-moore-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "boyer_moore_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_algorithm_boyer_moore_info"), "{ir}");
+    assert!(ir.contains("boyer.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_aho_corasick_study_result_with_owned_string_arrays() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-aho-corasick-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { AhoCorasickInfo, ahoCorasickInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: AhoCorasickInfo = ahoCorasickInfo("ababa", ["aba", "ba"]);
+                console.log(info.patterns, info.matches, info.visitedStates);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-aho-corasick-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "aho_corasick_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_algorithm_aho_corasick_info"), "{ir}");
+    assert!(ir.contains("aho.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn emits_suffix_array_study_result_with_owned_snapshot() {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-codegen-suffix-array-info-source-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("main.tyr"),
+        r#"
+            import { SuffixArrayInfo, suffixArrayInfo } from "tyrus:algorithm";
+
+            function main(): void {
+                const info: SuffixArrayInfo = suffixArrayInfo("banana");
+                console.log(info.suffixArray, info.comparisonCount, info.comparedByteCount);
+            }
+        "#,
+    )
+    .unwrap();
+    let program = tyrus_core::module_loader::load_program(&root.join("main.tyr"), None).unwrap();
+    let output = std::env::temp_dir().join(format!(
+        "tyrus-codegen-suffix-array-info-{}",
+        std::process::id()
+    ));
+    compile(
+        &program,
+        "suffix_array_info",
+        output.to_str().unwrap(),
+        false,
+    )
+    .unwrap();
+    let ir = std::fs::read_to_string(output.with_extension("ll")).unwrap();
+    assert!(ir.contains("@tyrus_suffix_array_info"), "{ir}");
+    assert!(ir.contains("suffix_array.info.output"), "{ir}");
+    let _ = std::fs::remove_file(output.with_extension("ll"));
+    let _ = std::fs::remove_file(output);
+    let _ = std::fs::remove_dir_all(root);
+}

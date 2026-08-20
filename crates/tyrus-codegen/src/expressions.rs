@@ -1917,7 +1917,10 @@ impl<'ctx> Codegen<'ctx> {
                 {
                     return self.emit_map_size(object);
                 }
-                if matches!(transparent_codegen_type(&object_type), Type::Set(_)) && field == "size"
+                if matches!(
+                    transparent_codegen_type(&object_type),
+                    Type::Set(_) | Type::BinaryHeap(_) | Type::BinomialHeap(_) | Type::UnionFind(_)
+                ) && field == "size"
                 {
                     return self.emit_set_size(object);
                 }
@@ -6199,6 +6202,533 @@ impl<'ctx> Codegen<'ctx> {
                     | tyrus_core::crypto::DECODE_UTF8_TARGET => {
                         return self.emit_crypto_runtime_call(callee, args);
                     }
+                    tyrus_core::algorithm::UNION_FIND_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let uf_ty = Type::UnionFind(Box::new(elem_ty.unwrap_or(Type::Usize)));
+                        self.record_owned_native_result(result, uf_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BINARY_HEAP_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let heap_ty = Type::BinaryHeap(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, heap_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BINOMIAL_HEAP_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let heap_ty =
+                            Type::BinomialHeap(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, heap_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::COUNTER_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let counter_ty = Type::Counter(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, counter_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::DEQUE_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let deque_ty = Type::Deque(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, deque_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::FENWICK_TREE_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::FenwickTree);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BUBBLE_SORT_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::BubbleSort);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SEGMENT_TREE_NEW_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `SegmentTree` expects 1 argument".into());
+                        }
+                        let source = &args[0];
+                        let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                            "error: cannot infer source type of `SegmentTree`".to_string()
+                        })?;
+                        let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                            return Err("error: `SegmentTree` requires an array argument".into());
+                        };
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "segment_tree.data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "segment_tree.length")
+                            .unwrap()
+                            .into_int_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_segment_tree_new",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[data.into(), length.into()], "segment_tree.new")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: segment_tree_new did not return a value")?;
+                        self.record_owned_native_result(result, Type::SegmentTree);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SPARSE_TABLE_NEW_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `SparseTable` expects 1 argument".into());
+                        }
+                        let source = &args[0];
+                        let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                            "error: cannot infer source type of `SparseTable`".to_string()
+                        })?;
+                        let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                            return Err("error: `SparseTable` requires an array argument".into());
+                        };
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "sparse_table.data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "sparse_table.length")
+                            .unwrap()
+                            .into_int_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_sparse_table_new",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(fn_val, &[data.into(), length.into()], "sparse_table.new")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: sparse_table_new did not return a value")?;
+                        self.record_owned_native_result(result, Type::SparseTable);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SEGMENT_TREE_LAZY_NEW_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `SegmentTreeLazy` expects 1 argument".into());
+                        }
+                        let source = &args[0];
+                        let array_ty = self.expr_type_hint(source).ok_or_else(|| {
+                            "error: cannot infer source type of `SegmentTreeLazy`".to_string()
+                        })?;
+                        let Type::Array(element) = transparent_codegen_type(&array_ty) else {
+                            return Err(
+                                "error: `SegmentTreeLazy` requires an array argument".into()
+                            );
+                        };
+                        let element = element.as_ref().clone();
+                        let array = self
+                            .emit_expr_as(source, &Type::Array(Box::new(element.clone())))?
+                            .into_struct_value();
+                        let data = self
+                            .builder
+                            .build_extract_value(array, 0, "segment_tree_lazy.data")
+                            .unwrap()
+                            .into_pointer_value();
+                        let length = self
+                            .builder
+                            .build_extract_value(array, 1, "segment_tree_lazy.length")
+                            .unwrap()
+                            .into_int_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_segment_tree_lazy_new",
+                            &[pointer.into(), self.usize_type().into()],
+                            Some(pointer.into()),
+                        );
+                        let result = self
+                            .builder
+                            .build_call(
+                                fn_val,
+                                &[data.into(), length.into()],
+                                "segment_tree_lazy.new",
+                            )
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: segment_tree_lazy_new did not return a value")?;
+                        self.record_owned_native_result(result, Type::SegmentTreeLazy);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BIT_SET_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::BitSet);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::TRIE_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Trie);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SUFFIX_TREE_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::SuffixTree);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::LCA_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Lca);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::HLD_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Hld);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::CENTROID_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::Centroid);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BLOOM_FILTER_NEW_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        self.record_owned_native_result(result, Type::BloomFilter);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SUFFIX_ARRAY_INFO_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `suffixArrayInfo` expects 1 argument".into());
+                        }
+                        let text = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let strlen = self.declare_libc_fn(
+                            "strlen",
+                            &[pointer.into()],
+                            Some(self.usize_type().into()),
+                        );
+                        let length = self
+                            .builder
+                            .build_call(strlen, &[text.into()], "suffix_array.info.length")
+                            .map_err(|e| e.to_string())?
+                            .try_as_basic_value()
+                            .basic()
+                            .ok_or("error: string length returned no value")?
+                            .into_int_value();
+                        let result_ty = Type::Named("SuffixArrayInfo".to_string());
+                        let output = self
+                            .builder
+                            .build_alloca(self.llvm_type(&result_ty), "suffix_array.info.output")
+                            .map_err(|e| e.to_string())?;
+                        self.builder
+                            .build_store(output, self.llvm_type(&result_ty).const_zero())
+                            .map_err(|e| e.to_string())?;
+                        let function = self.declare_libc_fn(
+                            "tyrus_suffix_array_info",
+                            &[pointer.into(), self.usize_type().into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                function,
+                                &[text.into(), length.into(), output.into()],
+                                "suffix_array.info.call",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        let result = self
+                            .builder
+                            .build_load(
+                                self.llvm_type(&result_ty),
+                                output,
+                                "suffix_array.info.result",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        self.record_owned_native_result(result, result_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SUFFIX_ARRAY_TARGET => {
+                        if args.len() != 1 {
+                            return Err("error: `suffixArray` expects 1 argument".into());
+                        }
+                        let s = self
+                            .emit_expr_as(&args[0], &Type::Str)?
+                            .into_pointer_value();
+                        let strlen = self.declare_libc_fn(
+                            "strlen",
+                            &[self
+                                .context
+                                .ptr_type(inkwell::AddressSpace::default())
+                                .into()],
+                            Some(self.usize_type().into()),
+                        );
+                        let length = self
+                            .builder
+                            .build_call(strlen, &[s.into()], "suffix_array.length")
+                            .unwrap()
+                            .try_as_basic_value()
+                            .basic()
+                            .unwrap()
+                            .into_int_value();
+                        let array_ty = Type::Array(Box::new(Type::Usize));
+                        let output = self
+                            .builder
+                            .build_alloca(self.llvm_type(&array_ty), "suffix_array.output")
+                            .unwrap();
+                        self.builder
+                            .build_store(output, self.llvm_type(&array_ty).const_zero())
+                            .unwrap();
+                        let pointer = self.context.ptr_type(inkwell::AddressSpace::default());
+                        let fn_val = self.declare_libc_fn(
+                            "tyrus_suffix_array",
+                            &[pointer.into(), self.usize_type().into(), pointer.into()],
+                            None,
+                        );
+                        self.builder
+                            .build_call(
+                                fn_val,
+                                &[s.into(), length.into(), output.into()],
+                                "suffix_array",
+                            )
+                            .map_err(|e| e.to_string())?;
+                        let result = self
+                            .builder
+                            .build_load(self.llvm_type(&array_ty), output, "suffix_array.result")
+                            .map_err(|e| e.to_string())?;
+                        self.record_owned_native_result(result, array_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let ll_ty = Type::LinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, ll_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let dll_ty =
+                            Type::DoubleLinkedList(Box::new(elem_ty.unwrap_or(Type::Unknown)));
+                        self.record_owned_native_result(result, dll_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::AVL_TREE_NEW_TARGET
+                    | tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET
+                    | tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET
+                    | tyrus_core::algorithm::TREAP_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        let tree_ty = match callee.as_str() {
+                            tyrus_core::algorithm::AVL_TREE_NEW_TARGET => {
+                                Type::AvlTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
+                            }
+                            tyrus_core::algorithm::RED_BLACK_TREE_NEW_TARGET => {
+                                Type::RedBlackTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
+                            }
+                            tyrus_core::algorithm::SPLAY_TREE_NEW_TARGET => {
+                                Type::SplayTree(Box::new(elem_ty.unwrap_or(Type::Unknown)))
+                            }
+                            _ => Type::Treap(Box::new(elem_ty.unwrap_or(Type::Unknown))),
+                        };
+                        self.record_owned_native_result(result, tree_ty);
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SORTED_SET_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::SortedSet(Box::new(elem_ty.unwrap_or(Type::Unknown))),
+                        );
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SKIP_LIST_NEW_TARGET => {
+                        let elem_ty = type_args.first().cloned();
+                        let result =
+                            self.emit_algorithm_runtime_call(callee, args, elem_ty.as_ref(), None)?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::SkipList(Box::new(elem_ty.unwrap_or(Type::Unknown))),
+                        );
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::SORTED_MAP_NEW_TARGET => {
+                        let key_ty = type_args.first().cloned();
+                        let value_ty = type_args.get(1).cloned();
+                        let result = self.emit_algorithm_runtime_call(
+                            callee,
+                            args,
+                            key_ty.as_ref(),
+                            value_ty.as_ref(),
+                        )?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::SortedMap(
+                                Box::new(key_ty.unwrap_or(Type::Unknown)),
+                                Box::new(value_ty.unwrap_or(Type::Unknown)),
+                            ),
+                        );
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::GRAPH_NEW_TARGET => {
+                        let node_ty = type_args.first().cloned();
+                        let weight_ty = type_args.get(1).cloned();
+                        let result = self.emit_algorithm_runtime_call(
+                            callee,
+                            args,
+                            node_ty.as_ref(),
+                            weight_ty.as_ref(),
+                        )?;
+                        self.record_owned_native_result(
+                            result,
+                            Type::Graph(
+                                Box::new(node_ty.unwrap_or(Type::Unknown)),
+                                Box::new(weight_ty.unwrap_or(Type::Unknown)),
+                            ),
+                        );
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::BFS_TARGET
+                    | tyrus_core::algorithm::DFS_TARGET
+                    | tyrus_core::algorithm::BFS_INFO_TARGET
+                    | tyrus_core::algorithm::DFS_INFO_TARGET
+                    | tyrus_core::algorithm::IDDFS_INFO_TARGET
+                    | tyrus_core::algorithm::IDDFS_TARGET
+                    | tyrus_core::algorithm::DIJKSTRA_TARGET
+                    | tyrus_core::algorithm::DIJKSTRA_INFO_TARGET
+                    | tyrus_core::algorithm::A_STAR_TARGET
+                    | tyrus_core::algorithm::A_STAR_INFO_TARGET
+                    | tyrus_core::algorithm::BELLMAN_FORD_TARGET
+                    | tyrus_core::algorithm::BELLMAN_FORD_INFO_TARGET
+                    | tyrus_core::algorithm::FLOYD_WARSHALL_TARGET
+                    | tyrus_core::algorithm::FLOYD_WARSHALL_INFO_TARGET
+                    | tyrus_core::algorithm::SPFA_TARGET
+                    | tyrus_core::algorithm::SPFA_INFO_TARGET
+                    | tyrus_core::algorithm::JOHNSON_TARGET
+                    | tyrus_core::algorithm::JOHNSON_INFO_TARGET
+                    | tyrus_core::algorithm::KRUSKAL_TARGET
+                    | tyrus_core::algorithm::KRUSKAL_INFO_TARGET
+                    | tyrus_core::algorithm::PRIM_TARGET
+                    | tyrus_core::algorithm::PRIM_INFO_TARGET
+                    | tyrus_core::algorithm::BORUVKA_TARGET
+                    | tyrus_core::algorithm::BORUVKA_INFO_TARGET
+                    | tyrus_core::algorithm::STEINER_TREE_TARGET
+                    | tyrus_core::algorithm::STEINER_TREE_INFO_TARGET
+                    | tyrus_core::algorithm::EDMONDS_KARP_TARGET
+                    | tyrus_core::algorithm::DINIC_TARGET
+                    | tyrus_core::algorithm::PUSH_RELABEL_TARGET
+                    | tyrus_core::algorithm::MIN_CUT_TARGET
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_TARGET
+                    | tyrus_core::algorithm::EDMONDS_KARP_INFO_TARGET
+                    | tyrus_core::algorithm::DINIC_INFO_TARGET
+                    | tyrus_core::algorithm::PUSH_RELABEL_INFO_TARGET
+                    | tyrus_core::algorithm::MIN_CUT_INFO_TARGET
+                    | tyrus_core::algorithm::MIN_COST_MAX_FLOW_INFO_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_KAHN_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_DFS_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_KAHN_INFO_TARGET
+                    | tyrus_core::algorithm::TOPOLOGICAL_DFS_INFO_TARGET
+                    | tyrus_core::algorithm::TARJAN_SCC_INFO_TARGET
+                    | tyrus_core::algorithm::KOSARAJU_SCC_INFO_TARGET
+                    | tyrus_core::algorithm::FLEURY_EULERIAN_INFO_TARGET
+                    | tyrus_core::algorithm::HIERHOLZER_EULERIAN_INFO_TARGET
+                    | tyrus_core::algorithm::FIND_BRIDGES_INFO_TARGET
+                    | tyrus_core::algorithm::FIND_CUT_VERTICES_INFO_TARGET
+                    | tyrus_core::algorithm::BICONNECTED_COMPONENTS_INFO_TARGET
+                    | tyrus_core::algorithm::EDMONDS_BLOSSOM_INFO_TARGET
+                    | tyrus_core::algorithm::HUNGARIAN_INFO_TARGET
+                    | tyrus_core::algorithm::TARJAN_SCC_TARGET
+                    | tyrus_core::algorithm::KOSARAJU_SCC_TARGET
+                    | tyrus_core::algorithm::FLEURY_EULERIAN_TARGET
+                    | tyrus_core::algorithm::HIERHOLZER_EULERIAN_TARGET
+                    | tyrus_core::algorithm::FIND_BRIDGES_TARGET
+                    | tyrus_core::algorithm::FIND_CUT_VERTICES_TARGET
+                    | tyrus_core::algorithm::BICONNECTED_COMPONENTS_TARGET
+                    | tyrus_core::algorithm::EDMONDS_BLOSSOM_TARGET
+                    | tyrus_core::algorithm::HUNGARIAN_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::MERGE_SORT_TARGET
+                    | tyrus_core::algorithm::QUICK_SORT_TARGET
+                    | tyrus_core::algorithm::HEAP_SORT_TARGET
+                    | tyrus_core::algorithm::COUNTING_SORT_TARGET
+                    | tyrus_core::algorithm::RADIX_SORT_TARGET
+                    | tyrus_core::algorithm::BUCKET_SORT_TARGET
+                    | tyrus_core::algorithm::TIM_SORT_TARGET
+                    | tyrus_core::algorithm::INSERTION_SORT_TARGET
+                    | tyrus_core::algorithm::SHELL_SORT_TARGET
+                    | tyrus_core::algorithm::SELECTION_SORT_TARGET
+                    | tyrus_core::algorithm::BUBBLE_SORT_TARGET
+                    | tyrus_core::algorithm::BUBBLE_SORT_INFO_TARGET
+                    | tyrus_core::algorithm::QUICKSELECT_INFO_TARGET
+                    | tyrus_core::algorithm::BINARY_SEARCH_INFO_TARGET
+                    | tyrus_core::algorithm::INTERPOLATION_SEARCH_INFO_TARGET
+                    | tyrus_core::algorithm::EXPONENTIAL_SEARCH_INFO_TARGET
+                    | tyrus_core::algorithm::SHAKER_SORT_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::QUICKSELECT_TARGET
+                    | tyrus_core::algorithm::BINARY_SEARCH_TARGET
+                    | tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET
+                    | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
+                        let result = self.emit_algorithm_runtime_call(callee, args, None, None)?;
+                        return Ok(result);
+                    }
+                    tyrus_core::algorithm::KMP_SEARCH_TARGET
+                    | tyrus_core::algorithm::Z_ALGORITHM_TARGET
+                    | tyrus_core::algorithm::RABIN_KARP_TARGET
+                    | tyrus_core::algorithm::BOYER_MOORE_TARGET
+                    | tyrus_core::algorithm::AHO_CORASICK_TARGET
+                    | tyrus_core::algorithm::LEVENSHTEIN_TARGET => {
+                        return self.emit_string_search_call(callee, args);
+                    }
+                    tyrus_core::algorithm::KMP_SEARCH_INFO_TARGET => {
+                        return self.emit_kmp_search_info_call(args)
+                    }
+                    tyrus_core::algorithm::Z_ALGORITHM_INFO_TARGET => {
+                        return self.emit_z_algorithm_info_call(args)
+                    }
+                    tyrus_core::algorithm::RABIN_KARP_INFO_TARGET => {
+                        return self.emit_rabin_karp_info_call(args)
+                    }
+                    tyrus_core::algorithm::BOYER_MOORE_INFO_TARGET => {
+                        return self.emit_boyer_moore_info_call(args)
+                    }
+                    tyrus_core::algorithm::AHO_CORASICK_INFO_TARGET => {
+                        return self.emit_aho_corasick_info_call(args)
+                    }
+                    tyrus_core::algorithm::LEVENSHTEIN_INFO_TARGET => {
+                        return self.emit_levenshtein_info_call(args)
+                    }
                     _ => {}
                 }
                 if let Some(result) = self.emit_cli_prompt(callee, args) {
@@ -6507,7 +7037,11 @@ impl<'ctx> Codegen<'ctx> {
                                 || ((owned_container || conditionally_owned_container)
                                     && matches!(
                                         transparent_codegen_type(ty),
-                                        Type::Map(_, _) | Type::Set(_)
+                                        Type::Map(_, _)
+                                            | Type::Set(_)
+                                            | Type::BinaryHeap(_)
+                                            | Type::BinomialHeap(_)
+                                            | Type::UnionFind(_)
                                     ))
                         })
                     {
@@ -6554,6 +7088,9 @@ impl<'ctx> Codegen<'ctx> {
                 if let Some(result) =
                     self.emit_promise_static_method(object, method, type_args, args)
                 {
+                    return result;
+                }
+                if let Some(result) = self.emit_algorithm_static_method(object, method, args) {
                     return result;
                 }
                 if let Some(result) = self.emit_http_error_method(object, method, args) {
@@ -6737,6 +7274,10 @@ impl<'ctx> Codegen<'ctx> {
                 )
             }
             Some(Type::Set(element)) => {
+                let element = element.as_ref().clone();
+                self.emit_set_method(object, &element, "has", std::slice::from_ref(key))
+            }
+            Some(Type::UnionFind(element)) => {
                 let element = element.as_ref().clone();
                 self.emit_set_method(object, &element, "has", std::slice::from_ref(key))
             }
@@ -11124,7 +11665,9 @@ impl<'ctx> Codegen<'ctx> {
             }
             ExprKind::BoolLit(_) | ExprKind::Not(_) => Some(Type::Bool),
             ExprKind::Typeof(_) => Some(Type::Str),
-            ExprKind::FnCall { callee, .. } => crate::cli::cli_prompt_return_type(callee)
+            ExprKind::FnCall {
+                callee, type_args, ..
+            } => crate::cli::cli_prompt_return_type(callee)
                 .or_else(|| (callee == tyrus_core::tasks::CANCEL_TARGET).then_some(Type::Bool))
                 .or_else(|| (callee == "__tyrus_net_supportsIcmp").then_some(Type::Bool))
                 .or_else(|| {
@@ -11133,6 +11676,7 @@ impl<'ctx> Codegen<'ctx> {
                         args: vec![Type::Void],
                     })
                 })
+                .or_else(|| self.algorithm_constructor_type(callee, type_args))
                 .or_else(|| {
                     (callee == "__tyrus_net_resolve").then_some(Type::Apply {
                         name: "Promise".to_string(),
@@ -11191,6 +11735,27 @@ impl<'ctx> Codegen<'ctx> {
                         return None;
                     }
                     match callee.as_str() {
+                        tyrus_core::algorithm::QUICKSELECT_TARGET => {
+                            Some(Type::Optional(Box::new(Type::I32)))
+                        }
+                        tyrus_core::algorithm::BINARY_SEARCH_TARGET
+                        | tyrus_core::algorithm::INTERPOLATION_SEARCH_TARGET
+                        | tyrus_core::algorithm::EXPONENTIAL_SEARCH_TARGET => {
+                            Some(Type::Optional(Box::new(Type::Usize)))
+                        }
+                        tyrus_core::algorithm::KMP_SEARCH_TARGET
+                        | tyrus_core::algorithm::Z_ALGORITHM_TARGET
+                        | tyrus_core::algorithm::RABIN_KARP_TARGET
+                        | tyrus_core::algorithm::BOYER_MOORE_TARGET => {
+                            Some(Type::Array(Box::new(Type::Usize)))
+                        }
+                        tyrus_core::algorithm::AHO_CORASICK_TARGET => {
+                            Some(Type::Array(Box::new(Type::Tuple(vec![
+                                Type::Usize,
+                                Type::Usize,
+                            ]))))
+                        }
+                        tyrus_core::algorithm::LEVENSHTEIN_TARGET => Some(Type::Usize),
                         "String" => Some(Type::Str),
                         "parseInt" => Some(Type::Optional(Box::new(Type::I64))),
                         "parseDecimal" => Some(Type::Optional(Box::new(Type::Decimal))),
@@ -11458,6 +12023,32 @@ impl<'ctx> Codegen<'ctx> {
                 args,
                 ..
             } => {
+                // `X.fromArray(...)` static constructors on native `tyrus:algorithm`
+                // types are reached with the type name as the receiver, which has
+                // no value type of its own to hint from.
+                if method == "fromArray" {
+                    if let ExprKind::Ident(type_name) = object.kind() {
+                        let element = args
+                            .first()
+                            .and_then(|source| self.expr_type_hint(source))
+                            .and_then(|source_ty| match transparent_codegen_type(&source_ty) {
+                                Type::Array(element) => Some((**element).clone()),
+                                _ => None,
+                            })
+                            .unwrap_or(Type::Unknown);
+                        return Some(match type_name.as_str() {
+                            "BitSet" | tyrus_core::algorithm::BIT_SET_NEW_TARGET => Type::BitSet,
+                            "LinkedList" | tyrus_core::algorithm::LINKED_LIST_NEW_TARGET => {
+                                Type::LinkedList(Box::new(element))
+                            }
+                            "DoubleLinkedList"
+                            | tyrus_core::algorithm::DOUBLE_LINKED_LIST_NEW_TARGET => {
+                                Type::DoubleLinkedList(Box::new(element))
+                            }
+                            _ => return None,
+                        });
+                    }
+                }
                 // `x.toString()` on any primitive scalar is a string.
                 if method == "toString" && args.is_empty() {
                     if let Some(ty) = self.expr_type_hint(object) {
@@ -11543,6 +12134,263 @@ impl<'ctx> Codegen<'ctx> {
                         "add" => Some(Type::Set(Box::new(element))),
                         "has" | "delete" => Some(Type::Bool),
                         "values" => Some(Type::Array(Box::new(element))),
+                        _ => None,
+                    };
+                }
+                if let Type::BinaryHeap(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pop" | "peek" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "push" | "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::BinomialHeap(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pop" | "peek" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "push" | "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::UnionFind(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "find" | "setCount" => Some(element),
+                        "union" | "connected" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::Counter(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "count" => Some(Type::I32),
+                        "total" => Some(Type::I32),
+                        "unique" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "add" | "remove" | "clear" => Some(Type::Void),
+                        "mostCommon" => {
+                            Some(Type::Array(Box::new(Type::Tuple(vec![element, Type::I32]))))
+                        }
+                        _ => None,
+                    };
+                }
+                if let Type::Deque(element) = transparent_codegen_type(&object_type) {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pushFront" | "pushBack" | "clear" => Some(Type::Void),
+                        "popFront" | "popBack" => Some(Type::Optional(Box::new(element))),
+                        "peekFront" | "peekBack" => Some(Type::Optional(Box::new(element))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::FenwickTree = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "add" => Some(Type::Void),
+                        "sum" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::BubbleSort = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "step" | "done" | "swapped" => Some(Type::Bool),
+                        "run" | "values" => Some(Type::Array(Box::new(Type::I32))),
+                        "left" | "right" | "pass" | "comparisons" | "swaps" => Some(Type::Usize),
+                        "reset" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::SegmentTree = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "update" => Some(Type::Void),
+                        "query" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::SegmentTreeLazy = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "updateRange" => Some(Type::Void),
+                        "query" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::AvlTree(_)
+                | Type::RedBlackTree(_)
+                | Type::SplayTree(_)
+                | Type::Treap(_) = transparent_codegen_type(&object_type)
+                {
+                    return match method.as_str() {
+                        "insert" => Some(Type::Void),
+                        "contains" => Some(Type::Bool),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::SortedSet(element) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" | "remove" | "contains" => Some(Type::Bool),
+                        "min" | "max" => Some(Type::Optional(Box::new((**element).clone()))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::SkipList(element) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" | "remove" | "contains" => Some(Type::Bool),
+                        "min" | "max" => Some(Type::Optional(Box::new((**element).clone()))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::SortedMap(key, value) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "set" => Some(Type::Void),
+                        "get" => Some(Type::Optional(Box::new((**value).clone()))),
+                        "has" | "delete" => Some(Type::Bool),
+                        "min" | "max" => Some(Type::Optional(Box::new((**key).clone()))),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "clear" => Some(Type::Void),
+                        _ => None,
+                    };
+                }
+                if let Type::Graph(node, weight) = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "addEdge" | "addNode" => Some(Type::Void),
+                        "removeNode" | "removeEdge" | "hasNode" | "hasEdge" => Some(Type::Bool),
+                        "edge" => Some(Type::Optional(Box::new((**weight).clone()))),
+                        "neighbors" | "nodes" => Some(Type::Array(Box::new((**node).clone()))),
+                        "degree" | "nodeCount" | "edgeCount" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "edges" => Some(Type::Array(Box::new(Type::Tuple(vec![
+                            (**node).clone(),
+                            (**node).clone(),
+                            (**weight).clone(),
+                        ])))),
+                        "reverse" => Some(Type::Graph(
+                            Box::new((**node).clone()),
+                            Box::new((**weight).clone()),
+                        )),
+                        "mapEdges" => {
+                            let new_weight = args
+                                .first()
+                                .and_then(|callback| {
+                                    self.infer_callback_return_type(callback, &[(**weight).clone()])
+                                })
+                                .unwrap_or_else(|| (**weight).clone());
+                            Some(Type::Graph(
+                                Box::new((**node).clone()),
+                                Box::new(new_weight),
+                            ))
+                        }
+                        "mapNodes" => {
+                            let new_node = args
+                                .first()
+                                .and_then(|callback| {
+                                    self.infer_callback_return_type(callback, &[(**node).clone()])
+                                })
+                                .unwrap_or_else(|| (**node).clone());
+                            Some(Type::Graph(
+                                Box::new(new_node),
+                                Box::new((**weight).clone()),
+                            ))
+                        }
+                        "toDot" | "toString" => Some(Type::Str),
+                        _ => None,
+                    };
+                }
+                if let Type::SparseTable = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "query" => Some(Type::I32),
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::BitSet = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "set" | "flip" | "clear" => Some(Type::Void),
+                        "get" | "isSubset" | "isSuperset" => Some(Type::Bool),
+                        "count" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
+                        "union" | "intersection" | "difference" | "complement" => {
+                            Some(Type::BitSet)
+                        }
+                        _ => None,
+                    };
+                }
+                if let Type::Trie = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" | "clear" => Some(Type::Void),
+                        "search" | "startsWith" | "isEmpty" => Some(Type::Bool),
+                        "len" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::Lca = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "query" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::Hld = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "queryPath" => Some(Type::Array(Box::new(Type::Tuple(vec![
+                            Type::Usize,
+                            Type::Usize,
+                        ])))),
+                        "position" | "head" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::Centroid = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "parentOf" => Some(Type::Optional(Box::new(Type::Usize))),
+                        "depth" => Some(Type::Usize),
+                        _ => None,
+                    };
+                }
+                if let Type::SuffixTree = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "getSuffixArray" => Some(Type::Array(Box::new(Type::Usize))),
+                        _ => None,
+                    };
+                }
+                if let Type::BloomFilter = transparent_codegen_type(&object_type) {
+                    return match method.as_str() {
+                        "insert" => Some(Type::Void),
+                        "contains" => Some(Type::Bool),
+                        _ => None,
+                    };
+                }
+                if let Type::LinkedList(element) | Type::DoubleLinkedList(element) =
+                    transparent_codegen_type(&object_type)
+                {
+                    let element = element.as_ref().clone();
+                    return match method.as_str() {
+                        "pushFront" | "pushBack" | "clear" => Some(Type::Void),
+                        "popFront" | "popBack" | "front" | "back" => {
+                            Some(Type::Optional(Box::new(element)))
+                        }
+                        "len" => Some(Type::Usize),
+                        "isEmpty" => Some(Type::Bool),
                         _ => None,
                     };
                 }
@@ -11665,6 +12513,23 @@ impl<'ctx> Codegen<'ctx> {
                             _ => None,
                         };
                         return result;
+                    }
+                }
+                // A native `tyrus:algorithm` type answers its methods through the
+                // interface field list, so the codegen never needs a per-method
+                // table to infer a method call's return type (which also feeds
+                // `console.log` rendering and nullish-coalescing operands).
+                if let Type::Named(name) = transparent_codegen_type(&object_type) {
+                    let method_return = tyrus_core::algorithm::algorithm_interface_fields()
+                        .iter()
+                        .find(|(interface, _)| interface == name)
+                        .and_then(|(_, fields)| fields.iter().find(|field| field.name == *method))
+                        .and_then(|field| match &field.ty {
+                            Type::Function { ret, .. } => Some(self.resolve_type(ret)),
+                            _ => None,
+                        });
+                    if let Some(returned) = method_return {
+                        return Some(returned);
                     }
                 }
                 // A tuple reaches the array surface through its unified element,
@@ -11894,6 +12759,87 @@ impl<'ctx> Codegen<'ctx> {
         None
     }
 
+    /// The concrete type a `tyrus:algorithm` native constructor produces,
+    /// given its renamed runtime target and explicit type arguments. Kept in
+    /// sync with the constructor arms in `emit_expr` (`__tyrus_algorithm_*_new`).
+    fn algorithm_constructor_type(&self, callee: &str, type_args: &[Type]) -> Option<Type> {
+        use tyrus_core::algorithm::*;
+        let elem = || type_args.first().cloned().unwrap_or(Type::Unknown);
+        let pair = || {
+            (
+                type_args.first().cloned().unwrap_or(Type::Unknown),
+                type_args.get(1).cloned().unwrap_or(Type::Unknown),
+            )
+        };
+        Some(match callee {
+            UNION_FIND_NEW_TARGET => Type::UnionFind(Box::new(elem())),
+            BINARY_HEAP_NEW_TARGET => Type::BinaryHeap(Box::new(elem())),
+            BINOMIAL_HEAP_NEW_TARGET => Type::BinomialHeap(Box::new(elem())),
+            COUNTER_NEW_TARGET => Type::Counter(Box::new(elem())),
+            COUNTER_FROM_ARRAY_TARGET => Type::Counter(Box::new(elem())),
+            DEQUE_NEW_TARGET => Type::Deque(Box::new(elem())),
+            FENWICK_TREE_NEW_TARGET => Type::FenwickTree,
+            BUBBLE_SORT_INFO_TARGET => Type::Named("BubbleSortInfo".to_string()),
+            BINARY_SEARCH_INFO_TARGET => Type::Named("SearchInfo".to_string()),
+            INTERPOLATION_SEARCH_INFO_TARGET => Type::Named("InterpolationSearchInfo".to_string()),
+            EXPONENTIAL_SEARCH_INFO_TARGET => Type::Named("ExponentialSearchInfo".to_string()),
+            QUICKSELECT_INFO_TARGET => Type::Named("SelectionInfo".to_string()),
+            DIJKSTRA_INFO_TARGET => Type::Named("DijkstraInfo".to_string()),
+            A_STAR_INFO_TARGET => Type::Named("AStarInfo".to_string()),
+            BELLMAN_FORD_INFO_TARGET => Type::Named("BellmanFordInfo".to_string()),
+            SPFA_INFO_TARGET => Type::Named("SpfaInfo".to_string()),
+            JOHNSON_INFO_TARGET => Type::Named("JohnsonInfo".to_string()),
+            FLOYD_WARSHALL_INFO_TARGET => Type::Named("FloydWarshallInfo".to_string()),
+            KRUSKAL_INFO_TARGET => Type::Named("KruskalInfo".to_string()),
+            PRIM_INFO_TARGET => Type::Named("PrimInfo".to_string()),
+            BORUVKA_INFO_TARGET => Type::Named("BoruvkaInfo".to_string()),
+            STEINER_TREE_INFO_TARGET => Type::Named("SteinerTreeInfo".to_string()),
+            EDMONDS_KARP_INFO_TARGET => Type::Named("EdmondsKarpInfo".to_string()),
+            DINIC_INFO_TARGET => Type::Named("DinicInfo".to_string()),
+            PUSH_RELABEL_INFO_TARGET => Type::Named("PushRelabelInfo".to_string()),
+            MIN_CUT_INFO_TARGET => Type::Named("MinCutInfo".to_string()),
+            MIN_COST_MAX_FLOW_INFO_TARGET => Type::Named("MinCostMaxFlowInfo".to_string()),
+            TOPOLOGICAL_KAHN_INFO_TARGET => Type::Named("TopologicalSortKahnInfo".to_string()),
+            TOPOLOGICAL_DFS_INFO_TARGET => Type::Named("TopologicalSortDfsInfo".to_string()),
+            TARJAN_SCC_INFO_TARGET => Type::Named("TarjanSccInfo".to_string()),
+            KOSARAJU_SCC_INFO_TARGET => Type::Named("KosarajuSccInfo".to_string()),
+            FLEURY_EULERIAN_INFO_TARGET => Type::Named("FleuryEulerianInfo".to_string()),
+            HIERHOLZER_EULERIAN_INFO_TARGET => Type::Named("HierholzerEulerianInfo".to_string()),
+            FIND_BRIDGES_INFO_TARGET => Type::Named("FindBridgesInfo".to_string()),
+            FIND_CUT_VERTICES_INFO_TARGET => Type::Named("FindCutVerticesInfo".to_string()),
+            BICONNECTED_COMPONENTS_INFO_TARGET => {
+                Type::Named("BiconnectedComponentsInfo".to_string())
+            }
+            EDMONDS_BLOSSOM_INFO_TARGET => Type::Named("EdmondsBlossomInfo".to_string()),
+            HUNGARIAN_INFO_TARGET => Type::Named("HungarianInfo".to_string()),
+            BUBBLE_SORT_NEW_TARGET => Type::BubbleSort,
+            SEGMENT_TREE_NEW_TARGET => Type::SegmentTree,
+            SPARSE_TABLE_NEW_TARGET => Type::SparseTable,
+            SEGMENT_TREE_LAZY_NEW_TARGET => Type::SegmentTreeLazy,
+            BIT_SET_NEW_TARGET => Type::BitSet,
+            BIT_SET_FROM_ARRAY_TARGET => Type::BitSet,
+            TRIE_NEW_TARGET => Type::Trie,
+            SUFFIX_TREE_NEW_TARGET => Type::SuffixTree,
+            LCA_NEW_TARGET => Type::Lca,
+            HLD_NEW_TARGET => Type::Hld,
+            CENTROID_NEW_TARGET => Type::Centroid,
+            BLOOM_FILTER_NEW_TARGET => Type::BloomFilter,
+            LINKED_LIST_NEW_TARGET => Type::LinkedList(Box::new(elem())),
+            LINKED_LIST_FROM_ARRAY_TARGET => Type::LinkedList(Box::new(elem())),
+            DOUBLE_LINKED_LIST_NEW_TARGET => Type::DoubleLinkedList(Box::new(elem())),
+            DOUBLE_LINKED_LIST_FROM_ARRAY_TARGET => Type::DoubleLinkedList(Box::new(elem())),
+            AVL_TREE_NEW_TARGET => Type::AvlTree(Box::new(elem())),
+            RED_BLACK_TREE_NEW_TARGET => Type::RedBlackTree(Box::new(elem())),
+            SPLAY_TREE_NEW_TARGET => Type::SplayTree(Box::new(elem())),
+            TREAP_NEW_TARGET => Type::Treap(Box::new(elem())),
+            SORTED_SET_NEW_TARGET => Type::SortedSet(Box::new(elem())),
+            SKIP_LIST_NEW_TARGET => Type::SkipList(Box::new(elem())),
+            SORTED_MAP_NEW_TARGET => Type::SortedMap(Box::new(pair().0), Box::new(pair().1)),
+            GRAPH_NEW_TARGET => Type::Graph(Box::new(pair().0), Box::new(pair().1)),
+            _ => return None,
+        })
+    }
+
     /// Infer the declared type of a `const`/`let` initializer written without an
     /// annotation (`Type::Infer`). Mirrors the type checker: integer literals
     /// widen to `i64` and `i128` as needed, object literals require one unique
@@ -11903,7 +12849,11 @@ impl<'ctx> Codegen<'ctx> {
     pub(super) fn field_type_on(&self, object_type: &Type, field: &str) -> Option<Type> {
         if matches!(
             transparent_codegen_type(object_type),
-            Type::Map(_, _) | Type::Set(_)
+            Type::Map(_, _)
+                | Type::Set(_)
+                | Type::BinaryHeap(_)
+                | Type::BinomialHeap(_)
+                | Type::UnionFind(_)
         ) && field == "size"
         {
             return Some(Type::Usize);

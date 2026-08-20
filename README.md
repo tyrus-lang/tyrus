@@ -2,7 +2,7 @@
 
 **TypeScript syntax. Rust semantics.**
 
-Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM. The current compiler does not claim the complete memory-safety guarantees of Rust.
+Tyrus is a compiled, systems programming language that combines familiar TypeScript syntax with Rust-inspired ownership and borrowing analysis, compiled to native binaries via LLVM.
 
 ---
 
@@ -325,7 +325,18 @@ A static library written in Rust that provides the runtime services the generate
 - **Cryptography** — `tyrus:crypto` provides byte-safe digest, HMAC, constant-time equality for equal-length inputs, CSPRNG-backed identifiers and random values, versioned AES-256-GCM envelopes with optional AAD, asynchronous Argon2id password hashing, catchable structured errors, and allowlisted HMAC/RSA/ECDSA/EdDSA JWT operations with hardened JWK/JWKS verification
 - **Temporal values** — `tyrus:temporal` provides a checked-in IANA `TimeZone` enum, `Instant`, `PlainDate`, `PlainTime`, `PlainDateTime`, `PlainYearMonth`, `PlainMonthDay`, `ZonedDateTime`, and `Duration` with native parsing, formatting, comparison, signed calendar arithmetic, field construction, immutable replacement, duration application and subtraction, fixed-length instant arithmetic, zoned conversion, configurable date/time differences, duration rounding with explicit calendar references, nanosecond clock arithmetic, calendar queries, fixed-unit totals, epoch conversion, and typed `TemporalError` failures
 - **String operations** — native string methods (`length`, `slice`, `includes`, `replace`, `trim`, `repeat`, etc.) backed by Rust's `String` API
+
 - **Array operations** — native TypeScript-style array methods (`push`, `map`, `filter`, `find`, `reduce`, `sort`, `flat`, `flatMap`, etc.) backed by Rust `Vec`
+- **Sorting algorithms** — `tyrus:algorithm` exposes `mergeSort`, `quickSort`, `heapSort`, `countingSort`, `radixSort`, `bucketSort`, `timSort`, `insertionSort`, `shellSort`, `selectionSort`, `bubbleSort`, and `shakerSort` for ascending `i32[]` copies; `bubbleSortInfo` returns independent original/sorted `i32[]` snapshots and deterministic comparison, swap, and pass counts through explicitly imported `BubbleSortInfo`
+- **Search and selection algorithms** — `tyrus:algorithm` exposes `quickselect`, `binarySearch`, `interpolationSearch`, and `exponentialSearch` for integer selection and ordered `i32[]` lookup
+- **Search and selection study results** — `binarySearchInfo`, `interpolationSearchInfo`, `exponentialSearchInfo`, and `quickselectInfo` return imported result interfaces with input snapshots and deterministic search, probe, range, partition, comparison, and swap metrics
+- **Graph traversal study results** — `bfsInfo`, `dfsInfo`, and `iddfsInfo` accept adjacency arrays or `Graph` and return explicitly imported `TraversalInfo`/`IddfsInfo` values with visit order, edge, frontier, depth, and iteration metrics
+- **Shortest-path study results** — `dijkstraInfo`, `aStarInfo`, `bellmanFordInfo`, `spfaInfo`, `johnsonInfo`, and `floydWarshallInfo` accept the same array or `Graph` inputs as their direct counterparts and return explicitly imported result interfaces with distances, predecessors, relaxations, queue/heuristic/pass metrics, all-pairs execution counts, and negative-cycle evidence where available
+- **Spanning-tree study results** — `kruskalInfo`, `primInfo`, `boruvkaInfo`, and `steinerTreeInfo` accept weighted arrays or `Graph` and return explicitly imported result interfaces with selected edges, weights, component, examination, union, heap, phase, terminal, and dynamic-programming metrics
+- **Flow study results** — `edmondsKarpInfo`, `dinicInfo`, `pushRelabelInfo`, `minCutInfo`, and `minCostMaxFlowInfo` return explicitly imported snapshots of flow, cuts, partitions, costs, augmentations, and algorithm-specific construction metrics
+- **Eulerian study results** — `fleuryEulerianInfo` and `hierholzerEulerianInfo` accept undirected adjacency arrays or `Graph` and return explicitly imported result interfaces with the optional path, edge counts, circuit status, bridge decisions, and stack metrics
+- **String algorithms** — `tyrus:algorithm` exposes `kmpSearch`, `zAlgorithm`, `rabinKarp`, `boyerMoore`, `ahoCorasick`, and `levenshtein` for substring matching, multi-pattern search, prefix preprocessing, and edit distance
+- **String algorithm study results** — `kmpSearchInfo`, `zAlgorithmInfo`, `rabinKarpInfo`, `boyerMooreInfo`, `ahoCorasickInfo`, `levenshteinInfo`, and `suffixArrayInfo` return explicitly imported result interfaces with input snapshots and deterministic preprocessing, comparison, transition, failure, edit-distance, and suffix-sorting metrics
 
 The runtime exposes a C ABI that the generated LLVM code links against at compile time. The runtime is statically linked into the final binary and does not use a tracing garbage collector. Generated code and runtime services currently combine stack allocation, explicit heap allocation and targeted cleanup; deterministic destruction for every resource type and a formal absence-of-leaks guarantee remain pending.
 
@@ -996,8 +1007,8 @@ Borrow a value without transferring ownership:
 // Immutable borrow — multiple allowed simultaneously
 const name: string = "tyrus";
 const r: &string = &name;
-console.log(name);  // OK — name still owns the value
-console.log(r);     // OK — reading through the borrow
+console.log(name); // OK — name still owns the value
+console.log(r); // OK — reading through the borrow
 
 // Mutable borrow — only one allowed, no other borrows may exist
 let counter: i32 = 0;
@@ -1009,27 +1020,28 @@ Temporary borrows end at the end of the statement, while borrows stored in a bin
 
 ```typescript
 let name: string = "Ada";
-console.log(&name);   // temporary borrow ends here
-name = "Grace";       // OK
+console.log(&name); // temporary borrow ends here
+name = "Grace"; // OK
 
 if (true) {
     const borrowed: &string = &name;
     console.log(borrowed);
 }
-                   // stored borrow ends here
-name = "Linus";       // OK
+// stored borrow ends here
+name = "Linus"; // OK
 ```
 
 Reference lifetimes are inferred. A reference cannot outlive the value it points to, and the compiler rejects references that escape a local scope:
 
 ```typescript
 const identity = (name: &string): &string => {
-    return name;      // OK — returns a reference received from the caller
+    return name; // OK — returns a reference received from the caller
 };
 
 const bad = (): &string => {
     const name: string = "Ada";
-    return &name;     // ERROR: cannot return reference to local variable `name`
+
+    return &name; // ERROR: cannot return reference to local variable `name`
 };
 ```
 
@@ -1056,7 +1068,7 @@ interface Profile {
 const profile: Profile = {};
 const name: string? = profile.nickname; // absent optional field
 const other: string? = "hello";         // has a value
-const missing: string? = None;            // explicit absence
+const missing: string? = None;          // explicit absence
 
 // Nullish coalescing operator
 const value: string = name ?? "default";
@@ -2416,7 +2428,7 @@ Enums are validated for safety:
 `console.log` prints an enum directly by its underlying value, just like TypeScript, so no cast is needed for output:
 
 ```typescript
-console.log(Role.Admin); // prints: admin
+console.log(Role.Admin); // admin
 const name: string = Role.Admin as string; // explicit cast to use as a string
 ```
 
@@ -3148,6 +3160,7 @@ if (x > 10) {
 
 // while
 let i: i32 = 0;
+
 while (i < 10) {
     i += 1;
 }
