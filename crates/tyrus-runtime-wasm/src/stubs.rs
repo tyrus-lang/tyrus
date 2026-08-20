@@ -754,22 +754,7 @@ fs_stub!(tyrus_fs_atomic_write, i32, -1);
 fs_stub!(tyrus_fs_watch, i32, -1);
 fs_stub!(tyrus_fs_watcher_close, i32, -1);
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_fs_take_error() -> *mut c_char {
-    ptr::null_mut()
-}
-
 // ── OS stubs ────────────────────────────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_platform() -> *mut c_char {
-    alloc_c_string("wasm")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_arch() -> *mut c_char {
-    alloc_c_string("wasm32")
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_os_system_name() -> *mut c_char {
@@ -832,32 +817,7 @@ pub unsafe extern "C" fn tyrus_os_free_mem() -> u64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_cpus() -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_cpu_temp() -> f64 {
-    0.0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_load_avg() -> *mut c_char {
-    alloc_c_string("[0.0, 0.0, 0.0]")
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_os_battery() -> *mut c_char {
-    alloc_c_string("{}")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_network_interfaces() -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_user_info() -> *mut c_char {
     alloc_c_string("{}")
 }
 
@@ -867,123 +827,18 @@ pub unsafe extern "C" fn tyrus_os_clipboard_read() -> *mut c_char {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_clipboard_write(_: *const c_char) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_notify(_: *const c_char, _: *const c_char, _: i32) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_open_url(_: *const c_char) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_reveal_in_folder(_: *const c_char) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_trash(_: *const c_char) -> i32 {
-    -1
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_os_terminal_size() -> *mut c_char {
     alloc_c_string("{\"width\":80,\"height\":24}")
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_os_is_dark_mode() -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_is_screen_locked() -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_is_session_locked() -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_has_capability(_: *const c_char) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_system_fonts() -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_accessible_color_contrast(_: f64, _: f64, _: f64) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_allow_sleep() -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_prevent_sleep() -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_request_attention(_: i32) -> i32 {
-    -1
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_os_clear_error() {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_os_take_error() -> *mut c_char {
-    ptr::null_mut()
-}
 
 // ── Process stubs ───────────────────────────────────────────────────────────
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_process_pid() -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_process_ppid() -> i64 {
-    0
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_process_cwd() -> *mut c_char {
     alloc_c_string("/")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_process_argv() -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_process_uptime() -> f64 {
-    0.0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_process_memory_usage() -> *mut c_char {
-    alloc_c_string("{}")
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_process_cpu_usage() -> *mut c_char {
-    alloc_c_string("{}")
 }
 
 // ── Env stubs ───────────────────────────────────────────────────────────────
@@ -999,14 +854,6 @@ pub unsafe extern "C" fn tyrus_env_init_sealed(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_env_require(
-    _name: *const c_char,
-    _type_code: i32,
-    _message: *const c_char,
-) {
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_env_get_str(_: *const c_char) -> *mut c_char {
     // Return an empty string instead of null — the generated boilerplate
     // immediately calls strcmp() on the result, and strcmp(null, ...) is UB.
@@ -1014,98 +861,7 @@ pub unsafe extern "C" fn tyrus_env_get_str(_: *const c_char) -> *mut c_char {
     EMPTY.as_ptr() as *mut c_char
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_i64(_: *const c_char) -> *mut i64 {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_u64(_: *const c_char) -> *mut u64 {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_f64(_: *const c_char) -> *mut f64 {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_env_get_bool(_: *const c_char) -> *mut i64 {
-    ptr::null_mut()
-}
-
 // ── HTTP stubs ──────────────────────────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_new() -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_free(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_listen(_: *mut c_void, _: *const c_char, _: i32) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_all(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *const c_char,
-    _: *const c_char,
-    _: *const c_char,
-) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_cors(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *const c_char,
-    _: *const c_char,
-    _: *const c_char,
-    _: i32,
-    _: i32,
-) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_router_fallback(_: *mut c_void, _: *const c_char) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_error(
-    _: *mut c_void,
-    _: i32,
-    _: *const c_char,
-    _: *const c_char,
-) {
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_set_cookie(
-    _: *mut c_void,
-    _: *const c_char,
-    _: *const c_char,
-    _: *const c_char,
-) {
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_reply_clear_cookie(_: *mut c_void, _: *const c_char) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_own_response_body(_: *mut c_void) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_http_set_validation_error(_: *mut c_void, _: *const c_char) {}
 
 // ── Crypto stubs ────────────────────────────────────────────────────────────
 
@@ -1127,16 +883,6 @@ pub unsafe extern "C" fn tyrus_crypto_rand_random_float() -> f64 {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_rand_random_int() -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_rand_random_bytes(_: usize) -> *mut u8 {
-    ptr::null_mut()
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_rand_uuidv4() -> *mut c_char {
     alloc_c_string("00000000-0000-0000-0000-000000000000")
 }
@@ -1152,40 +898,13 @@ pub unsafe extern "C" fn tyrus_crypto_rand_ulid() -> *mut c_char {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_encode_utf8(_: *const c_char) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_crypto_decode_utf8(_: *const u8, _: usize) -> *mut c_char {
     ptr::null_mut()
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_crypto_timing_safe_equal(
-    _: *const u8,
-    _: *const u8,
-    _: usize,
-) -> i64 {
-    0
-}
-
 // ── Tasks stubs ─────────────────────────────────────────────────────────────
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_tasks_sleep(_: u64) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_tasks_cancel() {}
-
 // ── CLI stubs ───────────────────────────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_stdout_is_terminal() -> i64 {
-    0
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_stdout_lock_begin() {}
@@ -1199,24 +918,9 @@ pub unsafe extern "C" fn tyrus_stderr_lock_begin() {}
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_stderr_lock_end() {}
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_console_stderr_color_enabled() -> i32 {
-    0
-}
-
 // ── Style stubs ─────────────────────────────────────────────────────────────
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_style(_: *const c_char, _: *const c_char) -> *mut c_char {
-    alloc_c_string("")
-}
-
 // ── Figlet stub ─────────────────────────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_figlet(_: *const c_char) -> *mut c_char {
-    alloc_c_string("")
-}
 
 // ── Promise stubs (minimal — needed for linking) ────────────────────────────
 
@@ -1225,101 +929,7 @@ pub unsafe extern "C" fn tyrus_promise_new() -> *mut c_void {
     ptr::null_mut()
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_free(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_retain(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_resolve(_: *mut c_void, _: *const c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_reject(_: *mut c_void, _: *const c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_fulfill(_: *mut c_void, _: *const c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_fulfill_owned(_: *mut c_void, _: *const c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_state(_: *const c_void) -> i32 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_pending(_: *const c_void) -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_take_value(_: *mut c_void) -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_value_ptr(_: *const c_void) -> *const c_void {
-    ptr::null()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_error_code(_: *const c_void) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_error_message(_: *const c_void) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_resolve_void(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_reject_pending(_: *mut c_void, _: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_propagate_failure(_: *mut c_void, _: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_clone_aggregate_error(_: *const c_void) -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_aggregate_error_at(
-    _: *const c_void,
-    _: usize,
-) -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_promise_aggregate_error_count(_: *const c_void) -> usize {
-    0
-}
-
 // ── Async stubs ─────────────────────────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_block_on(_: *mut c_void) -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_new() -> *mut c_void {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_free(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_retain(_: *mut c_void) {}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_async_task_schedule(_: *mut c_void) {}
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_async_task_wake(_: *mut c_void) {}
@@ -1337,19 +947,11 @@ pub unsafe extern "C" fn tyrus_drop_async_copy_array(_: *mut c_void) {}
 pub unsafe extern "C" fn tyrus_drop_async_string_array(_: *mut c_void) {}
 
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_drop_async_aggregate_error(_: *mut c_void) {}
-
-#[no_mangle]
 pub unsafe extern "C" fn tyrus_drop_promise_closure_context(_: *mut c_void) {}
 
 // ── Regex stubs (basic — real regex needs a WASM-compatible crate) ───────────
 
 // ── Net stubs ───────────────────────────────────────────────────────────────
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_resolve(_: *const c_char) -> *mut c_char {
-    alloc_c_string("[]")
-}
 
 #[no_mangle]
 pub unsafe extern "C" fn tyrus_net_parse_ip_address(_: *const c_char) -> *mut c_char {
@@ -1360,249 +962,6 @@ pub unsafe extern "C" fn tyrus_net_parse_ip_address(_: *const c_char) -> *mut c_
 pub unsafe extern "C" fn tyrus_net_parse_socket_address(_: *const c_char) -> *mut c_char {
     ptr::null_mut()
 }
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_ping(_: *const c_char, _: i32) -> i32 {
-    -1
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_reverse_lookup(_: *const c_char) -> *mut c_char {
-    ptr::null_mut()
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_supports_icmp() -> i64 {
-    0
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_net_traceroute(_: *const c_char, _: i32, _: i32) -> *mut c_char {
-    alloc_c_string("[]")
-}
-
-// ── Temporal stubs ──────────────────────────────────────────────────────────
-
-/// On wasm32, Instant is { i64 seconds, u32 nanoseconds } = 12 bytes.
-#[repr(C)]
-pub struct WasmInstant {
-    seconds: i64,
-    nanoseconds: u32,
-}
-
-/// On wasm32, ZonedDateTime is { i64 seconds, u32 nanoseconds, i32 time_zone } = 16 bytes.
-#[repr(C)]
-pub struct WasmZonedDateTime {
-    seconds: i64,
-    nanoseconds: u32,
-    time_zone: i32,
-}
-
-/// On wasm32, TemporalErrorTaken is { ptr code, ptr message } = 8 bytes.
-#[repr(C)]
-pub struct WasmTemporalErrorTaken {
-    code: *mut c_char,
-    message: *mut c_char,
-}
-
-/// Codegen calls: `tyrus_temporal_instant_now(out: *mut Instant) -> void`.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_now(out: *mut WasmInstant) {
-    if !out.is_null() {
-        unsafe {
-            (*out).seconds = 1735689600; // 2025-01-01T00:00:00Z
-            (*out).nanoseconds = 0;
-        }
-    }
-}
-
-/// Codegen calls: `tyrus_temporal_take_error(out: *mut TemporalErrorTaken) -> void`.
-/// WASM stubs never set errors, so this zeroes the struct (no error).
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_take_error(out: *mut WasmTemporalErrorTaken) {
-    if !out.is_null() {
-        unsafe {
-            ptr::write_bytes(out, 0, 1);
-        }
-    }
-}
-
-/// Codegen calls: `tyrus_temporal_instant_to_string(instant: *const Instant) -> *mut c_char`.
-/// Returns a fixed ISO-8601 string for the stub instant.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_to_string(
-    instant: *const WasmInstant,
-) -> *mut c_char {
-    if instant.is_null() {
-        return alloc_c_string("1970-01-01T00:00:00Z");
-    }
-    let inst = unsafe { &*instant };
-    let secs = inst.seconds;
-    let mut buf = [0u8; 64];
-    let mut pos = 0;
-    // Simple integer-to-decimal for seconds since epoch.
-    let mut val = if secs < 0 { -secs } else { secs } as u64;
-    let mut digits = [0u8; 20];
-    let mut ndigits = 0usize;
-    if val == 0 {
-        digits[0] = b'0';
-        ndigits = 1;
-    } else {
-        while val > 0 {
-            digits[ndigits] = b'0' + (val % 10) as u8;
-            val /= 10;
-            ndigits += 1;
-        }
-        digits[..ndigits].reverse();
-    }
-    if secs < 0 {
-        buf[pos] = b'-';
-        pos += 1;
-    }
-    // Pad to at least 10 digits (seconds).
-    let pad = 10usize.saturating_sub(ndigits);
-    for _ in 0..pad {
-        buf[pos] = b'0';
-        pos += 1;
-    }
-    for i in 0..ndigits {
-        buf[pos] = digits[i];
-        pos += 1;
-    }
-    // Append a fixed time component (all stubs use midnight UTC).
-    let suffix = b".000000000Z";
-    let mut i = 0;
-    while i < suffix.len() {
-        buf[pos] = suffix[i];
-        pos += 1;
-        i += 1;
-    }
-    alloc_c_string(core::str::from_utf8(&buf[..pos]).unwrap_or("1970-01-01T00:00:00Z"))
-}
-
-/// Codegen calls: `tyrus_temporal_timezone_from(name: *const c_char) -> i32`.
-/// Returns a fixed ordinal (0 = UTC) for any timezone name in the stub.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_timezone_from(_name: *const c_char) -> i32 {
-    0 // UTC ordinal
-}
-
-/// Codegen calls: `tyrus_temporal_instant_to_zoned_date_time(
-///     instant: *const Instant, time_zone: i32, out: *mut ZonedDateTime
-/// ) -> void`.
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_to_zoned_date_time(
-    instant: *const WasmInstant,
-    time_zone: i32,
-    out: *mut WasmZonedDateTime,
-) {
-    if !out.is_null() {
-        let (secs, nanos) = if !instant.is_null() {
-            unsafe { ((*instant).seconds, (*instant).nanoseconds) }
-        } else {
-            (0i64, 0u32)
-        };
-        unsafe {
-            (*out).seconds = secs;
-            (*out).nanoseconds = nanos;
-            (*out).time_zone = time_zone;
-        }
-    }
-}
-
-/// Stubs for all remaining temporal functions the codegen may reference.
-/// Each stub returns a safe default or zero-filled struct.
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_from(_input: *const c_char, out: *mut WasmInstant) {
-    if !out.is_null() {
-        unsafe {
-            (*out).seconds = 0;
-            (*out).nanoseconds = 0;
-        }
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_from_epoch_milliseconds(
-    milliseconds: i64,
-    out: *mut WasmInstant,
-) {
-    if !out.is_null() {
-        unsafe {
-            (*out).seconds = milliseconds / 1000;
-            (*out).nanoseconds = ((milliseconds % 1000) * 1_000_000) as u32;
-        }
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_to_epoch_milliseconds(
-    instant: *const WasmInstant,
-) -> i64 {
-    if instant.is_null() {
-        return 0;
-    }
-    let inst = unsafe { &*instant };
-    inst.seconds * 1000 + (inst.nanoseconds / 1_000_000) as i64
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_add_duration(
-    instant: *const WasmInstant,
-    _duration: *const u8,
-    out: *mut WasmInstant,
-) {
-    if !out.is_null() {
-        let (secs, nanos) = if !instant.is_null() {
-            unsafe { ((*instant).seconds, (*instant).nanoseconds) }
-        } else {
-            (0i64, 0u32)
-        };
-        unsafe {
-            (*out).seconds = secs;
-            (*out).nanoseconds = nanos;
-        }
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_subtract_duration(
-    instant: *const WasmInstant,
-    _duration: *const u8,
-    out: *mut WasmInstant,
-) {
-    if !out.is_null() {
-        let (secs, nanos) = if !instant.is_null() {
-            unsafe { ((*instant).seconds, (*instant).nanoseconds) }
-        } else {
-            (0i64, 0u32)
-        };
-        unsafe {
-            (*out).seconds = secs;
-            (*out).nanoseconds = nanos;
-        }
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tyrus_temporal_instant_equals(
-    left: *const WasmInstant,
-    right: *const WasmInstant,
-) -> i32 {
-    if left.is_null() || right.is_null() {
-        return 0;
-    }
-    let l = unsafe { &*left };
-    let r = unsafe { &*right };
-    if l.seconds == r.seconds && l.nanoseconds == r.nanoseconds {
-        1
-    } else {
-        0
-    }
-}
-
-// ── Set stubs (needed for linking) ──────────────────────────────────────────
 
 // ── setjmp / longjmp for WASM try/catch ────────────────────────────────────
 //

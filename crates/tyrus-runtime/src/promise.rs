@@ -1,6 +1,7 @@
 //! Native Promise handle ABI used by async lowering.
 
 use super::*;
+pub use crate::abi::TyrusPromiseDrop;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
@@ -9,7 +10,6 @@ pub const TYRUS_PROMISE_FULFILLED: i32 = 1;
 pub const TYRUS_PROMISE_REJECTED: i32 = 2;
 pub const TYRUS_PROMISE_CANCELLED: i32 = 3;
 
-pub type TyrusPromiseDrop = Option<unsafe extern "C" fn(*mut c_void)>;
 pub type TyrusPromiseWake = Option<unsafe extern "C" fn(*mut c_void)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

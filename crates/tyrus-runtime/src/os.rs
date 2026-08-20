@@ -4,7 +4,7 @@
 //! `crates/tyrus-core/src/os.rs`, which is what the compiler and the LSP show
 //! to the user as `OsPlatform`/`OsArch` members.
 
-use super::abi::TyrusArray;
+use super::abi::{ColorFfi, NotifyOptionsFfi, OsErrorTaken, TyrusArray, UserInfo};
 use std::ffi::{c_char, CStr};
 
 /// Returns the `OsPlatform` ordinal for the target this binary was compiled for.
@@ -91,12 +91,6 @@ pub extern "C" fn tyrus_os_language() -> *mut c_char {
 /// exactly: `username`, `homedir`, `shell`, each an owned C string the caller
 /// takes ownership of (or null on invalid UTF-8, unreachable in practice
 /// since a tyrus `string` is already valid UTF-8 by construction).
-#[repr(C)]
-pub struct UserInfo {
-    pub username: *mut c_char,
-    pub homedir: *mut c_char,
-    pub shell: *mut c_char,
-}
 
 /// Serializes every call into `whoami`/`directories`'s user/passwd lookups
 /// (`whoami::fallible::realname()`, `directories::BaseDirs`/`UserDirs::new()`,
@@ -606,11 +600,6 @@ pub extern "C" fn tyrus_os_clear_error() {
 /// process-lifetime storage (a string literal) that the generated caller may
 /// retain but must not free — the same convention `tyrus_crypto_take_error`
 /// already uses for `Error.message`.
-#[repr(C)]
-pub struct OsErrorTaken {
-    pub code: *mut c_char,
-    pub message: *mut c_char,
-}
 
 /// Consumes the current thread's pending `tyrus:os` error, if any, filling
 /// `out`. Leaves `out` untouched (the caller's own pre-zeroed slot) when
@@ -735,12 +724,6 @@ pub unsafe extern "C" fn tyrus_os_reveal_in_folder(path: *const c_char) {
 /// the same convention in the opposite, output, direction). `icon` boxes a
 /// `*mut c_char`; `urgency` boxes an `i32` `NotifyUrgency` ordinal; `timeout`
 /// boxes a `u32` (milliseconds).
-#[repr(C)]
-pub struct NotifyOptionsFfi {
-    pub icon: *mut c_char,
-    pub urgency: *mut c_char,
-    pub timeout: *mut c_char,
-}
 
 unsafe fn unbox_str(boxed: *mut c_char) -> Option<String> {
     if boxed.is_null() {
@@ -1152,12 +1135,6 @@ pub unsafe extern "C" fn tyrus_os_system_fonts(out_array: *mut TyrusArray) {
 
 /// Field layout mirrors `Color` (`crates/tyrus-core/src/builtin_interfaces.rs`)
 /// exactly: `r`/`g`/`b`, each an `u8` (0-255) sRGB channel.
-#[repr(C)]
-pub struct ColorFfi {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-}
 
 /// Converts one 0-255 sRGB channel to its linear-light value, the first step
 /// of the WCAG relative luminance formula.

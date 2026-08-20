@@ -29,10 +29,39 @@ Abra [playground.tyruslang.org](https://playground.tyruslang.org) em qualquer na
 5. O Worker executa o código e captura stdout/stderr.
 6. A saída é exibida no painel de saída.
 
+## O que roda no sandbox
+
+O playground executa seu programa no navegador, então tudo que depende de um sistema operacional por trás não funciona ali. O restante funciona — a linguagem em si, a biblioteca padrão e as partes do runtime que são computação pura.
+
+Disponível: strings e expressões regulares, arrays e seus métodos funcionais, `Map` e `Set`, `decimal`, JSON, matemática, validadores e `tyrus:temporal`, incluindo conversão de fuso horário.
+
+Indisponível: `tyrus:os`, `tyrus:fs`, `tyrus:net`, `tyrus:http`, `process` e `tyrus:env`.
+
+Chamar uma API indisponível não derruba o programa. Dependendo da API, ela lança um erro capturável cujo `code` segue o formato `ERR_<MÓDULO>_UNAVAILABLE`, ou interrompe o programa com uma mensagem nomeando o que foi acessado. Nos dois casos o motivo aparece no painel de saída.
+
+```tyrus
+import { cpus } from "tyrus:os";
+
+const main = (): void => {
+    const cores = cpus(); // [!code warning]
+    console.log(cores.length);
+};
+```
+
+```
+ERR_OS_UNAVAILABLE: `cpus` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
+```
+
+::: warning `async`/`await` não roda no playground
+Código assíncrono compila, mas não há o que o conduza: o sandbox não tem executor de tarefas, e `main()` roda até o fim de forma síncrona. Um programa que usa `await` não vai produzir o resultado esperado. Rode localmente com `tyrus run`.
+
+Isto é uma propriedade do sandbox, não uma lacuna da linguagem — código assíncrono funciona normalmente fora do playground.
+:::
+
 ## Limitações
 
 - O código é limitado a 8 KB.
 - A execução é limitada a 5 segundos.
 - A memória WASM é limitada a 8 MB.
-- Módulos de sistema de arquivos, rede e SO estão indisponíveis no sandbox.
+- Módulos de sistema de arquivos, rede, SO e a execução de `async`/`await` estão indisponíveis no sandbox.
 - A compilação tem limite de 5 requisições por minuto por IP.

@@ -142,6 +142,33 @@ const LENGTH_ARITHMETIC: &[(&str, &str)] = &[
             };
         "#,
     ),
+    // Element sizes reach the array helpers as `u64` on both targets while the
+    // collection constructors take `usize`. Getting either direction wrong is
+    // the same invalid-IR failure, so both widths are exercised here: an array
+    // of owned elements drives `clone_owned`/`own_elements`/`drop_owned_contents`.
+    (
+        "owned-element-array",
+        r#"
+            const main = (): void => {
+                const nested: i32[][] = [[1, 2], [3]];
+                const part: i32[][] = nested.slice(0, 1);
+                console.log(part.length);
+            };
+        "#,
+    ),
+    (
+        "validation-error-describe",
+        r#"
+            interface Account {
+                @min(18)
+                age: i32;
+            }
+            const main = (): void => {
+                const account: Account = { age: 20 };
+                console.log(account.age);
+            };
+        "#,
+    ),
 ];
 
 #[test]

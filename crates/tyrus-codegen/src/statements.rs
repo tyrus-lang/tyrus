@@ -4091,9 +4091,12 @@ impl<'ctx> Codegen<'ctx> {
                     .builder
                     .build_extract_value(issues, 1, "throw.validation.issues.len")
                     .unwrap();
+                // The runtime takes the count as `usize`, which is narrower than
+                // the extracted `i64` on wasm.
+                let count = self.truncate_to_usize(count.into_int_value());
                 let describe = self.declare_libc_fn(
                     "tyrus_validation_error_describe",
-                    &[ptr_ty.into(), ptr_ty.into(), self.context.i64_type().into()],
+                    &[ptr_ty.into(), ptr_ty.into(), self.usize_type().into()],
                     Some(ptr_ty.into()),
                 );
                 self.builder

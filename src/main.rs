@@ -1278,6 +1278,19 @@ fn cmd_build(
             // Failing the link instead turns a silent runtime landmine into a
             // build error naming the exact function.
             ld_command.arg("--fatal-warnings");
+            // The runtime imports exactly one thing from the host: the wall
+            // clock, which a WASM instance has no syscall for. Naming it in an
+            // allow-undefined file rather than passing a blanket
+            // `--allow-undefined` keeps every *other* missing symbol a link
+            // error — a runtime function that failed to build would otherwise
+            // become a silent host import that never gets supplied.
+            let undefined_path = target_dir.join("wasm-host-imports.txt");
+            if fs::write(&undefined_path, "tyrus_host_now_millis\n").is_ok() {
+                ld_command.arg(format!(
+                    "--allow-undefined-file={}",
+                    undefined_path.to_string_lossy()
+                ));
+            }
             // Link against the WASM runtime staticlib if available.
             if let Some(wasm_runtime) = find_wasm_runtime_library() {
                 ld_command.arg(&wasm_runtime);

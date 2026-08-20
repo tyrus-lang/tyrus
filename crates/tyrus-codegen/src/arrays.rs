@@ -1548,7 +1548,12 @@ impl<'ctx> Codegen<'ctx> {
                     let clone_element = self.emit_array_element_clone(element)?;
                     let own_elements = self.declare_libc_fn(
                         "tyrus_array_own_elements",
-                        &[pointer.into(), self.usize_type().into(), pointer.into()],
+                        // `u64` on both targets, like every array element size.
+                        &[
+                            pointer.into(),
+                            self.context.i64_type().into(),
+                            pointer.into(),
+                        ],
                         Some(i32_type.into()),
                     );
                     let status = self

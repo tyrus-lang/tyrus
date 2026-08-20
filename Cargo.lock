@@ -4894,10 +4894,12 @@ name = "tyrus-runtime-wasm"
 version = "0.1.0"
 dependencies = [
  "dlmalloc",
+ "jiff",
  "libc",
  "regex",
  "serde_json",
  "tyrus-decimal",
+ "tyrus-temporal-data",
  "tyrus-validators",
 ]
 

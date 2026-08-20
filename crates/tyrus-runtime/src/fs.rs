@@ -1,5 +1,6 @@
 //! Native filesystem operations for `tyrus:fs`.
 
+use super::abi::FsErrorTaken;
 use crate::promise::TyrusPromise;
 use crate::strings::alloc_string;
 use std::ffi::{c_char, CStr, CString};
@@ -34,11 +35,6 @@ macro_rules! fs_error {
 /// Field layout mirrors `FsError` (`crates/tyrus-core/src/builtin_interfaces.rs`)
 /// exactly: `code` and `message`, each a pointer into immutable
 /// process-lifetime storage.
-#[repr(C)]
-pub struct FsErrorTaken {
-    pub code: *mut c_char,
-    pub message: *mut c_char,
-}
 
 /// Consumes the current thread's pending `tyrus:fs` error, if any, filling
 /// `out`. Leaves `out` untouched when nothing is pending.

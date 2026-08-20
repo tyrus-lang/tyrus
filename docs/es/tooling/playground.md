@@ -29,10 +29,39 @@ Abre [playground.tyruslang.org](https://playground.tyruslang.org) en cualquier n
 5. El Worker ejecuta el código y captura stdout/stderr.
 6. La salida se muestra en el panel de salida.
 
+## Qué se ejecuta en el sandbox
+
+El playground ejecuta tu programa en el navegador, así que todo lo que necesite un sistema operativo detrás no puede funcionar ahí. El resto sí funciona: el lenguaje en sí, la biblioteca estándar y las partes del runtime que son cómputo puro.
+
+Disponible: cadenas y expresiones regulares, arreglos y sus métodos funcionales, `Map` y `Set`, `decimal`, JSON, matemáticas, validadores y `tyrus:temporal`, incluida la conversión de zona horaria.
+
+No disponible: `tyrus:os`, `tyrus:fs`, `tyrus:net`, `tyrus:http`, `process` y `tyrus:env`.
+
+Llamar a una API no disponible no hace fallar el programa. Según la API, lanza un error capturable cuyo `code` sigue el formato `ERR_<MÓDULO>_UNAVAILABLE`, o detiene el programa con un mensaje que nombra lo que se intentó usar. En ambos casos el motivo aparece en el panel de salida.
+
+```tyrus
+import { cpus } from "tyrus:os";
+
+const main = (): void => {
+    const cores = cpus(); // [!code warning]
+    console.log(cores.length);
+};
+```
+
+```
+ERR_OS_UNAVAILABLE: `cpus` is not available in the playground sandbox, which runs your program in the browser with no operating system, filesystem or network access
+```
+
+::: warning `async`/`await` no se ejecuta en el playground
+El código asíncrono compila, pero no hay nada que lo impulse: el sandbox no tiene ejecutor de tareas y `main()` corre hasta el final de forma síncrona. Un programa que usa `await` no producirá el resultado esperado. Ejecútalo localmente con `tyrus run`.
+
+Esto es una propiedad del sandbox, no una carencia del lenguaje: el código asíncrono funciona normalmente fuera del playground.
+:::
+
 ## Limitaciones
 
 - El código está limitado a 8 KB.
 - La ejecución está limitada a 5 segundos.
 - La memoria WASM está limitada a 8 MB.
-- Los módulos de sistema de archivos, red y SO no están disponibles en el sandbox.
+- Los módulos de sistema de archivos, red, SO y la ejecución de `async`/`await` no están disponibles en el sandbox.
 - La compilación tiene un límite de 5 solicitudes por minuto por IP.

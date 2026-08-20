@@ -32,9 +32,12 @@ use std::ptr;
 static ALLOC: alloc::OomReporting = alloc::OomReporting;
 
 pub mod alloc;
+pub mod handles;
 pub mod output;
+pub mod sandbox;
 pub mod stubs;
 pub mod types;
+pub mod unavailable;
 
 // ── Shared verbatim with `tyrus-runtime` ─────────────────────────────────────
 //
@@ -74,17 +77,24 @@ pub mod set;
 /// former wasm copy had 27 of these 69 functions and disagreed on several.
 #[path = "../../tyrus-runtime/src/strings.rs"]
 pub mod strings;
+/// Dates and times. Timezone data is bundled rather than read from the system,
+/// so only the wall clock needs the host — see `now_timestamp` in the module.
+#[path = "../../tyrus-runtime/src/temporal.rs"]
+pub mod temporal;
 #[path = "../../tyrus-runtime/src/validation.rs"]
 pub mod validation;
 
 pub use abi::*;
 pub use closure::*;
 pub use decimal::*;
+pub use handles::*;
 pub use json::*;
 pub use map::*;
 pub use panic::*;
 pub use set::*;
 pub use strings::*;
+pub use temporal::*;
+pub use unavailable::*;
 pub use validation::*;
 
 use abi::text;

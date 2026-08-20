@@ -22,6 +22,10 @@ dlmalloc = { version = "0.2", features = ["global"] }
 regex.workspace = true
 libc.workspace = true
 serde_json.workspace = true
+# `temporal` is shared source; jiff bundles its own tzdb, so timezone lookup
+# works in the sandbox with no host help. Only the clock needs an import.
+jiff.workspace = true
+tyrus-temporal-data = { path = "../tyrus-temporal-data" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

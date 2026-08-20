@@ -53,7 +53,14 @@ async function handleRun(id: number, request: WorkerRequest & { type: 'run' }): 
     });
 
     const imports = {
-        env: { memory },
+        env: {
+            memory,
+            // A WASM instance has no clock of its own, so `instantNow()` reads
+            // this instead of a syscall. It is the only host function the
+            // runtime imports; everything else in `tyrus:temporal` is
+            // arithmetic over values and needs no help.
+            tyrus_host_now_millis: (): number => Date.now(),
+        },
     };
 
     let instance: WebAssembly.Instance;

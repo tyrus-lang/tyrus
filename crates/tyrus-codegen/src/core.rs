@@ -15745,7 +15745,8 @@ impl<'ctx> Codegen<'ctx> {
                     &[
                         pointer.into(),
                         pointer.into(),
-                        self.usize_type().into(),
+                        // `u64` on both targets, like every array element size.
+                        self.context.i64_type().into(),
                         pointer.into(),
                     ],
                     Some(self.context.i32_type().into()),
@@ -16549,9 +16550,18 @@ impl<'ctx> Codegen<'ctx> {
                 let element_size = self.llvm_type(element).size_of().ok_or_else(|| {
                     format!("error: async array element `{element}` must be sized")
                 })?;
+                // The runtime takes this width as `u64` on both targets, not
+                // `usize`: element sizes travel at a fixed width so the array
+                // helpers keep one signature everywhere. Declaring it as
+                // `usize` made the call pass an `i64` into an `i32` parameter
+                // on wasm, which LLVM rejects.
                 let drop_contents = self.declare_libc_fn(
                     "tyrus_array_drop_owned_contents",
-                    &[pointer.into(), self.usize_type().into(), pointer.into()],
+                    &[
+                        pointer.into(),
+                        self.context.i64_type().into(),
+                        pointer.into(),
+                    ],
                     None,
                 );
                 self.builder
