@@ -166,7 +166,7 @@ fi
 
 echo "=== Snippet F: Import tyrus:os (must fail with --sandbox) ==="
 if [ -n "$BACKEND_URL" ]; then
-    RESULT=$(compile_backend "$SCRIPT_DIR/F_import_process.tyr")
+    RESULT=$(compile_backend "$SCRIPT_DIR/F_import_os.tyr")
     if [ "$RESULT" = "403" ]; then
         log_pass "Backend rejected import tyrus:os"
     else
@@ -175,7 +175,7 @@ if [ -n "$BACKEND_URL" ]; then
 else
     expect_local_rejection \
         "Compiler rejected import tyrus:os with --sandbox" \
-        "$SCRIPT_DIR/F_import_process.tyr" \
+        "$SCRIPT_DIR/F_import_os.tyr" \
         "not available in a sandboxed build"
 fi
 
