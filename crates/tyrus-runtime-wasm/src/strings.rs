@@ -3,7 +3,7 @@
 use crate::types::{alloc_c_string, realloc, text, TyrusArray};
 use std::ffi::c_char;
 use std::ptr;
-use tyrus_validators::{char_byte_offset, char_count, normalize_char_index};
+use tyrus_validators::{char_byte_offset, char_count, char_index_at_byte, normalize_char_index};
 
 /// Returns the number of Unicode code points (char count), not byte length.
 ///
@@ -157,28 +157,47 @@ pub unsafe extern "C" fn tyrus_string_ends_with(s: *const c_char, suffix: *const
     i64::from(t.ends_with(&*sfx))
 }
 
-/// Returns the index of the first occurrence of `search` in `s`, or -1.
+/// Same rule as the native runtime's `clamp_byte_index`: a negative index
+/// means the start, anything past the end means the end.
+fn clamp_char_index(index: i64, count: usize) -> usize {
+    if index < 0 {
+        0
+    } else {
+        (index as usize).min(count)
+    }
+}
+
+/// Returns the index of the first occurrence of `search` at or after
+/// `from_index`, or -1.
 ///
 /// # Safety
 /// Both pointers must be valid NUL-terminated C strings.
 #[no_mangle]
-pub unsafe extern "C" fn tyrus_string_index_of(s: *const c_char, search: *const c_char) -> i64 {
-    let Ok(haystack) = text(s) else {
+pub unsafe extern "C" fn tyrus_string_index_of(
+    s: *const c_char,
+    search: *const c_char,
+    from_index: i64,
+) -> i64 {
+    let (Ok(haystack), Ok(needle)) = (text(s), text(search)) else {
         return -1;
     };
-    let Ok(needle) = text(search) else {
-        return -1;
-    };
-    match haystack.find(&*needle) {
-        Some(byte_pos) => {
-            let char_pos = haystack[..byte_pos].chars().count() as i64;
-            char_pos
-        }
-        None => -1,
+    let count = char_count(&haystack);
+    if needle.is_empty() {
+        return clamp_char_index(from_index, count) as i64;
     }
+    let from = from_index.max(0) as usize;
+    if from >= count {
+        return -1;
+    }
+    let from = char_byte_offset(&haystack, from);
+    haystack[from..]
+        .find(&*needle)
+        .map(|offset| char_index_at_byte(&haystack, offset + from))
+        .unwrap_or(-1)
 }
 
-/// Returns the index of the last occurrence of `search` in `s`, or -1.
+/// Returns the index of the last occurrence of `search` starting at or before
+/// `from_index`, or -1.
 ///
 /// # Safety
 /// Both pointers must be valid NUL-terminated C strings.
@@ -186,20 +205,30 @@ pub unsafe extern "C" fn tyrus_string_index_of(s: *const c_char, search: *const 
 pub unsafe extern "C" fn tyrus_string_last_index_of(
     s: *const c_char,
     search: *const c_char,
+    from_index: i64,
 ) -> i64 {
-    let Ok(haystack) = text(s) else {
+    let (Ok(haystack), Ok(needle)) = (text(s), text(search)) else {
         return -1;
     };
-    let Ok(needle) = text(search) else {
-        return -1;
-    };
-    match haystack.rfind(&*needle) {
-        Some(byte_pos) => {
-            let char_pos = haystack[..byte_pos].chars().count() as i64;
-            char_pos
-        }
-        None => -1,
+    let count = char_count(&haystack);
+    if needle.is_empty() {
+        return clamp_char_index(from_index, count) as i64;
     }
+    // `from_index` is the last character position the match may *start* at, so
+    // the search window ends `needle` bytes after it.
+    let from = if from_index < 0 || from_index as usize >= count {
+        haystack.len()
+    } else {
+        char_byte_offset(&haystack, from_index as usize).saturating_add(needle.len())
+    };
+    let from = from.min(haystack.len());
+    if from < needle.len() {
+        return -1;
+    }
+    haystack[..from]
+        .rfind(&*needle)
+        .map(|offset| char_index_at_byte(&haystack, offset))
+        .unwrap_or(-1)
 }
 
 /// Returns the lowercased copy of `s`.

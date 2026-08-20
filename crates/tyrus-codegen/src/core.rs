@@ -2152,6 +2152,26 @@ impl<'ctx> Codegen<'ctx> {
         }
     }
 
+    /// Widen a pointer-sized integer (`usize_type`) to `i64`, the width the
+    /// rest of codegen does index and length arithmetic in. Inverse of
+    /// [`Self::truncate_to_usize`]: a no-op on x86_64, a zero-extend on wasm32.
+    ///
+    /// Lengths and capacities are stored pointer-sized inside the array struct,
+    /// so every read has to come back through here before being combined with
+    /// an `i64` index or constant — otherwise the emitted IR mixes widths and
+    /// fails verification (which is what happened to every functional array
+    /// method on the wasm target).
+    pub(super) fn extend_to_i64(&self, val: IntValue<'ctx>) -> IntValue<'ctx> {
+        let target = self.context.i64_type();
+        if val.get_type() == target {
+            val
+        } else {
+            self.builder
+                .build_int_z_extend(val, target, "usize.zext")
+                .unwrap()
+        }
+    }
+
     /// Declare `malloc` with the correct `size_t` width for the current
     /// compilation target and truncate `size` to match.
     pub(super) fn declare_malloc(

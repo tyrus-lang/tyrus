@@ -191,8 +191,6 @@ describe("POST /api/playground/compile", () => {
   });
 
   it("rejects a forbidden module import with no whitespace before the module string", async () => {
-    // The tyrus lexer does not require whitespace between `from` and the
-    // module string literal, so the filter must not either.
     const response = await app.inject({
       method: "POST",
       url: "/api/playground/compile",

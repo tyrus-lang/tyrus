@@ -1,0 +1,128 @@
+//! Code generation for `wasm32` must emit IR that passes LLVM verification.
+//!
+//! The wasm target differs from native in one way that is easy to get wrong:
+//! `usize` is 32-bit, so every length and capacity stored in an array struct is
+//! an `i32` there while the surrounding index arithmetic is written in `i64`.
+//! Mixing the two produces IR that fails verification, and because nothing
+//! compiled the wasm target in CI the breakage reached the playground instead:
+//! `map`, `filter`, `reduce` and `sort` all failed to build for wasm while
+//! working natively.
+//!
+//! Every program below is emitted for both targets. Native is the control — a
+//! failure there is an ordinary codegen bug — and wasm is the case that
+//! regressed. Add a program here whenever a construct does index or length
+//! arithmetic over a heap-backed value.
+
+use std::path::PathBuf;
+use tyrus_codegen::CompileTarget;
+
+fn project_with(label: &str, source: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tyrus-wasm-ir-{label}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("tyrus.json"), "{}").unwrap();
+    std::fs::write(root.join("src/main.tyr"), source).unwrap();
+    root
+}
+
+fn emits_for(label: &str, source: &str, target: CompileTarget) {
+    let root = project_with(label, source);
+    let program = tyrus_core::module_loader::load_program(&root.join("src/main.tyr"), None)
+        .unwrap_or_else(|error| {
+            let _ = std::fs::remove_dir_all(&root);
+            panic!("`{label}`: the front end rejected this program: {error:?}");
+        });
+    let output = root.join("out");
+    let result = tyrus_codegen::compile_with_env_options_and_target(
+        &program,
+        "wasm_ir",
+        output.to_str().unwrap(),
+        false,
+        None,
+        None,
+        target,
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    if let Err(error) = result {
+        panic!("`{label}` failed to emit for {target:?}: {error}");
+    }
+}
+
+/// Programs whose lowering reads a length or capacity out of an array struct
+/// and then does arithmetic on it.
+const LENGTH_ARITHMETIC: &[(&str, &str)] = &[
+    (
+        "map",
+        r#"
+            const main = (): void => {
+                const a: i32[] = [1, 2, 3];
+                console.log(a.map((n: i32): i32 => n * 2).length);
+            };
+        "#,
+    ),
+    (
+        "filter",
+        r#"
+            const main = (): void => {
+                const a: i32[] = [1, 2, 3];
+                console.log(a.filter((n: i32): boolean => n > 1).length);
+            };
+        "#,
+    ),
+    (
+        "reduce",
+        r#"
+            const main = (): void => {
+                const a: i32[] = [1, 2, 3];
+                console.log(a.reduce((x: i32, y: i32): i32 => x + y, 0));
+            };
+        "#,
+    ),
+    (
+        "sort",
+        r#"
+            const main = (): void => {
+                let a: i32[] = [3, 1, 2];
+                a.sort();
+                console.log(a[0]);
+            };
+        "#,
+    ),
+    (
+        "push-and-length",
+        r#"
+            const main = (): void => {
+                let a: i32[] = [1];
+                a.push(2);
+                console.log(a.length);
+            };
+        "#,
+    ),
+    (
+        "tuple-borrowed-view",
+        r#"
+            const main = (): void => {
+                const pair: [i32, i32] = [1, 2];
+                console.log(pair.map((n: i32): i32 => n + 1).length);
+            };
+        "#,
+    ),
+];
+
+#[test]
+fn length_arithmetic_emits_valid_ir_for_wasm() {
+    for (label, source) in LENGTH_ARITHMETIC {
+        emits_for(label, source, CompileTarget::Wasm);
+    }
+}
+
+#[test]
+fn length_arithmetic_emits_valid_ir_for_native() {
+    for (label, source) in LENGTH_ARITHMETIC {
+        emits_for(label, source, CompileTarget::Native);
+    }
+}

@@ -166,7 +166,7 @@ pub unsafe extern "C" fn tyrus_array_push(
     array: *mut TyrusArray,
     element: *const u8,
     element_size: u64,
-) -> i32 {
+) -> i64 {
     let element_size = element_size as usize;
     let Some(_a) = array.as_mut() else {
         return -1;
@@ -188,7 +188,7 @@ pub unsafe extern "C" fn tyrus_array_push(
 pub unsafe extern "C" fn tyrus_array_push_owned_string(
     array: *mut TyrusArray,
     element: *mut c_char,
-) -> i32 {
+) -> i64 {
     tyrus_array_push(
         array,
         element.cast(),

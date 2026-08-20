@@ -93,9 +93,14 @@ impl<'ctx> Codegen<'ctx> {
         let struct_type = llvm_array_type.into_struct_type();
         let mut value = struct_type.get_undef();
         // `{ data, length, capacity }`: capacity equals length, because a
-        // borrowed view has no spare room to grow into.
-        let fields: [BasicValueEnum<'ctx>; 3] =
-            [slice.data.into(), slice.length.into(), slice.length.into()];
+        // borrowed view has no spare room to grow into. The two size fields are
+        // pointer-sized, while `slice.length` is an i64 element count.
+        let stored_length = self.truncate_to_usize(slice.length);
+        let fields: [BasicValueEnum<'ctx>; 3] = [
+            slice.data.into(),
+            stored_length.into(),
+            stored_length.into(),
+        ];
         for (index, field) in fields.into_iter().enumerate() {
             value = self
                 .builder
@@ -165,6 +170,9 @@ impl<'ctx> Codegen<'ctx> {
             .build_extract_value(value, 1, "functional_array_length")
             .unwrap()
             .into_int_value();
+        // Stored pointer-sized in the struct; widened here so the callers can
+        // keep doing their index arithmetic in i64 on every target.
+        let length = self.extend_to_i64(length);
         Ok(ArrayView {
             slot,
             value,
@@ -491,12 +499,13 @@ impl<'ctx> Codegen<'ctx> {
             .get_insert_block()
             .and_then(|block| block.get_parent())
             .ok_or("internal: array method outside function")?;
+        let index_type = self.context.i64_type();
         let index_slot = self
             .builder
-            .build_alloca(self.context.i64_type(), &format!("{label}_index"))
+            .build_alloca(index_type, &format!("{label}_index"))
             .unwrap();
         self.builder
-            .build_store(index_slot, self.context.i64_type().const_zero())
+            .build_store(index_slot, index_type.const_zero())
             .unwrap();
         let condition = self
             .context
@@ -511,7 +520,7 @@ impl<'ctx> Codegen<'ctx> {
         self.builder.position_at_end(condition);
         let index = self
             .builder
-            .build_load(self.context.i64_type(), index_slot, "index")
+            .build_load(index_type, index_slot, "index")
             .unwrap()
             .into_int_value();
         let continues = self
@@ -531,11 +540,7 @@ impl<'ctx> Codegen<'ctx> {
         if !self.current_block_terminated() {
             let next = self
                 .builder
-                .build_int_add(
-                    index,
-                    self.context.i64_type().const_int(1, false),
-                    "next_index",
-                )
+                .build_int_add(index, index_type.const_int(1, false), "next_index")
                 .unwrap();
             self.builder.build_store(index_slot, next).unwrap();
             self.builder.build_unconditional_branch(condition).unwrap();

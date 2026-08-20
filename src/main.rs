@@ -1251,6 +1251,13 @@ fn cmd_build(
                 "--initial-memory=262144",
                 "--max-memory=8388608",
             ]);
+            // A runtime function whose signature disagrees with the one codegen
+            // declared is otherwise only a *warning*: wasm-ld links a stub that
+            // traps on call, so the mismatch surfaces as an unexplained
+            // `unreachable` the first time a program touches that function.
+            // Failing the link instead turns a silent runtime landmine into a
+            // build error naming the exact function.
+            ld_command.arg("--fatal-warnings");
             // Link against the WASM runtime staticlib if available.
             if let Some(wasm_runtime) = find_wasm_runtime_library() {
                 ld_command.arg(&wasm_runtime);

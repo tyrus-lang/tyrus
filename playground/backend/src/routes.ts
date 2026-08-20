@@ -6,22 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getCollection, type Playground, type CreatePlaygroundRequest } from "./models.js";
 
-// Rate limiting is handled by @fastify/rate-limit (registered globally with
-// global: false in index.ts, applied per-route via `config.rateLimit` below).
-// It correctly uses Fastify's own `request.ip` — which only honors
-// X-Forwarded-For when `trustProxy` matches (see index.ts) — instead of a
-// hand-rolled IP parse, and its store does not leak memory the way an
-// unbounded Map with no eviction would.
-
-// ── Compilation Cache (LRU) ───────────────────────────────────────────────
-
 const CACHE_MAX_ENTRIES = 50;
 const compileCache = new Map<string, Buffer>();
 
 function cacheGet(codeHash: string): Buffer | undefined {
   const entry = compileCache.get(codeHash);
   if (entry) {
-    // Move to end (most recently used) by re-inserting
     compileCache.delete(codeHash);
     compileCache.set(codeHash, entry);
   }
@@ -30,7 +20,6 @@ function cacheGet(codeHash: string): Buffer | undefined {
 
 function cacheSet(codeHash: string, wasm: Buffer): void {
   if (compileCache.size >= CACHE_MAX_ENTRIES) {
-    // Delete oldest (first) entry
     const firstKey = compileCache.keys().next().value!;
     compileCache.delete(firstKey);
   }
@@ -38,13 +27,8 @@ function cacheSet(codeHash: string, wasm: Buffer): void {
 }
 
 function hashcode(code: string): string {
-  // Full SHA-256, not truncated: this is a cache key, and a shortened hash
-  // trades the birthday bound down from 2^128 to whatever bit count is kept
-  // for no real benefit (Map key length is irrelevant to lookup cost).
   return createHash("sha256").update(code).digest("hex");
 }
-
-// ── Helpers ────────────────────────────────────────────────────────────────
 
 function generateShortId(): string {
   return randomBytes(6)
@@ -56,10 +40,6 @@ function validateShortId(shortId: string): boolean {
   return /^[a-zA-Z0-9_-]{6,12}$/.test(shortId);
 }
 
-// Hashing both sides to a fixed-length digest before comparing avoids leaking
-// the admin token's length (a plain `!==` or a raw timingSafeEqual, which
-// throws on mismatched buffer lengths, both let an attacker learn the exact
-// token length before even reaching a byte-by-byte timing attack).
 function isValidAdminToken(token: string): boolean {
   const expectedToken = process.env.PLAYGROUND_ADMIN_TOKEN;
   if (!expectedToken) return false;
@@ -67,8 +47,6 @@ function isValidAdminToken(token: string): boolean {
   const actualHash = createHash("sha256").update(token).digest();
   return timingSafeEqual(expectedHash, actualHash);
 }
-
-// ── Compilation with nsjail + ulimit ───────────────────────────────────────
 
 function getTyrusBin(): string {
   return process.env.TYRUS_BIN || "tyrus";
@@ -80,16 +58,6 @@ function getNsjailBin(): string {
 
 const COMPILE_TIMEOUT_MS = 10_000;
 const MAX_CODE_SIZE = 8192;
-// Every tyrus:* module with any capability beyond pure computation is blocked,
-// not just the ones with an obvious runtime stub today. tyrus:http and
-// tyrus:tasks are stubbed to fail in tyrus-runtime-wasm right now, but this
-// filter is defense-in-depth independent of the runtime's current state: if
-// either module ever grows a real (non-stub) implementation, this list must
-// not have to be remembered and updated in lockstep — it blocks the whole
-// capability surface up front. tyrus:crypto is blocked too even though it
-// cannot reach the network or disk, since hashing/signing primitives running
-// inside a public, anonymous sandbox invite abuse (e.g. as a free compute
-// oracle) unrelated to the "no I/O" threat model the other modules address.
 const FORBIDDEN_MODULES = [
   "tyrus:fs",
   "tyrus:net",
@@ -110,11 +78,7 @@ async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
     nsjailAvailable = true;
   } catch {
     nsjailAvailable = false;
-    // This is a silent, significant weakening of the sandbox (ulimit alone
-    // instead of nsjail's namespace isolation, no-network, and no-/proc
-    // guarantees) — it must be loud, not just a code comment, so an operator
-    // notices before "the playground compiles user code with a much weaker
-    // sandbox than intended" becomes a surprise in production.
+
     log.warn(
       { nsjailBin: getNsjailBin() },
       "nsjail not found — falling back to degraded ulimit-only sandboxing for " +
@@ -125,9 +89,9 @@ async function detectNsjail(log: FastifyBaseLogger): Promise<boolean> {
 }
 
 async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<Buffer> {
-  // Check cache first
   const codeHash = hashcode(code);
   const cached = cacheGet(codeHash);
+
   if (cached) {
     return cached;
   }
@@ -152,7 +116,6 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
     const result = await new Promise<{ ok: boolean; stdout: string; stderr: string }>(
       (resolve) => {
         if (useNsjail) {
-          // nsjail mode: ulimit + nsjail with bind mount
           const nsjailCmd = [
             `ulimit -t 5`,
             `ulimit -v 262144`,
@@ -192,7 +155,6 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
             }
           );
         } else {
-          // Degraded mode: bash + ulimit to enforce memory/time limits
           const wrappedCmd = [
             `ulimit -v $(( ${DEGRADED_MEMORY_LIMIT_BYTES} / 1024 ))`,
             `ulimit -t 10`,
@@ -230,12 +192,14 @@ async function compileTyrusCode(code: string, log: FastifyBaseLogger): Promise<B
     const targetDir = join(tmpDir, "target");
     const files = await readdir(targetDir);
     const wasmFile = files.find((f) => f.endsWith(".wasm"));
+
     if (!wasmFile) {
       throw new CompilationError("Compiled WASM file not found");
     }
 
     const wasm = await readFile(join(targetDir, wasmFile));
     cacheSet(codeHash, wasm);
+
     return wasm;
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
@@ -249,14 +213,7 @@ class CompilationError extends Error {
   }
 }
 
-// Security headers (CSP, X-Content-Type-Options, X-Frame-Options,
-// Referrer-Policy, HSTS, etc.) are set globally by @fastify/helmet, registered
-// once in index.ts — not duplicated per-route here.
-
 function codeSizeExceeded(code: string): boolean {
-  // MAX_CODE_SIZE is a byte budget; comparing `.length` (UTF-16 code units)
-  // lets a string full of multi-byte characters slip past with more actual
-  // bytes on disk/in the request body than the limit intends.
   return Buffer.byteLength(code, "utf8") > MAX_CODE_SIZE;
 }
 
@@ -268,11 +225,6 @@ interface Diagnostic {
   help?: string;
 }
 
-// Parses the compiler's rustc-style diagnostic text (see AGENTS.md: "code
-// frame with ^^^^", `at <path>:<line>:<col>`, optional `help:`) into
-// structured, client-safe diagnostics. Deliberately drops the `at <path>...`
-// line's path component — that path is the server's temp directory
-// (playground/backend `mkdtemp`), and must never reach the client.
 function parseDiagnostics(stderr: string): Diagnostic[] {
   const blocks = stderr.split(/(?=^error\[E\d+\]:)/m).filter((block) => block.trim());
   const diagnostics: Diagnostic[] = [];
@@ -296,16 +248,10 @@ function parseDiagnostics(stderr: string): Diagnostic[] {
   return diagnostics;
 }
 
-// ── Routes ─────────────────────────────────────────────────────────────────
-
 export async function playgroundRoutes(app: FastifyInstance) {
-  // ── Health check ────────────────────────────────────────────────────────
-
   app.get("/health", async (_request, reply) => {
     return reply.send({ status: "ok", cache: compileCache.size });
   });
-
-  // ── Share: create snippet ──────────────────────────────────────────────
 
   app.post<{ Body: CreatePlaygroundRequest }>(
     "/playground",
@@ -317,7 +263,8 @@ export async function playgroundRoutes(app: FastifyInstance) {
       return reply.status(400).send({ error: "code is required and must be a string" });
     }
 
-    const trimmed = code.trim();
+      const trimmed = code.trim();
+      
     if (trimmed.length === 0) {
       return reply.status(400).send({ error: "code must not be empty" });
     }
@@ -328,10 +275,13 @@ export async function playgroundRoutes(app: FastifyInstance) {
 
     if (permanent) {
       const authHeader = request.headers.authorization;
+
       if (!authHeader?.startsWith("Bearer ")) {
         return reply.status(401).send({ error: "Authorization required for permanent snippets" });
       }
+
       const token = authHeader.slice(7);
+
       if (!isValidAdminToken(token)) {
         return reply.status(403).send({ error: "Invalid admin token" });
       }
@@ -363,8 +313,6 @@ export async function playgroundRoutes(app: FastifyInstance) {
     });
   });
 
-  // ── Share: load snippet ────────────────────────────────────────────────
-
   app.get<{ Params: { shortId: string } }>(
     "/playground/:shortId",
     { config: { rateLimit: { max: 100, timeWindow: "1 minute" } } },
@@ -391,8 +339,6 @@ export async function playgroundRoutes(app: FastifyInstance) {
     }
   );
 
-  // ── Share: delete snippet ──────────────────────────────────────────────
-
   app.delete<{ Params: { shortId: string } }>(
     "/playground/:shortId",
     { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } },
@@ -404,6 +350,7 @@ export async function playgroundRoutes(app: FastifyInstance) {
       }
 
       const authHeader = request.headers.authorization;
+
       if (!authHeader?.startsWith("Bearer ")) {
         return reply.status(401).send({ error: "Authorization required" });
       }
@@ -416,7 +363,6 @@ export async function playgroundRoutes(app: FastifyInstance) {
 
       const db = app.mongo.db!;
       const collection = getCollection(db);
-
       const result = await collection.deleteOne({ shortId });
 
       if (result.deletedCount === 0) {
@@ -428,8 +374,6 @@ export async function playgroundRoutes(app: FastifyInstance) {
       return reply.status(204).send();
     }
   );
-
-  // ── Compile endpoint ──────────────────────────────────────────────────
 
   app.post<{ Body: { code: string } }>(
     "/playground/compile",
@@ -452,11 +396,8 @@ export async function playgroundRoutes(app: FastifyInstance) {
       }
 
       for (const mod of FORBIDDEN_MODULES) {
-        // `\s*` (not `\s+`): the tyrus lexer does not require whitespace
-        // between `from` and the module string (`from"tyrus:fs"` tokenizes
-        // identically to `from "tyrus:fs"`), so requiring it here let a
-        // no-space import slip past this filter entirely.
         const importRegex = new RegExp(`from\\s*["']${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
+
         if (importRegex.test(trimmed)) {
           return reply.status(403).send({
             error: `Import of "${mod}" is not allowed in the playground`,
@@ -477,11 +418,9 @@ export async function playgroundRoutes(app: FastifyInstance) {
           .send(wasmBytes);
       } catch (err) {
         if (err instanceof CompilationError) {
-          // Full stderr (which may include the server's temp directory path)
-          // is logged server-side only. The client gets structured
-          // diagnostics with no path component — see parseDiagnostics.
           app.log.warn({ ip, stderr: err.message }, "Compilation failed");
           const diagnostics = parseDiagnostics(err.message);
+          
           return reply.status(422).send({
             error: "Compilation failed",
             diagnostics: diagnostics.length > 0
