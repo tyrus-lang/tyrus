@@ -126,3 +126,75 @@ fn length_arithmetic_emits_valid_ir_for_native() {
         emits_for(label, source, CompileTarget::Native);
     }
 }
+
+/// Builtins that used to be missing from the wasm runtime entirely: the
+/// hand-written copy implemented a subset of the native one, so a program
+/// using any of these failed to link (`undefined symbol`) for wasm while
+/// working natively. They are shared source now, so the gap cannot reopen
+/// silently — but emitting them keeps that wired up.
+const SHARED_RUNTIME_BUILTINS: &[(&str, &str)] = &[
+    (
+        "array-slice-splice-with",
+        r#"
+            const main = (): void => {
+                let a: i32[] = [1, 2, 3, 4, 5];
+                console.log(a.slice(1, 3).length);
+                console.log(a.with(0, 9)[0]);
+                console.log(a.keys().length);
+                a.splice(1, 1);
+                console.log(a.length);
+            };
+        "#,
+    ),
+    (
+        "array-unique",
+        r#"
+            const main = (): void => {
+                const a: i32[] = [1, 2, 2, 3];
+                console.log(a.unique().length);
+            };
+        "#,
+    ),
+    (
+        "math-statistics",
+        r#"
+            import { median, variance, stdDev, mode, percentile } from "tyrus:math";
+            const main = (): void => {
+                const data: f64[] = [1.0, 2.0, 2.0, 3.0];
+                console.log(median(data));
+                console.log(variance(data));
+                console.log(stdDev(data));
+                console.log(mode(data));
+                console.log(percentile(50.0, data));
+            };
+        "#,
+    ),
+    (
+        "math-combinatorics",
+        r#"
+            import { combination, permutation, primeFactors, roundTo, logBase } from "tyrus:math";
+            const main = (): void => {
+                console.log(combination(5, 2));
+                console.log(permutation(5, 2));
+                const factors: u64[] = primeFactors(12);
+                console.log(factors.length);
+                console.log(roundTo(3.14159, 2));
+                console.log(logBase(8.0, 2.0));
+            };
+        "#,
+    ),
+];
+
+#[test]
+fn shared_runtime_builtins_emit_for_wasm() {
+    for (label, source) in SHARED_RUNTIME_BUILTINS {
+        emits_for(label, source, CompileTarget::Wasm);
+    }
+}
+
+#[test]
+fn shared_runtime_builtins_emit_for_native() {
+    for (label, source) in SHARED_RUNTIME_BUILTINS {
+        emits_for(label, source, CompileTarget::Native);
+    }
+}

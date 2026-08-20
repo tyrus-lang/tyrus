@@ -9,6 +9,10 @@ description = "WASM-compatible runtime services for Tyrus playground execution."
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+# Declared but never enabled: see the note in tyrus-runtime's Cargo.toml.
+os-entropy = []
+
 [dependencies]
 tyrus-validators = { path = "../tyrus-validators" }
 tyrus-decimal = { path = "../tyrus-decimal" }
